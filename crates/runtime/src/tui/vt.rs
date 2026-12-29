@@ -23,6 +23,8 @@ pub struct Vt {
     rest: String,
     /// What the program wants to be told.
     pub answer: String,
+    /// The shell waits with an empty line; it says so with the marks 133;A and 133;C.
+    pub ready: bool,
 }
 const NAMES: [u32; 16] = [0x0c0c0c, 0xe05561, 0x4ebf71, 0xd9a33c, 0x4a90e2, 0xb07fd8, 0x3fb6c6, 0xcccccc, 0x767676, 0xff7b86, 0x7ee29a, 0xf2c55c, 0x7cb7ff, 0xd3a6f5, 0x74dbe8, 0xf2f2f2];
 fn number(n: u32) -> u32 {
@@ -40,7 +42,7 @@ fn number(n: u32) -> u32 {
 impl Vt {
     pub fn new(w: usize, h: usize) -> Vt {
         let s = Style::default();
-        Vt { w, h, lines: vec![vec![(' ', s); w]; h], past: VecDeque::new(), other: None, x: 0, y: 0, keep: (0, 0, s), top: 0, bottom: h - 1, now: s, app_keys: false, cursor: true, paste: false, rest: String::new(), answer: String::new() }
+        Vt { w, h, lines: vec![vec![(' ', s); w]; h], past: VecDeque::new(), other: None, x: 0, y: 0, keep: (0, 0, s), top: 0, bottom: h - 1, now: s, app_keys: false, cursor: true, paste: false, rest: String::new(), answer: String::new(), ready: false }
     }
     fn blank(&self) -> (char, Style) {
         (' ', Style { fg: 0, bg: self.now.bg, attr: 0 })
@@ -138,10 +140,14 @@ impl Vt {
             b']' | b'P' | b'_' | b'^' => {
                 let bell = s.find('\x07').map(|i| i + 1);
                 let st = s[2..].find("\x1b\\").map(|i| i + 4);
-                match (bell, st) {
+                let end = match (bell, st) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
+                };
+                if end.is_some() && s.starts_with("\x1b]133;") {
+                    self.ready = s[6..].starts_with('A');
                 }
+                end
             }
             b'(' | b')' | b'#' => b.get(2).map(|_| 3),
             c => {

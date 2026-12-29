@@ -127,6 +127,19 @@ pub extern "C" fn window_pointer(n: P) {
     };
     input(|i| i.pointer = n);
 }
+/// Colors for the bar at the top of the window.
+pub fn frame(page: u32, text: u32) {
+    #[cfg(windows)]
+    if let Some(h) = WINDOW.lock().unwrap().as_ref().map(|w| w.handle).filter(|h| *h != 0) {
+        sys::frame(h, page, text);
+    }
+    #[cfg(not(windows))]
+    let _ = (page, text);
+}
+/// Arrows while the mouse can move a border: 1 to the sides, 2 up and down, 0 the usual pointer.
+pub fn border_pointer(kind: usize) {
+    input(|i| i.pointer = [32512, 32644, 32645][kind]);
+}
 /// The program decides itself about its end: the cross of the window only tells it so.
 pub static STAY: AtomicBool = AtomicBool::new(false);
 pub static LEAVE: AtomicBool = AtomicBool::new(false);
@@ -369,7 +382,7 @@ mod sys {
         fn DefWindowProcW(h: H, m: u32, w: usize, l: isize) -> isize;
         fn TranslateMessage(m: *const Msg) -> i32;
         fn DispatchMessageW(m: *const Msg) -> isize;
-        fn LoadIconW(i: H, n: usize) -> H;
+        fn LoadImageW(i: H, n: usize, kind: u32, w: i32, h: i32, how: u32) -> H;
         fn LoadCursorW(i: H, n: usize) -> H;
         fn GetClientRect(h: H, r: *mut [i32; 4]) -> i32;
         fn GetDC(h: H) -> H;
@@ -452,6 +465,11 @@ mod sys {
             let name = wide("Kinetica");
             let inst = GetModuleHandleW(std::ptr::null());
             let nil = std::ptr::null_mut();
+            // The picture that was drawn for just this size; a scaled one is not sharp.
+            let icon = |what| {
+                let n = GetSystemMetricsForDpi(what, dpi);
+                LoadImageW(inst, 1, 1, n, n, 0)
+            };
             let c = Class {
                 size: size_of::<Class>() as u32,
                 style: 0,
@@ -459,12 +477,12 @@ mod sys {
                 extra: [0; 2],
                 inst,
                 // Every program made with Kinetica has its icon.
-                icon: LoadIconW(inst, 1),
+                icon: icon(11),
                 cursor: nil,
                 back: nil,
                 menu: std::ptr::null(),
                 name: name.as_ptr(),
-                small: nil,
+                small: icon(49),
             };
             RegisterClassExW(&c);
             const STYLE: u32 = 0x00cf_0000;
@@ -494,6 +512,16 @@ mod sys {
     pub fn show(h: usize, how: i32) {
         if h != 0 {
             unsafe { ShowWindow(h as H, how) };
+        }
+    }
+    /// The bar of the system in the color of the page.
+    pub fn frame(h: usize, page: u32, text: u32) {
+        let turn = |c: u32| (c & 0xff) << 16 | c & 0xff00 | c >> 16 & 0xff;
+        let dark = (page >> 8 & 0xff) < 128;
+        unsafe {
+            DwmSetWindowAttribute(h as H, 20, &(dark as u32), 4);
+            DwmSetWindowAttribute(h as H, 35, &turn(page), 4);
+            DwmSetWindowAttribute(h as H, 36, &turn(text), 4);
         }
     }
     pub fn title(h: usize, t: &str) {

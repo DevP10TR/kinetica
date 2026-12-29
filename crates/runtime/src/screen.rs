@@ -1063,6 +1063,34 @@ impl Screen {
             }
         }
     }
+    /// A line of cells made of flat bands: how many points high, and the color; none leaves what is there.
+    /// `edge` is a fine line at the right end of the bands from `from` to `to`. `ch` stands there without pictures.
+    pub fn bands(&mut self, (x, y, w): (i64, i64, i64), bands: &[(usize, Option<u32>)], edge: Option<(u32, usize, usize)>, (ch, fg): (char, u32)) {
+        use crate::sixel::{BACK, How, how, rgb};
+        for i in x..x + w {
+            if !self.inside(i, y) {
+                continue;
+            }
+            let k = (y * self.w + i) as usize;
+            let bg = self.now[k].s.bg;
+            self.put(i, y, ch, Style { fg, bg: KEEP, attr: 0 });
+            if how() == How::Text {
+                continue;
+            }
+            let mut px = Vec::with_capacity(200);
+            for (n, c) in bands {
+                let c = c.map_or(rgb(bg, BACK), |c| c & 0xff_ffff);
+                px.resize((px.len() + n * 10).min(200), 0xff00_0000 | c);
+            }
+            px.resize(200, 0xff00_0000 | rgb(bg, BACK));
+            if let Some((c, from, to)) = edge.filter(|_| i == x + w - 1) {
+                (from..to.min(20)).for_each(|n| px[n * 10 + 9] = 0xff00_0000 | c & 0xff_ffff);
+            }
+            let id = px.iter().fold(0x811c_9dc5u32 ^ bg, |h, v| (h ^ v).wrapping_mul(16_777_619).rotate_left(5)) | 1;
+            self.pictures.entry(id).or_insert(Picture { w: 1, px, under: vec![bg] });
+            self.now[k].pic = (id, 0);
+        }
+    }
     /// A picture that was made before; false if it is not known any more.
     pub fn again(&mut self, id: u32, (x, y, w, h): (i64, i64, i64, i64), top: i64) -> bool {
         let Some(p) = self.pictures.get(&id) else { return false };

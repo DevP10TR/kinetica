@@ -33,7 +33,7 @@ pub struct Split {
 /// What a panel puts aside until its end.
 pub struct Kept {
     id: String,
-    r: Rect,
+    pub r: Rect,
     clip: (i64, i64, i64, i64),
     scroll: i64,
     click: Option<(i64, i64)>,
@@ -42,6 +42,10 @@ pub struct Kept {
     order: usize,
 }
 pub struct Shell {
+    /// It has said that the program ended.
+    told: bool,
+    /// When the last text came.
+    heard: std::time::Instant,
     vt: Vt,
     id: i64,
     /// How many lines up somebody reads.
@@ -134,7 +138,10 @@ pub fn split(name: &str, sizes: &[f64], across: bool) {
             (Kind::Page, _) => {
                 let y = if b.at == b.top { s.head } else { b.at };
                 s.full = true;
-                Rect { x: 0, y, w: c.w, h: c.h - (s.foot - (s.foot > 1) as i64).max(0) - y }
+                // `pad` of the page is empty room around all panels.
+                let pad = s.style("page", "", "").pad.unwrap_or(0.0);
+                let (px, py) = (cells(pad, 10.0), cells(pad, 20.0));
+                Rect { x: px, y: y + py, w: c.w - 2 * px, h: c.h - (s.foot - (s.foot > 1) as i64).max(0) - y - py }
             }
             // Panels inside of panels, without a panel around them.
             (Kind::Split, _) if !s.split.is_empty() => s.split.last_mut().unwrap().next().0,
@@ -144,7 +151,7 @@ pub fn split(name: &str, sizes: &[f64], across: bool) {
         let r = Rect { w: r.w.max(1), h: r.h.max(1), ..r };
         let one = if across { 10.0 } else { 20.0 };
         let id = format!("{name}/{n}");
-        let mine = s.splits.entry(id.clone()).or_insert_with(|| sizes.iter().map(|x| cells(*x, one)).collect()).clone();
+        let mine = s.splits.entry(id.clone()).or_insert_with(|| sizes.iter().map(|x| cells(x.abs(), one)).collect()).clone();
         let mut mine = if mine.len() == n { mine } else { vec![0; n] };
         let total = (if across { r.w } else { r.h } - n as i64 + 1).max(n as i64);
         let solve = |mine: &[i64]| -> Vec<i64> {
@@ -178,13 +185,18 @@ pub fn split(name: &str, sizes: &[f64], across: bool) {
         for i in 0..n - 1 {
             at += v[i];
             let line = if across { Rect { x: at, w: 1, ..r } } else { Rect { y: at, h: 1, ..r } };
+            at += 1;
+            // A panel with a size below 0 keeps it.
+            if sizes[i] < 0.0 {
+                continue;
+            }
             if s.clicked(line) {
                 s.drag = Some((id.clone(), i));
             }
             if s.over(line) || s.drag.as_ref().is_some_and(|d| d.0 == id && d.1 == i) {
                 over = i;
+                s.border = if across { 1 } else { 2 };
             }
-            at += 1;
         }
         if !s.down {
             s.drag = None;
@@ -215,6 +227,15 @@ pub fn split(name: &str, sizes: &[f64], across: bool) {
             let k = ink(&look, &l);
             // A hidden border is an empty gap until the mouse is on it.
             if look.hidden == Some(true) && over != i {
+            } else if let Some(b) = look.back {
+                // A fine line at the edge; the rest of the gap belongs to the panels.
+                let line = if across { Rect { x: at, w: 1, ..r } } else { Rect { y: at, h: 1, ..r } };
+                area(s, c, line, st(l.text, b));
+                if across {
+                    (0..r.h).for_each(|y| put(s, c, at, r.y + y, if over == i { "▐" } else { "▕" }, 1, k));
+                } else {
+                    put(s, c, r.x, at, &(if over == i { "▀" } else { "▔" }).repeat(r.w as usize), r.w, k);
+                }
             } else if across {
                 (0..r.h).for_each(|y| put(s, c, at, r.y + y, "│", 1, k));
             } else {
@@ -497,7 +518,10 @@ pub fn typed_in(name: &str) -> String {
 pub fn focus(name: &str) {
     with(|s, _, _| {
         match s.before.iter().chain(&s.order).find(|x| x.0[2..] == *name) {
-            Some(x) => s.focus = x.0.clone(),
+            Some(x) => {
+                s.focus = x.0.clone();
+                s.want.clear();
+            }
             None => s.want = name.into(),
         }
         s.follow = true;
@@ -705,44 +729,93 @@ pub fn question(name: &str, t: &str, buttons: &[String], start: Option<&str>) ->
 pub fn files(names: &[String], at: i64) -> i64 {
     with(|s, c, l| {
         s.closed = -1;
-        // Round tabs are as high as buttons, with a gap between them.
-        let tall = s.style("tab", "", "").round.is_some_and(|r| r >= 1.0);
-        let mut r = s.room(if tall { 3 } else { 1 }, None);
+        // Round tabs are as high as buttons, with a gap between them; flat ones with `high 40` as well.
+        let look = s.style("tab", "", "");
+        let round = look.round.is_some_and(|r| r >= 1.0);
+        let flat = !round && look.high.is_some_and(|h| h >= 40.0);
+        let (low, gap) = ((round || flat) as i64, round as i64);
+        let mut r = s.room(1 + 2 * low, None);
         if s.boxes.last().unwrap().kind == Kind::Pane {
             (r.x, r.w) = s.kept.last().map_or((r.x, r.w), |k| (k.r.x, k.r.w));
+        }
+        let mut whole = r;
+        if flat && let Some(k) = s.kept.last() {
+            // The strip goes over the whole panel, also behind what follows in the row.
+            whole = Rect { x: k.r.x, w: k.r.w, ..r };
+            (r.x, r.w) = (whole.x, r.w + r.x - whole.x);
         }
         s.last = screen_rect(s, r);
         let n = names.len() as i64;
         let mut at = if n == 0 { 0 } else { at.clamp(0, n - 1) };
-        let back = s.style("tabs", "", "");
-        area(s, c, r, st(l.text, back.back.unwrap_or(KEEP)));
+        let back = s.style("tabs", "", "").back;
+        let line = s.style("split", "", "").color.unwrap_or(l.edge);
+        let page = s.style("tab", "", "chosen").back.unwrap_or(l.page);
+        if flat {
+            let strip = back.unwrap_or(l.page);
+            area(s, c, Rect { h: 2, ..whole }, st(l.text, strip));
+            area(s, c, Rect { y: r.y + 2, h: 1, ..whole }, st(l.text, page));
+            c.bands((whole.x, r.y + 2 - s.scroll, whole.w), &[(9, Some(strip)), (1, Some(line))], None, ('▀', strip));
+        } else {
+            area(s, c, r, st(l.text, back.unwrap_or(KEEP)));
+        }
         if n > 1 {
             at = (at + s.take(&["ctrl+pagedown", "ctrl+tab"]) as i64 + (n - 1) * s.take(&["ctrl+pageup", "ctrl+shift+tab"]) as i64) % n;
         }
-        let wide: Vec<i64> = names.iter().map(|t| screen::width(t) + 5 + tall as i64).collect();
+        // A dot at the end: this file is not saved.
+        let bare = |t: &String| t.strip_suffix(" •").map(String::from).unwrap_or(t.clone());
+        let wide: Vec<i64> = names.iter().map(|t| screen::width(&bare(t)) + 5 + low).collect();
         // The chosen one is always in sight.
         let end: i64 = wide[..(at + 1).min(n) as usize].iter().sum();
         let mut x = r.x - (end - r.w).max(0);
-        for (i, t) in names.iter().enumerate() {
-            let one = Rect { x: x.max(r.x), w: wide[i] - tall as i64 - (r.x - x).max(0), ..r };
-            let cross = Rect { x: x + wide[i] - 3 - tall as i64, w: 3, ..r };
+        for (i, name) in names.iter().enumerate() {
+            let one = Rect { x: x.max(r.x), w: (wide[i] - gap - (r.x - x).max(0)).min(r.x + r.w - x.max(r.x)), ..r };
+            let cross = Rect { x: x + wide[i] - 3 - gap, w: 3, ..r };
+            if one.w <= 0 {
+                x += wide[i];
+                continue;
+            }
             let over = s.over(one);
             if s.over(cross) && s.clicked(cross) {
                 s.closed = i as i64;
             } else if s.clicked(one) {
                 at = i as i64;
             }
-            let look = s.style("tab", t, if i as i64 == at { "chosen" } else if over { "over" } else { "" });
-            if tall {
-                panel(s, c, Rect { w: one.w.min(r.x + r.w - one.x), ..one }, &look, true, "", &l);
+            let (t, chosen) = (bare(name), i as i64 == at);
+            let look = s.style("tab", &t, if chosen { "chosen" } else if over { "over" } else { "" });
+            if round {
+                panel(s, c, one, &look, true, "", &l);
+            } else if let (true, Some(b)) = (flat, look.back) {
+                let y = r.y - s.scroll;
+                let top = look.border.filter(|b| *b != 0).filter(|_| chosen).unwrap_or(b);
+                area(s, c, Rect { y: r.y + 1, h: 1, ..one }, st(l.text, b));
+                c.bands((one.x, y, one.w), &[(10, None), (2, Some(top)), (8, Some(b))], Some((line, 10, 20)), ('▄', b));
+                put(s, c, one.x + one.w - 1, r.y + 1, "▕", 1, st(line, KEEP));
+                // The chosen one has no line under it: it goes over into the page.
+                area(s, c, Rect { y: r.y + 2, h: 1, ..one }, st(l.text, page));
+                let under = if chosen { b } else { line };
+                c.bands((one.x, y + 2, one.w), &[(9, Some(b)), (1, Some(under))], Some((line, 0, 10)), ('▀', b));
             } else if let Some(b) = look.back {
-                area(s, c, Rect { w: one.w.min(r.x + r.w - one.x), ..one }, st(l.text, b));
+                area(s, c, one, st(l.text, b));
             }
             if x >= r.x {
-                put(s, c, x + 1, r.y + tall as i64, t, (r.x + r.w - x - 1).max(0), ink(&look, &l));
+                put(s, c, x + 1, r.y + low, &t, (r.x + r.w - x - 1).max(0), ink(&look, &l));
             }
-            if (over || i as i64 == at) && cross.x + 2 < r.x + r.w {
-                put(s, c, cross.x + 1, r.y + tall as i64, "×", 1, if s.over(cross) { bold(l.accent, KEEP) } else { st(l.weak, KEEP) });
+            if cross.x + 2 < r.x + r.w && cross.x >= r.x {
+                let on = s.over(cross);
+                let k = ink(&look, &l);
+                // A plain letter is one cell wide and stands in the middle; a picture has two.
+                let at = |t: &str| cross.x + t.starts_with(['●', '×']) as i64;
+                if t != *name && !over {
+                    let dot = crate::icon_text("M12 9a3 3 0 1 0 .01 0z|M12 11a1 1 0 1 0 .01 0z", "●", 1);
+                    put(s, c, at(&dot), r.y + low, &dot, 2, k);
+                } else if over || chosen {
+                    if on {
+                        let page = look.back.filter(|b| *b != KEEP).unwrap_or(l.page) & 0xff_ffff;
+                        area(s, c, Rect { x: cross.x, y: r.y + low, w: 2, h: 1 }, st(l.text, 0x100_0000 | style::mix(page, l.text & 0xff_ffff, 0.18)));
+                    }
+                    let x = crate::icon_text("M7 7l10 10|M17 7l-10 10", "×", 1);
+                    put(s, c, at(&x), r.y + low, &x, 2, if on { st(l.text, KEEP) } else { Style { attr: 0, ..k } });
+                }
             }
             x += wide[i];
         }
@@ -819,6 +892,8 @@ pub fn code(name: &str, text: &str, lang: &str, h: f64) -> Option<String> {
             let to = place(&k, m);
             if let Some(b) = find.filter(|b| b.has(Some(m))) {
                 k.find.as_mut().unwrap().field = (m.1 - b.y) as usize;
+            } else if m.0 < tx - 1 && k.edge_used {
+                k.edge = to.0 as i64 + 1;
             } else if m.0 < tx - 1 {
                 k.select_line(to.0);
             } else {
@@ -866,6 +941,10 @@ pub fn code(name: &str, text: &str, lang: &str, h: f64) -> Option<String> {
         let pair = if f { k.pair() } else { None };
         let hits = k.find.as_ref().map_or(vec![], |f| f.hits.clone());
         let bad = part("minus").color.unwrap_or(l.accent);
+        // How far the lines of this text go inward at each step, for the lines that show it.
+        let inward = |t: &String| if t.trim().is_empty() { 0 } else { t.len() - t.trim_start_matches(' ').len() };
+        let step = k.lines.iter().take(300).map(inward).filter(|n| *n > 0).min().unwrap_or(0) as i64;
+        let guide = ink(&s.style("split", "", ""), &l);
         for i in 0..r.h {
             let n = (k.top + i) as usize;
             if n >= k.lines.len() {
@@ -876,8 +955,18 @@ pub fn code(name: &str, text: &str, lang: &str, h: f64) -> Option<String> {
             if now && f && a == b && let Some(b) = line {
                 area(s, c, Rect { x: tx - 1, y, w: r.x + r.w - tx + 1, h: 1 }, st(l.text, b));
             }
+            let has = |t: &str| k.marks.iter().any(|m| m.0 == n + 1 && m.1 == t);
+            let wrong = k.marks.iter().any(|m| m.0 == n + 1 && !["+", "~", "-", "stop", "now"].contains(&m.1.as_str()));
+            let stops = has("stop");
+            if has("now") {
+                let back = look.back.filter(|b| *b != KEEP).unwrap_or(l.page);
+                area(s, c, Rect { y, h: 1, ..r }, st(l.text, style::mix(back & 0xff_ffff, found.unwrap_or(l.accent) & 0xff_ffff, 0.45)));
+            }
             let t = (n + 1).to_string();
-            put(s, c, r.x + 1 + digits - t.len() as i64, y, &t, digits, if now { base } else { number });
+            put(s, c, r.x + 1 + digits - t.len() as i64, y, &t, digits, if wrong { st(bad, KEEP) } else if now { base } else { number });
+            if step > 1 {
+                (1..inward(&k.lines[n]) as i64 / step + 1).map(|i| (i - 1) * step - k.left).filter(|x| *x >= 0 && *x < w).for_each(|x| put(s, c, tx + x, y, "│", 1, guide));
+            }
             let marks = k.colors(n, lang);
             let mut run = (String::new(), 0, base);
             let mut x = 0;
@@ -895,6 +984,11 @@ pub fn code(name: &str, text: &str, lang: &str, h: f64) -> Option<String> {
                         look.attr |= screen::BOLD | screen::UNDER;
                     }
                     let sx = tx + x - k.left;
+                    // The room before a line stays as it is, with its guides.
+                    if step > 1 && ch == ' ' && look.bg == KEEP && look.attr == 0 && (col as i64) < inward(&k.lines[n]) as i64 {
+                        x += one;
+                        continue;
+                    }
                     if look != run.2 || run.0.is_empty() {
                         put(s, c, run.1, y, &run.0, 1 << 20, run.2);
                         run = (String::new(), sx, look);
@@ -913,8 +1007,9 @@ pub fn code(name: &str, text: &str, lang: &str, h: f64) -> Option<String> {
                     "+" => put(s, c, tx - 2, y, "┃", 1, kinds[7]),
                     "~" => put(s, c, tx - 2, y, "┃", 1, st(l.accent, KEEP)),
                     "-" => put(s, c, tx - 2, y, "▁", 1, kinds[8]),
+                    "stop" => put(s, c, r.x, y, "●", 1, st(bad, KEEP)),
+                    "now" => put(s, c, r.x, y, if stops { "◆" } else { "▸" }, 1, st(found.map_or(l.accent, |f| style::mix(f & 0xff_ffff, 0xff_ffff, 0.4)), KEEP)),
                     t => {
-                        put(s, c, r.x, y, "●", 1, st(bad, KEEP));
                         put(s, c, tx + (x - k.left).max(0) + 2, y, t.lines().next().unwrap_or(""), (r.x + r.w - tx - x + k.left - 3).max(0), st(bad, KEEP));
                     }
                 }
@@ -1066,12 +1161,15 @@ fn own_shell() -> String {
 /// Runs a command in a panel; true while it runs. Enter starts it again after its end.
 pub fn shell(name: &str, cmd: &str, h: f64) -> bool {
     with(|s, c, l| {
-        let r = s.rest(c, h);
+        let mut r = s.rest(c, h);
+        if s.kept.last().is_some_and(|k| k.r.x == r.x) && s.style("shell", name, "").pad.is_some() {
+            (r.x, r.w) = (r.x + 1, (r.w - 1).max(1));
+        }
         let id = format!("v:{name}");
         let f = s.has_focus(&id, r);
         let (w, high) = ((r.w - 1).max(2) as usize, r.h.max(2) as usize);
         let cmd = if cmd.is_empty() { own_shell() } else { cmd.into() };
-        let begin = || Shell { vt: Vt::new(w, high), id: pr::begin(&cmd, w as i64, high as i64), up: 0, from: None, to: (0, 0) };
+        let begin = || Shell { vt: Vt::new(w, high), id: pr::begin(&cmd, w as i64, high as i64), up: 0, from: None, to: (0, 0), told: false, heard: std::time::Instant::now() };
         let mut v = s.shells.remove(name).unwrap_or_else(begin);
         if (v.vt.w, v.vt.h) != (w, high) {
             v.vt.resize(w, high);
@@ -1079,6 +1177,9 @@ pub fn shell(name: &str, cmd: &str, h: f64) -> bool {
         }
         let run = pr::process_running(v.id) != 0;
         let new = pr::text(v.id);
+        if run || !new.is_empty() {
+            v.heard = std::time::Instant::now();
+        }
         v.vt.feed(&new);
         let answer = std::mem::take(&mut v.vt.answer);
         pr::send(v.id, &answer);
@@ -1160,7 +1261,13 @@ pub fn shell(name: &str, cmd: &str, h: f64) -> bool {
             }
         }
         if !run && new.is_empty() {
-            put(s, c, r.x, r.y + r.h - 1, " ended; enter starts it again ", r.w, st(l.page, l.weak));
+            // Under the text of the program, not over it.
+            // The last lines can come a little after the end.
+            if !v.told && v.heard.elapsed().as_millis() > 300 {
+                v.told = true;
+                let line = if v.vt.x > 0 { "\r\n" } else { "" };
+                v.vt.feed(&format!("{line}\r\n\x1b[0;90mended; enter starts it again\x1b[0m"));
+            }
         } else if f && v.vt.cursor && v.up == 0 {
             let x = v.vt.x.min(w - 1);
             let under = v.vt.lines[v.vt.y][x].0;
@@ -1177,10 +1284,27 @@ pub fn shell(name: &str, cmd: &str, h: f64) -> bool {
         run
     })
 }
+/// Ends a terminal and forgets it.
+pub fn shell_stop(name: &str) {
+    let old = with(|s, _, _| s.shells.remove(name));
+    drop(old);
+}
+/// The shell in this terminal waits for a command; true also for one that is not in sight.
+pub fn shell_ready(name: &str) -> bool {
+    with(|s, _, _| {
+        s.shells.get_mut(name).is_some_and(|v| {
+            v.vt.feed(&pr::text(v.id));
+            let answer = std::mem::take(&mut v.vt.answer);
+            pr::send(v.id, &answer);
+            v.vt.ready && pr::process_running(v.id) != 0
+        })
+    })
+}
 pub fn shell_send(name: &str, t: &str) {
     with(|s, _, _| {
         if let Some(v) = s.shells.get_mut(name) {
             v.up = 0;
+            v.vt.ready = false;
             pr::send(v.id, &t.replace("\r\n", "\r").replace('\n', "\r"));
         }
     });

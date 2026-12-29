@@ -61,6 +61,8 @@ impl Editor {
         // A key that was read while a pasted text was taken in one go.
         let mut next = None;
         let mut out = stdout();
+        // Tells an editor around us if a command can be sent: 133;A for an empty line, 133;C for none.
+        let mut empty = None;
         loop {
             let w = terminal::size().map_or(80, |s| s.0.max(2)) as usize;
             let _ = queue!(out, cursor::Hide);
@@ -87,6 +89,9 @@ impl Editor {
                 let _ = queue!(out, cursor::MoveRight(c as u16));
             }
             let _ = queue!(out, cursor::Show);
+            if empty.replace(t.is_empty()) != Some(t.is_empty()) {
+                let _ = queue!(out, Print(if t.is_empty() { "\x1b]133;A\x07" } else { "\x1b]133;C\x07" }));
+            }
             let _ = out.flush();
             row = r;
 

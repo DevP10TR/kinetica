@@ -15,10 +15,12 @@ to logo(size:num,script:flag)
  draw.push()
  draw.scale(size/24.0)
  draw.round(0,0,24,24,6.75,"#18181b")
- wave(90.0,1.9,script?"#22c55e":"#3b82f6")
+ # Small ones need thicker lines.
+ wide=size<=24.0 ? 2.7 : size<=32.0 ? 2.3 : 1.9
+ wave(90.0,wide,script?"#22c55e":"#3b82f6")
  # Sine passes in front of cosine.
  if size>=40.0:wave(0.0,2.9,"#18181b")
- wave(0.0,1.9,"white")
+ wave(0.0,wide,"white")
  draw.pop()
 
 start

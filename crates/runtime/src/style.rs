@@ -250,6 +250,8 @@ pub fn of(light: bool, part: &str, label: &str, state: &str) -> Style {
         add(&with);
     }
     let m = MINE.lock().unwrap();
+    // Names of styles have single spaces; an icon ends with one.
+    let label = &label.split_whitespace().collect::<Vec<_>>().join(" ");
     let named = format!("{part} {label}");
     // A chosen line keeps its own look while its list has the keys.
     let chosen = if state == "focus" { "chosen" } else { state };

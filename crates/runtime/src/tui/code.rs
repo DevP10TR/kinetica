@@ -48,6 +48,9 @@ pub struct Code {
     pub drag: bool,
     pub click: (f64, At, u32),
     pub follow: bool,
+    /// The program works with clicks on the numbers of lines, and the last one, from 1.
+    pub edge_used: bool,
+    pub edge: i64,
     /// The program itself put something in.
     pub changed: bool,
 }

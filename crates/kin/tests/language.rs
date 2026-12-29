@@ -1609,7 +1609,8 @@ fn panels_can_be_round() {
     let out = String::from_utf8_lossy(&o.stdout).replace('\r', "");
     let lines: Vec<&str> = out.lines().filter(|l| !l.contains("second")).collect();
     assert!(out.contains("second") && !out.contains('│') && !out.contains('─'), "{out} {}", String::from_utf8_lossy(&o.stderr));
-    assert!(lines[1].starts_with(" LEFT") && lines[2].contains(" a.kin  ×") && lines[2].contains(" b.kin"), "{out}");
+    // The cross is a picture of two cells.
+    assert!(lines[1].starts_with(" LEFT") && lines[2].contains(" a.kin ×") && lines[2].contains(" b.kin"), "{out}");
     let low = lines.iter().position(|l| l.contains(" LOW")).unwrap();
     assert!(lines[low + 1].contains(" below"), "{out}");
     gone(d);

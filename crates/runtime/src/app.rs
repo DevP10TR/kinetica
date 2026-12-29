@@ -2278,6 +2278,13 @@ pub extern "C" fn app_line_at(name: P, pos: i64) -> i64 {
     need("line_at", pos);
     tui::code_do(t(name), |c| c.cur.0 as i64 + 1)
 }
+pub extern "C" fn app_gutter(name: P, pos: i64) -> i64 {
+    need("gutter", pos);
+    tui::code_do(t(name), |c| {
+        c.edge_used = true;
+        std::mem::take(&mut c.edge)
+    })
+}
 pub extern "C" fn app_column_at(name: P, pos: i64) -> i64 {
     need("column_at", pos);
     tui::code_do(t(name), |c| c.cur.1 as i64 + 1)
@@ -2294,6 +2301,14 @@ pub extern "C" fn app_changes(name: P, old: P, new: P, lang: P, h: f64, pos: i64
 pub extern "C" fn app_shell(name: P, cmd: P, h: f64, pos: i64) -> i64 {
     need("shell", pos);
     tui::shell(t(name), t(cmd), h) as i64
+}
+pub extern "C" fn app_stop(name: P, pos: i64) {
+    need("stop", pos);
+    tui::shell_stop(t(name));
+}
+pub extern "C" fn app_ready(name: P, pos: i64) -> i64 {
+    need("ready", pos);
+    tui::shell_ready(t(name)) as i64
 }
 pub extern "C" fn app_send(name: P, text: P, pos: i64) {
     need("send", pos);
@@ -2337,16 +2352,33 @@ static CLOSED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(Non
 pub extern "C" fn app_tree(name: P, lines: P, chosen: i64, h: f64) -> i64 {
     let (n, all) = (text_of(name), strings_of(lines));
     let deep: Vec<usize> = all.iter().map(|l| (l.len() - l.trim_start_matches(' ').len()) / 2).collect();
+    // `+ ` before a name: a branch that is closed until somebody opens it.
+    let bare = |i: usize| all[i].trim().strip_prefix("+ ").unwrap_or(all[i].trim());
     let mut path: Vec<&str> = vec![];
     let ids: Vec<String> = (0..all.len())
         .map(|i| {
             path.truncate(deep[i]);
-            path.push(all[i].trim());
+            path.push(bare(i).split('\t').next().unwrap_or(""));
             format!("{n}\t{}", path.join("\t"))
         })
         .collect();
     let mut g = CLOSED.lock().unwrap();
     let closed = g.get_or_insert_default();
+    for i in (0..all.len()).filter(|i| all[*i].trim_start().starts_with("+ ")) {
+        // Its number in the set tells that it was seen before.
+        if closed.insert(format!("+{}", ids[i])) {
+            closed.insert(ids[i].clone());
+        }
+    }
+    // When another line is chosen, the branches around it open.
+    let now = usize::try_from(chosen).ok().and_then(|i| ids.get(i)).map_or("", |x| x);
+    let mark = format!("={n}\t");
+    if !closed.contains(&format!("{mark}{now}")) {
+        closed.retain(|x| !x.starts_with(&mark));
+        closed.insert(format!("{mark}{now}"));
+        let around: Vec<String> = now.match_indices('\t').skip(1).map(|(i, _)| now[..i].to_string()).collect();
+        around.iter().for_each(|x| _ = closed.remove(x));
+    }
     let parent = |i: usize| deep.get(i + 1).is_some_and(|d| *d > deep[i]);
     let (mut seen, mut items, mut skip) = (vec![], vec![], usize::MAX);
     for i in 0..all.len() {
@@ -2355,7 +2387,7 @@ pub extern "C" fn app_tree(name: P, lines: P, chosen: i64, h: f64) -> i64 {
         }
         let shut = parent(i) && closed.contains(&ids[i]);
         skip = if shut { deep[i] } else { usize::MAX };
-        items.push(format!("{}{} {}", "  ".repeat(deep[i]), if !parent(i) { " " } else if shut { "▸" } else { "▾" }, all[i].trim()));
+        items.push(format!("{}{} {}", "  ".repeat(deep[i]), if !parent(i) { " " } else if shut { "▸" } else { "▾" }, bare(i)));
         seen.push(i);
     }
     // A chosen line in a closed branch gives its place to the branch.

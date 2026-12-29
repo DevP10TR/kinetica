@@ -10,7 +10,7 @@ start
   do=kui.commands(["Save  ctrl+s","Find a file  ctrl+p","Quit"])
   if do==1:kui.pop("files") # opens what has this name
   else if do==2:break
-  kui.columns("main",[240,0]) # panels side by side; 0 takes the rest
+  kui.columns("main",[240,0]) # panels side by side; 0 takes the rest, below 0 keeps its size
   kui.pane("FILES")
   kui.text("main.kin")
   kui.end()
@@ -32,8 +32,8 @@ kui.key("ctrl+s") -> flag   kui.focus(name)   kui.tip(text): on the part before
 kui.quit() -> flag: ctrl+q or the cross of the window; a program that asks for it is not closed, it ends its loop itself
 kui.files(names, at) -> int: tabs with ×; then kui.closed() -> int
 Code: kui.code(name, text, language or file, h) -> text: colors, undo, ctrl+f, ctrl+h, ctrl+space, ctrl+/, alt+up
-kui.mark(name, line, text or "+" "~" "-"), kui.suggest(name, items) before it   kui.word(name)   kui.picked(name)   kui.insert(name, text)
-kui.line_at(name)   kui.column_at(name)   kui.go(name, line, column)   kui.changes(name, old, new, language, h): a diff
-kui.shell(name, command, h) -> flag: a terminal, "" is the shell of Kinetica   kui.send(name, text)
+kui.mark(name, line, text or "+" "~" "-" "stop" "now"), kui.suggest(name, items) before it   kui.word(name)   kui.picked(name)   kui.insert(name, text)
+kui.line_at(name)   kui.column_at(name)   kui.gutter(name) -> int: the line whose number was clicked, or 0   kui.go(name, line, column)   kui.changes(name, old, new, language, h): a diff
+kui.shell(name, command, h) -> flag: a terminal, "" is the shell of Kinetica   kui.send(name, text)   kui.stop(name)   kui.ready(name): it waits for a command
 Styles: pane "pane head" split tab palette tip editor "editor chosen" number select found keyword string comment digit function type shell.
 A whole editor: examples/editor.kin.

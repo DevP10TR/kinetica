@@ -32,7 +32,7 @@ kui.input(label, text) -> text   kui.area(label, text, lines) -> text
 kui.check(label, on) -> flag   kui.toggle(label, on) -> flag   kui.slider(label, value, from, to) -> num
 kui.choose(label, options, chosen) -> int   kui.tabs(names, chosen) -> int
 kui.list(name, items, chosen, h) -> int   kui.table(name, headers, rows, chosen, h) -> int
-kui.tree(name, lines, chosen, h) -> int: two spaces before a line for every step inward   kui.chart([num], h)
+kui.tree(name, lines, chosen, h) -> int: two spaces before a line for every step inward, `+ ` before a name: closed at first   kui.chart([num], h)
 kui.row()   kui.card()   kui.side(w)   kui.box(style)   each until kui.end()
 Colors, round corners: `kin learn style`. Panels, code, menus, search: `kin learn editor`. Talks with AI, markdown, pictures: `kin learn chat`.
 In the terminal: `kui.terminal(title)` instead of `kui.open`; all parts stay the same. ctrl+q closes it.

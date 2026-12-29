@@ -78,6 +78,9 @@ pub struct State {
     order: Vec<(String, Rect)>,
     rows: Vec<Vec<Option<i64>>>,
     rows_now: Vec<Vec<Option<i64>>>,
+    /// Whether a row has parts that are higher than a line.
+    tall: Vec<bool>,
+    tall_now: Vec<bool>,
     boxes: Vec<Box_>,
     scroll: i64,
     follow: bool,
@@ -128,6 +131,11 @@ pub struct State {
     pane_scroll: HashMap<String, i64>,
     drag: Option<(String, usize)>,
     drag_in: String,
+    /// The mouse is on a border that moves: 1 to the sides, 2 up and down.
+    border: usize,
+    border_old: usize,
+    /// Colors that the frame of the window has.
+    framed: (u32, u32),
     /// Panels take the whole screen, so the page does not scroll.
     full: bool,
     menus: Vec<String>,
@@ -208,7 +216,8 @@ impl State {
         b.wide_now(&mut self.rows_now, natural);
         b.high = b.high.max(h);
         // Low parts stand in the middle of high ones.
-        let y = b.y + if h == 1 && b.wide.len() > 1 { 1 } else { 0 };
+        let y = b.y + if h == 1 && b.wide.len() > 1 && self.tall.get(b.n).copied().unwrap_or(true) { 1 } else { 0 };
+        b.least |= (h > 1) as i64;
         b.high = b.high.max(h + y - b.y);
         Rect { x, y, w: natural.unwrap_or(w).min(w), h }
     }
@@ -383,6 +392,7 @@ fn begin(s: &mut State, c: &mut Screen) {
     s.boxes = vec![Box_ { kind: Kind::Page, x: 2, y: top, w: (c.w - 4).max(4), at: top, n: 0, wide: vec![], col: 0, high: 0, top, seq: 0, pad: (0, 0), least: 0, gap: (0, 0), floating: false }];
     s.order.clear();
     s.rows_now.clear();
+    s.tall_now.clear();
     s.draw_menu = None;
 }
 
@@ -465,7 +475,17 @@ fn finish(s: &mut State, c: &mut Screen) {
     }
     (s.scroll, s.head) = (scroll, head);
     s.before = std::mem::take(&mut s.order);
+    if s.framed != (l.page, l.text) {
+        s.framed = (l.page, l.text);
+        crate::window::frame(l.page, l.text);
+    }
+    let border = std::mem::take(&mut s.border);
+    if border != s.border_old {
+        s.border_old = border;
+        crate::window::border_pointer(border);
+    }
     s.rows = std::mem::take(&mut s.rows_now);
+    s.tall = std::mem::take(&mut s.tall_now);
     s.cards = std::mem::take(&mut s.cards_now);
 }
 
@@ -478,6 +498,9 @@ fn close(s: &mut State, c: &mut Screen) {
     if b.kind == Kind::Pane {
         let l = s.look();
         return pane_end(s, c, &l, b.at.max(b.high) + b.pad.1);
+    }
+    if b.kind == Kind::Row {
+        s.tall_now[b.n] = b.least > 0;
     }
     let end = match b.kind {
         Kind::Row => b.y + b.high,
@@ -651,22 +674,35 @@ pub fn button(t: &str) -> bool {
         let f = s.part(format!("b:{t}"), r);
         let hit = s.clicked(r) || f && s.take(&["enter", " "]);
         let x = if f { s.style("button", t, "focus") } else if s.over(r) { s.style("button", t, "over") } else { plain };
-        panel(s, c, r, &x, x.border.unwrap_or(0) == 0, "", &l);
+        if let (Some(b), Some(0)) = (x.border.filter(|b| *b != 0), x.align) {
+            // `left border COLOR`: a line only on the left, as for a chosen page.
+            let edge = s.kept.last().filter(|_| s.boxes.last().unwrap().kind == Kind::Pane).map_or(r, |k| Rect { x: k.r.x, w: k.r.w, ..r });
+            area(s, c, edge, st(l.text, x.back.unwrap_or(KEEP)));
+            (0..r.h).for_each(|y| put(s, c, edge.x, r.y + y, "▎", 1, st(b, KEEP)));
+        } else {
+            panel(s, c, r, &x, x.border.unwrap_or(0) == 0, "", &l);
+        }
         put(s, c, r.x + ((r.w - screen::width(t)) / 2).max(0), r.y + 1, t, r.w - 1, ink(&x, &l));
         hit
     })
 }
 pub fn link(t: &str) -> bool {
     with(|s, c, l| {
-        let r = s.room(1, Some(t.width() as i64));
+        // With a color behind it, it is a small button of one line.
+        let small = s.style("link", t, "over").back.is_some();
+        let r = s.room(1, Some(screen::width(t) + 2 * small as i64));
         let f = s.part(format!("k:{t}"), r);
         let hit = s.clicked(r) || f && s.take(&["enter", " "]);
         let on = f || s.over(r);
-        let mut style = ink(&s.style("link", t, if on { "over" } else { "" }), &l);
-        if on {
+        let look = s.style("link", t, if on { "over" } else { "" });
+        let mut style = ink(&look, &l);
+        if let Some(b) = look.back {
+            area(s, c, r, st(l.text, b));
+        }
+        if on && !small {
             style.attr |= screen::UNDER | screen::BOLD;
         }
-        put(s, c, r.x, r.y, t, r.w, style);
+        put(s, c, r.x + small as i64, r.y, t, r.w - small as i64, style);
         hit
     })
 }
@@ -883,14 +919,22 @@ pub fn choose(label: &str, items: &[String], at: i64) -> i64 {
 }
 pub fn tabs(names: &[String], at: i64) -> i64 {
     with(|s, c, l| {
-        let r = s.room(3, None);
+        // In a row with other parts it is as low as they are, without a line across.
+        let row = s.boxes.last().unwrap();
+        let (low, was) = (row.kind == Kind::Row, row.least);
+        let r = s.room(if low { 2 } else { 3 }, None);
+        if low {
+            s.boxes.last_mut().unwrap().least = was;
+        }
         let f = s.part(format!("n:{}", names.join("|")), r);
         let n = names.len().max(1) as i64;
         let mut at = at.clamp(0, n - 1);
         if f {
             at = (at + s.take(&["right"]) as i64 + (n - 1) * s.take(&["left"]) as i64) % n;
         }
-        put(s, c, r.x, r.y + 1, &"─".repeat(r.w.max(0) as usize), r.w, ink(&s.style("line", "", ""), &l));
+        if !low {
+            put(s, c, r.x, r.y + 1, &"─".repeat(r.w.max(0) as usize), r.w, ink(&s.style("line", "", ""), &l));
+        }
         let mut x = r.x;
         let mut under = None;
         for (i, name) in names.iter().enumerate() {
@@ -958,6 +1002,10 @@ fn rows(s: &mut State, c: &mut Screen, l: &Look, id: String, r: Rect, n: i64, at
             HIT.store(true, Relaxed);
         }
     }
+    // The right button chooses a line for its menu, without opening it.
+    if c.right && s.pop.is_none() && body.has(Some(s.mouse)) && s.mouse.1 - r.y + top < n {
+        at = s.mouse.1 - r.y + top;
+    }
     s.tops.insert(id, top);
     for y in 0..r.h.min(n - top) {
         let i = top + y;
@@ -966,7 +1014,9 @@ fn rows(s: &mut State, c: &mut Screen, l: &Look, id: String, r: Rect, n: i64, at
         let x = s.style("list", id_name, state);
         let style = ink(&x, l);
         if !state.is_empty() && let Some(b) = x.back {
-            area(s, c, line, st(l.text, b));
+            // In a panel without a frame the color goes from edge to edge.
+            let full = s.kept.last().is_some_and(|k| k.r.x == r.x && k.r.w == r.w);
+            area(s, c, if full { Rect { x: r.x, w: r.w, ..line } } else { line }, st(l.text, b));
         }
         draw(s, c, i as usize, line.x + 1, line.y, style);
     }
@@ -993,7 +1043,17 @@ pub fn list(name: &str, items: &[String], at: i64, h: f64) -> i64 {
         if !bare {
             panel(s, c, r, &look, false, "", &l);
         }
-        rows(s, c, &l, id, Rect { y: r.y + edge, h, ..r }, items.len() as i64, at, &|s, c, i, x, y, style| put(s, c, x, y, &items[i], r.w - 4, style))
+        rows(s, c, &l, id, Rect { y: r.y + edge, h, ..r }, items.len() as i64, at, &|s, c, i, x, y, style| {
+            // After a tab: a few letters on the right.
+            let (a, b) = items[i].split_once('\t').unwrap_or((&items[i], ""));
+            // Fine lines show what belongs to a branch of a tree.
+            let lead = a.len() - a.trim_start_matches(' ').len();
+            let branch = a[lead..].starts_with(['▸', '▾']);
+            let deep = if branch { lead / 2 } else { lead.saturating_sub(2) / 2 } as i64;
+            (0..deep).for_each(|k| put(s, c, x + 2 * k, y, "│", 1, Style { bg: KEEP, ..ink(&s.style("split", "", ""), &l) }));
+            put(s, c, x + lead as i64, y, &a[lead..], r.w - 4 - lead as i64 - if b.is_empty() { 0 } else { screen::width(b) + 1 }, style);
+            put(s, c, r.x + r.w - 2 - screen::width(b), y, b, screen::width(b), st(l.weak, KEEP));
+        })
     })
 }
 pub fn table(name: &str, head: &[String], data: &[Vec<String>], at: i64, h: f64) -> i64 {
@@ -1088,6 +1148,7 @@ pub fn row() {
     with(|s, _, _| {
         let n = s.rows_now.len();
         s.rows_now.push(vec![]);
+        s.tall_now.push(false);
         let wide = s.rows.get(n).cloned().unwrap_or_else(|| vec![None, None]);
         let r = s.room_for_box(None);
         s.boxes.push(Box_ { kind: Kind::Row, x: r.x, y: r.y, w: r.w, at: r.y, n, wide, col: 0, high: 0, top: r.y, seq: 0, pad: (0, 0), least: 0, gap: (0, 0), floating: false });
@@ -1100,6 +1161,7 @@ impl State {
         if b.kind == Kind::Row {
             let (x, w) = b.column();
             b.wide_now(&mut self.rows_now, wide);
+            b.least = 1;
             Rect { x, y: b.y, w, h: 0 }
         } else {
             Rect { x: b.x, y: b.at, w: b.w, h: 0 }

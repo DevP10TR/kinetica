@@ -18,7 +18,7 @@ start
 Words: COLOR   on COLOR   to COLOR   border COLOR   flat (no border)   hidden   shown   floating   accent COLOR   bold   plain   left   center   right   round N   pad N   gap N (empty around a box)   wide N   high N
 A terminal app has no line at the top; `kui.style("bar", "shown")` adds one with the title. ctrl+q closes.
 A color can be two, for the light and the dark theme: `"#1c1d22|#e6edf3 on #ffffff|#0d1117"`; call `kui.theme` before.
-For apps with panels: `kui.style("split", "hidden")` leaves an empty gap in place of the line, `pane "on #131822 round 14 pad 10"` round panels with room inside, `tab "round 12"` round file tabs.
+For apps with panels: `kui.style("split", "hidden")` leaves an empty gap in place of the line, `pane "on #131822 round 14 pad 10"` round panels with room inside, `tab "round 12"` round file tabs, `page "pad 10"` room around all panels. Flat ones: `split "#2b2b2b on #181818"` a fine line, `tab "high 40"`, `button X "left border blue"` a line on the left.
 Sizes are points: in a terminal a letter is 10 wide and 20 high.
 `kui.box("floating wide 400 on #222222 round 20 pad 20")` lies in the middle above everything; only its round shape covers. Draw it last, while it is open.
 Parts: page bar title text weak link button input list head (of a table) card tabs check slider progress chart scroll line bubble name steps prompt status code plus minus menu message
