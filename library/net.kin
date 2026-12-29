@@ -1,0 +1,209 @@
+# Plain network connections.
+use base
+use files
+use tables
+
+to WSAStartup(v:uint,p:uint)->int from "ws2_32.dll"
+to WSAGetLastError()->int from "ws2_32.dll"
+to WSASocketW(family:int,sort:int,kind_:int,a:uint,b:uint,flags:uint)->uint from "ws2_32.dll"
+to GetAddrInfoW(name:uint,service:uint,hints:uint,out_:uint)->int from "ws2_32.dll"
+to FreeAddrInfoW(p:uint) from "ws2_32.dll"
+to connect(s:uint,a:uint,n:int)->int from "ws2_32.dll"
+to bind(s:uint,a:uint,n:int)->int from "ws2_32.dll"
+to listen(s:uint,n:int)->int from "ws2_32.dll"
+to accept(s:uint,a:uint,n:uint)->uint from "ws2_32.dll"
+to send(s:uint,p:uint,n:int,how:int)->int from "ws2_32.dll"
+to recv(s:uint,p:uint,n:int,how:int)->int from "ws2_32.dll"
+to shutdown(s:uint,how:int)->int from "ws2_32.dll"
+to closesocket(s:uint)->int from "ws2_32.dll"
+to ioctlsocket(s:uint,what:uint,p:uint)->int from "ws2_32.dll"
+to select(n:int,a:uint,b:uint,c:uint,wait_:uint)->int from "ws2_32.dll"
+to getsockopt(s:uint,level:int,what:int,p:uint,n:uint)->int from "ws2_32.dll"
+
+to net_ready()
+ lock(S_CLI_LOCK)
+ if shared_at(S_NET)==0
+  p=mem.make(512)
+  WSAStartup(0x202,p)
+  mem.free(p)
+  share(S_NET,1)
+ unlock(S_CLI_LOCK)
+
+# A connection: how many use it now, its socket, whether it waits for others, what was read but
+# not asked for: where, from, to.
+const L_SOCKET=8
+const L_WAITS=16
+const L_LEFT=24
+const L_FROM=32
+const L_TO=40
+const L_ROOM=65536
+
+to new_link(s:uint,waits:flag)->int
+ p=mem.make(48)
+ mem.put(p,L_SOCKET,int(s))
+ mem.put(p,L_WAITS,int(waits))
+ mem.put(p,0,1)
+ mem.put(p,L_LEFT,0)
+ mem.put(p,L_FROM,0)
+ mem.put(p,L_TO,0)
+ give table_add(S_LINKS,p)
+
+to use_link(id:int,waits:flag)->uint
+ p=hold(S_LINKS,id)
+ if p!=0:if mem.get(p,L_WAITS)!=int(waits)
+  end_link(p)
+  p=0
+ if p==0 and not waits:why("this connection is closed")
+ give p
+
+to end_link(p:uint)
+ if not let_go(S_LINKS,p):give
+ closesocket(uint(mem.get(p,L_SOCKET)))
+ mem.free(uint(mem.get(p,L_LEFT)))
+ mem.free(p)
+
+to new_socket(family:int)->uint:give WSASocketW(family,1,6,0,0,0x81)
+
+# 0, or the error. Waits at most ten seconds.
+to connect_to(s:uint,a:uint,n:int)->int
+ p=empty_memory(560)
+ mem.put4(p,0,1)
+ ioctlsocket(s,0x8004667e,p)
+ r=0
+ if connect(s,a,n)!=0
+  r=WSAGetLastError()
+  if r==10035
+   # Sets of one socket: how many, then it.
+   w=p+16
+   mem.put4(w,0,1)
+   mem.put(w,8,int(s))
+   e=p+288
+   mem.put4(e,0,1)
+   mem.put(e,8,int(s))
+   mem.put4(p,0,10)
+   mem.put4(p,4,0)
+   k=select(0,0,w,e,p)
+   if k==0:r=10060
+   else
+    mem.put4(p,8,4)
+    mem.put4(p,4,0)
+    getsockopt(s,0xffff,0x1007,p+4,p+8)
+    r=mem.get4(p,4)
+ mem.put4(p,0,0)
+ ioctlsocket(s,0x8004667e,p)
+ mem.free(p)
+ give r
+
+to blame_net(name:text,code:int):why("{name}: {code==10060?"connection timed out":(code==10013?"no permission, or another program uses it":windows_text(code))}")
+
+to rt_net_open(host:text,port:int)->int?
+ net_ready()
+ name="{host}:{port}"
+ hints=empty_memory(48)
+ mem.put4(hints,8,1)
+ out_=mem.make(8)
+ mem.put(out_,0,0)
+ w=wide(host)
+ r=GetAddrInfoW(w,0,hints,out_)
+ first_=uint(mem.get(out_,0))
+ mem.free(w)
+ mem.free(hints)
+ mem.free(out_)
+ if r!=0
+  blame_net(name,r)
+  give none
+ a=first_
+ last_=0
+ good=-1
+ while a!=0 and good<0
+  at=uint(mem.get(a,32))
+  # The port, with its bytes the other way round.
+  mem.put1(at,2,port>>8&255)
+  mem.put1(at,3,port&255)
+  s=new_socket(mem.get4(a,4))
+  last_=no_handle(s)?WSAGetLastError():connect_to(s,at,mem.get4(a,16))
+  if last_==0:good=new_link(s,false)
+  else if not no_handle(s):closesocket(s)
+  a=uint(mem.get(a,40))
+ FreeAddrInfoW(first_)
+ if good>=0:give good
+ if last_==0:why("{name}: this address is not known")
+ else:blame_net(name,last_)
+ give none
+
+# Only this computer can connect.
+to rt_net_listen(port:int)->int?
+ net_ready()
+ s=new_socket(2)
+ a=empty_memory(16)
+ mem.put2(a,0,2)
+ mem.put1(a,2,port>>8&255)
+ mem.put1(a,3,port&255)
+ mem.put4(a,4,0x0100007f)
+ ok=not no_handle(s)
+ if ok:ok=bind(s,a,16)==0
+ if ok:ok=listen(s,128)==0
+ code=WSAGetLastError()
+ mem.free(a)
+ if ok:give new_link(s,true)
+ blame_net("port {port}",code)
+ if not no_handle(s):closesocket(s)
+ give none
+
+to rt_net_accept(id:int)->int?
+ p=use_link(id,true)
+ if p==0:give none
+ s=accept(uint(mem.get(p,L_SOCKET)),0,0)
+ end_link(p)
+ if no_handle(s):give none
+ give new_link(s,false)
+
+to rt_net_send(id:int,t:text)->int
+ p=use_link(id,false)
+ if p==0:give 0
+ at=0
+ ok=true
+ while at<size_of(t) and ok
+  k=send(uint(mem.get(p,L_SOCKET)),mem.at(t)+16+uint(at),min(size_of(t)-at,1<<30),0)
+  if k<=0
+   blame_net("the connection",WSAGetLastError())
+   ok=false
+  at+=k
+ end_link(p)
+ give int(ok)
+
+# One line, or `none` when the other side has closed.
+to rt_net_line(id:int)->text?
+ p=use_link(id,false)
+ if p==0:give none
+ if mem.get(p,L_LEFT)==0:mem.put(p,L_LEFT,int(mem.make(L_ROOM)))
+ room_=uint(mem.get(p,L_LEFT))
+ b=buffer()
+ ended=false
+ while not ended
+  a=mem.get(p,L_FROM)
+  z=mem.get(p,L_TO)
+  if a==z
+   z=recv(uint(mem.get(p,L_SOCKET)),room_,L_ROOM,0)
+   if z<=0:break
+   a=0
+   mem.put(p,L_TO,z)
+  i=a
+  while i<z and mem.get1(room_+uint(i),0)!=10:i+=1
+  b.add_bytes(room_+uint(a),i-a)
+  ended=i<z
+  mem.put(p,L_FROM,ended?i+1:z)
+ end_link(p)
+ if b.n==0 and not ended
+  mem.free(b.p)
+  give none
+ while b.n>0 and mem.get1(b.p+uint(b.n),-1)==13:b.n-=1
+ give b.checked
+
+to rt_net_close(id:int)
+ p=table_take(S_LINKS,id)
+ if p==0:give
+ s=uint(mem.get(p,L_SOCKET))
+ # Whoever waits for this connection wakes up.
+ if mem.get(p,L_WAITS)==0:shutdown(s,2)
+ end_link(p)

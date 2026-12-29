@@ -254,6 +254,10 @@ to piece(p:uint,n:int)->text
  copy_bytes(o+16,p,n)
  give mem.take(o)
 
+to has_zero(t:text)->flag
+ each i in 0..size_of(t):if byte_of(t,i)==0:give true
+ give false
+
 to floor_div(a:int,b:int)->int
  q=a/b
  give a%b<0?q-1:q

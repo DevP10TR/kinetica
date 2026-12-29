@@ -15,17 +15,13 @@
 #[macro_use]
 pub mod loader;
 pub mod app;
-mod bg;
-mod cli;
 pub mod draw;
 pub mod debug;
 mod dll;
-pub mod http;
-mod map;
+pub mod map;
 mod tui;
 mod page;
 pub use page::visited;
-mod process;
 pub mod scene;
 mod screen;
 mod image;
@@ -34,7 +30,6 @@ pub mod style;
 pub mod sixel;
 pub mod host;
 mod memory;
-mod more;
 pub mod lines;
 pub mod motion;
 mod tasks;
@@ -47,19 +42,14 @@ use draw::{
     draw_font, draw_snap, draw_start, draw_stroke, draw_text, draw_text_height, draw_text_width, draw_to, draw_turn,
 };
 use app::*;
-use bg::*;
-use cli::*;
 use dll::*;
 use debug::{debug_enter, debug_leave, debug_line, debug_round, debug_var, debug_wait};
-use http::*;
 use memory::*;
 use page::*;
 use lines::*;
-use process::*;
 use scene::*;
 use screen::*;
 use host::host;
-use more::*;
 use tasks::{none_failed, task_done, task_join, task_start, task_wait};
 use threads::*;
 use web::*;
@@ -373,6 +363,7 @@ fn start(f: usize) {
     let f: extern "C" fn(i64) = unsafe { std::mem::transmute(f) };
     f(modern());
     lib!(thread_ends() -> ());
+    lib!(program_ends() -> ());
 }
 
 /// Runs compiled code on its own thread, so that its stack size is known.
@@ -1382,17 +1373,6 @@ extern "C" fn icon(paths: P, other: P, size: i64) -> P {
     let v: Vec<&str> = unsafe { items(paths) }.iter().map(|p| unsafe { st(*p as P) }).collect();
     mk_str(&icon_text(&v.join("|"), unsafe { st(other) }, size))
 }
-extern "C" fn env(name: P) -> P {
-    let n = unsafe { st(name) };
-    let bad = n.is_empty() || n.contains(['=', '\0']);
-    if bad { None } else { std::env::var(n).ok() }.map_or(std::ptr::null_mut(), |s| mk_str(&s))
-}
-extern "C" fn set_env(name: P, value: P) {
-    let (n, v) = unsafe { (st(name), st(value)) };
-    if !n.is_empty() && !n.contains(['=', '\0']) && !v.contains('\0') {
-        unsafe { std::env::set_var(n, v) };
-    }
-}
 extern "C" fn input(prompt: P, pos: i64) -> P {
     OUT.lock().unwrap().extend_from_slice(unsafe { st(prompt) }.as_bytes());
     flush();
@@ -1538,12 +1518,12 @@ pub fn own_symbols() -> Vec<Symbol> {
         screen_text "iiii>" screen_fill "iiiii>" screen_window "iiiiii>" screen_table "iiiiiiii>"
         screen_progress "iiif>" screen_edit "ii>i" screen_ease "ifi>f" screen_spinner ">i" screen_clicked ">i"
         screen_move "ffi>f" screen_picture "iiii>" screen_icon "iiiiii>"
-        chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" str_trim_start "i>i" str_trim_end "i>i" str_is_letters "i>i" str_find_last "ii>i"
-        db_open "i>i" db_close "i>" db_run "iii>i" db_rows "iii>i" db_value "iii>i" db_json "iii>i" db_columns "ii>i" db_last_id "i>i" db_changes "i>i"
+        chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" 
+        
  mem_shared ">i" mem_thread ">i" mem_kind "i>i" mem_fail "iii>" mem_flush ">" mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
         host "ii>i" dll_wide "i>i" dll_plain "i>i" dll_whole "i>i" dll_uint "iiii>i" dll_int "iiii>i" dll_flag "iiii>i" dll_nothing "iiii>" dll_num "iiii>f" dll_text "iiii>i" dll_error ">i" dll_memory "ii>i" dll_free "i>" dll_read "iii>i" dll_write "iiii>" dll_read_text "iii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
         
-        net_open "ii>i" net_listen "i>i" net_accept "i>i" net_send "ii>i" net_line "i>i" net_close "i>" bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" str_columns "i>i"
+        bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" str_columns "i>i"
         window_open_bare "iff>" window_drag_area "ffff>" window_minimize ">" window_maximize ">" window_maximized ">i"
         window_right_clicked ">i" window_pointer "i>" window_open "iff>" window_show ">i" window_close ">" window_title "i>" window_width ">f" window_height ">f"
         window_key ">i" window_held "i>i" window_mouse_x ">f" window_mouse_y ">f" window_clicked ">i"
@@ -1566,19 +1546,19 @@ pub fn own_symbols() -> Vec<Symbol> {
         scene_solid_at "ifff>" scene_solid_go "ifffi>" scene_solid_moving "i>i" scene_solid_turn "ifff>" scene_solid_spin "if>" scene_solid_jump "ifi>"
         scene_solid_follow "iif>" scene_solid_join "ii>" scene_solid_size "if>" scene_solid_color "ii>" scene_solid_remove "i>" scene_solid_over "i>i"
         scene_solid_clicked "i>i" scene_solid_hits "ii>i" scene_solid_x "i>f" scene_solid_y "i>f" scene_solid_z "i>f"
-        bg_run "i>i" bg_ask "iiii>i" bg_find "ii>i" bg_read "i>i" bg_running "i>i" bg_code "i>i" bg_stop "i>"
-        cli_about "i>" cli_option "iii>i" cli_on "ii>i" cli_rest ">i" 
-        process_run "i>i" process_code ">i" process_start "iii>i" process_read "i>i" process_write "ii>"
-        process_resize "iii>" process_running "i>i" process_stop "i>"
+        
+        
+        
+        
         const_get "i>i" const_set "iii>i" 
         parallel "iiiii>i"
         screen_mouse_x ">i" screen_mouse_y ">i" screen_row_at "iii>i"
         check_stop ">" web_open "i>i" web_open_all "i>i" web_next ">i" web_method ">i" web_path ">i" web_query "i>i" web_form "i>i"
         web_body ">i" web_header "i>i" web_cookie "i>i" web_part "i>i" web_match "i>i"
         web_html "i>" web_text "i>" web_json "i>" web_file "i>i" web_redirect "i>" web_status "i>"
-        web_set_cookie "ii>" web_escape "i>i" web_url "i>i" web_page "ii>i" web_live ">i" web_close ">" web_get "i>i" web_save "ii>i" web_ask "iiii>i"
+        web_set_cookie "ii>" web_escape "i>i" web_url "i>i" web_page "ii>i" web_live ">i" web_close ">" 
         app_window "iff>" app_columns "iii>" app_stack "iii>" app_pane "ii>" app_menu "iii>i" app_context "iii>i" app_commands "ii>i" app_tip "ii>" app_key "ii>i" app_focus "ii>" app_pop "ii>" app_palette "iiii>i" app_results "iiii>i" app_typed "ii>i" app_confirm "iiii>i" app_question "iiii>i" app_files "iii>i" app_closed "i>i" app_quit "i>i" app_code "iiifi>i" app_mark "iiii>" app_suggest "iii>" app_word "ii>i" app_picked "ii>i" app_insert "iii>" app_line_at "ii>i" app_gutter "ii>i" app_column_at "ii>i" app_go "iiii>" app_changes "iiiifi>" app_shell "iifi>i" app_send "iii>" app_stop "ii>" app_ready "ii>i"
-        app_terminal "i>" app_style "iii>" app_box "ii>" app_bubble "ii>" app_markdown "i>" app_steps "iiii>i" app_prompt "ii>i" app_sent ">i" app_status "ii>" app_picture "if>i" app_chart "if>" app_tree "iiif>i" icon "iii>i" command "ii>" env "i>i" set_env "ii>" none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
+        app_terminal "i>" app_style "iii>" app_box "ii>" app_bubble "ii>" app_markdown "i>" app_steps "iiii>i" app_prompt "ii>i" app_sent ">i" app_status "ii>" app_picture "if>i" app_chart "if>" app_tree "iiif>i" icon "iii>i" none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
         
         
         

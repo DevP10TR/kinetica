@@ -1,0 +1,77 @@
+# Numbered things that a program holds open, and threads of the library.
+use base
+
+to CreateThread(a:uint,stack:uint,f:uint,x:uint,flags:uint,id:uint)->uint from "kernel32.dll"
+# Waits without the lock until somebody wakes it, at most `ms`.
+to SleepConditionVariableSRW(c:uint,l:uint,ms:uint,flags:uint)->int from "kernel32.dll"
+to WakeConditionVariable(c:uint) from "kernel32.dll"
+to WakeAllConditionVariable(c:uint) from "kernel32.dll"
+
+# More places in `mem.shared`. A table has 4: its lock, how many it holds, how many fit, where.
+const S_PROGRAMS=16
+const S_TASKS=48
+const S_BASES=80
+const S_LINKS=112
+const S_CODE=144
+const S_CLI=152
+const S_CLI_LOCK=160
+const S_NET=168
+
+# Puts `v`, which is not 0, into a table and gives its number.
+to table_add(k:int,v:uint)->int
+ lock(k)
+ n=shared_at(k+8)
+ most=shared_at(k+16)
+ if n==most
+  q=mem.make(16*most+128)
+  if most>0
+   copy_bytes(q,uint(shared_at(k+24)),n*8)
+   mem.free(uint(shared_at(k+24)))
+  share(k+24,int(q))
+  share(k+16,2*most+16)
+ mem.put(uint(shared_at(k+24))+uint(n)*8,0,int(v))
+ share(k+8,n+1)
+ unlock(k)
+ give n
+
+# What has the number `id`, or 0. The table must be locked for as long as it is used.
+to table_at(k:int,id:int)->uint
+ if id<0 or id>=shared_at(k+8):give 0
+ give uint(mem.get(uint(shared_at(k+24))+uint(id)*8,0))
+
+# Takes it out, for the one who asks first.
+to table_take(k:int,id:int)->uint
+ lock(k)
+ v=table_at(k,id)
+ if v!=0:mem.put(uint(shared_at(k+24))+uint(id)*8,0,0)
+ unlock(k)
+ give v
+
+to table_get(k:int,id:int)->uint
+ lock(k)
+ v=table_at(k,id)
+ unlock(k)
+ give v
+
+# Starts a thread that nobody waits for; `f` is an address from `dll.entry`.
+to on_thread(f:uint,x:uint)->flag
+ h=CreateThread(0,8388608,f,x,0x10000,0)
+ if h==0:give false
+ CloseHandle(h)
+ give true
+
+# Things that several threads use begin with how many do. `hold` gives the one with the number `id`
+# or 0, and whoever holds it must `let_go`; the last one is told so and frees it.
+to hold(k:int,id:int)->uint
+ lock(k)
+ p=table_at(k,id)
+ if p!=0:mem.put(p,0,mem.get(p,0)+1)
+ unlock(k)
+ give p
+
+to let_go(k:int,p:uint)->flag
+ lock(k)
+ n=mem.get(p,0)-1
+ mem.put(p,0,n)
+ unlock(k)
+ give n==0

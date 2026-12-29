@@ -1,0 +1,143 @@
+# Options of a program: `--port 80`, `--port=80`, `-p 80`, `--web`, and a `--help` that writes itself.
+use base
+use files
+use tables
+
+thing Help(name:text,about:text)
+thing Cli(left:[text],about:text,help:[Help],names:[text])
+
+to take_cli()->Cli
+ lock(S_CLI_LOCK)
+ p=uint(shared_at(S_CLI))
+ share(S_CLI,0)
+ if p==0:give Cli(left:args(),about:"",help:[],names:[])
+ c:Cli=mem.take(p)
+ give c
+
+to keep_cli(c:Cli)
+ share(S_CLI,int(mem.give(c)))
+ unlock(S_CLI_LOCK)
+
+to rt_program_ends()
+ p=uint(shared_at(S_CLI))
+ share(S_CLI,0)
+ if p!=0:drop_cli(p)
+
+to drop_cli(p:uint)
+ c:Cli=mem.take(p)
+ if c.about=="":give
+
+to cli_names(n:text)->[text]
+ v:[text]=[]
+ each w in n.replace("\t"," ").replace("\n"," ").split(" ")
+  i=0
+  while i<size_of(w) and byte_of(w,i)==45:i+=1
+  m=part_of(w,i,size_of(w))
+  if w!="":v.push((m.len==1?"-":"--")+m)
+ give v
+
+# The first place of an option before `--`, or -1.
+to option_place(v:[text],names:[text])->int
+ each i in 0..v.len
+  if v[i]=="--":give -1
+  if names.contains(front_of(v[i])):give i
+ give -1
+
+to front_of(a:text)->text
+ if let k=a.find("="):give a[..k]
+ give a
+
+to rt_cli_about(t:text)
+ c=take_cli()
+ c.about=t
+ keep_cli(c)
+
+to rt_cli_option(name:text,value_:text,help:text)->text
+ n=cli_names(name)
+ c=take_cli()
+ c.help.push(Help(name:n.join(", ")+" VALUE",about:help+(value_==""?"":" ({value_})")))
+ c.names+=n
+ # The last one counts, as everywhere.
+ out_=value_
+ bad=""
+ while true
+  i=option_place(c.left,n)
+  if i<0:break
+  a=c.left[i]
+  c.left.remove(i)
+  bad=""
+  if let k=a.find("="):out_=a[k+1..]
+  else if i<c.left.len and c.left[i]!="--"
+   out_=c.left[i]
+   c.left.remove(i)
+  else:bad="{a} needs a value: {help}"
+ keep_cli(c)
+ if bad!=""
+  say bad
+  exit(2)
+ give out_
+
+to rt_cli_on(name:text,help:text)->int
+ n=cli_names(name)
+ c=take_cli()
+ c.help.push(Help(name:n.join(", "),about:help))
+ c.names+=n
+ on=false
+ while true
+  i=option_place(c.left,n)
+  if i<0:break
+  a=c.left[i]
+  c.left.remove(i)
+  on=true
+  if let k=a.find("="):on=not (a[k+1..] is "false" or "no" or "off" or "0")
+ keep_cli(c)
+ give int(on)
+
+# What is left after all options. Answers `--help`, and refuses options that nobody asked for.
+to rt_cli_rest()->[text]
+ c=take_cli()
+ end_=0
+ while end_<c.left.len and c.left[end_]!="--":end_+=1
+ before=c.left[..end_]
+ code=0
+ t=""
+ if before.contains("--help") or before.contains("-h")
+  most=6
+  each h in c.help:most=max(most,h.name.len)
+  if c.about!="":t=c.about+"\n\n"
+  each h in c.help+[Help(name:"--help",about:"this list")]:t+="  {h.name}{" ".repeat(most-h.name.len)}  {h.about}\n"
+  t=t.trim_end
+ else
+  each a in before
+   if size_of(a)>1 and byte_of(a,0)==45 and parse_num(a)==none
+    n=front_of(a)
+    best=3
+    near=""
+    each m in c.names
+     d=letters_differ(n,m)
+     if d<best or d==best and d<3 and m<near
+      best=d
+      near=m
+    t="unknown option {n}"+(near==""?"; --help lists all":"; did you mean {near}?")
+    code=2
+    break
+ v=c.left
+ keep_cli(c)
+ if t!="" or before.contains("--help") or before.contains("-h")
+  say t
+  exit(code)
+ if end_<v.len:v.remove(end_)
+ give v
+
+to letters_differ(a:text,b_:text)->int
+ b=b_.chars
+ all:[int]=[0]
+ each j in 0..b.len:all.push(j+1)
+ each x in a.chars
+  last_=all[0]
+  all[0]=last_+1
+  each j in 0..b.len
+   c=min(last_+int(x!=b[j]),min(all[j]+1,all[j+1]+1))
+   last_=all[j+1]
+   all[j+1]=c
+ give all[b.len]

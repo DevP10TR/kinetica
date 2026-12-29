@@ -186,30 +186,31 @@ to name_value(mut c:Check,n:text,e:Expr,inner:Ty?,expect:Ty?)->TE
   c.out[i].hint="give `{n}` a value before that block"
  give t
 
+# Values of one type. `[]` and `none` do not say of what they are, so they take it from the others.
+to settle(mut c:Check,xs:[Expr],mut of:Ty)->[TE]
+ errors=c.out.len
+ v:[TE]=[]
+ open=0
+ each x in xs
+  if of.has_bad
+   t=c.value(x)
+   of=of.filled(t.ty)
+   open+=1
+   v.push(t)
+  else:v.push(c.want(x,of))
+ each i in 0..open:if v[i].ty!=of and c.out.len==errors:v[i]=c.want(xs[i],of)
+ give v
+
 to list_value(mut c:Check,items:[Expr],at:int,inner:Ty?)->TE
  of=Bad
- sure=false
- if let t=inner
-  if t.is_list and t.inside!=Bad
-   of=t.inside
-   sure=true
- if not sure and items.len>0
+ if let t=inner:if t.is_list:of=t.inside
+ if of==Bad and items.len>0
   whole=false
   match items[0].k
    IntLit,Neg:whole=true
    else:whole=false
-  if whole and items.any(it.is_real)
-   of=Num
-   sure=true
- v:[TE]=[]
- each x in items
-  t=bad(at)
-  if sure:t=c.want(x,of)
-  else
-   t=c.value(x)
-   of=t.ty
-   sure=true
-  v.push(t)
+  if whole and items.any(it.is_real):of=Num
+ v=c.settle(items,mut of)
  if of==Nothing
   c.err("E204",at,NO_RESULT)
   give bad(at)
@@ -229,16 +230,18 @@ to map_value(mut c:Check,items:[Entry],at:int,inner:Ty?)->TE
     kt=k
     vt=v
    else:kt=none
- o:[TE]=[]
+ of=vt??Bad
+ keys:[TE]=[]
  each x in items
   k=c.entry_value(x.key,kt)
   if kt==none:kt=k.ty
-  o.push(k)
-  v=c.entry_value(x.value,vt)
-  if vt==none:vt=v.ty
-  o.push(v)
+  keys.push(k)
+ values_=c.settle(items.map(it.value),mut of)
+ o:[TE]=[]
+ each i in 0..keys.len
+  o.push(keys[i])
+  o.push(values_[i])
  key=kt??Bad
- of=vt??Bad
  if of==Nothing
   c.err("E204",at,NO_RESULT)
   give bad(at)

@@ -112,3 +112,45 @@ test "shapes"
  draw.line(-1000,-1000,5000,5000,0.1,"blue")
  draw.circle(10,10,1000,"green")
  expect draw.look(20)!=a
+
+test "json and dates"
+ a:[int]?=json.read("[1, 2]")
+ b:{text:num}?=json.read("\{\"ż\": 1e3\}")
+ c:[int]?=json.read("[1, x]")
+ expect a==[1,2] and b=={"ż":1000.0} and c==none and error()!=""
+ expect json.write(["a\n\"",""])=="[\"a\\n\\\"\",\"\"]" and json.get("\{\"a\":[5,6]\}","a.1")=="6"
+ expect time.part(time.add(951782400,1,"year"),"year")==2001
+
+test "patterns"
+ expect "ab12 c3".find_all("[0-9]+")==["12","3"] and "2024-05".replace_all("(\\d+)-(\\d+)","$2/$1")=="05/2024"
+ expect "żółw".fits("\\w+") and not "a b".fits("\\w+")
+
+# A list takes its type from all of its values.
+test "lists that begin with nothing"
+ a=[[],["1"]]
+ b=[none,"x"]
+ c={1:[],2:["z"]}
+ expect "{a}{b}{c}"=="[[], [\"1\"]][none, \"x\"]\{1: [], 2: [\"z\"]\}"
+
+test "databases"
+ d=db.open(":memory:")??-1
+ expect db.run(d,"create table t(a,b real)",[]) and db.run(d,"insert into t values(?,?)",["ż","2"])
+ expect db.rows(d,"select * from t",[])==[["ż","2.0"]] and db.json(d,"select a from t",[])=="[\{\"a\":\"ż\"\}]"
+ expect not db.run(d,"insert into t values(?,?)",["1"]) and error()!=""
+ db.close(d)
+ expect db.value(d,"select 1",[])==none
+
+test "programs and work next to them"
+ expect process.run("echo ż& exit 3").trim=="ż" and process.code()==3
+ all=[1,2,3].map(to(i) bg.run("echo {i}"))
+ t=""
+ while all.any(bg.running(it))
+  each b in all:t+=bg.read(b)
+  sleep(1)
+ expect t.len==9 and all.all(bg.code(it)==0)
+ write_file("found.txt","one\n two WORDS\n")
+ f=bg.find(".","TWO w"+"ords")
+ t=""
+ while bg.running(f):t+=bg.read(f)
+ delete_file("found.txt")
+ expect t.contains("found.txt\t2\t2\ttwo WORDS")

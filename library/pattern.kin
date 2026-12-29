@@ -575,8 +575,10 @@ to rt_str_replace_all(t:text,pat:text,new_:text,pos:int)->text
  end_hunt(h)
  give b.finish
 
+to rt_thread_ends():thread_kept_ends()
+
 # What a thread kept for itself.
-to rt_thread_ends()
+to thread_kept_ends()
  free_patterns()
  at=mem.thread()+T_WHY
  p=uint(mem.get(at,0))

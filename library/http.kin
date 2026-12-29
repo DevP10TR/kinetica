@@ -1,0 +1,194 @@
+# Asking other servers, with `https`: WinHTTP is a part of Windows.
+use base
+use files
+use tables
+use work
+
+to WinHttpOpen(agent:uint,access:uint,proxy:uint,bypass:uint,flags:uint)->uint from "winhttp.dll"
+to WinHttpConnect(s:uint,host:uint,port:uint,z:uint)->uint from "winhttp.dll"
+to WinHttpOpenRequest(c:uint,verb:uint,path:uint,version:uint,from_:uint,accept_:uint,flags:uint)->uint from "winhttp.dll"
+to WinHttpSetOption(h:uint,what:uint,p:uint,n:uint)->int from "winhttp.dll"
+to WinHttpSetTimeouts(h:uint,a:int,b:int,c:int,d:int)->int from "winhttp.dll"
+to WinHttpSendRequest(r:uint,headers:uint,n:uint,body:uint,size:uint,total:uint,x:uint)->int from "winhttp.dll"
+to WinHttpReceiveResponse(r:uint,z:uint)->int from "winhttp.dll"
+to WinHttpQueryHeaders(r:uint,what:uint,name:uint,p:uint,n:uint,index:uint)->int from "winhttp.dll"
+to WinHttpQueryDataAvailable(r:uint,n:uint)->int from "winhttp.dll"
+to WinHttpReadData(r:uint,p:uint,n:uint,got:uint)->int from "winhttp.dll"
+to WinHttpCloseHandle(h:uint)->int from "winhttp.dll"
+
+to http_wrong()->text
+ e=GetLastError()
+ match e
+  12002:give "the server does not answer in time"
+  12007:give "there is no such server"
+  12029:give "cannot connect to the server"
+  12030,12152:give "the server ended the connection"
+  12175,12157,12045,12037,12038:give "the server has no valid certificate"
+  else:give "the request failed (Windows error {e})"
+
+to port_of(t:text)->int
+ n=0
+ if t=="" or size_of(t)>9:give -1
+ each i in 0..size_of(t)
+  c=byte_of(t,i)
+  if c<48 or c>57:give -1
+  n=10*n+c-48
+ give n<65536?n:-1
+
+# Asks, and puts the answer into `w`. Gives "", or what went wrong.
+to ask_server(w:uint,method:text,url:text,headers:text,body:text)->text
+ low=url.lower
+ safe=low.starts_with("https://")
+ if not safe and not low.starts_with("http://"):give "an address starts with https:// or http://"
+ from_=safe?8:7
+ z=size_of(url)
+ cut=from_
+ while cut<z and not (byte_of(url,cut) is 47 or 63 or 35):cut+=1
+ host=part_of(url,from_,cut)
+ port=safe?443:80
+ k=size_of(host)-1
+ while k>=0 and byte_of(host,k)!=58:k-=1
+ if k>=0 and not part_of(host,k+1,size_of(host)).contains("]")
+  port=port_of(part_of(host,k+1,size_of(host)))
+  if port<0:give "bad port in the address"
+  host=part_of(host,0,k)
+ if host=="" or host.contains("@") or host.contains(" "):give "bad address"
+ # Letters outside of ASCII and spaces are written as %XX.
+ path=buffer()
+ if cut==z:path.add_byte(47)
+ else if byte_of(url,cut)!=47:path.add_byte(47)
+ i=cut
+ while i<z
+  c=byte_of(url,i)
+  if c==35:break
+  if c<=32 or c>=127 or c==34
+   path.add_byte(37)
+   path.add_byte("0123456789ABCDEF".byte_of(c>>4))
+   path.add_byte("0123456789ABCDEF".byte_of(c&15))
+  else:path.add_byte(c)
+  i+=1
+ way=path.finish
+ good=method!=""
+ each j in 0..size_of(method):if byte_of(method,j)<65 or byte_of(method,j)>90:good=false
+ if not good:give "the method is GET, POST, PUT, PATCH or DELETE"
+ if headers=="\n":give "a header is written `Name: value`"
+ texts=[wide("kin"),wide(host),wide(method),wide(way),wide(headers)]
+ s=WinHttpOpen(texts[0],4,0,0,0)
+ c:uint=0
+ r:uint=0
+ if s!=0
+  WinHttpSetTimeouts(s,10000,10000,30000,120000)
+  c=WinHttpConnect(s,texts[1],uint(port),0)
+ if c!=0:r=WinHttpOpenRequest(c,texts[2],texts[3],0,0,0,safe?0x800000:0)
+ bad=r==0?http_wrong():talk(w,r,texts[4],body)
+ each h in [r,c,s]:if h!=0:WinHttpCloseHandle(h)
+ each p in texts:mem.free(p)
+ give bad
+
+to talk(w:uint,r:uint,headers:uint,body:text)->text
+ p=mem.make(16)
+ # Smaller answers: gzip and deflate.
+ mem.put4(p,0,3)
+ WinHttpSetOption(r,118,p,4)
+ # Cookies are the business of the program.
+ mem.put4(p,0,1)
+ WinHttpSetOption(r,63,p,4)
+ n=wide_length(headers)
+ size=uint(size_of(body))
+ ok=WinHttpSendRequest(r,n==0?0:headers,uint(n),mem.at(body)+16,size,size,0)!=0
+ if ok:ok=WinHttpReceiveResponse(r,0)!=0
+ if not ok
+  bad=http_wrong()
+  mem.free(p)
+  give bad
+ mem.put4(p,0,0)
+ mem.put4(p,4,4)
+ WinHttpQueryHeaders(r,0x20000013,0,p,p+4,0)
+ mem.put(w,W_CODE,mem.get4(p,0))
+ b=mem.make(65536)
+ bad=""
+ while true
+  # Only what is there already, so that a slow answer comes in parts.
+  if WinHttpQueryDataAvailable(r,p)==0
+   bad=http_wrong()
+   break
+  n=mem.get4(p,0)
+  if n==0:break
+  if WinHttpReadData(r,b,uint(min(n,65536)),p)==0
+   bad=http_wrong()
+   break
+  n=mem.get4(p,0)
+  if n==0:break
+  if not add_work(w,b,n):break
+ mem.free(b)
+ mem.free(p)
+ give bad
+
+# One text of headers; "\n" when one of them is wrong.
+to joined(v:[text])->text
+ each h in v:if h.contains("\r") or h.contains("\n") or not h.contains(":"):give "\n"
+ give v.join("\r\n")
+
+const MOST_BYTES=268435456
+
+# The answer, to be dropped, or 0 after saying why.
+to whole_answer(method:text,url:text,headers:[text],body:text)->uint
+ w=new_work(MOST_BYTES+1,false)
+ bad=ask_server(w,method,url,joined(headers),body)
+ if bad=="" and mem.get(w,W_N)>MOST_BYTES:bad="the answer is larger than 256 MB"
+ if bad=="":give w
+ why("{url}: {bad}")
+ drop_work(w)
+ give 0
+
+to got(url:text)->uint
+ w=whole_answer("GET",url,[],"")
+ if w==0:give 0
+ code=mem.get(w,W_CODE)
+ if code>=200 and code<300:give w
+ why("{url}: the server answers {code}")
+ drop_work(w)
+ give 0
+
+to rt_web_get(url:text)->text?
+ w=got(url)
+ if w==0:give none
+ t=text_at(uint(mem.get(w,W_AT)),mem.get(w,W_N))
+ drop_work(w)
+ give t
+
+to rt_web_save(url:text,to_:text)->int
+ if not may_change(to_):give 0
+ w=got(url)
+ if w==0:give 0
+ r=write_all(to_,uint(mem.get(w,W_AT)),mem.get(w,W_N),false)
+ drop_work(w)
+ give r
+
+# The same as `WebReply` of a program. Also answers like 404 are an answer.
+thing Reply(status:int,text:text)
+
+to rt_web_ask(method:text,url:text,headers:[text],body:text)->Reply?
+ w=whole_answer(method,url,headers,body)
+ if w==0:give none
+ r=Reply(status:mem.get(w,W_CODE),text:text_at(uint(mem.get(w,W_AT)),mem.get(w,W_N)))
+ drop_work(w)
+ give r
+
+# Brings what an address has into a file, of any size: the number that the server answers, or an error.
+to rt_web_fetch(url:text,to_:text)->text
+ p=wide_path(to_)
+ h=CreateFileW(p,0x40000000,7,0,2,0x80,0)
+ code=GetLastError()
+ mem.free(p)
+ if no_handle(h):give "cannot write {to_}: {windows_text(code)}"
+ w=new_work(2000000000,false)
+ mem.put(w,W_FILE,int(h))
+ bad=ask_server(w,"GET",url,"Accept: */*","")
+ if bad==""
+  if mem.get(w,W_STOP)!=0:bad="cannot write {to_}: {windows_text(mem.get(w,W_STOP))}"
+  else if mem.get(w,W_N)>2000000000:bad="{url}: too large"
+  else:bad="{mem.get(w,W_CODE)}"
+ CloseHandle(h)
+ drop_work(w)
+ give bad

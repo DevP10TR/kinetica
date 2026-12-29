@@ -1,0 +1,324 @@
+# Other programs: `process.run` waits for one, `process.start` gives one a terminal of its own and
+# lets both work at the same time.
+use base
+use files
+use tables
+use work
+
+to CreateProcessW(name:uint,line:uint,a:uint,b:uint,inherit:int,flags:uint,env_:uint,dir:uint,start_:uint,info:uint)->int from "kernel32.dll"
+to CreatePipe(r:uint,w:uint,a:uint,n:uint)->int from "kernel32.dll"
+to DuplicateHandle(p:uint,h:uint,q:uint,o:uint,access:uint,inherit:int,how:uint)->int from "kernel32.dll"
+to GetStdHandle(n:uint)->uint from "kernel32.dll"
+to GetSystemDirectoryW(p:uint,n:uint)->int from "kernel32.dll"
+to InitializeProcThreadAttributeList(l:uint,n:uint,flags:uint,size:uint)->int from "kernel32.dll"
+to UpdateProcThreadAttribute(l:uint,flags:uint,what:uint,v:uint,n:uint,old:uint,size:uint)->int from "kernel32.dll"
+to WaitForSingleObject(h:uint,ms:uint)->int from "kernel32.dll"
+to GetExitCodeProcess(h:uint,p:uint)->int from "kernel32.dll"
+to TerminateProcess(h:uint,code:uint)->int from "kernel32.dll"
+to ResumeThread(h:uint)->int from "kernel32.dll"
+to CreatePseudoConsole(size:uint,i:uint,o:uint,flags:uint,p:uint)->int from "kernel32.dll"
+to ResizePseudoConsole(c:uint,size:uint)->int from "kernel32.dll"
+to ClosePseudoConsole(c:uint) from "kernel32.dll"
+to CreateJobObjectW(a:uint,name:uint)->uint from "kernel32.dll"
+to SetInformationJobObject(j:uint,what:int,p:uint,n:uint)->int from "kernel32.dll"
+to AssignProcessToJobObject(j:uint,p:uint)->int from "kernel32.dll"
+to SetCurrentDirectoryW(p:uint)->int from "kernel32.dll"
+to SetEnvironmentVariableW(name:uint,p:uint)->int from "kernel32.dll"
+
+const FOREVER=0xffffffff
+const HIDDEN=0x8000000
+const SUSPENDED=4
+
+# The same file, for a program that we start.
+to heir(h:uint)->uint
+ if h==0 or no_handle(h):give 0
+ p=mem.make(8)
+ mem.put(p,0,0)
+ DuplicateHandle(uint(-1),h,uint(-1),p,0,1,2)
+ r=uint(mem.get(p,0))
+ mem.free(p)
+ give r
+
+to nothing_to_read()->uint
+ w=wide("NUL")
+ h=CreateFileW(w,0x80000000,3,0,3,0,0)
+ mem.free(w)
+ give h
+
+# Starts `line` with three files, or in a console. Gives the process and the thread, which must be
+# closed, or 0 and the number of the error. The new program gets these files and no others.
+to launch(app:text,line:text,files_:[uint],console:uint,flags:uint,mut thread_:uint,mut code:int)->uint
+ size=mem.make(8)
+ InitializeProcThreadAttributeList(0,1,0,size)
+ list=empty_memory(mem.get(size,0))
+ InitializeProcThreadAttributeList(list,1,0,size)
+ mem.free(size)
+ s=empty_memory(112)
+ mem.put4(s,0,112)
+ mem.put4(s,60,0x100)
+ mem.put(s,104,int(list))
+ ours:[uint]=[]
+ each h in files_
+  mine=heir(h)
+  mem.put(s,80+8*ours.len,int(mine))
+  ours.push(mine)
+ set=mem.make(24)
+ n=0
+ each h in ours
+  if h!=0
+   mem.put(set,8*n,int(h))
+   n+=1
+ if console!=0:UpdateProcThreadAttribute(list,0,0x20016,console,8,0,0)
+ else if n>0:UpdateProcThreadAttribute(list,0,0x20002,set,uint(8*n),0,0)
+ else:mem.put(s,104,0)
+ info=empty_memory(24)
+ a=app==""?uint(0):wide(app)
+ l=wide(line)
+ ok=CreateProcessW(a,l,0,0,int(n>0),flags|0x80000,0,0,s,info)!=0
+ code=ok?0:GetLastError()
+ each h in ours:if h!=0:CloseHandle(h)
+ r:uint=ok?uint(mem.get(info,0)):0
+ thread_=ok?uint(mem.get(info,8)):0
+ each p in [a,l,info,set,s,list]:if p!=0:mem.free(p)
+ give r
+
+to shell_place()->text
+ p=mem.make(1040)
+ n=GetSystemDirectoryW(p,520)
+ t=from_wide(p,n)
+ mem.free(p)
+ give t+"\\cmd.exe"
+
+# Waits for the end and closes it.
+to end_code(h:uint)->int
+ WaitForSingleObject(h,FOREVER)
+ p=mem.make(8)
+ mem.put(p,0,-1)
+ GetExitCodeProcess(h,p)
+ n=mem.get4(p,0)
+ mem.free(p)
+ CloseHandle(h)
+ give n<<32>>32
+
+# Two ends of a pipe: to read, to write.
+to new_pipe()->[uint]
+ p=mem.make(16)
+ v:[uint]=[]
+ if CreatePipe(p,p+8,0,0)!=0:v=[uint(mem.get(p,0)),uint(mem.get(p,8))]
+ mem.free(p)
+ give v
+
+# Runs a command line; all that it writes goes into `w`, errors included, in the order of writing.
+# A command that `bg.stop` can end has a job.
+to run_into(w:uint,cmd:text,job:flag)->int
+ ends=new_pipe()
+ if ends.len==0
+  add_work_text(w,windows_text(GetLastError()))
+  give -1
+ no=nothing_to_read()
+ thread_:uint=0
+ code=0
+ h=launch(shell_place(),"\"cmd\" /D /S /C \"{cmd}\"",[no,ends[1],ends[1]],0,HIDDEN|SUSPENDED,mut thread_,mut code)
+ CloseHandle(no)
+ # Our end for writing keeps the pipe open.
+ CloseHandle(ends[1])
+ if h==0
+  CloseHandle(ends[0])
+  add_work_text(w,windows_text(code))
+  give -1
+ if job:give_job(w,h)
+ ResumeThread(thread_)
+ CloseHandle(thread_)
+ read_into(w,ends[0])
+ CloseHandle(ends[0])
+ give end_code(h)
+
+to read_into(w:uint,from_:uint)
+ b=mem.make(65544)
+ while true
+  if ReadFile(from_,b,65536,b+65536,0)==0:break
+  n=mem.get4(b,65536)
+  if n==0:break
+  if not add_work(w,b,n):break
+ mem.free(b)
+
+# All that a command starts ends with the job, also when our program ends.
+to give_job(w:uint,h:uint)
+ j=CreateJobObjectW(0,0)
+ if j==0:give
+ limits=empty_memory(144)
+ mem.put4(limits,16,0x2000)
+ ok=SetInformationJobObject(j,9,limits,144)!=0
+ if ok:ok=AssignProcessToJobObject(j,h)!=0
+ mem.free(limits)
+ if not ok
+  CloseHandle(j)
+  give
+ AcquireSRWLockExclusive(w+W_LOCK)
+ mem.put(w,W_JOB,int(j))
+ ReleaseSRWLockExclusive(w+W_LOCK)
+ if mem.get(w,W_STOP)!=0:end_job(w)
+
+to rt_process_run(cmd:text)->text
+ mem.flush()
+ w=new_work(1<<62,false)
+ share(S_CODE,run_into(w,cmd,false))
+ t=take_work(w,true)
+ drop_work(w)
+ give t.replace("\r\n","\n")
+
+to rt_process_code()->int:give shared_at(S_CODE)
+
+to set_variable(name:text,v:text)
+ if name=="" or name.contains("=") or has_zero(name) or has_zero(v):give
+ a=wide(name)
+ b=wide(v)
+ SetEnvironmentVariableW(a,b)
+ mem.free(a)
+ mem.free(b)
+
+to rt_set_env(name:text,v:text):set_variable(name,v)
+
+to rt_env(name:text)->text?
+ if name=="" or name.contains("=") or has_zero(name):give none
+ give variable(name)
+
+to several_commands(t:text)->flag:give t.contains("&") or t.contains("|") or t.contains(">")
+
+to unquoted(s:text)->text
+ a=0
+ z=size_of(s)
+ while a<z and byte_of(s,a)==34:a+=1
+ while z>a and byte_of(s,z-1)==34:z-=1
+ give part_of(s,a,z)
+
+# `$ npm install` in a program: the command writes to the same screen, and a failure ends the program.
+to rt_command(line:text,pos:int)
+ mem.flush()
+ cmd=line.trim
+ i=0
+ while i<size_of(cmd) and byte_of(cmd,i)!=32 and byte_of(cmd,i)!=9:i+=1
+ word=part_of(cmd,0,i).lower
+ rest=part_of(cmd,i,size_of(cmd)).trim
+ # These two change the program itself, or they would do nothing.
+ if word=="cd" and rest!="" and not several_commands(rest)
+  dir=unquoted((rest.starts_with("/d ")?rest[3..]:rest).trim)
+  p=wide(dir)
+  ok=SetCurrentDirectoryW(p)!=0
+  mem.free(p)
+  if not ok:mem.fail("R10",pos,"there is no folder `{dir}`")
+  give
+ if word=="set" and not rest.starts_with("/") and not several_commands(rest)
+  pair_=unquoted(rest)
+  if let k=pair_.find("=")
+   if k>0
+    set_variable(pair_[..k],pair_[k+1..])
+    give
+ thread_:uint=0
+ code=0
+ ours=[GetStdHandle(uint(-10)&FOREVER),GetStdHandle(uint(-11)&FOREVER),GetStdHandle(uint(-12)&FOREVER)]
+ h=launch(shell_place(),"\"cmd\" /d /s /c \"{cmd}\"",ours,0,0,mut thread_,mut code)
+ n=-1
+ if h!=0
+  CloseHandle(thread_)
+  n=end_code(h)
+ share(S_CODE,n)
+ if n!=0:mem.fail("R10",pos,"exit {n}: {cmd}")
+
+# ---- a program with a terminal of its own ----
+
+to console_size(cols:int,rows:int)->uint:give uint(max(1,min(rows,1000))<<16|max(1,min(cols,1000)))
+
+to rt_process_start(cmd:text,cols:int,rows:int)->int?
+ a=new_pipe()
+ b=new_pipe()
+ if a.len==0 or b.len==0
+  each h in a+b:CloseHandle(h)
+  give none
+ p=mem.make(8)
+ mem.put(p,0,0)
+ bad=CreatePseudoConsole(console_size(cols,rows),a[0],b[1],0,p)<0
+ console=uint(mem.get(p,0))
+ mem.free(p)
+ CloseHandle(a[0])
+ CloseHandle(b[1])
+ h:uint=0
+ thread_:uint=0
+ code=0
+ if not bad
+  h=launch("",cmd,[],console,0,mut thread_,mut code)
+  if h==0:ClosePseudoConsole(console)
+ if h==0
+  CloseHandle(a[1])
+  CloseHandle(b[0])
+  give none
+ CloseHandle(thread_)
+ # A program that writes faster than we read has to wait.
+ w=new_work(4194304,true)
+ mem.put(w,W_CONSOLE,int(console))
+ mem.put(w,W_INPUT,int(a[1]))
+ mem.put(w,W_PROCESS,int(h))
+ mem.put(w,W_FROM,int(b[0]))
+ mem.put(w,0,2)
+ id=table_add(S_PROGRAMS,w)
+ if not on_thread(dll.entry(reads_program),w):work_done(S_PROGRAMS,w)
+ give id
+
+to reads_program(w:uint)->int
+ from_=uint(mem.get(w,W_FROM))
+ b=mem.make(16392)
+ # After the stop all is still read, or the console would never close.
+ while ReadFile(from_,b,16384,b+16384,0)!=0 and mem.get4(b,16384)>0:add_work(w,b,mem.get4(b,16384))
+ mem.free(b)
+ CloseHandle(from_)
+ work_done(S_PROGRAMS,w)
+ thread_kept_ends()
+ give 0
+
+to rt_process_read(id:int)->text
+ w=hold(S_PROGRAMS,id)
+ if w==0:give ""
+ t=take_work(w,false)
+ work_done(S_PROGRAMS,w)
+ give t
+
+to rt_process_write(id:int,t:text)
+ w=hold(S_PROGRAMS,id)
+ if w==0:give
+ if t!="":write_to(uint(mem.get(w,W_INPUT)),mem.at(t)+16,size_of(t))
+ work_done(S_PROGRAMS,w)
+
+to rt_process_resize(id:int,cols:int,rows:int)
+ w=hold(S_PROGRAMS,id)
+ if w==0:give
+ AcquireSRWLockExclusive(w+W_LOCK)
+ if mem.get(w,W_CONSOLE)!=0:ResizePseudoConsole(uint(mem.get(w,W_CONSOLE)),console_size(cols,rows))
+ ReleaseSRWLockExclusive(w+W_LOCK)
+ work_done(S_PROGRAMS,w)
+
+to rt_process_running(id:int)->int
+ w=hold(S_PROGRAMS,id)
+ if w==0:give 0
+ r=WaitForSingleObject(uint(mem.get(w,W_PROCESS)),0)==258
+ work_done(S_PROGRAMS,w)
+ give int(r)
+
+to rt_process_stop(id:int)
+ w=table_take(S_PROGRAMS,id)
+ if w==0:give
+ mem.put(w,W_STOP,1)
+ TerminateProcess(uint(mem.get(w,W_PROCESS)),1)
+ AcquireSRWLockExclusive(w+W_LOCK)
+ console=uint(mem.get(w,W_CONSOLE))
+ mem.put(w,W_CONSOLE,0)
+ ReleaseSRWLockExclusive(w+W_LOCK)
+ work_done(S_PROGRAMS,w)
+ # This waits until the last output is read.
+ on_thread(dll.entry(closes_console),console)
+
+to closes_console(c:uint)->int
+ ClosePseudoConsole(c)
+ give 0
+
+# For the terminal inside of an app, which is still in Rust: -1 when it cannot start.
+to rt_process_begin(cmd:text,cols:int,rows:int)->int:give rt_process_start(cmd,cols,rows)??-1

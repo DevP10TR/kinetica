@@ -71,22 +71,3 @@ pub fn by_library(t: &str, f: impl FnOnce(P) -> P) -> String {
     }
     s
 }
-/// Remembers why a function gives `none` or `false`; `error()` tells it.
-pub fn why(t: impl Into<String>) {
-    let p = mk_str(&t.into());
-    lib!(set_why(p => P) -> ());
-    unsafe { release_str(p) };
-}
-pub fn why_io(name: &str, e: &std::io::Error) {
-    use std::io::ErrorKind::*;
-    let t = match e.kind() {
-        NotFound => "there is no such file or folder".into(),
-        PermissionDenied => "no permission, or another program uses it".into(),
-        AlreadyExists => "it already exists".into(),
-        _ => e.to_string(),
-    };
-    why(format!("{name}: {t}"));
-}
-pub fn may_change(p: P) -> bool {
-    lib!(may_change(p => P) -> i64) != 0
-}

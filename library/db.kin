@@ -1,0 +1,213 @@
+# Databases: the SQLite that is a part of Windows.
+use base
+use files
+use json
+use tables
+
+to sqlite3_open(name:uint,p:uint)->int from "winsqlite3.dll"
+to sqlite3_close_v2(h:uint)->int from "winsqlite3.dll"
+to sqlite3_errmsg(h:uint)->uint from "winsqlite3.dll"
+to sqlite3_prepare_v2(h:uint,sql:uint,n:int,s:uint,rest:uint)->int from "winsqlite3.dll"
+to sqlite3_bind_text(s:uint,i:int,p:uint,n:int,how:uint)->int from "winsqlite3.dll"
+to sqlite3_bind_parameter_count(s:uint)->int from "winsqlite3.dll"
+to sqlite3_step(s:uint)->int from "winsqlite3.dll"
+to sqlite3_finalize(s:uint)->int from "winsqlite3.dll"
+to sqlite3_column_count(s:uint)->int from "winsqlite3.dll"
+to sqlite3_column_name(s:uint,i:int)->uint from "winsqlite3.dll"
+to sqlite3_column_decltype(s:uint,i:int)->uint from "winsqlite3.dll"
+to sqlite3_column_type(s:uint,i:int)->int from "winsqlite3.dll"
+to sqlite3_column_text(s:uint,i:int)->uint from "winsqlite3.dll"
+to sqlite3_column_bytes(s:uint,i:int)->int from "winsqlite3.dll"
+to sqlite3_column_double(s:uint,i:int)->num from "winsqlite3.dll"
+to sqlite3_last_insert_rowid(h:uint)->uint from "winsqlite3.dll"
+to sqlite3_total_changes(h:uint)->int from "winsqlite3.dll"
+to sqlite3_busy_timeout(h:uint,ms:int)->int from "winsqlite3.dll"
+
+# The bytes of a text with a zero at the end; `mem.free` them.
+to c_bytes(t:text)->uint
+ n=size_of(t)
+ p=mem.make(n+1)
+ copy_bytes(p,mem.at(t)+16,n)
+ mem.put1(p,n,0)
+ give p
+
+to blame_base(h:uint):why(c_text(sqlite3_errmsg(h)))
+
+to rt_db_open(name:text)->int?
+ if not may_change(name) or has_zero(name):give none
+ p=mem.make(8)
+ mem.put(p,0,0)
+ c=c_bytes(name)
+ r=sqlite3_open(c,p)
+ h=uint(mem.get(p,0))
+ mem.free(p)
+ mem.free(c)
+ if r!=0
+  blame_base(h)
+  sqlite3_close_v2(h)
+  give none
+ # Another program that writes is waited for, not an error at once.
+ sqlite3_busy_timeout(h,5000)
+ give table_add(S_BASES,h)
+
+to base_of(id:int)->uint
+ h=table_get(S_BASES,id)
+ if h==0:why("this database is not open")
+ give h
+
+to rt_db_close(id:int)
+ if base_of(id)==0:give
+ h=table_take(S_BASES,id)
+ if h!=0:sqlite3_close_v2(h)
+
+to only_ends(p:uint)->flag
+ i=0
+ while mem.get1(p+uint(i),0)!=0
+  c=mem.get1(p+uint(i),0)
+  if c!=59 and c!=32 and c!=9 and c!=10 and c!=12 and c!=13:give false
+  i+=1
+ give true
+
+# Runs all statements; the values go into the `?` in order. `row` sees every row.
+to run_sql(id:int,sql:text,values_:[text],row_:to(uint))->flag
+ h=base_of(id)
+ if h==0 or has_zero(sql):give false
+ c=c_bytes(sql)
+ p=mem.make(16)
+ at=c
+ used=0
+ ok=true
+ while ok and mem.get1(at,0)!=0
+  mem.put(p,0,0)
+  if sqlite3_prepare_v2(h,at,-1,p,p+8)!=0
+   blame_base(h)
+   ok=false
+   break
+  at=uint(mem.get(p,8))
+  s=uint(mem.get(p,0))
+  # A comment or a space.
+  if s==0:continue
+  n=sqlite3_bind_parameter_count(s)
+  few=values_.len<used+n
+  if few or only_ends(at) and values_.len>used+n
+   why(few?"the command has more `?` than the {values_.len} values":"{values_.len} values for {used+n} `?`")
+   sqlite3_finalize(s)
+   ok=false
+   break
+  # -1: SQLite makes a copy.
+  each i in 0..n:sqlite3_bind_text(s,i+1,mem.at(values_[used+i])+16,size_of(values_[used+i]),uint(-1))
+  used+=n
+  r=sqlite3_step(s)
+  while r==100
+   row_(s)
+   r=sqlite3_step(s)
+  if r!=101
+   blame_base(h)
+   ok=false
+  sqlite3_finalize(s)
+ mem.free(c)
+ mem.free(p)
+ if ok and used<values_.len
+  why("{values_.len} values for {used} `?`")
+  give false
+ give ok
+
+to cell_text(s:uint,i:int)->text
+ p=sqlite3_column_text(s,i)
+ if p==0:give ""
+ give text_at(p,sqlite3_column_bytes(s,i))
+
+to rt_db_run(id:int,sql:text,values_:[text])->int:give int(run_sql(id,sql,values_,to(s:uint) no_row(s)))
+
+to no_row(s:uint):give
+
+# The rows of one question, in this thread.
+const T_ROWS=16
+
+to rt_db_rows(id:int,sql:text,values_:[text])->[[text]]?
+ at=mem.thread()+T_ROWS
+ all:[[text]]=[]
+ mem.put(at,0,int(mem.give(all)))
+ ok=run_sql(id,sql,values_,to(s:uint) keep_row(s))
+ out:[[text]]=mem.take(uint(mem.get(at,0)))
+ if not ok:give none
+ give out
+
+to keep_row(s:uint)
+ at=mem.thread()+T_ROWS
+ all:[[text]]=mem.take(uint(mem.get(at,0)))
+ v:[text]=[]
+ each i in 0..sqlite3_column_count(s):v.push(cell_text(s,i))
+ all.push(v)
+ mem.put(at,0,int(mem.give(all)))
+
+to rt_db_value(id:int,sql:text,values_:[text])->text?
+ at=mem.thread()+T_ROWS
+ mem.put(at,0,0)
+ run_sql(id,sql,values_,to(s:uint) keep_first(s))
+ p=uint(mem.get(at,0))
+ if p==0:give none
+ t:text=mem.take(p)
+ give t
+
+to keep_first(s:uint)
+ at=mem.thread()+T_ROWS
+ if mem.get(at,0)==0:mem.put(at,0,int(mem.give(cell_text(s,0))))
+
+# Rows as JSON, for `json.read` into things. A column of the type `flag` or `boolean` gives true
+# and false.
+to rt_db_json(id:int,sql:text,values_:[text])->text
+ at=mem.thread()+T_ROWS
+ b=buffer()
+ b.add_byte(91)
+ mem.put(at,0,int(mem.give(b)))
+ ok=run_sql(id,sql,values_,to(s:uint) keep_json(s))
+ c:Buffer=mem.take(uint(mem.get(at,0)))
+ c.add_byte(93)
+ t=c.finish
+ give ok?t:""
+
+to keep_json(s:uint)
+ at=mem.thread()+T_ROWS
+ b:Buffer=mem.take(uint(mem.get(at,0)))
+ if b.n>1:b.add_byte(44)
+ b.add_byte(123)
+ each i in 0..sqlite3_column_count(s)
+  if i>0:b.add_byte(44)
+  b.add_quoted_text(c_text(sqlite3_column_name(s,i)))
+  b.add_byte(58)
+  what=sqlite3_column_type(s,i)
+  if what==1
+   of=c_text(sqlite3_column_decltype(s,i)).lower
+   t=cell_text(s,i)
+   if of.contains("flag") or of.contains("bool"):t=t=="0"?"false":"true"
+   b.put_text(t)
+  else if what==2:b.put_text("{sqlite3_column_double(s,i)}")
+  else if what==5:b.put_text("null")
+  else:b.add_quoted_text(cell_text(s,i))
+ b.add_byte(125)
+ mem.put(at,0,int(mem.give(b)))
+
+to rt_db_columns(id:int,sql:text)->[text]
+ h=base_of(id)
+ v:[text]=[]
+ if h==0 or has_zero(sql):give v
+ c=c_bytes(sql)
+ p=mem.make(16)
+ mem.put(p,0,0)
+ if sqlite3_prepare_v2(h,c,-1,p,p+8)!=0:blame_base(h)
+ else if mem.get(p,0)!=0
+  s=uint(mem.get(p,0))
+  each i in 0..sqlite3_column_count(s):v.push(c_text(sqlite3_column_name(s,i)))
+  sqlite3_finalize(s)
+ mem.free(c)
+ mem.free(p)
+ give v
+
+to rt_db_last_id(id:int)->int
+ h=base_of(id)
+ give h==0?0:int(sqlite3_last_insert_rowid(h))
+
+to rt_db_changes(id:int)->int
+ h=base_of(id)
+ give h==0?0:sqlite3_total_changes(h)

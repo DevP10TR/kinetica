@@ -6,6 +6,18 @@ What a program needs while it runs. The library was written in Rust (`crates/run
 |---|---|
 | `maps.kin` | maps |
 | `areas.kin` | filling shapes and lines with smooth edges |
+| `base.kin` | memory, texts from bytes, locks, why something did not work |
+| `unicode.kin`, `letters.kin` | letters of all languages: big and small, widths |
+| `more.kin` | base64, checksums, more for texts |
+| `pattern.kin` | patterns |
+| `json.kin` | JSON |
+| `dates.kin` | dates and time zones |
+| `files.kin` | files, folders, paths, differences |
+| `db.kin` | databases, with the SQLite of Windows |
+| `net.kin`, `http.kin` | connections and requests |
+| `process.kin`, `bg.kin` | other programs, and work next to the program |
+| `cli.kin` | options of a program |
+| `tables.kin`, `work.kin` | what the four above share: numbered things and threads |
 
 `kin parts library library/all.kin library/kin.library` compiles it once, for old and new processors. The file is a part of `kin.exe` and of every program that `kin build` makes. A function `rt_NAME` is what compiled programs call `NAME`; it takes the place of one with that name in Rust. Small ones are also in `kin.library.hot`, as code before LLVM: `kin build` puts them right into the program.
 

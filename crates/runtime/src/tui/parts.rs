@@ -4,7 +4,37 @@
 use super::code::Code;
 use super::vt::Vt;
 use super::*;
-use crate::process as pr;
+/// Programs with a terminal of their own: `library/process.kin`.
+mod pr {
+    use crate::{P, mk_str, release_str, st};
+    fn with<T>(t: &str, f: impl FnOnce(P) -> T) -> T {
+        let p = mk_str(t);
+        let r = f(p);
+        unsafe { release_str(p) };
+        r
+    }
+    pub fn begin(cmd: &str, cols: i64, rows: i64) -> i64 {
+        with(cmd, |c| lib!(process_begin(c => P, cols => i64, rows => i64) -> i64))
+    }
+    pub fn process_resize(id: i64, cols: i64, rows: i64) {
+        lib!(process_resize(id => i64, cols => i64, rows => i64) -> ())
+    }
+    pub fn process_running(id: i64) -> i64 {
+        lib!(process_running(id => i64) -> i64)
+    }
+    pub fn process_stop(id: i64) {
+        lib!(process_stop(id => i64) -> ())
+    }
+    pub fn text(id: i64) -> String {
+        let p = lib!(process_read(id => i64) -> P);
+        let t = unsafe { st(p) }.to_string();
+        unsafe { release_str(p) };
+        t
+    }
+    pub fn send(id: i64, t: &str) {
+        with(t, |t| lib!(process_write(id => i64, t => P) -> ()))
+    }
+}
 
 /// Something that is open above everything: a menu, a search, a question. It gets all keys and clicks.
 #[derive(Default, Clone)]

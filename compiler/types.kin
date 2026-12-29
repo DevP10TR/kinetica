@@ -79,6 +79,18 @@ to has_bad(t:Ty)->flag
   Fn(takes,gives):give gives.has_bad or takes.any(it.has_bad)
   else:give false
 
+# The type `t` with its unknown parts taken from `u`.
+to filled(t:Ty,u:Ty)->Ty
+ match t
+  Bad:give u
+  Opt(of):give Opt(of.filled(u.is_opt?u.inside:u))
+  List(of):give u.is_list?List(of.filled(u.inside)):t
+  Map(k,v)
+   match u
+    Map(a,b):give Map(k.filled(a),v.filled(b))
+    else:give t
+  else:give t
+
 to has_any(t:Ty)->flag
  match t
   Any:give true

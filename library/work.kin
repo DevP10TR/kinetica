@@ -1,0 +1,129 @@
+# Work that goes on next to the program: bytes that one thread writes and another one reads.
+use base
+use files
+use pattern
+use tables
+
+const W_LOCK=8
+# What was written and not read yet: where, how much, how much fits.
+const W_AT=16
+const W_N=24
+const W_ROOM=32
+# At so many bytes the writer waits, or is told to end.
+const W_LIMIT=40
+const W_WAITS=48
+const W_DONE=56
+const W_STOP=64
+const W_CODE=72
+const W_FILE=80
+const W_JOB=88
+const W_CONSOLE=96
+const W_INPUT=104
+const W_PROCESS=112
+const W_FROM=120
+# Texts that belong to the thread which does the work.
+const W_A=128
+const W_B=136
+const W_C=144
+const W_D=152
+# Wakes the writer when there is room again.
+const W_WAKE=160
+const W_SIZE=168
+
+to new_work(limit:int,waits:flag)->uint
+ w=empty_memory(W_SIZE)
+ mem.put(w,0,1)
+ mem.put(w,W_LIMIT,limit)
+ mem.put(w,W_WAITS,int(waits))
+ mem.put(w,W_CODE,-1)
+ give w
+
+to drop_work(w:uint)
+ end_job(w)
+ each at in [W_INPUT,W_PROCESS]:if mem.get(w,at)!=0:CloseHandle(uint(mem.get(w,at)))
+ drop_texts(w)
+ if mem.get(w,W_AT)!=0:mem.free(uint(mem.get(w,W_AT)))
+ mem.free(w)
+
+# A copy that another thread may have for itself.
+to put_own(w:uint,at:int,t:text):mem.put(w,at,int(mem.give(piece(mem.at(t)+16,size_of(t)))))
+
+# A copy of it for one thread: only one may count who uses a text.
+to own_text(w:uint,at:int)->text
+ p=uint(mem.get(w,at))
+ give piece(p+16,mem.get(p,8))
+
+to drop_texts(w:uint)
+ each at in [W_A,W_B,W_C]
+  p=uint(mem.get(w,at))
+  mem.put(w,at,0)
+  if p!=0:drop_text(p)
+
+to work_done(k:int,w:uint):if let_go(k,w):drop_work(w)
+
+# False when nobody wants more.
+to add_work(w:uint,p:uint,n:int)->flag
+ if mem.get(w,W_FILE)!=0
+  mem.put(w,W_N,mem.get(w,W_N)+n)
+  if write_to(uint(mem.get(w,W_FILE)),p,n):give mem.get(w,W_N)<=mem.get(w,W_LIMIT)
+  mem.put(w,W_STOP,GetLastError())
+  give false
+ while mem.get(w,W_STOP)==0
+  AcquireSRWLockExclusive(w+W_LOCK)
+  have=mem.get(w,W_N)
+  if have<mem.get(w,W_LIMIT)
+   if have+n>mem.get(w,W_ROOM)
+    most=max(2*mem.get(w,W_ROOM),have+n+256)
+    q=mem.make(most)
+    if have>0:copy_bytes(q,uint(mem.get(w,W_AT)),have)
+    if mem.get(w,W_AT)!=0:mem.free(uint(mem.get(w,W_AT)))
+    mem.put(w,W_AT,int(q))
+    mem.put(w,W_ROOM,most)
+   if n>0:copy_bytes(uint(mem.get(w,W_AT))+uint(have),p,n)
+   mem.put(w,W_N,have+n)
+   ReleaseSRWLockExclusive(w+W_LOCK)
+   give true
+  if mem.get(w,W_WAITS)!=0:SleepConditionVariableSRW(w+W_WAKE,w+W_LOCK,50,0)
+  ReleaseSRWLockExclusive(w+W_LOCK)
+  if mem.get(w,W_WAITS)==0:give false
+ give false
+
+to add_work_text(w:uint,t:text):add_work(w,mem.at(t)+16,size_of(t))
+
+# UTF-8, or what old commands such as `dir` write.
+to any_text(p:uint,n:int)->text
+ if n==0:give ""
+ if good_bytes(p,n):give piece(p,n)
+ q=mem.make(2*n)
+ k=MultiByteToWideChar(1,0,p,n,q,n)
+ t=from_wide(q,k)
+ mem.free(q)
+ give t
+
+# What has come since the last call. A letter whose bytes have not all come stays, unless `all`.
+to take_work(w:uint,all:flag)->text
+ AcquireSRWLockExclusive(w+W_LOCK)
+ p=uint(mem.get(w,W_AT))
+ have=mem.get(w,W_N)
+ n=have
+ if not all
+  each k in 1..=min(3,have)
+   x=mem.get1(p+uint(have-k),0)
+   if x&0xc0==0xc0
+    if (x>=0xf0?4:(x>=0xe0?3:2))>k:n-=k
+    break
+   if x<0x80:break
+ t=any_text(p,n)
+ each i in n..have:mem.put1(p+uint(i-n),0,mem.get1(p+uint(i),0))
+ mem.put(w,W_N,have-n)
+ ReleaseSRWLockExclusive(w+W_LOCK)
+ WakeConditionVariable(w+W_WAKE)
+ give t
+
+# With the job everything that a command started ends.
+to end_job(w:uint)
+ AcquireSRWLockExclusive(w+W_LOCK)
+ j=uint(mem.get(w,W_JOB))
+ mem.put(w,W_JOB,0)
+ ReleaseSRWLockExclusive(w+W_LOCK)
+ if j!=0:CloseHandle(j)

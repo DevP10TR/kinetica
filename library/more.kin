@@ -1,5 +1,6 @@
 # More for texts: codes, checksums. And databases.
 use base
+use unicode
 
 to rt_str_is_digits(s:text)->int
  n=size_of(s)
@@ -193,3 +194,50 @@ to rt_hash_secret(n:int)->text
  t=hex_text(p,k)
  mem.free(p)
  give t
+
+# ---- text ----
+
+to rt_str_is_letters(s:text)->int
+ p=mem.at(s)+16
+ z=p+uint(size_of(s))
+ if p==z:give 0
+ while p<z
+  c=letter_at(p)
+  if not is_alphabetic(c):give 0
+  p+=uint(letter_wide(c))
+ give 1
+
+to rt_str_find_last(s:text,p:text)->int?
+ n=size_of(p)
+ i=size_of(s)-n
+ a=mem.at(s)+16
+ b=mem.at(p)+16
+ while i>=0
+  k=0
+  while k<n and mem.get1(a+uint(i+k),0)==mem.get1(b+uint(k),0):k+=1
+  if k==n
+   # Letters before this place: all bytes that begin one.
+   count_=0
+   each j in 0..i:if mem.get1(a+uint(j),0)&0xc0!=0x80:count_+=1
+   give count_
+  i-=1
+ give none
+
+to rt_str_trim_start(s:text)->text
+ p=mem.at(s)+16
+ z=p+uint(size_of(s))
+ while p<z
+  c=letter_at(p)
+  if not is_space(c):break
+  p+=uint(letter_wide(c))
+ give piece(p,int(z-p))
+
+to rt_str_trim_end(s:text)->text
+ p=mem.at(s)+16
+ n=size_of(s)
+ while n>0
+  i=n-1
+  while i>0 and mem.get1(p+uint(i),0)&0xc0==0x80:i-=1
+  if not is_space(letter_at(p+uint(i))):break
+  n=i
+ give piece(p,n)
