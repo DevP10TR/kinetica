@@ -376,7 +376,6 @@ dependencies = [
  "cranelift-native",
  "crossterm",
  "kin-runtime",
- "unicode-width",
 ]
 
 [[package]]
