@@ -1,5 +1,6 @@
 mod ast;
 mod check;
+mod debugger;
 mod diag;
 mod edit;
 mod form;
@@ -44,6 +45,7 @@ const HELP: &str = "Kinetica - a fast language for people and AI
                            this user of Windows; `kin install off` takes it back
   kin update               the newest release; `kin update back` returns to the one before
   kin run FILE [ARGS]      run a program
+  kin debug FILE [LINE..]  stop before lines, look at variables, go on step by step
   kin build FILE [-o EXE]  make a fast, standalone .exe
   kin check FILE           check a program; prints OK or errors
   kin fix F1               apply one suggested fix; `kin fix all` applies the safe ones
@@ -199,6 +201,25 @@ fn start(src: &Sources, prog: &kir::Program, args: Vec<String>) {
     kinrt::set_args(args);
     kinrt::set_types(&prog.types);
     kinrt::run_entry(jit::compile(prog));
+}
+
+/// `kin debug main.kin 12 30 [-- words for the program]`: stops at these lines, or at the first one.
+fn debug(args: &[String]) {
+    let file = args.first().unwrap_or_else(|| die("which file? for example: kin debug main.kin"));
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let src = load(file);
+    let stops = args[1..end].iter().map(|a| match a.parse::<i64>() {
+        Ok(n) if n > 0 && n <= src.files[0].1.lines().count() as i64 => (0, n),
+        _ => die(&format!("`{a}` is no line of {file}; words for the program come after --")),
+    });
+    kinrt::debug::begin(src.files.clone(), stops.collect());
+    let a = front::check("debug", &src);
+    if !report(&src, &need_main(&a).into_iter().chain(a.diags.clone()).collect::<Vec<_>>(), false) {
+        exit(1);
+    }
+    let mut prog = a.code.unwrap_or_else(|| die("this program cannot be translated"));
+    prog.entry = "main".into();
+    start(&src, &prog, args.get(end + 1..).unwrap_or(&[]).to_vec());
 }
 
 /// Runs every `test "name"` of a file, or of all files in this folder. Only failures are told.
@@ -467,6 +488,9 @@ fn main() {
             exit(shell::repl(None))
         }
         Some("run") => run(file(), args[2..].to_vec()),
+        Some("debug") => debug(&args[1..]),
+        Some("debug-server") => debugger::serve(),
+        Some("check") if args.get(2).is_some_and(|a| a == "--editor") => debugger::check(file()),
         Some("check") => {
             let f = file();
             let src = load(f);

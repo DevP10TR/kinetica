@@ -1619,3 +1619,62 @@ fn an_app_can_ask_before_it_closes() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("asked 2"), "{} {}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     std::fs::remove_dir_all(d).unwrap();
 }
+
+const SHOP: &str = "thing Item(name:text,price:num)\n\nto total(items:[Item],off:num)->num\n sum=0.0\n each item in items\n  sum+=item.price\n  if item.price>3:sum-=off\n give sum\n\nstart\n items=[Item(name:\"tea\",price:2.5),Item(name:\"cake\",price:4.0)]\n maybe:text?=none\n bill=total(items,0.5)\n say \"bill {bill}\"\n";
+
+/// Stops, steps and values; the program itself does the same as always.
+#[test]
+fn the_debugger_stops_and_shows() {
+    let d = scratch("debug");
+    std::fs::write(d.join("shop.kin"), SHOP).unwrap();
+    let file = d.join("shop.kin").to_string_lossy().into_owned();
+    let run = |lines: &[&str], input: &str| kin(&[&["debug", file.as_str()], lines].concat(), input).0.replace('\r', "").replace(&format!("{file}:"), "@");
+    let o = run(&["7"], "sum\ncalls\nnope\ngo\nclear\nout\nall\ngo\n");
+    for x in ["@7 total if item.price>3", "\n  off = 0.5\n", "\n  item = Item(name: \"tea\", price: 2.5)\n", "\n  @7 total\n  @13 start\n", "no variable `nope`", "\n  sum = 6.5\n", "@14 start say", "\n  maybe = none\n", "\n  bill = 6.0\n"] {
+        assert!(o.contains(x), "{x:?} is missing in\n{o}");
+    }
+    assert!(o.ends_with("bill 6.0\n"), "{o}");
+    // Next goes over a function, in goes into it.
+    let o = run(&[], "\n\n\n");
+    assert!(o.contains("@14 start") && !o.contains(" total sum"), "{o}");
+    assert!(run(&["13"], "in\nquit\n").contains("@4 total sum=0.0"));
+    assert!(run(&["99"], "").is_empty());
+}
+
+/// The same as VS Code asks for it.
+#[test]
+fn editors_can_debug() {
+    use std::io::{BufRead, Read, Write};
+    let d = scratch("dap");
+    std::fs::write(d.join("shop.kin"), SHOP).unwrap();
+    let file = d.join("shop.kin").to_string_lossy().replace('\\', "/");
+    let mut p = Command::new(KIN).arg("debug-server").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut to, mut from) = (p.stdin.take().unwrap(), std::io::BufReader::new(p.stdout.take().unwrap()));
+    let mut ask = |command: &str, arguments: String, wait: &str| {
+        let m = format!("{{\"seq\":1,\"type\":\"request\",\"command\":\"{command}\",\"arguments\":{arguments}}}");
+        write!(to, "Content-Length: {}\r\n\r\n{m}", m.len()).unwrap();
+        let mut all = String::new();
+        while !all.contains(wait) {
+            let mut l = String::new();
+            assert!(from.read_line(&mut l).unwrap() > 0, "it ended before {wait}: {all}");
+            let n: usize = l.trim().strip_prefix("Content-Length: ").unwrap().parse().unwrap();
+            from.read_line(&mut l).unwrap();
+            let mut b = vec![0; n];
+            from.read_exact(&mut b).unwrap();
+            all += &String::from_utf8(b).unwrap();
+        }
+        all
+    };
+    ask("launch", format!("{{\"program\":\"{file}\"}}"), "\"initialized\"");
+    ask("setBreakpoints", format!("{{\"source\":{{\"path\":\"{file}\"}},\"breakpoints\":[{{\"line\":7}}]}}"), "\"verified\":true");
+    ask("configurationDone", "{}".into(), "\"stopped\"");
+    let s = ask("stackTrace", "{}".into(), "stackFrames");
+    assert!(s.contains("\"line\":7") && s.contains("\"line\":13"), "{s}");
+    let v = ask("variables", "{}".into(), "\"variables\":");
+    assert!(v.contains("\"name\":\"sum\",\"value\":\"2.5\""), "{v}");
+    ask("setBreakpoints", format!("{{\"source\":{{\"path\":\"{file}\"}},\"breakpoints\":[]}}"), "\"setBreakpoints\"");
+    let e = ask("continue", "{}".into(), "\"terminated\"");
+    assert!(e.contains("bill 6.0") && e.contains("\"exitCode\":0"), "{e}");
+    ask("disconnect", "{}".into(), "\"disconnect\"");
+    p.wait().unwrap();
+}

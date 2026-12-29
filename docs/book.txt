@@ -792,6 +792,27 @@ start
 - `kin test main.kin` runs them and prints `OK 1 tests`.
 - When something is wrong, it says where, what you expected and what came out.
 - `kin run` and `kin build` leave tests out, so they cost nothing.
+
+## Look inside a running program
+`kin debug` stops a program before a line, so you see what is in every variable.
+```text
+kin debug main.kin 4
+```
+It stops before line 4 and waits. Press Enter to run one line. Write the name of a variable to see all of it.
+
+| Write | It does |
+|---|---|
+| Enter | runs this line and stops at the next one |
+| `in` | goes into the function that is called |
+| `out` | goes on until the function ends |
+| `go` | goes on to the next stop |
+| `stop 12` | also stops before line 12 |
+| `all` | shows every variable |
+| `calls` | shows which function called which |
+| `quit` | ends the program |
+
+- Without a number it stops at the first line.
+- Words for your program come after `--`, as in `kin debug main.kin 4 -- notes.txt`.
 === /python
 # Coming from Python
 ## The same thing in both
@@ -844,7 +865,7 @@ Kinetica is young. Not everything that works in Python works here. This list is 
 | a function that changes the variables around it (`nonlocal`) | it can read them; give back the new value |
 | tuples as values in lists and maps | a thing |
 | exact decimals | count money in cents, as `int` |
-| a debugger, support in editors | `kin check`, `kin test`, `say` |
+| support in editors | `kin check`, `kin test`, `kin debug` |
 | the 500,000 packages of Python, such as numpy or pytorch | start a Python program with `process.run` |
 | Linux and Mac | only Windows for now |
 === /library
@@ -1102,6 +1123,21 @@ Many changes are 100 times faster between `begin` and `commit`.
 hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens
 base64(bytes) -> text   from_base64(s) -> [int]?   `base64(s.bytes())`, `bytes_text(b)`   from_url(s) undoes web.url
 net.open(host, port) -> int?   net.listen(port) -> int? on this computer   net.accept(id) -> int? waits   net.send(id, text) -> flag   net.line(id) -> text?: `none` at the end   net.close(id). For the web use `kin learn web`.
+=== /ref/debug
+# debug: stop a program and look at its variables
+`kin debug main.kin` stops at the first line, `kin debug main.kin 12 30` before lines 12 and 30. At every stop it shows the line and the variables that are new or changed since the last look. Words for the program come after `--`: `kin debug main.kin 12 -- input.txt`.
+```text
+main.kin:7 total if item.price>3:sum-=off
+  sum = 6.5
+  item = Item(name: "cake", price: 4.0)
+```
+Enter or next: the next line   in: also into a function   out: back to the caller   go: to the next stop
+stop 12, stop shapes.kin:12, stop (all stops)   clear 12, clear   all: every variable   NAME: one, whole   calls: how it came here   quit
+Commands may also come from input, one in a line, so an AI model asks everything at once. When they end, the program runs to its end:
+```text
+printf 'go\nitems\ncalls\n' | kin debug main.kin 7
+```
+An error also tells the calls that led to it. A program that reads input itself takes its lines from the same place. Other threads (`bg`, `parallel`, visitors of a website) stop only at lines you named.
 === /ref/draw
 # draw: your own svg icons, shapes, curves and text; saves svg and png
 There are no ready icons: make each one as a function. The paths are the text of `d` in SVG, in a square of 24 units; lines are 2 wide with round ends.

@@ -21,6 +21,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("db", include_str!("../guide/db.md")),
     ("pattern", include_str!("../guide/pattern.md")),
     ("test", include_str!("../guide/test.md")),
+    ("debug", include_str!("../guide/debug.md")),
     ("shell", include_str!("../guide/shell.md")),
     ("shell.grid", include_str!("../guide/shell_grid.md")),
     ("shell.grid.more", include_str!("../guide/shell_grid_more.md")),

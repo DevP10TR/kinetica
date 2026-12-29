@@ -14,3 +14,24 @@ start
 - `kin test main.kin` runs them and prints `OK 1 tests`.
 - When something is wrong, it says where, what you expected and what came out.
 - `kin run` and `kin build` leave tests out, so they cost nothing.
+
+## Look inside a running program
+`kin debug` stops a program before a line, so you see what is in every variable.
+```text
+kin debug main.kin 4
+```
+It stops before line 4 and waits. Press Enter to run one line. Write the name of a variable to see all of it.
+
+| Write | It does |
+|---|---|
+| Enter | runs this line and stops at the next one |
+| `in` | goes into the function that is called |
+| `out` | goes on until the function ends |
+| `go` | goes on to the next stop |
+| `stop 12` | also stops before line 12 |
+| `all` | shows every variable |
+| `calls` | shows which function called which |
+| `quit` | ends the program |
+
+- Without a number it stops at the first line.
+- Words for your program come after `--`, as in `kin debug main.kin 4 -- notes.txt`.

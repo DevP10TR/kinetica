@@ -92,13 +92,6 @@ to check_name(mut c:Check,n:text,at:int)
  if e.known(n) or e.things.contains(n) or e.kinds.contains(n) or e.consts.contains(n)
   c.out.push(twice("`{n}`",at,"choose another name, like `my_{n}`"))
 
-to without_marks(n:text)->text
- a=0
- z=n.len
- while a<z and (n[a..a+1]=="<" or n[a..a+1]==">"):a+=1
- while z>a and (n[z-1..z]=="<" or n[z-1..z]==">"):z-=1
- give n[a..z]
-
 # Reports an error unless the place may be changed.
 to changeable(mut c:Check,t:TE,src:Expr)->flag
  if let r=t.root_of

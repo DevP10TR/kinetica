@@ -103,6 +103,7 @@ to answer_program(r:Request,mut out:[text])
   give
  if r.mode=="check" or not p.out.empty:give
  w=r.work
+ w.debug=r.mode=="debug"
  lower_all(mut w,r.mode=="test"?p.funs:p.funs.filter(not it.name.starts_with("test ")))
  if r.mode=="llvm" or r.mode=="seed":out.push("llvm"+FIELD+write_llvm(read_code(r.symbols.map("symbol "+it).join("\n")+"\nentry main\n"+code_text(w))))
  else:out.push("code"+FIELD+code_text(w))

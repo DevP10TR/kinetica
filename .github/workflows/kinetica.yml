@@ -28,7 +28,6 @@ jobs:
         run: |
           v=$(grep -m1 '^version' crates/kin/Cargo.toml | cut -d'"' -f2)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "the tag is $GITHUB_REF_NAME, Cargo.toml says $v"; exit 1; }
-          grep -q "^## $v" CHANGELOG.md || { echo "CHANGELOG.md has no part for $v"; exit 1; }
       - uses: actions/cache@v6
         id: llvm
         with:
@@ -74,12 +73,17 @@ jobs:
         run: |
           v=$(target/release/kin.exe version | cut -d' ' -f2)
           mkdir -p out/kinetica-$v
-          cp target/release/kin.exe LICENSE THIRD_PARTY.md CHANGELOG.md docs/release/README.txt out/kinetica-$v/
+          cp target/release/kin.exe LICENSE THIRD_PARTY.md docs/release/README.txt out/kinetica-$v/
           cp -r examples out/kinetica-$v/examples
           (cd out && 7z a -mx=9 kinetica-$v-windows-x64.zip kinetica-$v > /dev/null && rm -r kinetica-$v)
           cp target/release/kin.exe out/kin.exe
           (cd out && sha256sum kin.exe *.zip | sed 's/ \*/  /' | tee SHA256SUMS.txt)
-          awk -v v="## $v" 'index($0,v)==1{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          # What is new stands in the message of the tag.
+          : > notes.md
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > notes.md
+          fi
           cat docs/release/notes.md >> notes.md
       - uses: actions/upload-artifact@v7
         with:

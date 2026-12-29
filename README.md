@@ -153,7 +153,7 @@ Until these are done, this stays a demo:
 
 - a signed `kin.exe`
 - a promise that words stay the same (version 1.0) and a full description of the language
-- a debugger, and support in VS Code and other editors
+- support in VS Code and other editors
 - packages: sharing code and using the code of others
 - calling libraries written in C
 - Linux and macOS

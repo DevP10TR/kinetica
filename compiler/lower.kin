@@ -45,6 +45,8 @@ thing Whole_
  first_const:int=0
  # The address of the shell's variables, or 0.
  globals:int=0
+ # For `kin debug`: every line may stop, and tells its variables.
+ debug:flag=false
 
 thing Low
  p:Whole_
@@ -63,6 +65,9 @@ thing Low
  safe:{int:int}={}
  # Fields kept in registers during a loop.
  kept:[Kept]=[]
+ # For `kin debug`: all variables, and those that a line can see.
+ names:[Var]=[]
+ shown:[int]=[]
 
 to sort_of(t:Ty)->text:give t==Num?"f":"i"
 
@@ -96,7 +101,7 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
    else:continue
  # Block 0 is the set-up, 1 the exit, 2 the first real one.
  b=Body_(name:f.name,gives:f.gives==Nothing?"-":sort_of(f.gives),blocks:[[],[],[]])
- l=Low(p:p,f:b)
+ l=Low(p:p,f:b,names:p.debug?f.vars:[])
  p=Whole_()
  each i in 0..f.vars.len
   v=f.vars[i]
@@ -111,9 +116,13 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
   if v.ty.is_heap:l.held.push(Spot(loc:loc,ty:v.ty))
  if f.gives!=Nothing:l.ret=l.new_reg(sort_of(f.gives))
  l.cur=2
+ if l.p.debug
+  each i in 0..f.params:l.shown.push(i)
+  l.rt_do("debug_enter",[l.text_reg(f.name=="main"?"start":without_marks(f.name))])
  l.lower_lines(f.body)
  l.jump(1)
  l.cur=1
+ if l.p.debug:l.rt_do("debug_leave",[])
  each s in l.held
   at=l.place_at(s.loc)
   r=l.fetch(at,s.ty)
@@ -530,7 +539,86 @@ to candidates(l:Low,id:int,b:[TS],u:Uses)->[Cand]
 
 # ---- statements ----
 
-to lower_lines(mut l:Low,b:[TS]):each s in b:l.lower_line(s)
+to lower_lines(mut l:Low,b:[TS])
+ if not l.p.debug
+  each s in b:l.lower_line(s)
+  give
+ before=l.shown
+ each s in b
+  l.may_stop(s)
+  outside=l.shown
+  # The variables of a loop are seen inside of it.
+  match s
+   ForRange(i,a,z,all,x):l.see(i)
+   ForList(i,e,x):l.see(i)
+   ForMap(k,v,e,x)
+    l.see(k)
+    l.see(v)
+   else:outside=l.shown
+  l.lower_line(s)
+  l.shown=outside
+  match s
+   Set(t,op,e):l.see(local_of(t))
+   else:continue
+ l.shown=before
+
+# ---- `kin debug` ----
+
+to see(mut l:Low,i:int):if i>=0 and not l.shown.contains(i):l.shown.push(i)
+
+to text_reg(mut l:Low,s:text)->int
+ v=l.compute(te(KText(s),Text,0))
+ give v.r
+
+to place_of_line(s:TS)->int
+ match s
+  Set(t,op,e):give e.at
+  If(c,a,b):give c.at
+  IfLet(i,e,a,b):give e.at
+  While(c,b):give c.at
+  ForRange(i,a,z,all,b):give a.at
+  ForList(i,e,b):give e.at
+  ForMap(k,v,e,b):give e.at
+  Return(e)
+   if let x=e:give x.at
+   give 0
+  Do(e):give e.at
+  Break,Continue,Drop:give 0
+
+to may_stop(mut l:Low,s:TS)
+ at=place_of_line(s)
+ if line_of(at)==0 or l.ended[l.cur]!=0:give
+ stop=l.rt("debug_line",[l.whole(at)])
+ yes=l.open_block
+ on=l.open_block
+ l.branch(stop,yes,on)
+ l.cur=yes
+ each i in l.shown:l.tell_variable(i,at)
+ l.rt_do("debug_wait",[])
+ l.done(on)
+
+to tell_variable(mut l:Low,i:int,at:int)
+ v=l.names[i]
+ name=without_marks(v.name)
+ if name=="" or name[..1]!="_" and not name[..1].is_letters:give
+ # A value on the heap that is not there yet is 0; only `none` may be shown like that.
+ may_be_none=false
+ match v.ty
+  Fn,Task,Env,Nothing,Any,Bad:give
+  Opt:may_be_none=true
+  else:may_be_none=false
+ end=l.open_block
+ if v.ty.is_heap and not may_be_none
+  there=l.open_block
+  p=l.var_place(i)
+  r=l.fetch(p,v.ty)
+  l.branch(r,there,end)
+  l.cur=there
+ t=l.compute(te(ToStr(te(Local(i),v.ty,at),-1,true),Text,at))
+ n=l.text_reg(name)
+ l.rt_do("debug_var",[n,t.r])
+ l.let_go(t,Text)
+ l.done(end)
 
 to lower_line(mut l:Low,s:TS)
  match s
@@ -562,7 +650,10 @@ to lower_line(mut l:Low,s:TS)
    x=l.unwrap(v,o.ty)
    at=l.var_place(id)
    l.save_to(at,x)
+   outside=l.shown
+   l.see(id)
    l.lower_lines(a)
+   l.shown=outside
    l.jump(end)
    l.cur=no
    l.lower_lines(b)
@@ -613,6 +704,7 @@ to lower_line(mut l:Low,s:TS)
 
 to loop_lines(mut l:Low,b:[TS],out:int,next:int)
  l.loops.push(Loop(out:out,next:next))
+ if l.p.debug:l.rt_do("debug_round",[])
  l.lower_lines(b)
  l.loops.pop()
 
@@ -778,6 +870,7 @@ to index_id(e:TE)->int
 # registers until the loop ends. Gives the ones to write back.
 to keep(mut l:Low,from:TE,b:[TS],cand:[Cand])->[Kept]
  v=-1
+ if l.p.debug:give []
  match from.k
   Bin(op,x,k)
    match k.k

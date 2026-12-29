@@ -170,3 +170,10 @@ to root_of(e:TE)->TE?
   Field(x,i):give x.root_of
   Index(x,i,id):give x.root_of
   else:give none
+
+to without_marks(n:text)->text
+ a=0
+ z=n.len
+ while a<z and (n[a..a+1]=="<" or n[a..a+1]==">"):a+=1
+ while z>a and (n[z-1..z]=="<" or n[z-1..z]==">"):z-=1
+ give n[a..z]
