@@ -15,6 +15,8 @@ use lower
 use compute
 use llvm
 use shell
+use form
+use old
 
 const SECTION="\u{1}"
 const FIELD="\u{2}"
@@ -37,7 +39,7 @@ to write_problem(d:Problem)->text
  give v.join(FIELD)
 
 thing Request
- # check, code, test, llvm, seed, open, define or entry
+ # check, code, test, llvm, seed, open, define or entry, or a tool for the text
  mode:text=""
  env:Names
  files:[File]=[]
@@ -48,6 +50,8 @@ thing Request
  vars:{text:Shared}={}
  slot:int=0
  src:text=""
+ # For `short`, `nice`, `read`, `edit`, `cut`, `convert`, `page` and `moved`.
+ wanted:[text]=[]
  work:Whole_=Whole_()
  symbols:[text]=[]
 
@@ -78,6 +82,7 @@ to read_request(s:text)->Request
     r.work.first_const=whole_of(f[2])
    "type":r.work.types.id_of(read_type(f[1]))
    "source":r.src=f[1]
+   "wanted":r.wanted.push(f[1])
    else:r.mode=r.mode
  give r
 
@@ -87,8 +92,30 @@ to answer(request:text)->text
  match r.mode
   "define":r.answer_define(mut out)
   "entry":r.answer_entry(mut out)
+  "short":write_formed(other_form(r.src,true,r.wanted.contains("drop")),mut out)
+  "nice":write_formed(other_form(r.src,false,false),mut out)
+  "read":write_pieces(read_pieces(r.src,r.wanted),mut out)
+  "edit":write_pieces(edit_pieces(r.src,r.wanted.join("")),mut out)
+  "cut":write_pieces(cut_pieces(r.src,r.wanted),mut out)
+  "convert":out.push("text"+FIELD+converted(r.src))
+  "page":out.push("text"+FIELD+convert_page(r.src))
+  "moved":out.push("text"+FIELD+new_name(r.src))
   else:r.answer_program(mut out)
  give out.join(SECTION)
+
+to write_formed(f:Formed,mut out:[text])
+ if let d=f.bad:out.push(write_problem(d))
+ else:out.push("text"+FIELD+f.out)
+
+to write_pieces(p:Pieces,mut out:[text])
+ if let d=p.wrong:out.push(write_problem(d))
+ else if p.bad!="":out.push("bad"+FIELD+p.bad)
+ else:out.push("text"+FIELD+p.head)
+
+# What `scene.box` is called now, or "".
+to new_name(full:text)->text
+ v=full.split(".")
+ give v.len>1 ? moved(Around(),v[0],v[1..].join("."))??"" : ""
 
 to answer_program(r:Request,mut out:[text])
  chunks:[Chunk]=[]

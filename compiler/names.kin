@@ -1,5 +1,5 @@
 # What a program can use: the names of the language, and those that the program defines.
-# The same as `Env` in crates/kin/src/check.rs.
+# The built-in ones come from crates/kin/src/names.rs.
 use tokens
 use tree
 use parser

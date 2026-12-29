@@ -3,7 +3,7 @@
 use crate::diag::Diag;
 use crate::edit::{Editor, Entry};
 use crate::front::{self, Def, Variable};
-use crate::parser::split;
+use crate::project::split;
 use crate::project::Sources;
 use crate::system::{self, Kind};
 use std::io::{BufRead, IsTerminal, Write};

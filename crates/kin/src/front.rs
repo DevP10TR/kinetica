@@ -2,11 +2,10 @@
 //! it gets a program as text and gives its errors, or its code. One request and one
 //! answer are sections with fields between them.
 
-use crate::check::{BUILTINS, STR_METHODS};
+use crate::names::{BUILTINS, STR_METHODS};
 use crate::diag::{Diag, Edit, Pos};
-use crate::ast::Item;
 use crate::kir::Program;
-use crate::project::{self, Sources};
+use crate::project::Sources;
 use std::fmt::Write;
 use std::sync::OnceLock;
 
@@ -54,24 +53,11 @@ pub fn request(mode: &str, s: &Sources) -> String {
     o
 }
 
-fn at(p: Pos) -> i64 {
-    crate::check::pack(p)
-}
 fn pos(s: &str) -> Pos {
     let n: i64 = s.parse().unwrap_or(0);
     Pos { line: (n >> 32) as u32, col: n as u32 }
 }
 
-fn write_diag(o: &mut String, d: &Diag) {
-    let mut v = vec!["problem".to_string(), d.code.into(), at(d.pos).to_string(), d.msg.clone(), d.cause.clone().unwrap_or_default()];
-    v.push(d.hint.clone().unwrap_or_default());
-    v.push(d.fix.as_ref().map_or(String::new(), |f| f.0.clone()));
-    v.push(d.pending.to_string());
-    for e in d.fix.iter().flat_map(|f| &f.1) {
-        v.extend([at(e.start).to_string(), at(e.end).to_string(), e.text.clone()]);
-    }
-    write!(o, "{SECTION}{}", v.join(&FIELD.to_string())).unwrap();
-}
 fn read_diag(f: &[&str]) -> Diag {
     let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
     let edits: Vec<Edit> = f[8..].chunks(3).map(|e| Edit { start: pos(e[0]), end: pos(e[1]), text: e[2].into() }).collect();
@@ -83,95 +69,7 @@ fn read_diag(f: &[&str]) -> Diag {
     d
 }
 
-/// The answer that the compiler in Rust gives, to compare the two.
-pub fn answer(mode: &str, s: &Sources) -> String {
-    let a = in_rust(mode, s);
-    let mut o = String::from("ok");
-    a.diags.iter().for_each(|d| write_diag(&mut o, d));
-    write!(o, "{SECTION}functions{FIELD}{}", a.functions).unwrap();
-    if a.main {
-        write!(o, "{SECTION}main").unwrap();
-    }
-    a.tests.iter().for_each(|t| write!(o, "{SECTION}test{FIELD}{t}").unwrap());
-    if let Some(p) = &a.code {
-        write!(o, "{SECTION}code{FIELD}{}", crate::parts::body(p).trim_end_matches('\n')).unwrap();
-        write!(o, "{SECTION}types{FIELD}{}", a.types.join("\n")).unwrap();
-    }
-    o
-}
-
-/// Compares the two compilers on all these programs, tests included. Tells what is different.
-pub fn same(files: &[String]) {
-    let mut count = 0;
-    for f in files {
-        let s = crate::load(f);
-        let ours = code().and_then(|c| kinrt::host::ask(request("test", &s), c)).unwrap_or_else(|e| format!("it stopped: {e}"));
-        let first = answer("test", &s);
-        if ours == first {
-            count += 1;
-            continue;
-        }
-        println!("DIFF {f}");
-        // The first line that is different, of each.
-        let lines = |t: &str| t.replace(SECTION, "\n").replace(FIELD, "|").lines().map(String::from).collect::<Vec<_>>();
-        let (a, b) = (lines(&first), lines(&ours));
-        let i = a.iter().zip(&b).position(|(a, b)| a != b).unwrap_or(a.len().min(b.len()));
-        println!("  Rust     {}\n  Kinetica {}", a.get(i).map_or("the end", |s| s), b.get(i).map_or("the end", |s| s));
-    }
-    println!("{count} of {} same", files.len());
-}
-
-/// The table of types as text: a line for each, with tabs.
-fn type_lines(b: &[u8]) -> String {
-    let mut at = 4;
-    let num = |at: &mut usize| {
-        *at += 4;
-        u32::from_le_bytes(b[*at - 4..*at].try_into().unwrap())
-    };
-    let text = |at: &mut usize| {
-        let n = num(at) as usize;
-        *at += n;
-        String::from_utf8_lossy(&b[*at - n..*at]).into_owned()
-    };
-    let mut lines = vec![];
-    while at < b.len() {
-        let tag = b[at];
-        at += 1;
-        let mut v = vec![tag.to_string()];
-        let at = &mut at;
-        match tag {
-            5 | 6 => v.push(num(at).to_string()),
-            7 => {
-                v.push(text(at));
-                for _ in 0..num(at) {
-                    v.extend([text(at), num(at).to_string()]);
-                }
-            }
-            8 => v.extend([num(at).to_string(), num(at).to_string()]),
-            9 => {
-                v.push(text(at));
-                for _ in 0..num(at) {
-                    v.push(text(at));
-                    let n = num(at);
-                    v.push(n.to_string());
-                    for _ in 0..n {
-                        v.extend([text(at), num(at).to_string()]);
-                    }
-                }
-            }
-            11 => {
-                for _ in 0..num(at) {
-                    v.push(num(at).to_string());
-                }
-            }
-            _ => {}
-        }
-        lines.push(v.join("\t"));
-    }
-    lines.join("\n")
-}
-
-/// The same table for the runtime; see `kinrt::set_types`.
+/// The table of types for the runtime; see `kinrt::set_types`.
 pub fn type_bytes<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<u8> {
     let mut b = vec![0; 4];
     let mut count = 0u32;
@@ -247,6 +145,9 @@ pub struct Answer {
     pub uses: bool,
     pub codes: Vec<String>,
     pub vars: Vec<Variable>,
+    /// What a tool made, or why it did not.
+    pub text: String,
+    pub bad: Option<String>,
 }
 /// A definition in the shell: `sort` is function, thing, kind or const.
 #[derive(Clone)]
@@ -282,11 +183,13 @@ fn read(t: &str) -> Option<Answer> {
             "main" => a.main = true,
             "functions" => a.functions = f[1].parse().ok()?,
             "test" => a.tests.push(f[1].into()),
-            "code" => a.code = Some(crate::parts::read(f[1])?),
+            "code" => a.code = Some(crate::kir::read(f[1])?),
             "llvm" => a.ir = f[1].into(),
             "types" => a.types = f[1].lines().map(String::from).collect(),
             "type" => a.codes.push(f[1].into()),
             "use" => a.uses = true,
+            "text" => a.text = f[1].into(),
+            "bad" => a.bad = Some(f[1].into()),
             "def" => a.defs.push(Def { name: f[1].into(), sort: f[2].into(), line: f[3].parse().ok()?, text: f[4].into(), fresh: f[5] == "true" }),
             "var" => a.vars.push(Variable { name: f[1].into(), slot: f[2].parse().ok()?, ty: f[3].into() }),
             _ => return None,
@@ -350,72 +253,46 @@ pub fn ask(request: String) -> Result<Answer, String> {
     read(&t).ok_or("the answer of the compiler cannot be read".into())
 }
 
-/// Checks a program, and for `code`, `test` and `llvm` translates it too.
-pub fn check(mode: &str, s: &Sources) -> Answer {
-    let a = if by_hand() { None } else { ask(request(mode, s)).map_err(sorry).ok() };
-    let mut a = a.unwrap_or_else(|| in_rust(mode, s));
+/// The same; without an answer nothing can go on.
+fn sure(request: String) -> Answer {
+    ask(request).unwrap_or_else(|e| crate::die(&format!("the compiler stopped: {e}\nplease keep this program, it shows a mistake in Kinetica")))
+}
+fn with_missing(mut a: Answer, s: &Sources) -> Answer {
     a.diags.extend(s.missing.clone());
     a.diags.sort_by_key(|d| d.pos);
     a
+}
+
+/// Checks a program, and for `code`, `test` and `llvm` translates it too.
+pub fn check(mode: &str, s: &Sources) -> Answer {
+    with_missing(sure(request(mode, s)), s)
 }
 
 /// The same for a text that is still being written: `line` is where its last item begins.
 pub fn check_open(s: &Sources, line: u32, text: &str) -> Answer {
-    let ask_it = || {
-        let mut r = request("check", s);
-        write!(r, "{SECTION}open{FIELD}{line}{FIELD}{}", clean(text)).unwrap();
-        ask(r).map_err(sorry).ok()
-    };
-    let a = if by_hand() { None } else { ask_it() };
-    let mut a = a.unwrap_or_else(|| {
-        let c = project::check(&s.chunks());
-        let mut a = Answer { diags: c.diags, ..Default::default() };
-        match crate::parser::parse_item(&crate::parser::Chunk { text: text.into(), line }) {
-            Err(d) => (a.open, a.unread) = (vec![d], true),
-            Ok(it @ Item::Fn(_)) => {
-                let mut env = c.env;
-                a.open = env.collect(&[&it]);
-                let Item::Fn(f) = &it else { unreachable!() };
-                a.open.extend(crate::check::check_fn(&env, f).1);
-            }
-            Ok(_) => {}
-        }
-        a
-    });
-    a.diags.extend(s.missing.clone());
-    a.diags.sort_by_key(|d| d.pos);
-    a
+    let mut r = request("check", s);
+    write!(r, "{SECTION}open{FIELD}{line}{FIELD}{}", clean(text)).unwrap();
+    with_missing(sure(r), s)
 }
 
-/// `KIN_RUST=1`: use the first compiler, the one in Rust. It made the first seed and still
-/// checks the new one: the tests compare the two.
-fn by_hand() -> bool {
-    std::env::var_os("KIN_RUST").is_some()
+/// Why a tool for the text of a program gave nothing.
+pub enum Refused {
+    Error(Diag),
+    Words(String),
 }
-fn sorry(e: String) {
-    eprintln!("note: the compiler stopped ({e}), so the older one takes over; please keep this program, it shows a mistake in Kinetica");
-}
-
-fn in_rust(mode: &str, s: &Sources) -> Answer {
-    let c = project::check(&s.chunks());
-    let mut a = Answer { main: c.env.fns.contains_key("main"), functions: c.env.fns.len(), ..Default::default() };
-    a.tests = c.funcs.iter().filter_map(|f| f.name.strip_prefix("test ").map(String::from)).collect();
-    if c.diags.is_empty() && mode != "check" {
-        let funs: Vec<_> = c.funcs.into_iter().filter(|f| mode == "test" || !f.name.starts_with("test ")).collect();
-        let mut types = crate::types::TypeTable::default();
-        if mode == "seed" {
-            types.first = kinrt::OWN as u32;
-        }
-        let p = crate::lower::lower(&c.env, &funs, "main", &mut types);
-        a.types = type_lines(&p.types).lines().map(String::from).collect();
-        if matches!(mode, "llvm" | "seed") {
-            a.ir = crate::llvm::ir(&p);
-        } else {
-            a.code = Some(p);
-        }
+/// The tools of `compiler/form.kin`: `short`, `nice`, `read`, `edit`, `cut`, `convert`, `page`, `moved`.
+pub fn tool(mode: &str, src: &str, wanted: &[&str]) -> Result<String, Refused> {
+    if std::iter::once(&src).chain(wanted).any(|t| t.contains([SECTION, FIELD])) {
+        return Err(Refused::Words("this text has letters that no program can have (1 or 2)".into()));
     }
-    a.diags = c.diags;
-    a
+    let mut r = format!("mode{FIELD}{mode}{SECTION}source{FIELD}{src}");
+    wanted.iter().for_each(|w| write!(r, "{SECTION}wanted{FIELD}{w}").unwrap());
+    let a = sure(r);
+    match (a.diags.into_iter().next(), a.bad) {
+        (Some(d), _) => Err(Refused::Error(d)),
+        (_, Some(e)) => Err(Refused::Words(e)),
+        _ => Ok(a.text),
+    }
 }
 
 /// Makes the seed from `compiler/seed.kin`.

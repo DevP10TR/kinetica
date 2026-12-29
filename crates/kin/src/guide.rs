@@ -1,6 +1,6 @@
 //! What a model needs to know, in small pieces, so that it loads only what it uses.
 
-use crate::check::{BUILTINS, LIST_METHODS, MAP_METHODS, MODULES, SPECIAL, STR_METHODS};
+use crate::names::{BUILTINS, LIST_METHODS, MAP_METHODS, MODULES, SPECIAL, STR_METHODS};
 
 pub const AGENTS: &str = include_str!("../guide/AGENTS.md");
 const ERRORS: &str = include_str!("../guide/errors.txt");
@@ -113,11 +113,11 @@ fn name(q: &str) -> Option<String> {
         "input" => "ask",
         q => q,
     };
-    let now = q.strip_prefix("app.").map(|q| format!("kui.{q}")).or_else(|| crate::old::moved(q));
+    let now = q.strip_prefix("app.").map(|q| format!("kui.{q}")).or_else(|| crate::front::tool("moved", q, &[]).ok().filter(|n| !n.is_empty()));
     let q = now.as_deref().unwrap_or(q);
     let types = |args: &str, result: &str| format!("({}){}{result}", args.replace(',', ", "), if result.is_empty() { "" } else { " -> " });
     let mut s = String::new();
-    let mut known = SPECIAL.contains(&q) || LIST_METHODS.contains(&q) || MAP_METHODS.contains(&q) || crate::check::TASK_METHODS.contains(&q);
+    let mut known = SPECIAL.contains(&q) || LIST_METHODS.contains(&q) || MAP_METHODS.contains(&q) || crate::names::TASK_METHODS.contains(&q);
     for (n, args, result, _) in BUILTINS.iter().filter(|b| b.0 == q) {
         known = true;
         s += &format!("{n}{}\n", types(args, result));
@@ -236,9 +236,21 @@ mod tests {
     #[test]
     fn every_code_is_explained() {
         let src = [
-            include_str!("lexer.rs"),
-            include_str!("parser.rs"),
-            include_str!("check.rs"),
+            // Where the compiler in Kinetica names its errors.
+            include_str!("../../../compiler/tokens.kin"),
+            include_str!("../../../compiler/parser.kin"),
+            include_str!("../../../compiler/old.kin"),
+            include_str!("../../../compiler/names.kin"),
+            include_str!("../../../compiler/scope.kin"),
+            include_str!("../../../compiler/collect.kin"),
+            include_str!("../../../compiler/lines.kin"),
+            include_str!("../../../compiler/values.kin"),
+            include_str!("../../../compiler/calls.kin"),
+            include_str!("../../../compiler/methods.kin"),
+            include_str!("../../../compiler/whole.kin"),
+            include_str!("../../../compiler/lower.kin"),
+            include_str!("../../../compiler/form.kin"),
+            include_str!("../../../compiler/desk.kin"),
             include_str!("project.rs"),
             include_str!("../../runtime/src/lib.rs"),
             include_str!("../../runtime/src/map.rs"),

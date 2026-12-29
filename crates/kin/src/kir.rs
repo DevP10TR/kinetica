@@ -122,3 +122,108 @@ pub struct Program {
     pub types: Vec<u8>,
     pub entry: String,
 }
+
+// ---- what the compiler writes ----
+
+macro_rules! by_name {
+    ($n:expr, $t:ident: $($x:ident)*) => { match $n { $(stringify!($x) => $t::$x,)* _ => return None } };
+}
+fn bin_op(n: &str) -> Option<BinOp> {
+    Some(by_name!(n, BinOp: Add Sub Mul SDiv UDiv SRem URem And Or Xor Shl AShr LShr Eq Ne SLt SLe ULt ULe FAdd FSub FMul FDiv FEq FNe FLt FLe))
+}
+fn un_op(n: &str) -> Option<UnOp> {
+    Some(by_name!(n, UnOp: Sqrt Floor FAbs FNeg I2F U2F F2I F2U FBits BitsF))
+}
+fn mem(n: &str) -> Option<Mem> {
+    Some(by_name!(n, Mem: Head Elem Byte Field Var))
+}
+fn unquote(s: &str) -> Option<String> {
+    let mut o = String::with_capacity(s.len());
+    let mut it = s.strip_prefix('"')?.strip_suffix('"')?.chars();
+    while let Some(c) = it.next() {
+        o.push(match c {
+            '\\' => match it.next()? {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                c => c,
+            },
+            c => c,
+        });
+    }
+    Some(o)
+}
+
+/// Reads the code that the compiler in Kinetica writes: one instruction on a line.
+pub fn read(s: &str) -> Option<Program> {
+    let names: std::collections::HashMap<&str, &'static str> = kinrt::symbols().into_iter().map(|s| (s.0, s.0)).collect();
+    let mut p = Program::default();
+    for l in s.lines() {
+        let (w, rest) = l.split_once(' ').unwrap_or((l, ""));
+        let kind = |c: char| if c == 'f' { Kind::F } else { Kind::I };
+        match w {
+            "text" => {
+                p.lits.push(unquote(rest)?);
+                continue;
+            }
+            "fun" => {
+                let mut v = rest.splitn(3, ' ');
+                let (ret, outside, name) = (v.next()?, v.next()?, v.next()?);
+                let ret = (ret != "-").then(|| kind(ret.chars().next().unwrap()));
+                p.funs.push(Fun { name: name.into(), params: vec![], ret, regs: vec![], slots: vec![], blocks: vec![], outside: outside == "1" });
+                continue;
+            }
+            _ => {}
+        }
+        let f = p.funs.last_mut()?;
+        // What comes after ` : ` is a name, which can have spaces.
+        let (nums, name) = rest.split_once(" : ").unwrap_or((rest, ""));
+        let mut v = nums.split_ascii_whitespace();
+        macro_rules! n { () => { v.next()?.parse().ok()? }; }
+        macro_rules! to { () => { match v.next()? { "-" => None, r => Some(r.parse().ok()?) } }; }
+        macro_rules! all { () => { v.map(|x| x.parse().ok()).collect::<Option<Vec<_>>>()? }; }
+        let i = match w {
+            "regs" => {
+                f.regs = rest.chars().map(kind).collect();
+                continue;
+            }
+            "params" => {
+                f.params = all!();
+                continue;
+            }
+            "slots" => {
+                f.slots = all!();
+                continue;
+            }
+            "block" => {
+                f.blocks.push(vec![]);
+                continue;
+            }
+            "int" => I::Int(n!(), n!()),
+            "float" => I::Float(n!(), f64::from_bits(n!())),
+            "lit" => I::Lit(n!(), n!()),
+            "mov" => I::Mov(n!(), n!()),
+            "bin" => I::Bin(bin_op(v.next()?)?, n!(), n!(), n!()),
+            "over" => I::Over(bin_op(v.next()?)?, v.next()? == "1", n!(), n!(), n!(), n!()),
+            "un" => I::Un(un_op(v.next()?)?, n!(), n!()),
+            "load" => I::Load(mem(v.next()?)?, n!(), n!(), n!()),
+            "store" => I::Store(mem(v.next()?)?, n!(), n!(), n!()),
+            "elem" => I::Elem(n!(), n!(), n!(), n!()),
+            "slot" => I::Slot(n!(), n!()),
+            "addr" => {
+                let (d, n) = rest.split_once(' ')?;
+                I::Addr(d.parse().ok()?, n.into())
+            }
+            "call" => I::Call(to!(), name.into(), all!()),
+            "rt" => I::Rt(to!(), names.get(name)?, all!()),
+            "callptr" => I::CallPtr(to!(), n!(), all!()),
+            "jmp" => I::Jmp(n!()),
+            "br" => I::Br(n!(), n!(), n!(), v.next()? == "1"),
+            "ret" => I::Ret(to!()),
+            "unreachable" => I::Unreachable,
+            _ => return None,
+        };
+        f.blocks.last_mut()?.push(i);
+    }
+    Some(p)
+}

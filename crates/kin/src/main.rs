@@ -1,25 +1,17 @@
-mod ast;
-mod check;
 mod debugger;
 mod diag;
 mod edit;
-mod form;
 mod front;
 mod guide;
 mod jit;
 mod jobs;
 mod kir;
-mod lexer;
-mod lift;
 mod link;
 mod links;
 mod live;
-mod old;
 mod llvm;
-mod lower;
+mod names;
 mod packages;
-mod parser;
-mod parts;
 mod project;
 mod shell;
 mod session;
@@ -27,12 +19,11 @@ mod setup;
 mod system;
 mod tools;
 mod words;
-mod types;
 mod update;
 
 use diag::Diag;
 use project::fixes::{State, automatic};
-use front::Answer;
+use front::{Answer, Refused};
 use project::{Sources, need_main};
 use std::process::exit;
 
@@ -354,7 +345,7 @@ fn convert(files: &[String]) -> i32 {
     }
     for f in files {
         let old = read(f);
-        let new = if f.ends_with(".md") { old::convert_page(&old) } else { old::convert(&old) };
+        let new = text(front::tool(if f.ends_with(".md") { "page" } else { "convert" }, &old, &[]));
         if new == old {
             println!("{f}: nothing to change");
         } else if std::fs::write(f, new).is_err() {
@@ -431,6 +422,17 @@ fn put(file: &str, old: &str, new: &str) {
     }
 }
 
+fn words(v: &[String]) -> Vec<&str> {
+    v.iter().map(|s| s.as_str()).collect()
+}
+/// What a tool made; it cannot go on without.
+fn text(r: Result<String, Refused>) -> String {
+    r.unwrap_or_else(|e| match e {
+        Refused::Error(d) => die(&d.render(&["input"], None)),
+        Refused::Words(e) => die(&e),
+    })
+}
+
 fn form_file(short: bool, args: &[String]) -> i32 {
     let write = args.iter().any(|a| a == "-w");
     let files: Vec<&String> = args.iter().filter(|a| *a != "-w").collect();
@@ -442,14 +444,19 @@ fn form_file(short: bool, args: &[String]) -> i32 {
         let old = read(f);
         let errors = |s: &str| front::check("check", &Sources::load(f, s.to_string())).diags.len();
         // `()` is left out only if the program still means the same to the checker.
-        let new = form::shape(&old, short, short).and_then(|s| if short && errors(&s) != errors(&old) { form::shape(&old, short, false) } else { Ok(s) });
+        let how = if short { "short" } else { "nice" };
+        let mut new = front::tool(how, &old, if short { &["drop"] } else { &[] });
+        if short && new.as_ref().is_ok_and(|s| errors(s) != errors(&old)) {
+            new = front::tool(how, &old, &[]);
+        }
         match new {
             Ok(s) if write => put(f, &old, &s),
             Ok(s) => print!("{s}"),
-            Err(d) => {
+            Err(Refused::Error(d)) => {
                 report(&Sources::load(f, old), &[d], false);
                 bad = 1;
             }
+            Err(Refused::Words(e)) => die(&e),
         }
     }
     bad
@@ -459,15 +466,16 @@ fn edit_file(file: &str, args: &[String]) -> i32 {
     let old = if std::path::Path::new(file).exists() { read(file) } else { String::new() };
     let plain = old.replace('\r', "");
     let new = if args.first().is_some_and(|a| a == "drop") {
-        form::cut(&plain, &args[1..]).unwrap_or_else(|e| die(&e))
+        text(front::tool("cut", &plain, &words(&args[1..])))
     } else {
         let mut s = String::new();
         if std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).is_err() {
             die("the input is not UTF-8 text");
         }
-        match form::edit(&plain, &s) {
+        match front::tool("edit", &plain, &[&s]) {
             Ok(n) => n,
-            Err(d) => {
+            Err(Refused::Words(e)) => die(&e),
+            Err(Refused::Error(d)) => {
                 // Nothing is written; the place is in what came in.
                 println!("{}\nnot written", d.render(&["input"], None));
                 return 1;
@@ -518,17 +526,10 @@ fn main() {
         Some("add") => packages::add(&args[1..]).unwrap_or_else(|e| die(&e)),
         Some("remove") => packages::remove(args.get(1).unwrap_or_else(|| die("which package? for example: kin remove shapes"))).unwrap_or_else(|e| die(&e)),
         Some("parts") => {
-            let f = args.get(2).unwrap_or_else(|| die("which file? for example: kin parts tree main.kin"));
-            let src = || std::fs::read_to_string(f).unwrap_or_else(|e| die(&format!("cannot read {f}: {e}")));
+            let f = args.get(2).unwrap_or_else(|| die("which file? for example: kin parts llvm main.kin"));
             let o = match file() {
-                "tokens" => parts::tokens(&src()),
-                "tree" => parts::tree(&src()),
-                "code" => parts::code(&code(&load(f))),
                 "llvm" => ready("llvm", &load(f)).ir,
-                // Whether both compilers say the same about programs, and make the same code.
-                "same" => return front::same(&args[2..]),
                 "ask" => front::request("code", &load(f)),
-                "answer" => front::answer("code", &load(f)),
                 "errors" => {
                     let s = load(f);
                     front::check("check", &s).diags.iter().map(|d| d.render(&s.names(), Some(0)) + "\n").collect()
@@ -539,7 +540,7 @@ fn main() {
                     std::fs::write(to, &b).unwrap_or_else(|e| die(&format!("cannot write {to}: {e}")));
                     return println!("OK {to} ({} KB)", b.len() / 1024);
                 }
-                _ => die("a part is tokens, tree, code or llvm"),
+                _ => die("a part is ask, errors, llvm or seed"),
             };
             match args.get(3) {
                 Some(to) => std::fs::write(to, o).unwrap_or_else(|e| die(&format!("cannot write {to}: {e}"))),
@@ -547,7 +548,7 @@ fn main() {
             }
         }
         Some(w @ ("short" | "nice")) => exit(form_file(w == "short", &args[1..])),
-        Some("read") => print!("{}", form::read(&read(file()), &args[2..]).unwrap_or_else(|e| die(&e))),
+        Some("read") => print!("{}", text(front::tool("read", &read(file()), &words(&args[2..])))),
         Some("edit") => exit(edit_file(file(), &args[2..])),
         Some("into") => setup::into(args.get(1).map(|s| s.as_str())).unwrap_or_else(|e| die(&e)),
         Some("install") => match args.get(1).map(|s| s.as_str()) {
@@ -580,7 +581,7 @@ fn main() {
         Some("version" | "--version") => println!("kin {}", env!("CARGO_PKG_VERSION")),
         Some(x) => {
             let all = system::OWN.iter().chain(&["do", "bg", "jobs", "wait", "out", "stop", "hook", "help"]).copied();
-            die(&match check::closest(x, all) {
+            die(&match names::closest(x, all) {
                 Some(m) => format!("no command `{x}`; did you mean `kin {m}`?"),
                 None => format!("no command `{x}`"),
             })

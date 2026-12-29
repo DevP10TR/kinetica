@@ -241,7 +241,7 @@ pub fn unknown(word: &str, names: impl Iterator<Item = String>) -> String {
     }
     let mut v: Vec<String> = names.chain(["help", "exit", "clear", "link", "links", "unlink"].iter().chain(OWN).chain(WORDS).chain(crate::tools::WORDS).map(|s| s.to_string())).collect();
     v.sort();
-    match crate::check::closest(word, v.iter().map(|s| s.as_str())) {
+    match crate::names::closest(word, v.iter().map(|s| s.as_str())) {
         Some(m) if m.chars().next() == word.chars().next() || m.chars().nth(1) == word.chars().next() => format!("no command `{word}`; did you mean `{m}`?"),
         _ => format!("no command `{word}`; `help` shows them all"),
     }
@@ -480,7 +480,7 @@ pub fn interrupted() -> u32 {
 
 /// What a mistyped command could be.
 pub fn meant(word: &str, known: impl Iterator<Item = String>) -> Option<String> {
-    let near = |v: Vec<String>| crate::check::closest(word, v.iter().map(|s| s.as_str()));
+    let near = |v: Vec<String>| crate::names::closest(word, v.iter().map(|s| s.as_str()));
     let text = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     // First what people type most.
     let mut often = text(&["help", "exit", "clear", "git", "cargo", "python", "node", "npm"]);

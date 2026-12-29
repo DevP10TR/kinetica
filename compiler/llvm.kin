@@ -1,5 +1,5 @@
-# Register code to LLVM's text form: the last part of the compiler, the same as crates/kin/src/llvm.rs.
-# It reads what `kin parts code FILE` writes.
+# Register code to LLVM's text form: the last part of the compiler.
+# It reads the register code that `lower.kin` makes, as text.
 use tokens
 
 # Every function exists twice: for any 64-bit processor of the last 15 years,

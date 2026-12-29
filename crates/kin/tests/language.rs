@@ -1188,46 +1188,6 @@ fn expenses_are_kept_in_a_database() {
     assert!(run(&["save", "x.csv"]).starts_with("saved 1"));
 }
 
-/// The compiler written in Kinetica must write exactly what this one writes.
-#[test]
-fn both_compilers_agree() {
-    let d = scratch("both");
-    let exe = d.join("kk.exe");
-    assert!(kin(&["build", "compiler/main.kin", "-o", exe.to_str().unwrap()], "").2);
-    let mut files = vec![];
-    for f in ["examples", "terminal", "compiler", "docs", "crates/kin/lib", "crates/kin/tests/library"] {
-        files.extend(std::fs::read_dir(root().join(f)).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "kin")));
-    }
-    assert!(files.len() > 30);
-    let queue = std::sync::Mutex::new(files);
-    std::thread::scope(|s| {
-        for n in 0..4 {
-            let (d, exe, queue) = (&d, &exe, &queue);
-            s.spawn(move || {
-                let at = |x: &str| d.join(format!("{n}{x}")).to_str().unwrap().to_string();
-                let (a, b, code) = (at("a"), at("b"), at("code"));
-                let same = |what: &str, f: &str, mine: &str| {
-                    let _ = (std::fs::remove_file(&a), std::fs::remove_file(&b));
-                    kin(&["parts", what, f, &a], "");
-                    assert!(Command::new(exe).args([what, mine, &b]).output().unwrap().status.success(), "{what} {f}");
-                    assert!(std::fs::read(&a).unwrap() == std::fs::read(&b).unwrap(), "{what} {f} differ");
-                };
-                loop {
-                    let Some(f) = queue.lock().unwrap().pop() else { break };
-                    let f = f.to_str().unwrap();
-                    same("tokens", f, f);
-                    same("tree", f, f);
-                    let _ = std::fs::remove_file(&code);
-                    // A file without `start` has no code.
-                    if kin(&["parts", "code", f, &code], "").2 && std::path::Path::new(&code).exists() {
-                        same("llvm", f, &code);
-                    }
-                }
-            });
-        }
-    });
-}
-
 /// All programs that are here, and those of the tests.
 fn programs() -> Vec<String> {
     let mut todo: Vec<PathBuf> = ["examples", "compiler", "terminal", "tests", "docs", "crates/kin/tests", "crates/kin/lib"].iter().map(|d| root().join(d)).collect();
@@ -1245,48 +1205,44 @@ fn programs() -> Vec<String> {
     v
 }
 
-/// The compiler in Kinetica, which is a part of kin.exe, against the first one in Rust.
+/// Both forms of every program are taken by the compiler as before, and do not change any more.
 #[test]
-fn both_compilers_say_the_same() {
+fn every_program_has_both_forms() {
     let all = programs();
     assert!(all.len() > 100);
-    let parts: Vec<_> = all.chunks(all.len().div_ceil(4)).map(|c| c.to_vec()).collect();
-    let runs: Vec<_> = parts
-        .into_iter()
-        .map(|p| {
-            std::thread::spawn(move || {
-                let mut args = vec!["parts", "same"];
-                args.extend(p.iter().map(|s| s.as_str()));
-                let (out, err, _) = kin(&args, "");
-                assert!(out.contains(&format!("{0} of {0} same", p.len())), "{out}{err}");
-            })
-        })
-        .collect();
-    runs.into_iter().for_each(|r| r.join().unwrap());
+    let queue = std::sync::Mutex::new(all);
+    std::thread::scope(|s| {
+        for n in 0..4 {
+            let queue = &queue;
+            s.spawn(move || {
+                let d = scratch(&format!("forms{n}"));
+                loop {
+                    let Some(f) = queue.lock().unwrap().pop() else { break };
+                    for form in ["short", "nice"] {
+                        // A file with an error in its letters has no other form.
+                        let (once, _, ok) = kin(&[form, &f], "");
+                        if ok {
+                            std::fs::write(d.join("a.kin"), &once).unwrap();
+                            assert!(kin_at(&d, &[form, "a.kin"]).0 == once, "{form} {f} changes again");
+                        }
+                    }
+                }
+                gone(d);
+            });
+        }
+    });
 }
 
-/// `compiler/kin.seed` is what the compiler makes of its own code, and what the one in Rust makes of it.
+/// `compiler/kin.seed` is what the compiler makes of its own code.
 #[test]
 fn the_compiler_makes_itself() {
     let d = scratch("seed");
     let seed = std::fs::read(root().join("compiler/kin.seed")).unwrap();
-    let make = |name: &str, rust: bool| {
-        let to = d.join(name);
-        let mut c = Command::new(env!("CARGO_BIN_EXE_kin"));
-        c.args(["parts", "seed"]).arg(root().join("compiler/seed.kin")).arg(&to);
-        if rust {
-            c.env("KIN_RUST", "1");
-        }
-        let o = c.output().unwrap();
-        assert!(o.status.success() && o.stderr.is_empty(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        std::fs::read(&to).unwrap()
-    };
-    std::thread::scope(|s| {
-        let (a, b) = (s.spawn(|| make("own", false)), s.spawn(|| make("rust", true)));
-        let how = "is old; make it again: kin parts seed compiler/seed.kin compiler/kin.seed";
-        assert!(a.join().unwrap() == seed, "compiler/kin.seed {how}");
-        assert!(b.join().unwrap() == seed, "the compiler in Rust makes another compiler/kin.seed");
-    });
+    let to = d.join("own");
+    let o = Command::new(KIN).args(["parts", "seed"]).arg(root().join("compiler/seed.kin")).arg(&to).output().unwrap();
+    assert!(o.status.success() && o.stderr.is_empty(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(std::fs::read(&to).unwrap() == seed, "compiler/kin.seed is old; make it again: kin parts seed compiler/seed.kin compiler/kin.seed");
+    gone(d);
 }
 
 /// `kin into` puts the language into a folder, keeps what is there, and can be repeated.

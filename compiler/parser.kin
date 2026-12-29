@@ -1,4 +1,4 @@
-# Tokens to a tree: the second part of the compiler, the same as crates/kin/src/parser.rs.
+# Tokens to a tree: the second part of the compiler.
 # After the first error the parser stands on the last token, so that everything ends by itself.
 use tokens
 use old
@@ -11,6 +11,8 @@ thing Parser
  # Inside of a body on the line of its head, where `else` belongs to an outer `if`.
  inline:flag=false
  bad:Problem?=none
+ # Where the bodies on the line of their head begin.
+ colons:[int]=[]
 
 # ---- looking at tokens ----
 
@@ -115,6 +117,7 @@ to block(mut p:Parser)->[Stmt]
    p.repair("E112",p.at_now(),"`:` is for a block on the same line",p.at_now(),p.end_now(),"","")
    give v
   # `if x < 0: give 0`
+  p.colons.push(p.at_now())
   p.forward()
   p.inline=true
   v.push(p.statement())

@@ -1,4 +1,4 @@
-# A program as a tree, the same as crates/kin/src/ast.rs.
+# A program as a tree.
 use tokens
 
 thing Expr(k:Ex,at:int,end:int)

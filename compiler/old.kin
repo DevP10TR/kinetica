@@ -1,5 +1,5 @@
 # Words of the first version of the language, which used those of Python and Rust. One error names
-# all of them in a piece of code, and its fix changes all of them. See crates/kin/src/old.rs.
+# all of them in a piece of code, and its fix changes all of them. `kin convert` does the same for whole files.
 use tokens
 
 const OLD_NAMES={"i64":"int","u64":"uint","f64":"num","str":"text","bool":"flag","parse_i64":"parse_int","parse_f64":"parse_num"}

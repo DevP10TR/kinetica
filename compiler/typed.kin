@@ -1,4 +1,4 @@
-# A checked program: every value has its type. The same as the first part of crates/kin/src/check.rs.
+# A checked program: every value has its type.
 use tokens
 use tree
 use types

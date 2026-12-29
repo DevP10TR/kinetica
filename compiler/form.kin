@@ -1,0 +1,534 @@
+# `kin short` and `kin nice`: the same program with few tokens, or easy to read.
+# `kin read` and `kin edit`: one function of a file, without the rest of it. `kin convert`: old words.
+# Comments stay. A result that would not be the same program is never given.
+use tokens
+use parser
+use show
+use names
+use old
+
+# Methods without arguments that need no `()`.
+const PLAIN=["len","first","last","upper","lower","trim","trim_start","trim_end","chars","lines","words","keys","values","sum","reversed","sorted","unique"]
+
+# A comment or an empty line above another one.
+thing Above(level:int,s:text)
+
+# Tokens `from..till` of the file, without the end of the line.
+thing Row(level:int,from:int,till:int,above:[Above],note:text)
+
+thing Form
+ c:[text]
+ starts:[int]
+ t:[Token]
+ # Where the bodies on the line of their head begin.
+ colons:{int:flag}
+ # Names after which `:` stands at the start of a line, or in the brackets of a thing.
+ fields:{text:flag}
+ short:flag
+ drop:flag
+
+thing Formed(out:text="",bad:Problem?=none)
+
+# The program in the other form.
+to other_form(src_:text,short:flag,drop:flag)->Formed
+ src=src_.replace("\r","")
+ l=lex(src,place(1,1),false)
+ if l.bad!=none:give Formed(bad:l.bad)
+ f=Form(c:src.chars,starts:[0],t:l.out,colons:{},fields:{},short:short,drop:drop)
+ each i in 0..f.c.len:if f.c[i]=="\n":f.starts.push(i+1)
+ each x in chunks_of(src)
+  q=lex(x.text,place(x.line,1),false)
+  if q.bad!=none:give Formed(bad:q.bad)
+  p=Parser(t:q.out)
+  p.item()
+  if p.bad==none and not p.is_sort(Stop):p.missing("a new item","")
+  if p.bad!=none:give Formed(bad:p.bad)
+  each a in p.colons:f.colons[a]=true
+ each i in 0..f.t.len:if f.t[i].sort==Word and sign_at(f.t,i+1,":"):f.fields[f.t[i].s]=true
+ out=src=="" ? "" : f.written
+ if bare_tree(src)==bare_tree(out):give Formed(out:out)
+ give Formed(bad:Problem(code:"E110",at:place(1,1),msg:"this file cannot be written in the other form"))
+
+to whole_tree(src:text)->text
+ o:[text]=[]
+ each c in chunks_of(src)
+  r=parse_chunk(c)
+  if let d=r.bad:o.push(show_problem(d))
+  else:o.push(show_item(r.item))
+ give o.join("\n")+"\n"
+
+# The tree without places, and without the `()` that may be left out.
+to bare_tree(src:text)->text
+ o:[text]=[]
+ each l in whole_tree(src).replace("(method ","(field ").split("\n")
+  s=l.trim_start
+  if s.starts_with("case "):s="case "+after_place(s[5..])
+  else:s=after_place(s)
+  o.push(" ".repeat(l.len-l.trim_start.len)+s.replace_all("@[0-9][0-9:-]*",""))
+ give o.join("\n")
+
+to after_place(s:text)->text
+ if not is_digit(s[..1]):give s
+ cs=s.chars
+ i=0
+ while i<cs.len and (is_digit(cs[i]) or cs[i]==":" or cs[i]=="-"):i+=1
+ give s[i..]
+
+# ---- tokens ----
+
+to is_wordy(t:Token)->flag:give t.sort==Word or t.sort==Key or t.sort==Whole or t.sort==Real
+
+to opens(t:Token)->flag:give t.sort==Sign and (t.s=="(" or t.s=="[" or t.s=="\{")
+
+to closes(t:Token)->flag:give t.sort==Sign and (t.s==")" or t.s=="]" or t.s=="\}")
+
+# A value may begin with it, so a `?` before it is a question.
+to begins_value(v:[Token],i:int)->flag
+ if i>=v.len:give false
+ t=v[i]
+ match t.sort
+  Word,Whole,Real,Quote:give true
+  Key:give t.s is "true" or "false" or "none" or "not"
+  Sign:give opens(t) or t.s=="-" or t.s=="~"
+  else:give false
+
+to off(f:Form,at:int)->int:give f.starts[line_of(at)-1]+col_of(at)-1
+
+to letters(f:Form,a:int,b:int)->text:give f.c[a..b].join("")
+
+to written_as(f:Form,i:int)->text
+ a=f.off(f.t[i].at)
+ b=f.off(f.t[i].end)
+ # The `r` of a long raw text stands before the token.
+ if a>0 and f.t[i].sort==Quote and f.c[a-1]=="r" and f.letters(a,min(a+3,b))=="\"\"\"" and (i==0 or f.off(f.t[i-1].end)<a):a-=1
+ give f.letters(a,b)
+
+thing Gap(notes:[text]=[],broke:flag=false,space:flag=false)
+
+# What stands between two tokens: comments, and whether a line ended.
+to gap(f:Form,i:int)->Gap
+ s=f.letters(f.off(f.t[i-1].end),f.off(f.t[i].at))
+ g=Gap(broke:s.contains("\n"),space:s!="")
+ if s.contains("#")
+  each l in s.split("\n"):if let k=l.find("#"):g.notes.push(l[k..].trim_end)
+ give g
+
+# Where the brackets opened at `i` close.
+to closing(f:Form,i:int)->int
+ n=0
+ each k in i..f.t.len
+  if opens(f.t[k]):n+=1
+  else if closes(f.t[k])
+   n-=1
+   if n==0:give k
+ give f.t.len
+
+# ---- lines ----
+
+to rows(f:Form)->[Row]
+ out:[Row]=[]
+ i=0
+ done=0
+ cols=[0]
+ while i<f.t.len
+  while f.t[i].sort==In or f.t[i].sort==Out
+   if f.t[i].sort==In:cols.push(col_of(f.t[i].at)-1)
+   else if cols.len>1:cols.pop()
+   i+=1
+  ends_here=f.t[i].sort==Stop
+  begin=ends_here ? f.c.len : f.off(f.t[i].at)
+  # Whole lines above this one.
+  above:[Above]=[]
+  ls=f.letters(min(done,begin),begin).split("\n")
+  ls.pop()
+  deepest=cols.len-1
+  if let l=out.last:deepest=max(deepest,l.level)
+  each l in ls
+   col=l.len-l.trim_start.len
+   level=min((col+3)/4,deepest)
+   near=cols.len-1
+   while near>0 and cols[near]>col:near-=1
+   if near+1==cols.len and col>cols[near]:level=max(level,near)
+   else:level=near
+   above.push(Above(level:level,s:l.trim))
+  from=i
+  while f.t[i].sort!=Line and f.t[i].sort!=Stop:i+=1
+  note=""
+  if not ends_here
+   if i>from:note=f.gap(i).notes.last??""
+   done=min(f.off(f.t[i].at)+1,f.c.len)
+  out.push(Row(level:cols.len-1,from:from,till:i,above:above,note:note))
+  if ends_here:break
+  i+=1
+ give out
+
+to left(f:Form,level:int)->text:give " ".repeat(f.short ? level : level*4)
+
+to written(f:Form)->text
+ l=f.rows
+ out:[text]=[]
+ i=0
+ while i<l.len
+  empty_=false
+  each a in l[i].above
+   if a.s==""
+    empty_=true
+    continue
+   if empty_ and out.len>0 and (not f.short or a.level==0):out.push("\n")
+   empty_=false
+   out.push(f.left(a.level)+a.s+"\n")
+  if l[i].from==l[i].till:break
+  if empty_ and out.len>0 and (not f.short or l[i].level==0):out.push("\n")
+  w=f.whole_row(l,i)
+  note=l[i+w.used-1].note
+  if note!=""
+   # A comment stays in its column if there is room.
+   space=1
+   if not f.short
+    n=col_of(f.t[l[i].till].at)-1
+    space=w.s.contains("\n") ? 2 : max(n-min(note.len,n)-(l[i].level*4+w.s.len),2)
+   note=" ".repeat(space)+note
+  out.push(f.left(l[i].level)+w.s+note+"\n")
+  i+=w.used
+ while out.len>0 and out[out.len-1]=="\n":out.pop()
+ give out.join("")
+
+thing Fitted(s:text,used:int)
+
+to is_clean(l:[Row],k:int,till:int)->flag:give l[k].above.all(it.s=="") and (l[k].note=="" or k+1==till)
+
+# A line, with the block below it when that fits, and how many lines went in.
+to whole_row(f:Form,l:[Row],i:int)->Fitted
+ head=f.one_row(l[i])
+ alone=Fitted(s:head,used:1)
+ level=l[i].level
+ if not f.short or l[i].note!="" or head.contains("\n") or i+1>=l.len:give alone
+ if l[i+1].level<=level:give alone
+ first=f.t[l[i].from]
+ word=first.sort==Word ? first.s : ""
+ till=i+1
+ while till<l.len and l[till].level>level:till+=1
+ if level==0 and (word=="thing" or word=="kind")
+  v:[text]=[]
+  each k in i+1..till
+   if l[k].note!="" or not is_clean(l,k,till):give alone
+   s=f.one_row(l[k])
+   while s.ends_with(","):s=s[..s.len-1]
+   v.push(s)
+  s=head+"("+v.join(",")+")"
+  give s.bytes.len<=140 and not s.contains("\n") ? Fitted(s:s,used:till-i) : alone
+ if word=="match" or sign_at(f.t,l[i+1].from,"$") or not is_clean(l,i+1,till):give alone
+ w=f.whole_row(l,i+1)
+ s=head+":"+w.s
+ give i+1+w.used==till and not s.contains("\n") and s.len<=100 ? Fitted(s:s,used:till-i) : alone
+
+to one_row(f:Form,l:Row)->text
+ step_=f.short ? 1 : 4
+ out:[text]=[]
+ depth=0
+ level=l.level
+ # The lines where the open brackets are; those on one line indent once.
+ opened:[int]=[]
+ # Signs that stand for others: `.slice(a, b)` is written `[a..b]`.
+ swap:{int:text}={}
+ # The depths of open questions, for their `:`.
+ asks:[int]=[]
+ asked=false
+ lone=false
+ # The last token that was written, and how.
+ k=-1
+ before=""
+ i=l.from
+ while i<l.till
+  t=f.t[i]
+  s=swap.get(i)??f.written_as(i)
+  skip=1
+  if f.short and sign_at(f.t,i,".") and i+3<l.till and sign_at(f.t,i+2,"(") and f.t[i+1].s=="slice"
+   z=f.closing(i+2)
+   if f.gap(i+1).notes.empty
+    n=0
+    commas:[int]=[]
+    each x in i+3..z
+     if opens(f.t[x]):n+=1
+     if closes(f.t[x]):n-=1
+     if n==0 and sign_at(f.t,x,","):commas.push(x)
+    if commas.len==1 and commas[0]+1<z
+     s="["
+     swap[commas[0]]=".."
+     swap[z]="]"
+     skip=3
+     # `[..3]`
+     if commas[0]==i+4 and f.t[i+3].sort==Whole and f.t[i+3].n==0:skip=4
+  if f.drop and sign_at(f.t,i,"(") and i>=l.from+2 and i+1<l.till and sign_at(f.t,i+1,")") and sign_at(f.t,i-2,".")
+   name_=f.written_as(i-1)
+   value=i+2<l.till or i>l.from+3
+   if PLAIN.contains(name_) and value and not f.fields.contains(name_) and not sign_at(f.t,i+2,"(") and not sign_at(f.t,i+2,"[")
+    i+=2
+    continue
+  if closes(t)
+   depth=max(depth-1,0)
+   opened.pop()
+   asks=asks.filter(it<=depth)
+  ask_=sign_at(f.t,i,"?") and begins_value(f.t,i+1)
+  answer_=sign_at(f.t,i,":") and (asks.last??-1)==depth
+  if k>=0
+   g=f.gap(i)
+   if not f.short and f.colons.contains(t.at)
+    level+=1
+    out.push("\n"+" ".repeat(level*step_))
+    k=-1
+    i+=1
+    continue
+   if not g.notes.empty or g.broke and not f.short
+    each n in 0..g.notes.len:out.push((n==0 ? "  " : "\n")+g.notes[n])
+    # Brackets that were opened on the same line count once.
+    on=0
+    each n in 0..opened.len:if n==0 or opened[n]!=opened[n-1]:on+=1
+    if on==0 and not closes(t):on=1
+    out.push("\n"+" ".repeat((level+on)*step_))
+   else if f.apart(before,k,s,i,g.space,lone,ask_ or asked,answer_):out.push(" ")
+  lone=(sign_at(f.t,i,"-") or sign_at(f.t,i,"~")) and (k<0 or f.before_value(k,l.from))
+  asked=ask_
+  if ask_:asks.push(depth)
+  else if answer_
+   asks.pop()
+   asked=true
+  if s=="[" or opens(t)
+   depth+=1
+   opened.push(line_of(t.at))
+  out.push(s)
+  before=s
+  k=i
+  i+=skip
+ give out.join("").trim_end
+
+# A `-` after this token belongs to the next value alone.
+to before_value(f:Form,k:int,from:int)->flag
+ t=f.t[k]
+ match t.sort
+  Sign:give not closes(t)
+  Key:give not (t.s is "true" or "false" or "none")
+  Word:give (k==from or f.colons.contains(f.t[k-1].at)) and (t.s is "say" or "give" or "expect" or "repeat")
+  else:give false
+
+# Whether a space stands between the token `k`, written as `a`, and `i`, written as `b`.
+to apart(f:Form,a:text,k:int,b:text,i:int,had:flag,lone:flag,asked:flag,answer_:flag)->flag
+ if a=="$":give true
+ x=f.t[k]
+ y=f.t[i]
+ if is_wordy(x) and (is_wordy(y) or y.sort==Quote) or x.sort==Quote and is_wordy(y):give true
+ if f.short and y.sort==Quote:give false
+ # Brackets after a name are a call or an index, unless they stood apart.
+ bracket=opens(y) and b!=".." and (x.sort==Word or closes(x) or x.sort==Quote)
+ if f.short
+  if bracket:give had and x.sort==Word
+  if x.sort==Key and opens(y) or x.sort==Word and b=="-" and f.before_value(k,k) and had:give true
+  if a==";" or b==";":give false
+  # `)` before a value, as in `to(x) x * 2`.
+  if a==")" and is_wordy(y):give true
+  give not stays_two(a,b)
+ if bracket:give had
+ if lone or (a is "(" or "[" or "\{" or "." or ".." or "..=") or (b is ")" or "]" or "\}" or "," or "." or ".." or "..=" or ";"):give false
+ if asked or answer_:give true
+ if b==":" or (b=="?" or b=="??") and not begins_value(f.t,i+1):give false
+ give true
+
+# Whether these are still the same two tokens without a space.
+to stays_two(a:text,b:text)->flag
+ both=lex(a+b,place(1,1),true)
+ one=lex(a,place(1,1),true)
+ two=lex(b,place(1,1),true)
+ if both.bad!=none or one.bad!=none or two.bad!=none
+  give (a is "(" or "[" or "\{" or ")" or "]" or "\}") or (b is "(" or "[" or "\{" or ")" or "]" or "\}")
+ one.out.pop()
+ give no_places(both.out)==no_places(one.out+two.out)
+
+to no_places(v:[Token])->[text]
+ o:[text]=[]
+ each t in v
+  s=show_token(t)
+  o.push(s[(s.find(" ")??0)..])
+ give o
+
+# ---- one piece of a file ----
+
+to with_ends(s:text)->[text]
+ v=s.split("\n")
+ z=v.pop()??""
+ v=v.map(it+"\n")
+ if z!="":v.push(z)
+ give v
+
+# `f` for `to f(...)`, `start`, or `test "name"`.
+to name_of_piece(s:text)->text
+ w:[text]=[]
+ now_=""
+ each c in (s+" ").chars
+  if in_word(c)
+   now_+=c
+   continue
+  if now_!="":w.push(now_)
+  now_=""
+  if w.len==2:break
+ first=w.first??""
+ if first is "to" or "thing" or "kind" or "const":give w.len>1 ? w[1] : ""
+ if first=="use":give s.split("\n")[0].trim
+ if first!="test":give first
+ v=s.split("\"")
+ give v.len>1 ? "test "+v[1] : ""
+
+# The comment right above, the lines themselves, and what follows them.
+thing Piece_(name:text,note:text,s:text,rest:text,line:int)
+
+thing Pieces(head:text="",v:[Piece_]=[],bad:text="",wrong:Problem?=none)
+
+to is_note(l:text)->flag:give l.starts_with("#")
+
+# The beginning of the file, and its pieces.
+to pieces_of(src:text)->Pieces
+ cs=chunks_of(src)
+ r=Pieces()
+ all=with_ends(src)
+ r.head=all[..(cs.len>0 ? cs[0].line-1 : all.len)].join("")
+ each c in cs
+  ls=with_ends(c.text)
+  n=ls.len
+  while n>0 and (ls[n-1].trim=="" or is_note(ls[n-1])):n-=1
+  keep=with_ends(r.v.len>0 ? r.v[r.v.len-1].rest : r.head)
+  k=keep.len
+  while k>0 and is_note(keep[k-1]):k-=1
+  r.set_before(keep[..k].join(""))
+  r.v.push(Piece_(name:name_of_piece(c.text),note:keep[k..].join(""),s:ls[..n].join(""),rest:ls[n..].join(""),line:c.line))
+ give r
+
+# What stands before a piece that comes at the end.
+to set_before(mut r:Pieces,s:text)
+ if r.v.len>0:r.v[r.v.len-1].rest=s
+ else:r.head=s
+
+to joined(r:Pieces)->text:give r.head+r.v.map(it.note+it.s+it.rest).join("")
+
+to no_piece(n:text,v:[Piece_])->text
+ near=closest(n,v.map(it.name))
+ give near=="" ? "no `{n}` here" : "no `{n}` here; did you mean `{near}`?"
+
+# `kin read FILE`: what is in it. `kin read FILE NAME...`: these pieces.
+to read_pieces(src:text,wanted:[text])->Pieces
+ r=pieces_of(src.replace("\r",""))
+ o:[text]=[]
+ if wanted.empty:each p in r.v:o.push("{p.line} "+p.s.split("\n")[0].trim_end+"\n")
+ each n in wanted
+  v=r.v.filter(it.name==n or it.name=="test "+n)
+  if v.empty:give Pieces(bad:no_piece(n,r.v))
+  each p in v:o.push(p.note+p.s.trim_end+"\n")
+ give Pieces(head:o.join(""))
+
+# Puts the pieces of `new` in the place of those with the same names, or at the end.
+to edit_pieces(src:text,new_:text)->Pieces
+ new=new_.replace("\r","")
+ if new.starts_with("\u{feff}"):new=new[1..]
+ each c in chunks_of(new):if let d=parse_chunk(c).bad:give Pieces(wrong:d)
+ r=pieces_of(src)
+ ns=pieces_of(new).v
+ if ns.empty:give Pieces(wrong:Problem(code:"E114",at:place(1,1),msg:"no function, thing, kind or constant came in",hint:"give the whole new function as input"))
+ each n_ in ns
+  n=n_
+  n.s=n.s.trim_end+"\n"
+  at=-1
+  each i in 0..r.v.len:if at<0 and r.v[i].name==n.name:at=i
+  if at>=0
+   r.v[at].s=n.s
+   if n.note!="":r.v[at].note=n.note
+   continue
+  n.rest=""
+  # `use` lines stand together at the top.
+  if n.s.starts_with("use ")
+   k=r.v.len
+   while k>0 and not r.v[k-1].s.starts_with("use "):k-=1
+   n.rest="\n"
+   if k>0
+    n.rest=r.v[k-1].rest
+    r.v[k-1].rest=""
+   r.v.insert(k,n)
+   continue
+  before=r.head
+  if r.v.len>0
+   z=r.v.len-1
+   r.v[z].s=r.v[z].s.trim_end+"\n"
+   before=r.v[z].rest
+  if before!="" or r.v.len>0
+   if before.trim=="":r.set_before("\n")
+   else
+    while before.ends_with("\n"):before=before[..before.len-1]
+    r.set_before(before+"\n\n")
+  r.v.push(n)
+ give Pieces(head:r.joined)
+
+# Takes pieces out of a file.
+to cut_pieces(src:text,gone:[text])->Pieces
+ r=pieces_of(src)
+ each n in gone
+  at=-1
+  each i in 0..r.v.len:if at<0 and r.v[i].name==n:at=i
+  if at<0:give Pieces(bad:no_piece(n,r.v))
+  r.v.remove(at)
+ give Pieces(head:r.joined)
+
+# ---- old words ----
+
+thing Patch(from:int,till:int,s:text)
+
+# Edits must not overlap; those that do are left out.
+to with_edits(src:text,edits:[Edit])->text
+ c=src.chars
+ starts=[0]
+ each i in 0..c.len:if c[i]=="\n":starts.push(i+1)
+ v:[Patch]=[]
+ each e in edits:v.push(Patch(from:starts[line_of(e.at)-1]+col_of(e.at)-1,till:starts[line_of(e.end)-1]+col_of(e.end)-1,s:e.text))
+ v.sort(it.from*0x1_0000_0000+it.till)
+ out:[text]=[]
+ at=0
+ each s in v
+  if s.from<at or s.till<s.from:continue
+  out.push(c[at..s.from].join(""))
+  out.push(s.s)
+  at=s.till
+ out.push(c[at..].join(""))
+ give out.join("")
+
+# Code with the old words replaced; what cannot be read stays as it is.
+to converted(src:text)->text
+ v:[[Token]]=[]
+ all=Around()
+ each c in chunks_of(src)
+  l=lex(c.text,place(c.line,1),false)
+  if l.bad!=none:continue
+  v.push(l.out)
+  # A function without the loop can still answer.
+  a=around(l.out)
+  all.answers=all.answers or a.answers
+  all.grid=all.grid or a.grid
+ found:[Changed]=[]
+ each t in v
+  a=around(t)
+  a.answers=all.answers
+  a.grid=all.grid
+  old_in(t,a,mut found)
+ give found.empty ? src : with_edits(src,found.map(it.edit))
+
+# The same for the code in a text with ```kin blocks.
+to convert_page(src:text)->text
+ out:[text]=[]
+ code_:[text]=[]
+ inside=false
+ each l in with_ends(src)
+  if inside and l.starts_with("```")
+   out.push(converted(code_.join("")))
+   code_=[]
+   inside=false
+  if inside
+   code_.push(l)
+   continue
+  out.push(l)
+  inside=l.trim_end=="```kin"
+ give (out+code_).join("")

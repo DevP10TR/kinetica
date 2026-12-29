@@ -1,4 +1,4 @@
-# From the checked program to register code, including reference counting. The same as crates/kin/src/lower.rs.
+# From the checked program to register code, including reference counting.
 #
 # Every value yields a register and says whether the caller now owns a reference. Values read
 # from variables are borrowed; results of calls are owned.

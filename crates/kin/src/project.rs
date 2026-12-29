@@ -1,10 +1,44 @@
-//! Reading whole programs, and checking them with the compiler in Rust.
+//! Reading whole programs from their files.
 
-use crate::ast::Item;
-use crate::check::{Env, PRELUDE, TFunc, TK, check_fn, check_need};
 use crate::diag::{Diag, Edit, FILE_BITS, Pos, apply_edits};
-use crate::parser::{Chunk, parse_item, split};
-use std::collections::HashMap;
+
+/// A top-level piece of a file and the line where it starts.
+pub struct Chunk {
+    pub text: String,
+    pub line: u32,
+}
+
+/// Cuts a file into its functions, things and so on; each begins at the edge.
+pub fn split(src: &str) -> Vec<Chunk> {
+    let mut out: Vec<Chunk> = vec![];
+    for (n, line) in src.split_inclusive('\n').enumerate() {
+        let first = line.chars().next().unwrap_or('\n');
+        let starts = first.is_alphabetic() || first == '_' || first == '@';
+        if starts || out.is_empty() {
+            if out.is_empty() && !starts && (first == '#' || line.trim().is_empty()) {
+                continue;
+            }
+            out.push(Chunk { text: String::new(), line: n as u32 + 1 });
+        }
+        out.last_mut().unwrap().text += line;
+    }
+    out
+}
+
+/// The path in `use lib/shapes`, and where its last name stands. Anything else is an
+/// error, which the compiler tells.
+fn used(c: &Chunk) -> Option<(String, Pos)> {
+    let line = c.text.lines().next()?.split('#').next()?;
+    let path = line.strip_prefix("use ")?;
+    let parts: Vec<&str> = path.split('/').map(str::trim).collect();
+    let up = parts.iter().take_while(|p| **p == "..").count();
+    let word = |p: &&str| !p.is_empty() && !p.starts_with(|c: char| c.is_ascii_digit()) && p.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if up == parts.len() || !parts[up..].iter().all(word) {
+        return None;
+    }
+    let at = line.rfind(parts.last()?)?;
+    Some((parts.join("/"), Pos { line: c.line, col: line[..at].chars().count() as u32 + 1 }))
+}
 
 /// A program: the main file and everything it imports, directly or not.
 #[derive(Clone, PartialEq, Default)]
@@ -22,7 +56,7 @@ impl Sources {
         while i < s.files.len() {
             let dir = std::path::Path::new(&s.files[i].0).parent().map(|p| p.to_path_buf()).unwrap_or_default();
             for c in s.chunks_of(i).iter().filter(|c| c.text.starts_with("use ")) {
-                let Ok(Item::Import(n, pos)) = parse_item(c) else { continue };
+                let Some((n, pos)) = used(c) else { continue };
                 let path = n.split('/').take_while(|p| *p == "..").fold(dir.clone(), |d, _| match d.file_name() {
                     // `lib/..` is this folder, so that one file has one name.
                     Some(f) if f != ".." => d.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
@@ -59,9 +93,6 @@ impl Sources {
         v.retain(|c| i == 0 || !is_start(&c.text));
         v
     }
-    pub fn chunks(&self) -> Vec<Chunk> {
-        (0..self.files.len()).flat_map(|i| self.chunks_of(i)).collect()
-    }
     pub fn names(&self) -> Vec<&str> {
         self.files.iter().map(|f| f.0.as_str()).collect()
     }
@@ -79,126 +110,6 @@ impl Sources {
 /// Whether a piece of a file is the program itself.
 pub fn is_start(text: &str) -> bool {
     text.lines().next().is_some_and(|l| l.split('#').next().unwrap().trim_end() == "start")
-}
-
-pub struct Checked {
-    pub env: Env,
-    pub funcs: Vec<TFunc>,
-    pub diags: Vec<Diag>,
-}
-
-pub fn base_env() -> Env {
-    let mut env = Env::default();
-    let items: Vec<Item> = split(PRELUDE).iter().map(|c| parse_item(c).unwrap()).collect();
-    env.collect(&items.iter().collect::<Vec<_>>());
-    env
-}
-
-/// Checks a program. `crate::front` does the same with the compiler in Kinetica, which must
-/// give exactly the same.
-pub fn check(chunks: &[Chunk]) -> Checked {
-    let mut diags = vec![];
-    let mut items = vec![];
-    // What the pieces that cannot be read were going to define.
-    let mut broken: Vec<String> = vec![];
-    for c in chunks {
-        match parse_item(c) {
-            Ok(i) => items.push(i),
-            Err(d) => {
-                diags.push(d);
-                let mut w = c.text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty());
-                if matches!(w.next(), Some("to" | "thing" | "kind" | "fn" | "test" | "struct" | "enum" | "const" | "def" | "class")) {
-                    broken.extend(w.next().map(String::from));
-                }
-            }
-        }
-    }
-    let mut env = base_env();
-    diags.extend(env.collect(&items.iter().collect::<Vec<_>>()));
-    let mut funcs = vec![];
-    for it in &items {
-        let Item::Fn(f) = it else { continue };
-        let (t, d) = check_fn(&env, f);
-        if let Some(f) = t {
-            funcs.extend(f.inner.iter().cloned());
-            funcs.push(f);
-        }
-        diags.extend(d);
-    }
-    // Functions for any type, once for each group of types they are called with.
-    let mut done = std::collections::HashSet::new();
-    let mut i = 0;
-    while i < funcs.len() {
-        for n in std::mem::take(&mut funcs[i].needs) {
-            if !done.insert(n.name.clone()) {
-                continue;
-            }
-            let (t, d) = check_need(&env, &n);
-            for d in d {
-                if !diags.iter().any(|o: &Diag| o.pos == d.pos && o.code == d.code) {
-                    diags.push(d);
-                }
-            }
-            if let Some(t) = t {
-                funcs.extend(t.inner.iter().cloned());
-                funcs.push(t);
-            }
-        }
-        i += 1;
-    }
-    diags.extend(parallel_misuse(&funcs));
-    // A broken function must not make its callers look wrong.
-    diags.retain(|d| !(matches!(d.code, "E201" | "E216" | "E219" | "E227") && broken.iter().any(|b| d.msg.contains(&format!("`{b}`")))));
-    diags.sort_by_key(|d| d.pos);
-    diags.dedup();
-    Checked { env, funcs, diags }
-}
-
-/// Functions that run in parallel cannot use the screen or read input.
-fn parallel_misuse(funcs: &[TFunc]) -> Vec<Diag> {
-    let mut starts: Vec<(String, Pos, &str)> = vec![];
-    for f in funcs {
-        crate::lower::walk_stmts(&f.body, &mut |e| {
-            if let TK::Parallel(n, _) = &e.k {
-                starts.push((n.clone(), e.pos, "in parallel"));
-                // A function that is written in place.
-                if let TK::Parallel(_, a) = &e.k
-                    && let Some(TK::Closure(c, _) | TK::FnRef(c)) = a.get(1).map(|a| &a.k).filter(|_| n.is_empty())
-                {
-                    starts.last_mut().unwrap().0 = c.clone();
-                }
-            }
-            if let TK::Inline("bg", a) = &e.k
-                && let TK::Closure(n, _) = &a[0].k
-            {
-                starts.push((n.clone(), e.pos, "in the background"));
-            }
-        });
-    }
-    if starts.is_empty() {
-        return vec![];
-    }
-    let by: HashMap<&str, &TFunc> = funcs.iter().map(|f| (f.name.as_str(), f)).collect();
-    let mut out = vec![];
-    for (n, pos, how) in starts {
-        let (mut seen, mut todo, mut what) = (vec![n.clone()], vec![n.clone()], None);
-        while let Some(f) = todo.pop().and_then(|n| by.get(n.as_str())) {
-            crate::lower::walk_stmts(&f.body, &mut |e| match &e.k {
-                TK::Call(c, _) | TK::Parallel(c, _) | TK::FnRef(c) | TK::Closure(c, _) if !seen.contains(c) => {
-                    seen.push(c.clone());
-                    todo.push(c.clone());
-                }
-                TK::Rt(s, _) if ["screen_", "draw_", "window_", "app_", "scene_"].iter().any(|p| s.starts_with(p)) => what = Some("draws on the screen"),
-                TK::Rt(s, _) if s.starts_with("web_") || s.starts_with("page_") => what = Some("runs a web server"),
-                TK::Rt("input", _) => what = Some("reads input"),
-                _ => {}
-            });
-        }
-        if let Some(w) = what {
-            out.push(Diag::new("E227", pos, format!("{} {w}, so it cannot run {how}", if n.starts_with('<') { "this".into() } else { format!("`{n}`") })).hint("compute there, then draw or ask in `start`"));
-        }
-    }
-    out
 }
 
 /// A program needs a place to start.

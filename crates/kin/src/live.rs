@@ -2,7 +2,7 @@
 
 use crate::diag::Diag;
 use crate::front;
-use crate::parser::split;
+use crate::project::split;
 use crate::project::Sources;
 use crate::project::fixes::State;
 use crate::{problems, report};

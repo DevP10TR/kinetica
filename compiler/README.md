@@ -1,6 +1,6 @@
 # The compiler of Kinetica, written in Kinetica
 
-`kin.exe` uses this compiler for `run`, `build`, `check`, `test`, `live`, `fix` and the shell.
+`kin.exe` uses this compiler for everything that reads a program: `run`, `build`, `check`, `test`, `live`, `fix`, `short`, `nice`, `read`, `edit`, `convert` and the shell. There is no other one.
 
 | Part | Files |
 |---|---|
@@ -10,6 +10,7 @@
 | register code | `lift.kin`, `uses.kin`, `lower.kin`, `compute.kin`, `code.kin` |
 | code for LLVM | `llvm.kin` |
 | the shell | `shell.kin` |
+| `short`, `nice`, `read`, `edit`, `convert` | `form.kin` |
 | questions and answers | `desk.kin`: `kin.exe` sends a program as text and gets errors or code back |
 
 ## The seed
@@ -23,12 +24,11 @@ cargo build --release
 cargo test -p kin
 ```
 
-If the change alters the code that programs get, make the seed twice: the second one is made by the new compiler.
+If the change alters the code that programs get, make the seed twice: the second one is made by the new compiler. If a new seed does not work, `git checkout compiler/kin.seed` brings the last good one back.
 
 ## What is still in Rust
 
-- LLVM and Cranelift, which make machine code (LLVM itself is C++), the linker and the library that programs run on.
-- The first compiler: `crates/kin/src/check.rs` and `lower.rs`. It made the first seed. `KIN_RUST=1` uses it, and so does `kin.exe` if the compiler here ever stops with an error; it prints a note then.
-- `kin short`, `nice`, `edit`, `read` and `convert`, which use the first parser.
+- Cranelift, which makes machine code for `kin run`, and the way to LLVM (which is C++) for `kin build`.
+- The linker, the commands of `kin`, and the library that programs run on.
 
-Tests keep both compilers equal: `kin parts same FILES` compares errors, code and types, and the seed must come out byte for byte the same from both.
+The first compiler was written in Rust. It made the first seed and was removed when the one here had taken over all of its work; both had made this compiler byte for byte the same.
