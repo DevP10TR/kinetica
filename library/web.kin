@@ -1,0 +1,887 @@
+# Websites and small servers: HTTP/1.1.
+use base
+use boxes
+use browser
+use dates
+use files
+use look
+use more
+use motion
+use net
+use pattern
+use tables
+
+to setsockopt(s:uint,level:int,what:int,p:uint,n:int)->int from "ws2_32.dll"
+to GetFinalPathNameByHandleW(h:uint,p:uint,n:uint,how:uint)->int from "kernel32.dll"
+to GetCurrentProcessId()->int from "kernel32.dll"
+
+const S_WEB=176
+const S_WEB_AT=184
+const S_LIVE=192
+const S_TALKS=200
+const S_TALKS_N=208
+const S_BUSY=216
+const S_COUNT=224
+
+const MAX_HEAD=32768
+const MAX_BODY=10485760
+const MAX_FILE=67108864
+# From the first letter of a request to the end of its head, and of its body.
+const HEAD_TIME=10000
+const BODY_TIME=60000
+const READ_TIME=5000
+# Connections at the same time; each has a thread.
+const MAX_TALKS=1000
+const PLAIN="text/plain; charset=utf-8"
+const HTML="text/html; charset=utf-8"
+
+thing Pair(k:text,v:text)
+thing Request(method:text="",target:text="",path:text="",query:[Pair]=[],form:[Pair]=[],headers:[Pair]=[],cookies:[Pair]=[],body:text="",keep:flag=false,code:int=0,wrong:text="")
+# `extra` has whole lines, each with its end. The body is memory of its own.
+thing Response(status:int,kind_:text,extra:text,p:uint,n:int)
+
+to new_response(status:int,kind_:text,extra:text,body:text)->Response
+ n=size_of(body)
+ p=mem.make(n+1)
+ copy_bytes(p,mem.at(body)+16,n)
+ give Response(status:status,kind_:own(kind_),extra:own(extra),p:p,n:n)
+
+to pair_value(v:[Pair],name:text)->text
+ each x in v:if x.k==name:give x.v
+ give ""
+
+# In a header there may be no new line.
+to clean(s:text)->text:give s.replace("\r","").replace("\n","").replace("\0","")
+
+to header_line(k:text,v:text)->text:give "{clean(k)}: {clean(v)}\r\n"
+
+# `%C5%BC` as letters; `plus`: a `+` is a space.
+to from_percent(s:text,plus:flag)->text
+ b=buffer()
+ n=size_of(s)
+ i=0
+ while i<n
+  c=byte_of(s,i)
+  if c==37 and i+2<n
+   x=hex_value(byte_of(s,i+1))
+   y=hex_value(byte_of(s,i+2))
+   if x>=0 and y>=0
+    b.add_byte(x*16+y)
+    i+=3
+    continue
+  b.add_byte(plus and c==43?32:c)
+  i+=1
+ give b.checked
+
+to to_percent(s:text)->text
+ b=buffer()
+ each i in 0..size_of(s)
+  c=byte_of(s,i)
+  if c>=48 and c<=57 or c>=65 and c<=90 or c>=97 and c<=122 or c is 45 or 95 or 46 or 126:b.add_byte(c)
+  else
+   b.add_byte(37)
+   b.add_byte(byte_of("0123456789ABCDEF",c>>4))
+   b.add_byte(byte_of("0123456789ABCDEF",c&15))
+ give b.finish
+
+to read_pairs(s:text)->[Pair]
+ v:[Pair]=[]
+ if s=="":give v
+ each x in s.split("&"):if x!="":v.push(Pair(k:from_percent(text_before(x,"="),true),v:from_percent(text_after(x,"="),true)))
+ give v
+
+to read_cookies(headers:[Pair])->[Pair]
+ v:[Pair]=[]
+ each h in headers
+  if h.k=="cookie"
+   each x in h.v.split(";")
+    t=x.trim
+    name=text_before(t,"=").trim
+    if name!="" and t.contains("="):v.push(Pair(k:name,v:text_after(t,"=").trim))
+ give v
+
+to new_request(method:text,target:text,headers:[Pair],body:text,old:flag)->Request
+ whole=text_before(target,"#")
+ how=pair_value(headers,"connection").lower
+ give Request(method:method,target:whole,path:from_percent(text_before(whole,"?"),false),query:read_pairs(text_after(whole,"?")),form:read_pairs(body),headers:headers,cookies:read_cookies(headers),body:body,keep:old?how.contains("keep-alive"):not how.contains("close"))
+
+to own_pairs(v:[Pair])->[Pair]
+ o:[Pair]=[]
+ each x in v:o.push(Pair(k:own(x.k),v:own(x.v)))
+ give o
+
+# Another thread gets a request that shares nothing with this one.
+to own_request(r:Request)->Request
+ give Request(method:own(r.method),target:own(r.target),path:own(r.path),query:own_pairs(r.query),form:own_pairs(r.form),headers:own_pairs(r.headers),cookies:own_pairs(r.cookies),body:own(r.body),keep:r.keep)
+
+# ---- files that a browser may have ----
+
+# The whole real name of a file inside of the current folder, or "". Nothing hidden, such as `.env`.
+to safe_path(p:text)->text
+ if p=="" or size_of(p)>4096 or has_zero(p) or p.contains(":"):give ""
+ n=p.replace("\\","/")
+ if n.starts_with("/"):give ""
+ rel=""
+ each x in n.split("/")
+  if x=="" or x==".":continue
+  if x.starts_with("."):give ""
+  rel+=(rel==""?"":"\\")+x
+ if rel=="":give ""
+ base=real_name(current_folder())
+ full=real_name(current_folder()+"\\"+rel)
+ if base=="" or full=="":give ""
+ if not base.ends_with("\\"):base+="\\"
+ # Windows also knows `.git` as `GIT~1`, so the real names are looked at once more.
+ if not full.starts_with(base):give ""
+ each x in part_of(full,size_of(base),size_of(full)).split("\\"):if x.starts_with("."):give ""
+ give full
+
+to real_name(name:text)->text
+ w=wide_path(name)
+ h=CreateFileW(w,0,7,0,3,0x2000000,0)
+ mem.free(w)
+ if no_handle(h):give ""
+ p=mem.make(65600)
+ n=GetFinalPathNameByHandleW(h,p,32700,0)
+ t=n>0 and n<32700?from_wide(p,n):""
+ mem.free(p)
+ CloseHandle(h)
+ give t
+
+to mime(path:text)->text
+ k=size_of(path)-1
+ while k>=0 and byte_of(path,k)!=46:k-=1
+ match part_of(path,k+1,size_of(path)).lower
+  "html","htm":give "text/html; charset=utf-8"
+  "css":give "text/css; charset=utf-8"
+  "js","mjs":give "text/javascript; charset=utf-8"
+  "json":give "application/json; charset=utf-8"
+  "txt":give "text/plain; charset=utf-8"
+  "md":give "text/markdown; charset=utf-8"
+  "csv":give "text/csv; charset=utf-8"
+  "xml":give "application/xml"
+  "svg":give "image/svg+xml"
+  "png":give "image/png"
+  "jpg","jpeg":give "image/jpeg"
+  "gif":give "image/gif"
+  "webp":give "image/webp"
+  "ico":give "image/x-icon"
+  "pdf":give "application/pdf"
+  "wasm":give "application/wasm"
+  "mp3":give "audio/mpeg"
+  "mp4":give "video/mp4"
+  "woff2":give "font/woff2"
+  else:give "application/octet-stream"
+
+# ---- one connection ----
+
+to timeout(s:uint,what:int,ms:int)
+ p=mem.make(8)
+ mem.put(p,0,ms)
+ setsockopt(s,0xffff,what,p,4)
+ mem.free(p)
+
+# Reads more. 0: the other side has ended, -1: it is broken or too slow.
+to more_bytes(s:uint,mut b:Buffer,end_:int)->int
+ if end_>0
+  left=end_-GetTickCount64()
+  if left<=0:give -1
+  if left<READ_TIME:timeout(s,0x1006,left)
+ b.room(8192)
+ n=recv(s,b.p+uint(b.n),min(b.most-b.n,1<<30),0)
+ if n>0:b.n+=n
+ give n<0?-1:n
+
+to send_all(s:uint,p:uint,n:int)->flag
+ at=0
+ while at<n
+  k=send(s,p+uint(at),min(n-at,1<<30),0)
+  if k<=0:give false
+  at+=k
+ give true
+
+# The place after the empty line, or -1.
+to end_of_head(b:Buffer,from_:int)->int
+ i=max(from_,0)
+ while i+4<=b.n
+  if mem.get1(b.p+uint(i),3)==10 and mem.get4(b.p+uint(i),0)==0x0a0d0a0d:give i+4
+  i+=1
+ give -1
+
+to end_of_line(b:Buffer,from_:int)->int
+ i=from_
+ while i+2<=b.n
+  if mem.get2(b.p+uint(i),0)==0x0a0d:give i
+  i+=1
+ give -1
+
+to forget_bytes(mut b:Buffer,n:int)
+ i=0
+ left=b.n-n
+ while i+8<=left
+  mem.put(b.p+uint(i),0,mem.get(b.p+uint(n+i),0))
+  i+=8
+ while i<left
+  mem.put1(b.p+uint(i),0,mem.get1(b.p+uint(n+i),0))
+  i+=1
+ b.n=left
+
+# `code` 0 is a request, 1 the end of the connection, others go to the client with `wrong`.
+to no_request(code:int,wrong:text)->Request:give Request(code:code,wrong:wrong)
+
+to is_name(t:text)->flag
+ each i in 0..size_of(t)
+  c=byte_of(t,i)
+  if not (c>=48 and c<=57 or c>=65 and c<=90 or c>=97 and c<=122 or c==45 or c==95):give false
+ give t!=""
+
+to read_request(s:uint,mut b:Buffer,most:int)->Request
+ while b.n>=2 and mem.get2(b.p,0)==0x0a0d:b.forget_bytes(2)
+ # A client that sends one letter now and then may not hold its place for long.
+ end_=b.n>0?GetTickCount64()+HEAD_TIME:0
+ head=end_of_head(b,0)
+ while head<0
+  if b.n>MAX_HEAD:give no_request(431,"header too large")
+  had=b.n
+  k=more_bytes(s,mut b,end_)
+  if k<0 or k==0 and b.n==0:give no_request(1,"")
+  if k==0:give no_request(400,"bad request")
+  if end_==0:end_=GetTickCount64()+HEAD_TIME
+  head=end_of_head(b,had-3)
+ if head>MAX_HEAD:give no_request(431,"header too large")
+ lines=text_at(b.p,head-4).split("\r\n")
+ method=text_before(lines[0]," ")
+ rest=text_after(lines[0]," ")
+ version=text_after(rest," ")
+ target=text_before(rest," ")
+ if not rest.contains(" "):give no_request(400,"bad request line")
+ good=method!="" and size_of(method)<=16
+ each i in 0..size_of(method):if byte_of(method,i)<65 or byte_of(method,i)>90:good=false
+ if not good:give no_request(400,"bad method")
+ good=target.starts_with("/") and size_of(target)<=8192
+ each i in 0..size_of(target):if byte_of(target,i)<=32 or byte_of(target,i)==127:good=false
+ if not good:give no_request(400,"bad target")
+ if version!="HTTP/1.1" and version!="HTTP/1.0":give no_request(400,"bad version")
+ headers:[Pair]=[]
+ size=-1
+ coded=0
+ chunked=false
+ wait_=false
+ each i in 1..lines.len
+  h=lines[i]
+  if h=="":continue
+  name=text_before(h,":").lower
+  # A space before `:` or a line that goes on is read in another way by some servers.
+  if not h.contains(":") or not is_name(name):give no_request(400,"bad header")
+  v=text_after(h,":").trim
+  headers.push(Pair(k:name,v:v))
+  if headers.len>100:give no_request(431,"too many headers")
+  if name=="transfer-encoding"
+   coded+=1
+   chunked=v.lower=="chunked"
+  else if name=="expect":wait_=wait_ or v.lower.contains("100-continue")
+ each h in headers
+  if h.k=="content-length"
+   n=rt_str_is_digits(h.v)==0 or size_of(h.v)>18?-1:parse_int(h.v)??-1
+   if n<0:give no_request(400,"bad content-length")
+   if n>most:give no_request(413,"body too large")
+   if size>=0 and size!=n:give no_request(400,"bad content-length")
+   size=n
+ # Two servers in a row could disagree about where such a request ends.
+ if coded>1 or coded==1 and not (chunked and size<0 and version=="HTTP/1.1"):give no_request(400,"bad transfer-encoding")
+ if wait_ and version=="HTTP/1.1"
+  t="HTTP/1.1 100 Continue\r\n\r\n"
+  send_all(s,mem.at(t)+16,size_of(t))
+ end_=GetTickCount64()+BODY_TIME
+ body=""
+ at=head
+ if chunked
+  o=buffer()
+  code=read_chunks(s,mut b,mut at,mut o,end_,most)
+  if code!=0
+   mem.free(o.p)
+   give no_request(code,code==413?"body too large":"bad chunk")
+  body=o.checked
+ else if size>0
+  b.room(head+size-b.n)
+  while b.n<head+size
+   k=more_bytes(s,mut b,end_)
+   if k<0:give no_request(1,"")
+   if k==0:give no_request(400,"incomplete body")
+  body=text_at(b.p+uint(head),size)
+  at=head+size
+ b.forget_bytes(at)
+ give new_request(method,target,headers,body,version=="HTTP/1.0")
+
+# 0, or the number of what is wrong.
+to read_chunks(s:uint,mut b:Buffer,mut at:int,mut o:Buffer,end_:int,most:int)->int
+ while true
+  z=end_of_line(b,at)
+  while z<0
+   if b.n-at>64:give 400
+   k=more_bytes(s,mut b,end_)
+   if k<=0:give k<0?1:400
+   z=end_of_line(b,at)
+  t=text_before(text_at(b.p+uint(at),z-at),";").trim
+  if t=="" or size_of(t)>16 or not hex_only(t):give 400
+  size=size_of(t)==16?most+1:hex_number(t,0)
+  at=z+2
+  if size>most or o.n+size>most:give 413
+  if size==0:break
+  while b.n<at+size+2
+   k=more_bytes(s,mut b,end_)
+   if k<=0:give k<0?1:400
+  if mem.get2(b.p+uint(at+size),0)!=0x0a0d:give 400
+  o.add_bytes(b.p+uint(at),size)
+  at+=size+2
+ # Lines after the last part, up to an empty one.
+ while true
+  z=end_of_line(b,at)
+  while z<0
+   if b.n-at>MAX_HEAD:give 400
+   k=more_bytes(s,mut b,end_)
+   if k<=0:give k<0?1:400
+   z=end_of_line(b,at)
+  empty=z==at
+  at=z+2
+  if empty:give 0
+ give 0
+
+to hex_only(t:text)->flag
+ each i in 0..size_of(t):if hex_value(byte_of(t,i))<0:give false
+ give true
+
+to status_name(code:int)->text
+ match code
+  200:give "OK"
+  201:give "Created"
+  202:give "Accepted"
+  204:give "No Content"
+  301:give "Moved Permanently"
+  302:give "Found"
+  303:give "See Other"
+  304:give "Not Modified"
+  307:give "Temporary Redirect"
+  308:give "Permanent Redirect"
+  400:give "Bad Request"
+  401:give "Unauthorized"
+  403:give "Forbidden"
+  404:give "Not Found"
+  405:give "Method Not Allowed"
+  408:give "Request Timeout"
+  409:give "Conflict"
+  413:give "Payload Too Large"
+  415:give "Unsupported Media Type"
+  429:give "Too Many Requests"
+  431:give "Request Header Fields Too Large"
+  500:give "Internal Server Error"
+  501:give "Not Implemented"
+  502:give "Bad Gateway"
+  503:give "Service Unavailable"
+  else:give ""
+
+# Sends it and frees its body.
+to send_response(s:uint,r:Response,head_only:flag,keep:flag)->flag
+ name=status_name(r.status)
+ b=buffer()
+ b.put_text("HTTP/1.1 {r.status}")
+ if name!="":b.put_text(" "+name)
+ b.put_text("\r\n")
+ if r.kind_!="":b.put_text("Content-Type: {clean(r.kind_)}\r\n")
+ # A browser may not guess another kind of file than the one that is written here.
+ b.put_text("X-Content-Type-Options: nosniff\r\nContent-Length: {r.n}\r\nConnection: {keep?"keep-alive":"close"}\r\n")
+ b.put_text(r.extra)
+ b.put_text("\r\n")
+ if not head_only and r.n<=65536:b.add_bytes(r.p,r.n)
+ ok=send_all(s,b.p,b.n)
+ if ok and not head_only and r.n>65536:ok=send_all(s,r.p,r.n)
+ mem.free(b.p)
+ mem.free(r.p)
+ give ok
+
+to is_address(name:text)->flag
+ if name.contains(":")
+  each i in 0..size_of(name)
+   c=byte_of(name,i)
+   if hex_value(c)<0 and c!=58 and c!=46:give false
+  give true
+ v=name.split(".")
+ if v.len!=4:give false
+ each x in v
+  n=size_of(x)<=3?port_of(x):-1
+  if n<0 or n>255 or size_of(x)>1 and x.starts_with("0"):give false
+ give true
+
+# Names of this computer, addresses, and the names in KIN_HOST (a server behind another one).
+to own_name(host:text)->flag
+ name=text_before(host,":")
+ if host.starts_with("["):name=text_before(host,"]").replace("[","")
+ name=name.lower
+ if name=="" or name=="localhost" or name.ends_with(".localhost") or is_address(name):give true
+ each h in (variable("KIN_HOST")??"").replace(","," ").split(" "):if h.lower==name:give true
+ give false
+
+# ---- a server ----
+
+# Several threads use it: how many, its socket, whether it ends, whether only this computer may ask,
+# the largest body, 1 when it shows pages, the box for requests, the function of the program, its name.
+const V_SOCKET=8
+const V_STOP=16
+const V_LOCAL=24
+const V_MOST=32
+const V_PAGES=40
+const V_BOX=48
+const V_VISIT=56
+const V_ID=64
+
+to new_server(port:int,all:flag,tries:int)->uint
+ net_ready()
+ left=tries
+ while true
+  s=new_socket(2)
+  a=empty_memory(16)
+  mem.put2(a,0,2)
+  mem.put1(a,2,port>>8&255)
+  mem.put1(a,3,port&255)
+  if not all:mem.put4(a,4,0x0100007f)
+  ok=not no_handle(s)
+  if ok:ok=bind(s,a,16)==0
+  if ok:ok=listen(s,128)==0
+  mem.free(a)
+  if ok
+   v=empty_memory(72)
+   mem.put(v,0,1)
+   mem.put(v,V_SOCKET,int(s))
+   mem.put(v,V_LOCAL,int(not all))
+   give v
+  if not no_handle(s):closesocket(s)
+  # Our own server from a moment ago may still hold the port.
+  if left==0:give 0
+  left-=1
+  Sleep(10)
+ give 0
+
+to end_server(v:uint)
+ mem.put(v,V_STOP,1)
+ closesocket(uint(mem.get(v,V_SOCKET)))
+ if mem.get(v,V_BOX)!=0:close_box(uint(mem.get(v,V_BOX)))
+ leave_server(v)
+
+to leave_server(v:uint)
+ if not let_go(S_TALKS,v):give
+ if mem.get(v,V_BOX)!=0:drop_box(uint(mem.get(v,V_BOX)))
+ if mem.get(v,V_ID)!=0:drop_text(uint(mem.get(v,V_ID)))
+ mem.free(v)
+
+to use_server(v:uint)
+ lock(S_TALKS)
+ mem.put(v,0,mem.get(v,0)+1)
+ unlock(S_TALKS)
+
+to accepts(v:uint)->int
+ while mem.get(v,V_STOP)==0
+  s=accept(uint(mem.get(v,V_SOCKET)),0,0)
+  if no_handle(s)
+   if mem.get(v,V_STOP)==0:Sleep(20)
+   continue
+  use_server(v)
+  t=mem.make(16)
+  mem.put(t,0,int(v))
+  mem.put(t,8,int(s))
+  if not on_thread(dll.entry(talks),t)
+   closesocket(s)
+   mem.free(t)
+   leave_server(v)
+ leave_server(v)
+ give 0
+
+to talks(t:uint)->int
+ v=uint(mem.get(t,0))
+ s=uint(mem.get(t,8))
+ mem.free(t)
+ lock(S_TALKS)
+ n=shared_at(S_TALKS_N)
+ share(S_TALKS_N,n+1)
+ unlock(S_TALKS)
+ timeout(s,0x1005,READ_TIME)
+ timeout(s,0x1006,READ_TIME)
+ p=mem.make(8)
+ mem.put(p,0,1)
+ setsockopt(s,6,1,p,4)
+ mem.free(p)
+ if n>=MAX_TALKS:send_response(s,new_response(503,PLAIN,"","too many connections\n"),false,false)
+ else:talk_with(v,s)
+ shutdown(s,1)
+ closesocket(s)
+ lock(S_TALKS)
+ share(S_TALKS_N,shared_at(S_TALKS_N)-1)
+ unlock(S_TALKS)
+ leave_server(v)
+ thread_kept_ends()
+ give 0
+
+# Answers requests on one connection until it ends.
+# A server for this computer answers only to its names. Otherwise a strange website could give its
+# own name the address 127.0.0.1 and read the pages.
+to talk_with(v:uint,s:uint)
+ b=buffer()
+ while mem.get(v,V_STOP)==0
+  r=read_request(s,mut b,mem.get(v,V_MOST))
+  if r.code==1:break
+  if r.code!=0
+   send_response(s,new_response(r.code,PLAIN,"",r.wrong+"\n"),false,false)
+   break
+  if mem.get(v,V_LOCAL)!=0 and not own_name(pair_value(r.headers,"host"))
+   send_response(s,new_response(403,PLAIN,"","this server answers only to localhost; for another name set KIN_HOST=example.com\n"),false,false)
+   break
+  a=mem.get(v,V_PAGES)!=0?page_response(v,r):program_response(v,r)
+  if a.status==0:break
+  if not send_response(s,a,r.method=="HEAD",r.keep) or not r.keep:break
+ mem.free(b.p)
+
+# ---- a server whose requests the program answers itself: `web.next` ----
+
+thing Incoming(r:Request,reply:uint)
+
+to new_incoming(r:Request,reply:uint)->Incoming:give Incoming(r:own_request(r),reply:reply)
+
+to count_busy(n:int)
+ lock(S_TALKS)
+ share(S_BUSY,shared_at(S_BUSY)+n)
+ unlock(S_TALKS)
+
+to program_response(v:uint,r:Request)->Response
+ if r.path=="/__kin_live" and (r.method=="GET" or r.method=="HEAD")
+  p=uint(mem.get(v,V_ID))
+  give new_response(200,PLAIN,"",piece(p+16,mem.get(p,8)))
+ count_busy(1)
+ reply=new_box(4,2)
+ e=mem.give(new_incoming(r,reply))
+ if not put_box(uint(mem.get(v,V_BOX)),e):drop_thing(3,e)
+ got=get_box(reply,60000)
+ close_box(reply)
+ drop_box(reply)
+ a=Response(status:0,kind_:"",extra:"",p:0,n:0)
+ if got!=0:a=mem.take(got)
+ count_busy(-1)
+ give a
+
+# Leaves a box; the last one empties it. Whoever waits for an answer to something in it learns that
+# there will be none.
+to drop_box(b:uint)
+ if not leave_box(b):give
+ mem.put(b,B_CLOSED,1)
+ while true
+  e=get_box(b,0)
+  if e==0:break
+  drop_thing(mem.get(b,B_KIND),e)
+ mem.free(b)
+
+to end_reply(b:uint)
+ if b==0:give
+ close_box(b)
+ drop_box(b)
+
+to drop_thing(kind_:int,p:uint)
+ match kind_
+  1:drop_answer(p)
+  2:drop_event(p)
+  3
+   i:Incoming=mem.take(p)
+   end_reply(i.reply)
+  else
+   r:Response=mem.take(p)
+   mem.free(r.p)
+
+thing Web(server:uint,script:[text],has:flag=false,r:Request,reply:uint=0,answered:flag=true,status:int=200,cookies:[Pair]=[],parts:[Pair]=[])
+
+# The server of the program, while `S_WEB` is locked. `server` 1 has only a script and no network,
+# 0 is no server.
+to take_web()->Web
+ lock(S_WEB)
+ p=uint(shared_at(S_WEB_AT))
+ share(S_WEB_AT,0)
+ if p==0:give Web(server:0,script:[],r:Request())
+ w:Web=mem.take(p)
+ give w
+
+to keep_web(w:Web)
+ if w.server!=0:share(S_WEB_AT,int(mem.give(w)))
+ unlock(S_WEB)
+
+to respond(mut w:Web,status:int,kind_:text,extra:text,p:uint,n:int)->flag
+ if not w.has or w.answered
+  mem.free(p)
+  give false
+ all=extra
+ each c in w.cookies
+  name=no_marks(c.k,true)
+  if name!="":all+=header_line("Set-Cookie","{name}={no_marks(c.v,false)}; Path=/; HttpOnly; SameSite=Lax")
+ w.cookies=[]
+ w.answered=true
+ w.status=200
+ if w.reply!=0
+  e=mem.give(sent_response(status,kind_,all,p,n))
+  if not put_box(w.reply,e):drop_thing(4,e)
+  drop_box(w.reply)
+  w.reply=0
+  give true
+ mem.flush()
+ t="{w.r.method} {w.r.target} -> {status} {kind_}"
+ body=text_at(p,n)
+ if w.r.method!="HEAD" and n>0:t+="\n"+(body.ends_with("\n")?part_of(body,0,size_of(body)-1):body)
+ mem.free(p)
+ say t
+ mem.flush()
+ give true
+
+to sent_response(status:int,kind_:text,extra:text,p:uint,n:int)->Response:give Response(status:status,kind_:own(kind_),extra:own(extra),p:p,n:n)
+
+to respond_text(mut w:Web,status:int,kind_:text,extra:text,body:text)->flag
+ n=size_of(body)
+ p=mem.make(n+1)
+ copy_bytes(p,mem.at(body)+16,n)
+ give respond(mut w,status,kind_,extra,p,n)
+
+# A name or a value of a cookie without what would end it.
+to no_marks(s:text,name:flag)->text
+ b=buffer()
+ p=mem.at(s)+16
+ z=p+uint(size_of(s))
+ while p<z
+  c=letter_at(p)
+  p+=uint(letter_wide(c))
+  if c<32 or c>=127 and c<160 or c==59 or c==44 or name and (c==61 or c==32):continue
+  b.add_letter(c)
+ give b.finish
+
+to end_request(mut w:Web)
+ if w.has and not w.answered:respond_text(mut w,404,PLAIN,"","not found\n")
+ w.has=false
+ w.status=200
+ w.cookies=[]
+
+to rt_web_close()
+ w=take_web()
+ if w.server==0
+  unlock(S_WEB)
+  give
+ end_request(mut w)
+ if w.server>1:end_server(w.server)
+ w.server=0
+ keep_web(w)
+ # The program may end right after this: let the last answers go out first.
+ each i in 0..200
+  if shared_at(S_BUSY)==0:break
+  Sleep(5)
+
+to open_web(port:int,all:flag)->int
+ if port<1 or port>65535:give 0
+ again=shared_at(S_WEB_AT)!=0
+ rt_web_close()
+ lock(S_COUNT)
+ n=shared_at(S_COUNT+8)+1
+ share(S_COUNT+8,n)
+ unlock(S_COUNT)
+ id="{hex_plain(time.now())}{hex_plain(GetCurrentProcessId())}{hex_plain(n)}"
+ lock(S_WEB)
+ old=uint(shared_at(S_LIVE))
+ share(S_LIVE,int(mem.give(own(id))))
+ if old!=0:drop_text(old)
+ unlock(S_WEB)
+ script=variable("KIN_WEB")
+ if let t=script
+  v:[text]=[]
+  each l in t.replace("\r\n","\n").replace("\r","\n").split("\n")
+   each x in l.split(" ; "):if x.trim!="":v.push(x.trim)
+  start_web(1,v)
+  give 1
+ s=new_server(port,all,again?50:0)
+ if s==0:give 0
+ mem.put(s,V_MOST,MAX_BODY)
+ mem.put(s,V_BOX,int(new_box(3,1)))
+ mem.put(s,V_ID,int(mem.give(own(id))))
+ use_server(s)
+ if not on_thread(dll.entry(accepts),s)
+  leave_server(s)
+  end_server(s)
+  give 0
+ start_web(s,[])
+ give 1
+
+to start_web(s:uint,script:[text])
+ w=take_web()
+ w.server=s
+ w.script=script
+ keep_web(w)
+
+to hex_plain(n:int)->text
+ t=""
+ v=n
+ while v>0 or t==""
+  t=part_of("0123456789abcdef",v&15,(v&15)+1)+t
+  v>>=4
+ give t
+
+to rt_web_open(port:int)->int:give open_web(port,false)
+to rt_web_open_all(port:int)->int:give open_web(port,true)
+
+to rt_web_next()->int
+ w=take_web()
+ end_request(mut w)
+ server=w.server
+ if server==0
+  unlock(S_WEB)
+  give 0
+ if server==1
+  line=""
+  while line=="" and w.script.len>0
+   line=w.script[0].trim
+   w.script.remove(0)
+  k=0
+  while k<size_of(line) and byte_of(line,k)!=32 and byte_of(line,k)!=9:k+=1
+  rest=part_of(line,k,size_of(line)).trim
+  z=0
+  while z<size_of(rest) and byte_of(rest,z)!=32 and byte_of(rest,z)!=9:z+=1
+  ok=k>0 and rest.starts_with("/")
+  if ok
+   w.r=new_request(part_of(line,0,k),part_of(rest,0,z),[],part_of(rest,z,size_of(rest)).trim,false)
+   w.has=true
+   w.answered=false
+  keep_web(w)
+  give int(ok)
+ b=uint(mem.get(server,V_BOX))
+ use_box(b)
+ keep_web(w)
+ got:uint=0
+ while got==0
+  got=get_box(b,100)
+  if got==0
+   if box_closed(b):break
+   # Between the waits the program can be stopped.
+   mem.check_stop()
+ drop_box(b)
+ if got==0:give 0
+ i:Incoming=mem.take(got)
+ w=take_web()
+ if w.server==0
+  unlock(S_WEB)
+  end_reply(i.reply)
+  give 0
+ w.r=i.r
+ w.reply=i.reply
+ w.has=true
+ w.answered=false
+ keep_web(w)
+ give 1
+
+# ---- what the request says ----
+
+to asked()->Request
+ w=take_web()
+ r=w.has?own_request(w.r):Request()
+ keep_web(w)
+ give r
+
+to rt_web_method()->text:give asked().method
+to rt_web_path()->text:give asked().path
+to rt_web_query(name:text)->text:give pair_value(asked().query,name)
+to rt_web_form(name:text)->text:give pair_value(asked().form,name)
+to rt_web_body()->text:give asked().body
+to rt_web_header(name:text)->text:give pair_value(asked().headers,name.lower)
+to rt_web_cookie(name:text)->text:give pair_value(asked().cookies,name)
+
+to rt_web_part(name:text)->text
+ w=take_web()
+ t=own(pair_value(w.parts,name))
+ keep_web(w)
+ give t
+
+to rt_web_match(pattern:text)->int
+ w=take_web()
+ w.parts=[]
+ ps=pattern.split("/")
+ xs=w.r.path.split("/")
+ ok=w.has and pattern.starts_with("/") and w.r.path.starts_with("/") and ps.len==xs.len
+ if ok
+  each i in 0..ps.len
+   if ps[i].starts_with(":")
+    if size_of(ps[i])==1 or xs[i]=="":ok=false
+    else:w.parts.push(Pair(k:own(part_of(ps[i],1,size_of(ps[i]))),v:xs[i]))
+   else if ps[i]!=xs[i]:ok=false
+ if not ok:w.parts=[]
+ keep_web(w)
+ give int(ok)
+
+# ---- answers ----
+
+to answer_with(kind_:text,t:text)
+ w=take_web()
+ respond_text(mut w,w.status,kind_,"",t)
+ keep_web(w)
+
+to rt_web_html(t:text):answer_with(HTML,t)
+to rt_web_text(t:text):answer_with(PLAIN,t)
+to rt_web_json(t:text):answer_with("application/json; charset=utf-8",t)
+
+to rt_web_redirect(path:text)
+ w=take_web()
+ respond_text(mut w,w.status>=300 and w.status<400?w.status:302,PLAIN,header_line("Location",path),"")
+ keep_web(w)
+
+to rt_web_status(code:int)
+ w=take_web()
+ if code>=100 and code<=599 and w.has and not w.answered:w.status=code
+ keep_web(w)
+
+to rt_web_set_cookie(name:text,v:text)
+ w=take_web()
+ if w.has and not w.answered:w.cookies.push(Pair(k:own(name),v:own(v)))
+ keep_web(w)
+
+to rt_web_file(name:text)->int
+ full=safe_path(name)
+ if full=="":give 0
+ f=facts(full)
+ if f.what<0 or f.what&A_FOLDER!=0 or f.size>MAX_FILE:give 0
+ d=read_all(full)
+ if d.p==0:give 0
+ w=take_web()
+ ok=respond(mut w,w.status,mime(name),"",d.p,d.n)
+ keep_web(w)
+ give int(ok)
+
+to html_of(t:text)->text
+ b=buffer()
+ b.add_escaped(t)
+ give b.finish
+
+to add_escaped(mut b:Buffer,t:text)
+ p=mem.at(t)+16
+ n=size_of(t)
+ a=0
+ each i in 0..n
+  c=mem.get1(p+uint(i),0)
+  if c>62 or c!=38 and c!=60 and c!=62 and c!=34 and c!=39:continue
+  b.add_bytes(p+uint(a),i-a)
+  a=i+1
+  match c
+   38:b.put_text("&amp;")
+   60:b.put_text("&lt;")
+   62:b.put_text("&gt;")
+   34:b.put_text("&quot;")
+   else:b.put_text("&#39;")
+ b.add_bytes(p+uint(a),n-a)
+
+to rt_web_escape(t:text)->text:give html_of(t)
+to rt_web_url(t:text)->text:give to_percent(t)
+
+to rt_web_page(title:text,body:text)->text
+ give "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{html_of(title)}</title>\n<style>{plain_css()}</style>\n</head>\n<body>\n<main>\n{body}\n</main>\n</body>\n</html>\n"
+
+to rt_web_live()->text
+ lock(S_WEB)
+ p=uint(shared_at(S_LIVE))
+ id=p==0?"":piece(p+16,mem.get(p,8))
+ unlock(S_WEB)
+ give "<script>(function()\{var v=\"{id}\";function check()\{fetch(\"/__kin_live\",\{cache:\"no-store\"\}).then(function(r)\{return r.text()\}).then(function(t)\{if(t&&t!==v)location.reload()\}).catch(function()\{\})\}setInterval(check,1000)\})();</script>"

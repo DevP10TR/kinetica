@@ -1,0 +1,155 @@
+# How parts look: `white on blue to purple round 10 border gray pad 20`. For websites; apps still
+# have theirs in `crates/runtime/src/style.rs`.
+use base
+use files
+use unicode
+
+# A color is 0x1RRGGBB, or one of these two. -1: nothing is said about it.
+const ACCENT=0x2000000
+# Black or white, what is easier to read on the color behind.
+const READABLE=0x3000000
+
+thing Look(color:int=-1,back:int=-1,back2:int=-1,border:int=-1,accent:int=-1,into:int=-1,glow:int=-1,bold:int=-1,hidden:int=-1,floating:int=-1,mono:int=-1,align:int=-1,round_:num=-1.0,pad:num=-1.0,gap:num=-1.0,wide_:num=-1.0,high:num=-1.0,size:num=-1.0,wrong:text="")
+
+const LOOK_WORDS="a color, `on` COLOR, `to` COLOR, bold, plain, hidden, shown, floating, left, center, right, round N, border COLOR, flat, pad N, gap N, wide N, high N, accent COLOR, and on websites mono, size N, into COLOR, glow COLOR"
+const LOOK_PARTS="page bar weak title text link button input list head card tabs check slider progress chart scroll line bubble name steps prompt status code plus minus menu message pane split tab palette tip editor number select found keyword string comment digit function type shell"
+
+to split_words(t:text)->[text]
+ v:[text]=[]
+ p=mem.at(t)+16
+ n=size_of(t)
+ a=0
+ i=0
+ while i<n
+  c=letter_at(p+uint(i))
+  k=letter_wide(c)
+  if is_space(c)
+   if i>a:v.push(part_of(t,a,i))
+   a=i+k
+  i+=k
+ if n>a:v.push(part_of(t,a,n))
+ give v
+
+# A copy that only its owner has, for another thread.
+to own(t:text)->text:give piece(mem.at(t)+16,size_of(t))
+
+# A number as short as it can be: `20`, not `20.0`.
+to short(x:num)->text
+ t="{x}"
+ give t.ends_with(".0")?part_of(t,0,size_of(t)-2):t
+
+to hex_number(t:text,a:int)->int
+ v=0
+ each i in a..size_of(t)
+  h=hex_value(byte_of(t,i))
+  if h<0:give -1
+  v=v<<4|h
+ give v
+
+to color_named(n:text)->int
+ match n
+  "black":give 0x000000
+  "red":give 0xe5484d
+  "green":give 0x30a46c
+  "yellow":give 0xf5d90a
+  "blue":give 0x3b82f6
+  "magenta":give 0xc850c0
+  "cyan":give 0x22b8cf
+  "white","bright_white":give 0xffffff
+  "gray","grey":give 0x8b8d98
+  "orange":give 0xf76b15
+  "pink":give 0xf472b6
+  "purple":give 0x8e4ec6
+  "brown":give 0x92613a
+  "bright_red":give 0xff6369
+  "bright_green":give 0x4cc38a
+  "bright_yellow":give 0xffef5c
+  "bright_blue":give 0x70b8ff
+  "bright_magenta":give 0xe879f9
+  "bright_cyan":give 0x67e8f9
+  "bright_black":give 0x60646c
+  else:give -1
+
+# 0xRRGGBBAA, or -1.
+to color_whole(w:text)->int
+ if w=="none":give 0
+ if w.starts_with("#")
+  v=hex_number(w,1)
+  if v<0:give -1
+  if size_of(w)==7:give v<<8|255
+  give size_of(w)==9?v:-1
+ v=color_named(w)
+ give v<0?-1:v<<8|255
+
+to look_color(w:text)->int
+ if w=="accent":give ACCENT
+ if w=="readable":give READABLE
+ v=w.starts_with("#")?(size_of(w)==7?hex_number(w,1):-1):color_named(w)
+ give v<0?-1:v|0x1000000
+
+# Reads a style; `wrong` says what is wrong with it.
+to read_look(t:text)->Look
+ s=Look()
+ v=split_words(t)
+ on=false
+ i=0
+ while i<v.len
+  w=v[i]
+  i+=1
+  next=i<v.len?look_color(v[i]):-1
+  if w is "on" or "into" or "glow" or "border" or w=="to" and on or w=="accent" and next>=0
+   if next<0
+    s.wrong="`{w}` needs a color after it"
+    give s
+   i+=1
+   match w
+    "on"
+     on=true
+     s.back=next
+     s.back2=-1
+    "to":s.back2=next
+    "into":s.into=next
+    "glow":s.glow=next
+    "border":s.border=next
+    else:s.accent=next
+   continue
+  match w
+   "flat":s.border=0
+   "mono":s.mono=1
+   "bold":s.bold=1
+   "plain":s.bold=0
+   "hidden":s.hidden=1
+   "shown":s.hidden=0
+   "floating":s.floating=1
+   "left":s.align=0
+   "center":s.align=1
+   "right":s.align=2
+   "round","pad","gap","wide","high","size"
+    n=i<v.len?parse_num(v[i])??-1.0:-1.0
+    i+=1
+    if not (n>=0.0 and n<=10000.0)
+     s.wrong="`{w}` needs a number after it, like `{w} 10`"
+     give s
+    match w
+     "round":s.round_=n
+     "pad":s.pad=n
+     "gap":s.gap=n
+     "wide":s.wide_=n
+     "size":s.size=n
+     else:s.high=n
+   else
+    s.color=look_color(w)
+    if s.color<0
+     s.wrong="`{w}` is not a word of a style: {LOOK_WORDS}"
+     give s
+ give s
+
+# What is wrong with the name of a part, or "".
+to wrong_part(name:text)->text
+ v=split_words(name)
+ first_=v.len>0?v[0]:""
+ if first_!="" and (" "+LOOK_PARTS+" ").contains(" {first_} "):give ""
+ give "there is no part `{first_}`: {LOOK_PARTS}"
+
+to readable_on(back:int)->int
+ give (back>>16&255)*3+(back>>8&255)*6+(back&255)>1500?0x1101014:0x1ffffff

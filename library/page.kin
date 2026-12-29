@@ -1,0 +1,1089 @@
+# Websites from ready parts, without HTML: `web.run(8080,visit)`.
+#
+# Every visitor has a thread that runs `visit`. After something happened in the browser the function
+# draws the whole page again, and the browser changes only what is different.
+use base
+use boxes
+use browser
+use files
+use look
+use more
+use motion
+use pattern
+use tables
+use unicode
+use web
+
+const S_PLACES=240
+const S_PLACES_AT=248
+const S_SHOWN=256
+const S_SHOWN_AT=264
+const S_VISITED=272
+const S_TOLD=280
+# How many threads draw for visitors.
+const S_DRAWING=304
+# The visitor for whom this thread draws.
+const T_ME=24
+
+# Visitors at the same time, and bytes that a page may send at once: what people type.
+const MOST_VISITORS=2000
+const MOST_EVENT=2097152
+# A visitor who gives no sign for so long has left. Browsers slow down hidden pages to one sign per
+# minute.
+const GONE=180000
+
+thing Event(values_:{text:text}={},click:text="",path:text="",reply:uint=0)
+thing Answer(html:text="",outline:text="",side:text="",main:text="",title:text="",path:text="",say_:text="",every:num=0.0,cookies:[Pair]=[],links:[text]=[],broken:flag=false)
+
+# The page as far as it is drawn in this round.
+thing Draft(html:text="",side:text="",bar:text="",place:int=0,heads:[text]=[],contents:flag=false,outline:text="",opened:[text]=[],ids:{text:int}={},title:text="",named:flag=false,theme:text="",style:text="",wide_:flag=false,every:num=0.0,links:[text]=[],rules:text="",motions:int=0)
+
+# `values_` and `click` still have to be told to the program; `now` and `clicked` are what the
+# present round has.
+thing Visitor(id:text,box:uint,reply:uint=0,values_:{text:text}={},click:text="",now:{text:text}={},clicked:text="",path:text="/",moved:flag=false,fresh:flag=true,over:flag=false,file:flag,saved:{text:text},cookies:[Pair]=[],say_:text="",page:Draft)
+
+to drop_answer(p:uint)
+ a:Answer=mem.take(p)
+ if a.broken:give
+
+to drop_event(p:uint)
+ e:Event=mem.take(p)
+ end_reply(e.reply)
+
+# ---- all visitors ----
+
+# Where their events go. `used`: has done something; a page that was only fetched makes room first.
+thing Place(box:uint,since:int,used:flag)
+
+to take_places()->{text:Place}
+ lock(S_PLACES)
+ p=uint(shared_at(S_PLACES_AT))
+ share(S_PLACES_AT,0)
+ if p==0:give {}
+ m:{text:Place}=mem.take(p)
+ give m
+
+to keep_places(m:{text:Place})
+ if m.len>0:share(S_PLACES_AT,int(mem.give(m)))
+ unlock(S_PLACES)
+
+to add_place(id:text,box:uint)->flag
+ m=take_places()
+ gone_:uint=0
+ if m.len>=MOST_VISITORS
+  old=""
+  since=0
+  each k,p in m
+   if not p.used and (old=="" or p.since<since)
+    old=k
+    since=p.since
+  if old==""
+   keep_places(m)
+   give false
+  gone_=m[old].box
+  m.remove(old)
+ m[own(id)]=Place(box:box,since:GetTickCount64(),used:false)
+ keep_places(m)
+ if gone_!=0:end_reply(gone_)
+ give true
+
+# The box of a visitor, to be dropped, or 0.
+to box_of(id:text)->uint
+ m=take_places()
+ b:uint=0
+ if let p=m.get(id)
+  b=p.box
+  use_box(b)
+  m[id]=Place(box:b,since:p.since,used:true)
+ keep_places(m)
+ give b
+
+to forget_visitor(id:text)
+ m=take_places()
+ b:uint=0
+ if let p=m.get(id)
+  b=p.box
+  m.remove(id)
+ keep_places(m)
+ end_reply(b)
+
+to forget_visitors()
+ m=take_places()
+ v:[uint]=[]
+ each k,p in m:v.push(p.box)
+ keep_places({})
+ each b in v:end_reply(b)
+
+# ---- the visitor of this thread ----
+
+to rt_page_inside()->int:give int(mem.get(mem.thread()+T_ME,0)!=0)
+
+to on_page()->flag
+ if mem.get(mem.thread()+T_ME,0)!=0:give true
+ # Said once: nobody sees this part.
+ if shared_at(S_TOLD)==0
+  share(S_TOLD,1)
+  mem.flush()
+  mem.tell("note: a part of a page outside of `web.run` shows nothing; answer a request with `web.send`")
+ give false
+
+to me()->Visitor
+ at=mem.thread()+T_ME
+ v:Visitor=mem.take(uint(mem.get(at,0)))
+ mem.put(at,0,0)
+ give v
+
+to keep_me(v:Visitor):mem.put(mem.thread()+T_ME,0,int(mem.give(v)))
+
+to put(mut v:Visitor,html:text)
+ if v.page.place==1:v.page.side+=html
+ else if v.page.place==2:v.page.bar+=html
+ else:v.page.html+=html
+
+# A line for programs and AI models, which read no HTML.
+to tell(mut v:Visitor,t:text)
+ deep="  ".repeat(v.page.opened.len)
+ each l in t.lines:v.page.outline+="{deep}{l}\n"
+
+# The second part with the same label is `label~2`.
+to part_id(mut v:Visitor,kind_:text,label:text)->text
+ k="{kind_}:{label}"
+ n=(v.page.ids.get(k)??0)+1
+ v.page.ids[k]=n
+ give n==1?k:"{k}~{n}"
+
+to close_part(mut v:Visitor)
+ n=v.page.opened.len
+ if n==0:give
+ last_=v.page.opened[n-1]
+ v.page.opened.remove(n-1)
+ if last_=="aside" or last_=="bar":v.page.place=0
+ else:v.put(last_=="tile"?"</a>":"</div>")
+
+# Ends a round: whether the program has to go on.
+to round_over(mut v:Visitor)->flag
+ while not v.over
+  if v.fresh
+   v.fresh=false
+   v.page=Draft()
+   give true
+  # First what was typed, then the click, then a clean page with the result.
+  more_=v.now.len>0 or v.clicked!="" or v.moved
+  v.moved=false
+  v.now={}
+  v.clicked=""
+  if v.values_.len>0
+   v.now=v.values_
+   v.values_={}
+   v.fresh=true
+  else if v.click!=""
+   v.clicked=v.click
+   v.click=""
+   v.fresh=true
+  else if more_:v.fresh=true
+  else
+   answer_page(mut v)
+   wait_event(mut v)
+ give false
+
+to wait_event(mut v:Visitor)
+ p=get_box(v.box,GONE)
+ if p==0
+  v.over=true
+  forget_visitor(v.id)
+  give
+ e:Event=mem.take(p)
+ v.reply=e.reply
+ v.values_=e.values_
+ v.click=e.click
+ if e.path!="":v.path=e.path
+ v.moved=false
+ v.fresh=v.values_.len==0 and v.click==""
+
+to answer_page(mut v:Visitor)
+ if v.reply!=0:send_answer(v.reply,mem.give(page_answer(mut v)))
+ else
+  a=page_answer(mut v)
+  if a.broken:give
+ v.reply=0
+
+to send_answer(b:uint,a:uint)
+ if not put_box(b,a):drop_thing(1,a)
+ drop_box(b)
+
+to own_texts(v:[text])->[text]
+ o:[text]=[]
+ each x in v:o.push(own(x))
+ give o
+
+to page_answer(mut v:Visitor)->Answer
+ while v.page.opened.len>0:close_part(mut v)
+ d=v.page
+ v.page=Draft()
+ html=d.html
+ if d.contents and d.heads.len>1
+  links=""
+  each i in 0..d.heads.len:links+="<button data-h=\"h:{i}\">{d.heads[i]}</button>"
+  html="<div class=text>{html}</div><nav class=toc aria-label=\"On this page\"><b>On this page</b>{links}</nav>"
+ open="<div id=k{d.side==""?"":" class=sided"}{d.bar==""?"":" data-bar"}"
+ if d.theme!="":open+=" data-theme="+d.theme
+ if d.style!="":open+=" style=\"{d.style}\""
+ open+=">"
+ if d.rules!="":open+="<style>{d.rules}</style>"
+ if d.bar!="":open+="<header>{d.bar}</header>"
+ if d.side!="":open+="<aside><button class=mb data-m aria-label=Menu>Menu</button>{d.side}</aside>"
+ a=Answer(html:"{open}<main{d.wide_?" class=wide":""}>{html}</main></div>",outline:own(d.outline),side:own(open),main:own(html),title:own(d.title),path:own(v.path),say_:own(v.say_),every:d.every,cookies:own_pairs(v.cookies),links:own_texts(d.links))
+ v.say_=""
+ v.cookies=[]
+ give a
+
+# A runtime error ends only the page of one visitor. 0 when this thread has no visitor.
+to rt_page_broke(t:text)->int
+ if mem.get(mem.thread()+T_ME,0)==0:give 0
+ v=me()
+ mem.tell(t)
+ count_drawing(-1)
+ forget_visitor(v.id)
+ if v.reply!=0:send_answer(v.reply,mem.give(broken_answer(t)))
+ give 1
+
+to broken_answer(t:text)->Answer:give Answer(html:"Something went wrong on this page.",outline:"{t}\n",broken:true)
+
+# ---- the thread of a visitor ----
+
+# What it gets: the visitor and the function of the program.
+to new_visitor(id:text,box:uint,file:flag,cookies:[Pair])->Visitor
+ saved:{text:text}={}
+ each c in cookies:if c.k.starts_with("kin_"):saved[from_percent(part_of(c.k,4,size_of(c.k)),false)]=from_percent(c.v,false)
+ give Visitor(id:own(id),box:box,file:file,saved:saved,page:Draft())
+
+# Its box, to be dropped, and its name; 0 when there is no place.
+to begin_visit(f:uint,cookies:[Pair],file:flag,mut id:text)->uint
+ id=rt_hash_secret(16)
+ b=new_box(2,3)
+ if not add_place(id,b)
+  mem.free(b)
+  give 0
+ t=mem.make(16)
+ mem.put(t,0,int(mem.give(new_visitor(id,b,file,cookies))))
+ mem.put(t,8,int(f))
+ count_drawing(1)
+ if on_thread_of(dll.entry(visits),t,67108864):give b
+ count_drawing(-1)
+ v:Visitor=mem.take(uint(mem.get(t,0)))
+ mem.free(t)
+ drop_box(v.box)
+ forget_visitor(id)
+ drop_box(b)
+ give 0
+
+to visits(t:uint)->int
+ mem.prepare()
+ v:Visitor=mem.take(uint(mem.get(t,0)))
+ f:to()=mem.look(uint(mem.get(t,8)))
+ mem.free(t)
+ wait_event(mut v)
+ if not v.over:draw_for(v,f)
+ else:drop_box(v.box)
+ thread_kept_ends()
+ count_drawing(-1)
+ give 0
+
+to count_drawing(n:int)
+ lock(S_TALKS)
+ share(S_DRAWING,shared_at(S_DRAWING)+n)
+ unlock(S_TALKS)
+
+# The program ends right after this: let those threads end first.
+to wait_drawing()
+ each i in 0..100
+  if shared_at(S_DRAWING)<=0:break
+  Sleep(1)
+
+to draw_for(first_:Visitor,f:to())
+ keep_me(first_)
+ while true
+  f()
+  mem.flush()
+  # A function without a loop draws one page; it starts again for the next event.
+  v=me()
+  if not v.over and v.page.html!="" or v.page.side!=""
+   v.fresh=false
+   # Values given to a function that has ended are lost, so it gets no second round for them.
+   if round_over(mut v):v.fresh=true
+  else if not v.over
+   answer_page(mut v)
+   wait_event(mut v)
+  if v.over
+   end_reply(v.reply)
+   drop_box(v.box)
+   give
+  keep_me(v)
+
+# ---- answers to a browser ----
+
+to new_event(values_:[Pair],click:text,path:text,reply:uint)->Event
+ m:{text:text}={}
+ each x in values_:m[own(x.k)]=own(x.v)
+ give Event(values_:m,click:own(click),path:own(path),reply:reply)
+
+# Asks the visitor behind the box; "" as the path means that there is no answer.
+to ask_visitor(b:uint,values_:[Pair],click:text,path:text)->Answer?
+ reply=new_box(1,2)
+ e=mem.give(new_event(values_,click,path,reply))
+ if not put_box(b,e):drop_thing(2,e)
+ got=get_box(reply,60000)
+ close_box(reply)
+ drop_box(reply)
+ if got==0:give none
+ a:Answer=mem.take(got)
+ give a
+
+to whole_page(body:text,title:text,script:text)->text
+ give "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{html_of(title)}</title><style>{page_css()}</style><body><div id=all>{body}</div><div id=toast role=status></div><script>{script}</script></body></html>"
+
+# Text inside of a script.
+to in_script(t:text)->text
+ b=buffer()
+ b.add_byte(34)
+ p=mem.at(t)+16
+ z=p+uint(size_of(t))
+ while p<z
+  c=letter_at(p)
+  p+=uint(letter_wide(c))
+  if c>=48 and c<=57 or c>=65 and c<=90 or c>=97 and c<=122 or c is 32 or 46 or 44 or 33 or 63 or 58 or 45 or 95 or 47:b.add_byte(c)
+  else if c<65536:b.add_code(c)
+  else
+   b.add_code(0xd800+((c-65536)>>10))
+   b.add_code(0xdc00+((c-65536)&1023))
+ b.add_byte(34)
+ give b.finish
+
+to add_code(mut b:Buffer,c:int)
+ b.put_text("\\u")
+ each k in 0..4:b.add_byte(byte_of("0123456789abcdef",c>>(12-4*k)&15))
+
+# Whether anybody asked for a page since the last call.
+to rt_page_visited()->int
+ n=shared_at(S_VISITED)
+ share(S_VISITED,0)
+ give n
+
+to cookie_lines(a:Answer)->text
+ t=""
+ each c in a.cookies:t+=header_line("Set-Cookie","kin_{to_percent(c.k)}={to_percent(c.v)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
+ give t
+
+to page_response(s:uint,r:Request)->Response
+ share(S_VISITED,1)
+ if r.path=="/_kin"
+  if r.method!="POST":give new_response(405,PLAIN,"","")
+  id=pair_value(r.form,"s")
+  if pair_value(r.form,"x")!=""
+   forget_visitor(id)
+   give new_response(204,"","","")
+  b=box_of(id)
+  if b==0:give new_response(410,PLAIN,"","gone")
+  values_:[Pair]=[]
+  each x in r.form:if x.k.starts_with("v."):values_.push(Pair(k:part_of(x.k,2,size_of(x.k)),v:x.v))
+  got=ask_visitor(b,values_,pair_value(r.form,"c"),pair_value(r.form,"p"))
+  drop_box(b)
+  if let a=got
+   more_=cookie_lines(a)+header_line("X-Path",to_percent(a.path))+header_line("X-Title",to_percent(a.title))+header_line("X-Say",to_percent(a.say_))+header_line("X-Every",to_percent(short(a.every)))
+   give new_response(a.broken?500:200,HTML,more_,a.html)
+  give new_response(410,PLAIN,"","gone")
+ if r.path=="/_kin/file"
+  p=pair_value(r.query,"p")
+  full=is_shown(p)?safe_path(p):""
+  if full!=""
+   d=read_all(full)
+   if d.p!=0:give Response(status:200,kind_:mime(p),extra:"",p:d.p,n:d.n)
+  give new_response(404,PLAIN,"","not found")
+ if r.method!="GET" and r.method!="HEAD":give new_response(405,PLAIN,"","")
+ # Browsers ask for these on their own; they are no visitors.
+ if r.path=="/favicon.ico" or r.path=="/robots.txt" or r.path.starts_with("/.well-known/"):give new_response(404,PLAIN,"","not found")
+ id=""
+ b=begin_visit(uint(mem.get(s,V_VISIT)),r.cookies,false,mut id)
+ if b==0:give new_response(503,PLAIN,"","too many visitors")
+ got=ask_visitor(b,[],"",r.path)
+ drop_box(b)
+ if r.method=="HEAD" or got==none:forget_visitor(id)
+ if let a=got
+  if a.broken:give new_response(500,PLAIN,"",a.html)
+  script="const SID={in_script(id)},EVERY={short(a.every)},SAY={in_script(a.say_)};{page_js()}{live_js()}"
+  # Another website may not show this one inside of it and catch the clicks.
+  give new_response(200,HTML,cookie_lines(a)+"Cache-Control: no-store\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: same-origin\r\n",whole_page(a.html,a.title,script))
+ give new_response(504,PLAIN,"","the page takes too long")
+
+# `KIN_WEB="/ ; input Name=Ann ; click Add"`: a visit without a browser, printed as an outline.
+to visit_script(f:uint,steps:text)
+ mem.flush()
+ id=""
+ b=begin_visit(f,[],false,mut id)
+ if b==0:give
+ seen=""
+ before=""
+ each x in steps.replace("\n",";").split(";")
+  s=x.trim
+  if s=="":continue
+  word=text_before(s," ")
+  rest=text_after(s," ")
+  click=""
+  path=""
+  values_:[Pair]=[]
+  match word
+   "click":click="b:"+rest
+   "input":values_.push(Pair(k:"i:"+text_before(rest,"=").trim,v:text_after(rest,"=").trim))
+   "wait":sleep(int((parse_num(rest)??0.0)*1000.0))
+   else
+    if word.starts_with("/"):path=s
+    else:say "steps are: /path, click LABEL, input LABEL=VALUE, wait SECONDS"
+  got=ask_visitor(b,values_,click,path)
+  if let a=got
+   mem.flush()
+   say "> {s}"
+   if seen!=a.path and not a.broken:say "{a.path} {a.title}"
+   if a.say_!="":say "message {a.say_}"
+   # After the first look only what is different, to save reading.
+   if seen!=a.path or a.broken
+    if a.outline!="":say part_of(a.outline,0,size_of(a.outline)-1)
+   else
+    old=before.lines
+    new_=a.outline.lines
+    each l in old:if not new_.contains(l):say "- {l.trim_start}"
+    each l in new_:if not old.contains(l):say "+ {l.trim_start}"
+   if a.broken
+    mem.flush()
+    exit(1)
+   seen=a.path
+   before=a.outline
+  else:break
+ drop_box(b)
+ forget_visitor(id)
+ wait_drawing()
+ mem.flush()
+
+# The function of the program, which all threads may call.
+to for_all(f:to())->uint
+ p=mem.give(f)
+ q=mem.forever(p)
+ drop_code(mem.take(p))
+ give q
+
+# Taken only to be dropped.
+to drop_code(f:to())->int:give f==f?0:1
+
+to run_pages(port:int,f:to(),all:flag)->int
+ visit=for_all(f)
+ if let t=variable("KIN_WEB")
+  visit_script(visit,t)
+  give 1
+ if port<1 or port>65535:give 0
+ s=new_server(port,all,30)
+ if s==0:give 0
+ mem.put(s,V_MOST,MOST_EVENT)
+ mem.put(s,V_PAGES,1)
+ mem.put(s,V_VISIT,int(visit))
+ say "http://127.0.0.1:{port}"
+ mem.flush()
+ use_server(s)
+ if not on_thread(dll.entry(accepts),s):leave_server(s)
+ while not mem.stopping():Sleep(30)
+ end_server(s)
+ forget_visitors()
+ mem.check_stop()
+ give 1
+
+to rt_page_run(port:int,f:to(),code:int)->int:give run_pages(port,f,false)
+to rt_page_run_all(port:int,f:to(),code:int)->int:give run_pages(port,f,true)
+
+# Visits every page that can be reached by links and writes all of them into one file.
+to rt_page_write(file:text,f:to(),code:int)->int
+ visit=for_all(f)
+ todo=["/"]
+ seen={"/":true}
+ side=""
+ body=buffer()
+ first_=""
+ begun=false
+ ok=true
+ while todo.len>0 and ok
+  p=todo[todo.len-1]
+  todo.remove(todo.len-1)
+  id=""
+  b=begin_visit(visit,[],true,mut id)
+  if b==0
+   ok=false
+   break
+  got=ask_visitor(b,[],"",p)
+  drop_box(b)
+  forget_visitor(id)
+  if let a=got
+   if a.broken:ok=false
+   each i in 0..a.links.len
+    l=a.links[a.links.len-1-i]
+    if l.starts_with("/") and not seen.contains(l)
+     seen[l]=true
+     todo.push(l)
+   body.put_text("<main{a.html.contains("<main class=wide>")?" class=wide":""} data-p=\"{html_of(p)}\" data-t=\"{html_of(a.title)}\"{begun?" hidden":""}>{a.main}</main>")
+   if not begun
+    side=a.side
+    first_=a.title
+   begun=true
+  else:ok=false
+ all=body.finish
+ wait_drawing()
+ if not ok:give 0
+ script=page_js().replace("async function send()","var send=async function()")+file_js()
+ t=whole_page("{side}{all}</div>",first_,script)
+ give write_all(file,mem.at(t)+16,size_of(t),false)
+
+# ---- what a page does ----
+
+to rt_page_show()->int
+ if rt_page_inside()==0:give 0
+ v=me()
+ r=round_over(mut v)
+ keep_me(v)
+ give int(r)
+
+to rt_page_path()->text
+ # Outside of a page it is the path of the request that `web.next` gave.
+ if rt_page_inside()==0:give rt_web_path()
+ v=me()
+ t=v.path
+ keep_me(v)
+ give t
+
+to rt_page_go(p:text)
+ if not on_page():give
+ v=me()
+ if v.path!=p and p.starts_with("/")
+  v.path=p
+  v.moved=true
+ keep_me(v)
+
+to rt_page_refresh(s:num)
+ if not on_page():give
+ v=me()
+ v.page.every=s>0.0?max(s,0.2):0.0
+ keep_me(v)
+
+to rt_page_message(t:text)
+ if not on_page():give
+ v=me()
+ v.say_=t
+ keep_me(v)
+
+to rt_page_name(t:text)
+ if not on_page():give
+ v=me()
+ v.page.title=t
+ v.page.named=true
+ keep_me(v)
+
+to rt_page_save(n:text,t:text)
+ if not on_page():give
+ v=me()
+ o:[Pair]=[]
+ each c in v.cookies:if c.k!=n:o.push(c)
+ o.push(Pair(k:n,v:t))
+ v.cookies=o
+ v.saved[n]=t
+ keep_me(v)
+
+to rt_page_saved(n:text)->text
+ if rt_page_inside()==0:give ""
+ v=me()
+ t=v.saved.get(n)??""
+ keep_me(v)
+ give t
+
+# ---- look ----
+
+to rt_page_theme(t:text)
+ if not on_page():give
+ v=me()
+ v.page.theme=t=="dark" or t=="light"?t:""
+ keep_me(v)
+
+# A color for CSS, also two at once, `#0f172a|#e6edf3`; "" when it is none. `first_` gets the first one.
+to css_name(c:text,mut first_:int)->text
+ if c.contains("|")
+  a=css_name(text_before(c,"|"),mut first_)
+  other=0
+  b=css_name(text_after(c,"|"),mut other)
+  give a=="" or b==""?"":"light-dark({a},{b})"
+ v=color_whole(c)
+ if v<0:give ""
+ first_=v
+ give "#{hex2(v>>24)}{hex2(v>>16&255)}{hex2(v>>8&255)}{hex2(v&255)}"
+
+to hex2(n:int)->text:give part_of("0123456789abcdef",n>>4,(n>>4)+1)+part_of("0123456789abcdef",n&15,(n&15)+1)
+
+# Dark or light text, whichever reads better on a color.
+to ink_on(c:int)->text:give 0.299*num(c>>24)+0.587*num(c>>16&255)+0.114*num(c>>8&255)>147.9?"#111114":"#ffffff"
+
+to ink_for(c:text)->text
+ v=0
+ give css_name(c,mut v)==""?"#ffffff":ink_on(v)
+
+to rt_page_accent(c:text)
+ n=0
+ s=css_name(c,mut n)
+ if s=="" or not on_page():give
+ v=me()
+ v.page.style+="--main:{s};--on:light-dark({ink_for(text_before(c,"|"))},{ink_for(c.contains("|")?text_after(c,"|"):c)});"
+ keep_me(v)
+
+to rt_page_back(c:text)
+ n=0
+ s=css_name(c,mut n)
+ if s=="" or not on_page():give
+ v=me()
+ v.page.style+="--bg:{s};color-scheme:{ink_on(n)=="#ffffff"?"dark":"light"};"
+ keep_me(v)
+
+to rt_page_wide()
+ if not on_page():give
+ v=me()
+ v.page.wide_=true
+ keep_me(v)
+
+# ---- text ----
+
+# `code` and **strong** inside of a sentence.
+to rich(s:text)->text
+ if not s.contains("`") and not s.contains("*"):give html_of(s).replace("\n","<br>")
+ parts=s.split("`")
+ b=buffer()
+ each i in 0..parts.len
+  p=parts[i]
+  if i%2==1 and i+1<parts.len
+   b.put_text("<code>")
+   b.add_escaped(p)
+   b.put_text("</code>")
+   continue
+  if i%2==1:b.add_byte(96)
+  bold=p.split("**")
+  each j in 0..bold.len
+   both=j%2==1 and j+1<bold.len
+   if both:b.put_text("<b>")
+   else if j%2==1:b.put_text("**")
+   b.add_escaped(bold[j])
+   if both:b.put_text("</b>")
+ give b.finish.replace("\n","<br>")
+
+to is_word_of_kin(w:text)->flag:give w is "start" or "to" or "thing" or "kind" or "match" or "const" or "use" or "if" or "else" or "while" or "each" or "repeat" or "in" or "give" or "say" or "ask" or "break" or "continue" or "and" or "or" or "not" or "mut" or "let" or "true" or "false" or "none" or "test" or "expect"
+
+to is_big(c:int)->flag:give c>=65 and c<=90 or c>127 and lower_letter(c)!=c
+
+# Colors for Kinetica code.
+to painted(t:text)->text
+ b=buffer()
+ p=mem.at(t)+16
+ n=size_of(t)
+ i=0
+ while i<n
+  a=i
+  c=letter_at(p+uint(i))
+  class=""
+  if c==35
+   while i<n and mem.get1(p+uint(i),0)!=10:i+=1
+   class="o"
+  else if c==34
+   deep=0
+   i+=1
+   while i<n
+    x=mem.get1(p+uint(i),0)
+    if x==10 or x==34 and deep<=0:break
+    if x==92:i+=i+1<n?letter_wide(letter_at(p+uint(i+1))):0
+    else if x==123:deep+=1
+    else if x==125:deep-=1
+    i+=x<128?1:letter_wide(letter_at(p+uint(i)))
+   i=min(i+1,n)
+   class="s"
+  else if is_alphanumeric(c) or c==95
+   while i<n
+    x=letter_at(p+uint(i))
+    if not is_alphanumeric(x) and x!=95:break
+    i+=letter_wide(x)
+   w=part_of(t,a,i)
+   if is_word_of_kin(w):class="k"
+   else if is_big(c) or c>=48 and c<=57 or w is "int" or "uint" or "num" or "flag" or "text":class="t"
+   else if i<n and mem.get1(p+uint(i),0)==40:class="fn"
+  else:i+=letter_wide(c)
+  if class!="":b.put_text("<i class={class}>")
+  b.add_escaped(part_of(t,a,i))
+  if class!="":b.put_text("</i>")
+ give b.finish
+
+to rt_page_title(t:text)
+ if not on_page():give
+ v=me()
+ if v.page.title=="":v.page.title=t
+ v.tell("# "+t)
+ v.put("<h1>{rich(t)}</h1>")
+ keep_me(v)
+
+to rt_page_heading(t:text)
+ if not on_page():give
+ v=me()
+ v.tell("## "+t)
+ id=""
+ if v.page.place==0 and not v.page.opened.any(it is "card" or "tile" or "columns")
+  id=" id=\"h:{v.page.heads.len}\""
+  v.page.heads.push(html_of(t.replace("`","").replace("*","")))
+ v.put("<h2{id}>{rich(t)}</h2>")
+ keep_me(v)
+
+to put_words(t:text,open:text)
+ if not on_page():give
+ v=me()
+ v.tell(t)
+ v.put("{open}{rich(t)}</p>")
+ keep_me(v)
+
+to rt_page_text(t:text):put_words(t,"<p>")
+to rt_page_note(t:text):put_words(t,"<p class=note>")
+
+to rt_page_code(s:text,kind_:text)
+ if not on_page():give
+ t=s.trim_end
+ v=me()
+ v.tell("```\n{t}\n```")
+ v.put("<div class=src><pre>{kind_=="kin"?painted(t):html_of(t)}</pre><button class=cp data-c>Copy</button></div>")
+ keep_me(v)
+
+to put_only(t:text)
+ if not on_page():give
+ v=me()
+ v.put(t)
+ keep_me(v)
+
+to rt_page_line():put_only("<hr>")
+to rt_page_html(t:text):put_only(t)
+to rt_page_space(h:num):put_only("<div style=\"height:{short(max(0.0,min(h,4000.0)))}px\"></div>")
+
+to rt_page_list(xs:[text])
+ if not on_page():give
+ v=me()
+ b=buffer()
+ b.put_text("<ul>")
+ each x in xs
+  v.tell("- "+x)
+  b.put_text("<li>{rich(x)}</li>")
+ b.put_text("</ul>")
+ v.put(b.finish)
+ keep_me(v)
+
+to put_row(mut b:Buffer,r:[text],t:text)
+ b.put_text("<tr>")
+ each c in r:b.put_text("<{t}>{rich(c)}</{t}>")
+ b.put_text("</tr>")
+
+to rt_page_table(head:[text],rows:[[text]])
+ if not on_page():give
+ v=me()
+ b=buffer()
+ b.put_text("<table>")
+ if head.len>0:b.put_row(head,"th")
+ v.tell(head.join(" | "))
+ each r in rows
+  v.tell(r.join(" | "))
+  b.put_row(r,"td")
+ b.put_text("</table>")
+ v.put(b.finish)
+ keep_me(v)
+
+to rt_page_progress(part:num)
+ if not on_page():give
+ # Not a number is nothing.
+ x=part==part and part-part==0.0?int(max(0.0,min(part,1.0))*100.0+0.5):0
+ v=me()
+ v.tell("progress {x}%")
+ v.put("<div class=bar role=progressbar aria-valuenow={x}><i style=\"width:{x}%\"></i></div>")
+ keep_me(v)
+
+to good_link(t:text)->text
+ if t.starts_with("//"):give "#"
+ each p in ["/","#","https://","http://","mailto:"]:if t.starts_with(p):give t
+ give "#"
+
+to rt_page_link(t:text,to_:text)
+ if not on_page():give
+ a=good_link(to_)
+ v=me()
+ v.page.links.push(a)
+ v.tell("link {t} -> {a}")
+ v.put("<a href=\"{html_of(a)}\"{a==v.path and not v.file?" class=on aria-current=page":""}{a.starts_with("http")?" rel=noopener":""}>{rich(t)}</a> ")
+ keep_me(v)
+
+# ---- pictures and files ----
+
+to take_shown()->{text:flag}
+ lock(S_SHOWN)
+ p=uint(shared_at(S_SHOWN_AT))
+ share(S_SHOWN_AT,0)
+ if p==0:give {}
+ m:{text:flag}=mem.take(p)
+ give m
+
+to keep_shown(m:{text:flag})
+ if m.len>0:share(S_SHOWN_AT,int(mem.give(m)))
+ unlock(S_SHOWN)
+
+to no_files(m:{text:flag})->{text:flag}:give m.len<0?m:{}
+
+# Files that some page shows; nothing else is handed out.
+to is_shown(p:text)->flag
+ m=take_shown()
+ r=m.contains(p)
+ keep_shown(m)
+ give r
+
+to file_address(v:Visitor,p:text)->text
+ if v.file
+  full=safe_path(p)
+  t=""
+  if full!=""
+   d=read_all(full)
+   if d.p!=0
+    t=base64_of(d.p,d.n)
+    mem.free(d.p)
+  give "data:{mime(p)};base64,{t}"
+ m=take_shown()
+ if not m.contains(p):m[own(p)]=true
+ keep_shown(m)
+ give "/_kin/file?p={to_percent(p)}"
+
+to rt_page_image(p:text,w:num)
+ if not on_page():give
+ v=me()
+ v.tell("image "+p)
+ v.put("<img src=\"{file_address(v,p)}\"{w>0.0?" width="+short(w):""} alt=\"\">")
+ keep_me(v)
+
+to rt_page_file(t:text,p:text)
+ if not on_page():give
+ v=me()
+ v.tell("file {t} -> {p}")
+ k=size_of(p)
+ while k>0 and not is_bar(byte_of(p,k-1)):k-=1
+ v.put("<a href=\"{file_address(v,p)}\" download=\"{html_of(part_of(p,k,size_of(p)))}\">{rich(t)}</a> ")
+ keep_me(v)
+
+# The same as `draw.icon`: 24 x 24, drawn with lines.
+to rt_page_icon(size:num,color:text,paths:[text])
+ if not on_page():give
+ n=0
+ c=css_name(color,mut n)
+ s=""
+ each p in paths
+  own_="" 
+  line=p
+  k=find_bytes(p," ",0)
+  if k>=7 and p.starts_with("#")
+   own_=css_name(part_of(p,0,k),mut n)
+   line=part_of(p,k+1,size_of(p))
+  s+="<path{own_==""?"":" stroke=\"{own_}\""} pathLength=1 d=\"{html_of(line)}\"/>"
+ put_only("<svg class=i width={short(size)} height={short(size)} viewBox=\"0 0 24 24\" fill=none stroke=\"{c==""?"currentColor":c}\" stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true>{s}</svg>")
+
+# The picture that `draw` made, as a part of the page.
+to rt_page_drawing(w:num)
+ if rt_page_inside()==0:give
+ s=mem.drawing(w)
+ if s=="":give
+ v=me()
+ n=(v.page.ids.get("drawing")??0)+1
+ v.page.ids["drawing"]=n
+ # Names inside of a picture hold for the whole page.
+ v.put(s.replace("id=\"g","id=\"p{n}g").replace("url(#g","url(#p{n}g").replace("<path ","<path pathLength=\"1\" "))
+ keep_me(v)
+
+# ---- parts that people use ----
+
+to rt_page_button(t:text)->int
+ if not on_page():give 0
+ v=me()
+ id=v.part_id("b",t)
+ hit=v.clicked==id
+ v.tell("button "+part_of(id,2,size_of(id)))
+ v.put("<button class=b id=\"{html_of(id)}\">{rich(t)}</button>")
+ keep_me(v)
+ give int(hit)
+
+# A part with a value: its value now, and its id for HTML.
+to field_value(mut v:Visitor,label:text,old:text,mut id:text)->text
+ k=v.part_id("i",label)
+ t=v.now.get(k)??old
+ v.tell("input {part_of(k,2,size_of(k))} = {t}")
+ id=html_of(k)
+ give t
+
+to label_of(t:text)->text:give t==""?"":"<span>{rich(t)}</span>"
+
+to rt_page_input(l:text,old:text)->text
+ if not on_page():give old
+ v=me()
+ id=""
+ t=field_value(mut v,l,old,mut id)
+ e=html_of(t)
+ v.put("<label class=f>{label_of(l)}<input id=\"{id}\" value=\"{e}\" data-v=\"{e}\" autocomplete=off></label>")
+ keep_me(v)
+ give t
+
+to rt_page_password(l:text,old:text)->text
+ if not on_page():give old
+ v=me()
+ id=""
+ t=field_value(mut v,l,old,mut id)
+ v.put("<label class=f>{label_of(l)}<input type=password id=\"{id}\" data-v=\"{html_of(t)}\"></label>")
+ keep_me(v)
+ give t
+
+to rt_page_area(l:text,old:text,lines_:int)->text
+ if not on_page():give old
+ v=me()
+ id=""
+ t=field_value(mut v,l,old,mut id)
+ e=html_of(t)
+ v.put("<label class=f>{label_of(l)}<textarea id=\"{id}\" rows={max(1,min(lines_,60))} data-v=\"{e}\">\n{e}</textarea></label>")
+ keep_me(v)
+ give t
+
+to check_box(l:text,on:int,class:text)->int
+ if not on_page():give int(on!=0)
+ v=me()
+ id=""
+ t=field_value(mut v,l,on!=0?"true":"false",mut id)
+ e=html_of(t)
+ v.put("<label class=c><input type=checkbox{class} id=\"{id}\" data-v={e}{t=="true"?" checked":""}>{rich(l)}</label>")
+ keep_me(v)
+ give int(t=="true")
+
+to rt_page_check(l:text,on:int)->int:give check_box(l,on,"")
+to rt_page_toggle(l:text,on:int)->int:give check_box(l,on," class=sw role=switch")
+
+to rt_page_slider(l:text,x:num,from_:num,to_:num)->num
+ if not on_page():give max(min(from_,to_),min(x,max(from_,to_)))
+ whole=from_==num(int(from_)) and to_==num(int(to_)) and to_-from_>=10.0
+ v=me()
+ id=""
+ t=field_value(mut v,l,short(x),mut id)
+ e=html_of(t)
+ v.put("<label class=f>{label_of(l)}<input type=range id=\"{id}\" min={short(from_)} max={short(to_)} step={whole?"1":short(abs(to_-from_)/100.0)} value={e} data-v={e}></label>")
+ keep_me(v)
+ # The browser may send anything.
+ n=parse_num(t)??x
+ if n-n!=0.0:give x
+ give max(min(from_,to_),min(n,max(from_,to_)))
+
+to rt_page_choose(l:text,xs:[text],at:int)->int
+ if not on_page():give at
+ v=me()
+ id=""
+ t=field_value(mut v,l,"{at}",mut id)
+ o=""
+ each i in 0..xs.len:o+="<option value={i}{"{i}"==t?" selected":""}>{html_of(xs[i])}</option>"
+ v.put("<label class=f>{label_of(l)}<select id=\"{id}\" data-v=\"{html_of(t)}\">{o}</select></label>")
+ keep_me(v)
+ n=parse_int(t)??-1
+ give n>=0 and n<xs.len?n:at
+
+to rt_page_tabs(xs:[text],at:int)->int
+ if not on_page():give at
+ v=me()
+ id=""
+ t=field_value(mut v,"tabs","{at}",mut id)
+ o=""
+ each i in 0..xs.len:o+="<button role=tab data-t={i} aria-selected={"{i}"==t}>{html_of(xs[i])}</button>"
+ v.put("<div class=tabs role=tablist id=\"{id}\">{o}</div>")
+ keep_me(v)
+ n=parse_int(t)??-1
+ give n>=0 and n<xs.len?n:at
+
+# Finds among the links below it, in the browser.
+to rt_page_search(l:text)
+ e=html_of(l)
+ put_only("<input type=search data-s id=\"s:{e}\" placeholder=\"{e}\" aria-label=\"{e}\">")
+
+# ---- layout ----
+
+to open_part(html:text,name:text)
+ if not on_page():give
+ v=me()
+ v.tell(name)
+ v.put(html)
+ v.page.opened.push(name)
+ keep_me(v)
+
+to rt_page_row():open_part("<div class=row>","row")
+to rt_page_card():open_part("<div class=card>","card")
+to rt_page_columns(n:int):open_part("<div class=cols style=\"--n:{max(1,min(n,12))}\">","columns")
+
+# Until `web.end()`: how the parts in it appear and move.
+to rt_page_motion(t:text,pos:int)
+ m=read_motion(t)
+ if m.wrong!="":mem.fail("R09",pos,m.wrong)
+ if not on_page():give
+ v=me()
+ v.page.motions+=1
+ v.tell("motion")
+ # On another page it is another group, which appears again.
+ v.put("<div class=\"{m.class}\" id=\"{html_of("m:{v.path}:{v.page.motions}")}\" style=\"{m.vars}\">")
+ v.page.opened.push("motion")
+ keep_me(v)
+
+# A box with a look of its own, in the words of `kui.box`.
+to rt_page_box(t:text,pos:int)
+ wrong=""
+ s=both_css(t,"",mut wrong)
+ if wrong!="":mem.fail("R09",pos,wrong)
+ open_part("<div class=box style=\"{s}\">","box")
+
+to rt_page_style(name:text,t:text,pos:int)
+ wrong=wrong_part(name)
+ s=""
+ if wrong=="":s=both_css(t,name,mut wrong)
+ if wrong!="":mem.fail("R09",pos,wrong)
+ if not on_page():give
+ v=me()
+ v.page.rules+=s
+ keep_me(v)
+
+to open_place(name:text,n:int)
+ if not on_page():give
+ v=me()
+ v.tell(name=="aside"?"side":name)
+ v.page.opened.push(name)
+ v.page.place=n
+ keep_me(v)
+
+to rt_page_side():open_place("aside",1)
+# The line at the top, which stays while the page moves.
+to rt_page_bar():open_place("bar",2)
+
+to rt_page_end()
+ if not on_page():give
+ v=me()
+ close_part(mut v)
+ keep_me(v)
+
+# "On this page": the headings, at the right on a wide screen.
+to rt_page_contents()
+ if not on_page():give
+ v=me()
+ v.page.contents=true
+ keep_me(v)
+
+# A card that is a link as a whole.
+to rt_page_tile(to_:text)
+ if not on_page():give
+ a=good_link(to_)
+ v=me()
+ v.page.links.push(a)
+ v.tell("tile -> "+a)
+ v.put("<a class=tile href=\"{html_of(a)}\">")
+ v.page.opened.push("tile")
+ keep_me(v)

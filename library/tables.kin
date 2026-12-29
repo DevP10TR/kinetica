@@ -54,8 +54,11 @@ to table_get(k:int,id:int)->uint
  give v
 
 # Starts a thread that nobody waits for; `f` is an address from `dll.entry`.
-to on_thread(f:uint,x:uint)->flag
- h=CreateThread(0,8388608,f,x,0x10000,0)
+to on_thread(f:uint,x:uint)->flag:give on_thread_of(f,x,8388608)
+
+# With so much room for the calls in it.
+to on_thread_of(f:uint,x:uint,room_:int)->flag
+ h=CreateThread(0,uint(room_),f,x,0x10000,0)
  if h==0:give false
  CloseHandle(h)
  give true

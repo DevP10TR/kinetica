@@ -1,0 +1,221 @@
+# How parts of a website move, `rise 500 each 80 over lift`, and how a style becomes CSS.
+use base
+use files
+use look
+
+thing Motion(class:text="m",vars:text="",wrong:text="")
+
+const MOTION_WORDS="fade rise fall left right grow blur draw, N milliseconds, wait N, each N, over lift|grow|glow, float pulse spin flow (these never end), still (nothing on the page moves)"
+
+to read_ms(w:text)->int
+ n=0
+ if w=="" or size_of(w)>9:give -1
+ each i in 0..size_of(w)
+  c=byte_of(w,i)
+  if c<48 or c>57:give -1
+  n=10*n+c-48
+ give n<=600000?n:-1
+
+# The classes and variables of a group, or the word that is wrong.
+to read_motion(t:text)->Motion
+ m=Motion()
+ v=split_words(t)
+ time_="t"
+ i=0
+ while i<v.len
+  w=v[i]
+  i+=1
+  match w
+   "fade","rise","fall","left","right","grow","blur"
+    time_="t"
+    if not m.class.contains(" in"):m.class+=" in"
+    match w
+     "rise":m.vars+="--y:28px;"
+     "fall":m.vars+="--y:-28px;"
+     # It comes from this side.
+     "left":m.vars+="--x:-36px;"
+     "right":m.vars+="--x:36px;"
+     "grow":m.vars+="--s:.88;"
+     "blur":m.vars+="--b:10px;"
+     else:m.vars+=""
+   "still":m.class+=" still"
+   "draw"
+    time_="t"
+    m.class+=" dr"
+   "float","pulse","spin","flow"
+    time_="l"
+    m.class+=" "+w
+   "over"
+    o=i<v.len?v[i]:""
+    i+=1
+    if not (o is "lift" or "grow" or "glow")
+     m.wrong="`over` needs lift, grow or glow after it"
+     give m
+    m.class+=" o-"+o
+   "wait","each"
+    n=i<v.len?read_ms(v[i]):-1
+    i+=1
+    if n<0
+     m.wrong="`{w}` needs milliseconds after it, like `{w} 100`"
+     give m
+    m.vars+="--{w=="wait"?"w":"e"}:{n}ms;"
+   else
+    n=read_ms(w)
+    if n<0
+     m.wrong="`{w}` is not a word of a motion: {MOTION_WORDS}"
+     give m
+    m.vars+="--{time_}:{n}ms;"
+ give m
+
+# For the checker: "" when all is well.
+to rt_motion_wrong(t:text)->text:give read_motion(t).wrong
+
+to hex6(c:int)->text
+ b=buffer()
+ b.add_byte(35)
+ each k in 0..6:b.add_byte(byte_of("0123456789abcdef",c>>(20-4*k)&15))
+ give b.finish
+
+to css_color(c:int)->text:give c==ACCENT?"var(--main)":hex6(c)
+
+# A style in the words of `kui`, for one part or one box. `part` says what its colors mean.
+to css_of(s:Look,part:text)->text
+ o=""
+ back=s.back==0?-1:s.back
+ ink=""
+ if s.color>=0
+  # `readable`: what is easier to read on the color behind.
+  if s.color>ACCENT:ink=back>=0 and back!=ACCENT?css_color(readable_on(back)):"var(--on)"
+  else:ink=css_color(s.color)
+  match part
+   "page":o+="--ink:{ink};color:{ink};"
+   "progress","slider","check":o+="--main:{ink};"
+   "line":o+="border-color:{ink};"
+   else:o+="color:{ink};"
+ if back>=0
+  if s.back2>=0:o+="background:linear-gradient(90deg,{css_color(back)},{css_color(s.back2)});"
+  else if part=="page":o+="--bg:{css_color(back)};color-scheme:{back!=ACCENT and readable_on(back)&0xffffff>0x800000?"dark":"light"};"
+  else:o+="background:{css_color(back)};"
+ if s.border==0:o+="border-color:transparent;box-shadow:none;"
+ else if s.border>0:o+="border:1px solid {css_color(s.border)};"
+ if s.accent>=0 and s.accent!=ACCENT:o+="--main:{css_color(s.accent)};--on:{css_color(readable_on(s.accent))};"
+ if s.round_>=0.0:o+="border-radius:{short(s.round_)}px;"
+ if s.pad>=0.0:o+="padding:{short(s.pad)}px;"
+ if s.gap>=0.0:o+="margin:{short(s.gap)}px;"
+ if s.wide_>=0.0:o+="width:{short(s.wide_)}px;"
+ if s.high>=0.0:o+="min-height:{short(s.high)}px;"
+ if s.wide_>=0.0:o+="max-width:100%;"
+ if s.size>=0.0
+  n=s.size
+  # Large letters become smaller on a phone.
+  if n>30.0:o+="font-size:clamp({short(max(n*0.58,28.0))}px,{n/11.0:.2}vw,{short(n)}px);line-height:1.08;letter-spacing:-.025em;"
+  else:o+="font-size:{short(n)}px;"
+ if ink!="" and s.into>=0:o+="background:linear-gradient(100deg,{ink},{css_color(s.into)});background-clip:text;-webkit-text-fill-color:transparent;padding-bottom:.14em;"
+ if s.glow>=0:o+="box-shadow:0 0 90px -20px {css_color(s.glow)};"
+ if s.mono==1:o+="font-family:'Cascadia Mono','Cascadia Code',Consolas,monospace;font-variant-ligatures:none;"
+ if s.bold>=0:o+=s.bold==1?"font-weight:700;":"font-weight:400;"
+ if s.hidden>=0:o+=s.hidden==1?"display:none;":"display:revert;"
+ if s.align>=0
+  flex=s.align==0?"start":(s.align==1?"center":"end")
+  o+="text-align:{s.align==0?"left":(s.align==1?"center":"right")};justify-content:{flex};--al:{flex};"
+  if s.wide_>=0.0:o+=s.align==0?"margin-right:auto;":(s.align==1?"margin-left:auto;margin-right:auto;":"margin-left:auto;")
+ if s.floating==1:o+="position:fixed;left:50%;top:50%;translate:-50% -50%;z-index:9;max-height:90vh;overflow:auto;box-shadow:0 18px 60px #0007;"
+ give o
+
+# The rule for `button`, `button over` or `button Send`; "" for a part that websites do not have.
+to css_rule(name:text,s:Look)->text
+ part=text_before(name," ")
+ rest=text_after(name," ")
+ state=""
+ label=rest
+ k=size_of(rest)-1
+ while k>=0 and byte_of(rest,k)!=32:k-=1
+ last_=part_of(rest,k+1,size_of(rest))
+ if last_ is "over" or "focus" or "chosen"
+  state=last_
+  label=k>0?part_of(rest,0,k):""
+ at=""
+ match part
+  "page":at="#k"
+  "title":at="#k h1"
+  "bar":at="#k header"
+  "text":at="#k p"
+  "weak":at="#k .note"
+  "link":at="#k main a"
+  "button":at="#k .b"
+  "input","prompt":at="#k .f :is(input:not([type=range]),textarea,select)"
+  "list":at="#k ul"
+  "head":at="#k th"
+  "card":at="#k :is(.card,.tile)"
+  "tabs":at="#k .tabs button"
+  "check":at="#k .c"
+  "slider":at="#k [type=range]"
+  "progress":at="#k .bar"
+  "line":at="#k hr"
+  "code","editor":at="#k pre"
+  "menu":at="#k aside"
+  "message":at="#toast"
+  else:give ""
+ if part=="button" and label!=""
+  l=label
+  each c in ["\"","\\","<",">","\n"]:l=l.replace(c,"")
+  at+="[id=\"b:{l}\"]"
+ match state
+  "over":at+=":hover"
+  "focus":at+=":focus"
+  "chosen":at+=part=="tabs"?"[aria-selected=true]":".on"
+  else:at+=""
+ give "{at}\{{css_of(s,part)}\}"
+
+to text_before(t:text,mark:text)->text
+ k=find_bytes(t,mark,0)
+ give k<0?t:part_of(t,0,k)
+
+to text_after(t:text,mark:text)->text
+ k=find_bytes(t,mark,0)
+ give k<0?"":part_of(t,k+size_of(mark),size_of(t))
+
+# A style as CSS: a rule for the part `name`, or for a box when it is "". A color can be two,
+# `#0f172a|#e6edf3`: for the light and for the dark theme. `wrong` says what is wrong.
+to both_css(t:text,name:text,mut wrong:text)->text
+ if not t.contains("|"):give one_css(t,name,mut wrong)
+ a=one_css(one_side(t,0),name,mut wrong)
+ b=wrong==""?one_css(one_side(t,1),name,mut wrong):""
+ if wrong!="":give ""
+ each c in ["color-scheme:dark;","color-scheme:light;"]
+  a=a.replace(c,"")
+  b=b.replace(c,"")
+ # Both texts differ only in the colors.
+ o=""
+ i=0
+ j=0
+ while true
+  x=find_bytes(a,"#",i)
+  y=find_bytes(b,"#",j)
+  if x<0 or y<0:break
+  p=hex_end(a,x+1)
+  q=hex_end(b,y+1)
+  one=part_of(a,x,p)
+  two=part_of(b,y,q)
+  o+=part_of(a,i,x)+(one==two?one:"light-dark({one},{two})")
+  i=p
+  j=q
+ give o+part_of(a,i,size_of(a))
+
+to hex_end(t:text,from_:int)->int
+ i=from_
+ while i<size_of(t) and hex_value(byte_of(t,i))>=0:i+=1
+ give i
+
+to one_side(t:text,n:int)->text
+ o:[text]=[]
+ each w in split_words(t)
+  v=w.split("|")
+  o.push(n<v.len?v[n]:w)
+ give o.join(" ")
+
+to one_css(t:text,name:text,mut wrong:text)->text
+ s=read_look(t)
+ wrong=s.wrong
+ if wrong!="":give ""
+ give name==""?css_of(s,""):css_rule(name,s)

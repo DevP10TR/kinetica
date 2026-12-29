@@ -154,3 +154,9 @@ test "programs and work next to them"
  while bg.running(f):t+=bg.read(f)
  delete_file("found.txt")
  expect t.contains("found.txt\t2\t2\ttwo WORDS")
+
+test "what visitors of a website share"
+ expect shared.add("test n",5)==5 and shared.add("test n",-7)==-2
+ each x in ["a","b","a"]:shared.push("test l",x)
+ expect shared.remove("test l","a") and shared.list("test l")==["b","a"] and not shared.remove("test l","c")
+ expect web.escape("<a b='c'>&")=="&lt;a b=&#39;c&#39;&gt;&amp;" and web.url("a/b c")=="a%2Fb%20c"

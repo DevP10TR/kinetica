@@ -1,0 +1,154 @@
+# What all visitors of a website share: `shared.set`, `shared.list`. It can be kept in a file.
+use base
+use files
+use look
+use motion
+use tables
+
+const S_COMMON=288
+const S_COMMON_AT=296
+
+thing Common(texts:{text:text}={},lists:{text:[text]}={},file:text="")
+
+to take_common()->Common
+ lock(S_COMMON)
+ p=uint(shared_at(S_COMMON_AT))
+ share(S_COMMON_AT,0)
+ if p==0:give Common()
+ c:Common=mem.take(p)
+ give c
+
+to keep_common(c:Common)
+ share(S_COMMON_AT,int(mem.give(c)))
+ unlock(S_COMMON)
+
+to drop_common()
+ lock(S_COMMON)
+ p=uint(shared_at(S_COMMON_AT))
+ share(S_COMMON_AT,0)
+ unlock(S_COMMON)
+ if p!=0:drop_common_at(p)
+
+to drop_common_at(p:uint)
+ c:Common=mem.take(p)
+ if c.file=="":give
+
+to on_line(t:text)->text:give t.replace("\\","\\\\").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t")
+
+to off_line(t:text)->text
+ if not t.contains("\\"):give own(t)
+ b=buffer()
+ n=size_of(t)
+ i=0
+ while i<n
+  c=byte_of(t,i)
+  i+=1
+  if c==92 and i<n
+   c=byte_of(t,i)
+   i+=1
+   c=c==110?10:(c==114?13:(c==116?9:c))
+  b.add_byte(c)
+ give b.finish
+
+to write_common(c:Common)
+ if c.file=="":give
+ b=buffer()
+ b.put_text("kinetica shared 1\n")
+ ks=c.texts.keys
+ ks.sort()
+ each k in ks:b.put_text("t\t{on_line(k)}\t{on_line(c.texts[k])}\n")
+ ks=c.lists.keys
+ ks.sort()
+ each k in ks:each x in c.lists[k]:b.put_text("l\t{on_line(k)}\t{on_line(x)}\n")
+ # The old file stays whole until the new one is written.
+ new_=c.file+".new"
+ ok=write_all(new_,b.p,b.n,false)!=0
+ mem.free(b.p)
+ if ok
+  p=wide_path(new_)
+  q=wide_path(c.file)
+  ok=MoveFileExW(p,q,1)!=0
+  mem.free(p)
+  mem.free(q)
+ if not ok:mem.tell("cannot write {c.file}")
+
+# Keeps the shared values in a file. False when it holds something else or cannot be written.
+to rt_shared_file(name:text)->int
+ c=take_common()
+ if facts(name).what>=0
+  t=rt_read_file(name)??""
+  if not t.starts_with("kinetica shared 1\n")
+   keep_common(c)
+   give 0
+  c.texts={}
+  c.lists={}
+  v=t.lines
+  each i in 1..v.len
+   rest=text_after(v[i],"\t")
+   if not rest.contains("\t"):continue
+   k=off_line(text_before(rest,"\t"))
+   x=off_line(text_after(rest,"\t"))
+   if text_before(v[i],"\t")=="t":c.texts[k]=x
+   else
+    l=c.lists.get(k)??[]
+    l.push(x)
+    c.lists[k]=l
+ c.file=own(name)
+ write_common(c)
+ keep_common(c)
+ f=facts(name)
+ give int(f.what>=0 and f.what&A_FOLDER==0)
+
+to rt_shared_get(n:text)->text
+ c=take_common()
+ t=own(c.texts.get(n)??"")
+ keep_common(c)
+ give t
+
+to rt_shared_set(n:text,t:text)
+ c=take_common()
+ c.texts[own(n)]=own(t)
+ write_common(c)
+ keep_common(c)
+
+to rt_shared_add(n:text,by:int)->int
+ c=take_common()
+ a=parse_int(c.texts.get(n)??"")??0
+ v=a+by
+ # Stays at the end instead of turning around.
+ if by>0 and v<a:v=9223372036854775807
+ if by<0 and v>a:v=-9223372036854775807-1
+ c.texts[own(n)]="{v}"
+ write_common(c)
+ keep_common(c)
+ give v
+
+to rt_shared_push(n:text,t:text)
+ c=take_common()
+ if not c.lists.contains(n):c.lists[own(n)]=[]
+ c.lists[n].push(own(t))
+ write_common(c)
+ keep_common(c)
+
+to rt_shared_list(n:text)->[text]
+ c=take_common()
+ o:[text]=[]
+ each x in c.lists.get(n)??[]:o.push(own(x))
+ keep_common(c)
+ give o
+
+# By text and not by number: another visitor may have changed the list.
+to rt_shared_remove(n:text,t:text)->int
+ c=take_common()
+ at=-1
+ l=c.lists.get(n)??[]
+ each i in 0..l.len
+  if l[i]==t
+   at=i
+   break
+ l=[]
+ if at>=0
+  c.lists[n].remove(at)
+  write_common(c)
+ keep_common(c)
+ give int(at>=0)

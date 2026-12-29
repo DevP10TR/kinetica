@@ -71,3 +71,43 @@ pub fn by_library(t: &str, f: impl FnOnce(P) -> P) -> String {
     }
     s
 }
+
+pub extern "C" fn mem_tell(t: P) {
+    eprintln!("{}", unsafe { st(t) });
+}
+/// A thread of the library is about to run code of the program.
+pub extern "C" fn mem_prepare() {
+    prepare_thread()
+}
+pub extern "C" fn mem_stopping() -> i64 {
+    stopping() as i64
+}
+/// See `threads::forever`.
+pub extern "C" fn mem_forever(f: P) -> P {
+    unsafe { threads::forever(f) }
+}
+/// Whether this thread draws a page for a visitor of a website; `T_ME` in `library/page.kin`.
+pub fn on_page() -> bool {
+    unsafe { *((mem_thread() + 24) as *const i64) != 0 }
+}
+/// The error of a page concerns only its visitor.
+pub fn page_broke(t: &str) -> bool {
+    if !on_page() {
+        return false;
+    }
+    let p = mk_str(t);
+    lib!(page_broke(p => P) -> i64) != 0
+}
+/// Whether anybody asked for a page since the last call.
+pub fn visited() -> bool {
+    lib!(page_visited() -> i64) != 0
+}
+/// The picture of `draw` for a page, as svg.
+pub extern "C" fn mem_drawing(w: f64) -> P {
+    let s = draw::with(|d| {
+        let (dw, dh) = d.size();
+        let w = if w > 0.0 { w } else { dw };
+        d.svg(&format!(" class=\"i dw\" width=\"{w}\" height=\"{}\" aria-hidden=\"true\"", w * dh / dw.max(1e-9)))
+    });
+    mk_str(&s.unwrap_or_default())
+}

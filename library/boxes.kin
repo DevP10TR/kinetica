@@ -1,0 +1,77 @@
+# Letters between threads: one puts things into a box, another one waits for them.
+use base
+use tables
+
+to GetTickCount64()->int from "kernel32.dll"
+to Sleep(ms:uint) from "kernel32.dll"
+
+const B_LOCK=8
+const B_WAKE=16
+const B_FIRST=24
+const B_LAST=32
+const B_CLOSED=40
+# What is in it: 1 answers, 2 events, 3 requests, 4 responses. So a closed box knows how to empty itself.
+const B_KIND=48
+
+# `n` threads will use it, and each of them will `drop_box`.
+to new_box(kind_:int,n:int)->uint
+ b=empty_memory(56)
+ mem.put(b,0,n)
+ mem.put(b,B_KIND,kind_)
+ give b
+
+# False when nobody takes anything out any more.
+to put_box(b:uint,v:uint)->flag
+ e=mem.make(16)
+ mem.put(e,0,0)
+ mem.put(e,8,int(v))
+ AcquireSRWLockExclusive(b+B_LOCK)
+ open=mem.get(b,B_CLOSED)==0
+ if open
+  if mem.get(b,B_FIRST)==0:mem.put(b,B_FIRST,int(e))
+  else:mem.put(uint(mem.get(b,B_LAST)),0,int(e))
+  mem.put(b,B_LAST,int(e))
+ ReleaseSRWLockExclusive(b+B_LOCK)
+ if open:WakeConditionVariable(b+B_WAKE)
+ else:mem.free(e)
+ give open
+
+# The next thing, or 0 after `ms` or when the box is closed and empty.
+to get_box(b:uint,ms:int)->uint
+ end_=GetTickCount64()+ms
+ v:uint=0
+ AcquireSRWLockExclusive(b+B_LOCK)
+ while true
+  e=uint(mem.get(b,B_FIRST))
+  if e!=0
+   mem.put(b,B_FIRST,mem.get(e,0))
+   v=uint(mem.get(e,8))
+   mem.free(e)
+   break
+  left=end_-GetTickCount64()
+  if mem.get(b,B_CLOSED)!=0 or left<=0:break
+  SleepConditionVariableSRW(b+B_WAKE,b+B_LOCK,uint(left),0)
+ ReleaseSRWLockExclusive(b+B_LOCK)
+ give v
+
+to box_closed(b:uint)->flag:give mem.get(b,B_CLOSED)!=0
+
+# Nothing more goes in. What is in it stays until somebody takes it.
+to close_box(b:uint)
+ AcquireSRWLockExclusive(b+B_LOCK)
+ mem.put(b,B_CLOSED,1)
+ ReleaseSRWLockExclusive(b+B_LOCK)
+ WakeAllConditionVariable(b+B_WAKE)
+
+to use_box(b:uint)
+ AcquireSRWLockExclusive(b+B_LOCK)
+ mem.put(b,0,mem.get(b,0)+1)
+ ReleaseSRWLockExclusive(b+B_LOCK)
+
+# True for the last one, who frees the memory after emptying it.
+to leave_box(b:uint)->flag
+ AcquireSRWLockExclusive(b+B_LOCK)
+ n=mem.get(b,0)-1
+ mem.put(b,0,n)
+ ReleaseSRWLockExclusive(b+B_LOCK)
+ give n==0

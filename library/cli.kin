@@ -1,7 +1,10 @@
 # Options of a program: `--port 80`, `--port=80`, `-p 80`, `--web`, and a `--help` that writes itself.
 use base
+use common
 use files
+use page
 use tables
+use web
 
 thing Help(name:text,about:text)
 thing Cli(left:[text],about:text,help:[Help],names:[text])
@@ -22,6 +25,13 @@ to rt_program_ends()
  p=uint(shared_at(S_CLI))
  share(S_CLI,0)
  if p!=0:drop_cli(p)
+ drop_common()
+ keep_shown(no_files(take_shown()))
+ lock(S_WEB)
+ p=uint(shared_at(S_LIVE))
+ share(S_LIVE,0)
+ unlock(S_WEB)
+ if p!=0:drop_text(p)
 
 to drop_cli(p:uint)
  c:Cli=mem.take(p)

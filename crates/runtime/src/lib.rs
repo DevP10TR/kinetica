@@ -20,8 +20,6 @@ pub mod debug;
 mod dll;
 pub mod map;
 mod tui;
-mod page;
-pub use page::visited;
 pub mod scene;
 mod screen;
 mod image;
@@ -30,11 +28,10 @@ pub mod style;
 pub mod sixel;
 pub mod host;
 mod memory;
+pub use memory::visited;
 pub mod lines;
-pub mod motion;
 mod tasks;
 mod threads;
-mod web;
 mod window;
 
 use draw::{
@@ -45,14 +42,12 @@ use app::*;
 use dll::*;
 use debug::{debug_enter, debug_leave, debug_line, debug_round, debug_var, debug_wait};
 use memory::*;
-use page::*;
 use lines::*;
 use scene::*;
 use screen::*;
 use host::host;
 use tasks::{none_failed, task_done, task_join, task_start, task_wait};
 use threads::*;
-use web::*;
 use window::*;
 use std::alloc::{Layout, alloc, dealloc, realloc};
 use std::io::{BufRead, IsTerminal, Write};
@@ -266,7 +261,7 @@ pub fn fail(code: &str, pos: i64, msg: &str) -> ! {
     let text = format!("{code} {file}:{}:{} {msg}{}", line & 0xf_ffff, pos & 0xffff_ffff, debug::way());
     if host::broke(&text) {
         // The compiler itself, not a program.
-    } else if page::broke(&text) {
+    } else if memory::page_broke(&text) {
         // Only one visitor of a website is concerned.
     } else if let Some(h) = &*HOOK.lock().unwrap() {
         h(text);
@@ -1520,7 +1515,7 @@ pub fn own_symbols() -> Vec<Symbol> {
         screen_move "ffi>f" screen_picture "iiii>" screen_icon "iiiiii>"
         chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" 
         
- mem_shared ">i" mem_thread ">i" mem_kind "i>i" mem_fail "iii>" mem_flush ">" mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
+ mem_shared ">i" mem_thread ">i" mem_kind "i>i" mem_fail "iii>" mem_flush ">" mem_tell "i>" mem_prepare ">" mem_stopping ">i" mem_forever "i>i" mem_drawing "f>i" mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
         host "ii>i" dll_wide "i>i" dll_plain "i>i" dll_whole "i>i" dll_uint "iiii>i" dll_int "iiii>i" dll_flag "iiii>i" dll_nothing "iiii>" dll_num "iiii>f" dll_text "iiii>i" dll_error ">i" dll_memory "ii>i" dll_free "i>" dll_read "iii>i" dll_write "iiii>" dll_read_text "iii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
         
         bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" str_columns "i>i"
@@ -1553,17 +1548,17 @@ pub fn own_symbols() -> Vec<Symbol> {
         const_get "i>i" const_set "iii>i" 
         parallel "iiiii>i"
         screen_mouse_x ">i" screen_mouse_y ">i" screen_row_at "iii>i"
-        check_stop ">" web_open "i>i" web_open_all "i>i" web_next ">i" web_method ">i" web_path ">i" web_query "i>i" web_form "i>i"
-        web_body ">i" web_header "i>i" web_cookie "i>i" web_part "i>i" web_match "i>i"
-        web_html "i>" web_text "i>" web_json "i>" web_file "i>i" web_redirect "i>" web_status "i>"
-        web_set_cookie "ii>" web_escape "i>i" web_url "i>i" web_page "ii>i" web_live ">i" web_close ">" 
+        check_stop ">" 
+        
+        
+        
         app_window "iff>" app_columns "iii>" app_stack "iii>" app_pane "ii>" app_menu "iii>i" app_context "iii>i" app_commands "ii>i" app_tip "ii>" app_key "ii>i" app_focus "ii>" app_pop "ii>" app_palette "iiii>i" app_results "iiii>i" app_typed "ii>i" app_confirm "iiii>i" app_question "iiii>i" app_files "iii>i" app_closed "i>i" app_quit "i>i" app_code "iiifi>i" app_mark "iiii>" app_suggest "iii>" app_word "ii>i" app_picked "ii>i" app_insert "iii>" app_line_at "ii>i" app_gutter "ii>i" app_column_at "ii>i" app_go "iiii>" app_changes "iiiifi>" app_shell "iifi>i" app_send "iii>" app_stop "ii>" app_ready "ii>i"
         app_terminal "i>" app_style "iii>" app_box "ii>" app_bubble "ii>" app_markdown "i>" app_steps "iiii>i" app_prompt "ii>i" app_sent ">i" app_status "ii>" app_picture "if>i" app_chart "if>" app_tree "iiif>i" icon "iii>i" none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
         
         
         
-        page_run "iii>i" page_run_all "iii>i" page_write "iii>i" page_show ">i" page_path ">i" page_go "i>" page_refresh "f>" page_message "i>" page_name "i>" page_save "ii>" page_saved "i>i" page_theme "i>" page_accent "i>" page_back "i>" page_wide ">" page_bar ">" page_contents ">" page_tile "i>" page_title "i>" page_heading "i>" page_text "i>" page_note "i>" page_code "ii>" page_line ">" page_space "f>" page_list "i>" page_table "ii>" page_progress "f>" page_link "ii>" page_image "if>" page_file "ii>" page_icon "fii>" page_html "i>" page_button "i>i" page_input "ii>i" page_password "ii>i" page_area "iii>i" page_check "ii>i" page_toggle "ii>i" page_slider "ifff>f" page_choose "iii>i" page_tabs "ii>i" page_search "i>" page_row ">" page_card ">" page_columns "i>" page_side ">" page_end ">" page_motion "ii>" page_box "ii>" page_style "iii>" page_drawing "f>"
-        shell_color "ii>i" shell_clear ">" shell_table "ii>" shell_progress "if>" shell_choose "ii>i" shared_file "i>i" shared_get "i>i" shared_set "ii>" shared_add "ii>i" shared_push "ii>" shared_list "i>i" shared_remove "ii>i"
+        
+        shell_color "ii>i" shell_clear ">" shell_table "ii>" shell_progress "if>" shell_choose "ii>i" 
     }
 }
 

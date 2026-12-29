@@ -60,6 +60,23 @@ to rt_to_base64(l:[int])->text
   mem.put1(q,3,61)
  give mem.take(o)
 
+to base64_of(p:uint,n:int)->text
+ o=raw_text((n+2)/3*4)
+ q=o+16
+ w=mem.at(LETTERS)+16
+ i=0
+ while i<n
+  v=mem.get1(p+uint(i),0)<<16
+  if i+1<n:v|=mem.get1(p+uint(i),1)<<8
+  if i+2<n:v|=mem.get1(p+uint(i),2)
+  mem.put1(q,0,mem.get1(w+uint(v>>18),0))
+  mem.put1(q,1,mem.get1(w+uint(v>>12&63),0))
+  mem.put1(q,2,i+1<n?mem.get1(w+uint(v>>6&63),0):61)
+  mem.put1(q,3,i+2<n?mem.get1(w+uint(v&63),0):61)
+  q+=4
+  i+=3
+ give mem.take(o)
+
 to code_of(c:int)->int
  if c>=65 and c<=90:give c-65
  if c>=97 and c<=122:give c-71

@@ -1078,7 +1078,7 @@ pub fn with<T>(f: impl FnOnce(&mut Draw) -> T) -> T {
     };
     // Every visitor of a website draws a picture of their own.
     thread_local!(static MINE: std::cell::RefCell<Option<Draw>> = const { std::cell::RefCell::new(None) });
-    if crate::page::inside() {
+    if crate::memory::on_page() {
         return MINE.with_borrow_mut(|g| f(g.get_or_insert_with(new)));
     }
     f(DRAW.lock().unwrap().get_or_insert_with(new))

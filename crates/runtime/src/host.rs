@@ -77,7 +77,7 @@ fn look(what: &str, t: &str) -> String {
             all
         }
         "style" => crate::style::parse(t).err().unwrap_or_default(),
-        "motion" => crate::motion::parse(t).err().unwrap_or_default(),
+        "motion" => crate::by_library(t, |p| crate::lib!(motion_wrong(p => P) -> P)),
         "solid" => crate::scene::solid::parse(t).err().unwrap_or_default(),
         "part" => crate::style::bad_part(t).unwrap_or_default(),
         "color" => crate::draw::bad_word(t).unwrap_or("").into(),

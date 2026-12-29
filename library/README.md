@@ -17,6 +17,9 @@ What a program needs while it runs. The library was written in Rust (`crates/run
 | `net.kin`, `http.kin` | connections and requests |
 | `process.kin`, `bg.kin` | other programs, and work next to the program |
 | `cli.kin` | options of a program |
+| `web.kin`, `boxes.kin` | a server for HTTP, and letters between threads |
+| `page.kin`, `browser.kin`, `common.kin` | websites from ready parts, what a browser gets, what visitors share |
+| `look.kin`, `motion.kin` | words for looks and movement, and their CSS |
 | `tables.kin`, `work.kin` | what the four above share: numbered things and threads |
 
 `kin parts library library/all.kin library/kin.library` compiles it once, for old and new processors. The file is a part of `kin.exe` and of every program that `kin build` makes. A function `rt_NAME` is what compiled programs call `NAME`; it takes the place of one with that name in Rust. Small ones are also in `kin.library.hot`, as code before LLVM: `kin build` puts them right into the program.
