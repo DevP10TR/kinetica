@@ -151,133 +151,39 @@ fn flatten(segs: &[Seg]) -> Vec<Vec<Pt>> {
     out
 }
 
-/// Exact area coverage: every edge adds the change that it makes to its row,
-/// and a running sum over the row gives the coverage.
-fn cover(lines: &[Vec<Pt>], (cw, ch): (usize, usize)) -> Option<Mask> {
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in lines.iter().flatten() {
-        if !p.0.is_finite() || !p.1.is_finite() {
-            return None;
-        }
-        (x0, y0, x1, y1) = (x0.min(p.0), y0.min(p.1), x1.max(p.0), y1.max(p.1));
-    }
-    let (x0, y0) = (x0.floor().max(0.0), y0.floor().max(0.0));
-    let (x1, y1) = (x1.ceil().min(cw as f64), y1.ceil().min(ch as f64));
-    if x1 <= x0 || y1 <= y0 {
-        return None;
-    }
-    let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
-    let step = w + 2;
-    let mut v = vec![0f32; step * h];
-    let mut edge = |a: Pt, b: Pt| {
-        let (dir, a, b) = if a.1 < b.1 { (1.0, a, b) } else { (-1.0, b, a) };
-        if a.1 == b.1 || b.1 <= 0.0 || a.1 >= h as f64 {
-            return;
-        }
-        let dx = (b.0 - a.0) / (b.1 - a.1);
-        let mut x = if a.1 < 0.0 { a.0 - a.1 * dx } else { a.0 };
-        for y in a.1.max(0.0) as usize..(b.1.ceil() as usize).min(h) {
-            let row = y * step;
-            let dy = ((y + 1) as f64).min(b.1) - (y as f64).max(a.1);
-            let next = x + dx * dy;
-            let d = (dy * dir) as f32;
-            // Left of the area counts at its edge; right of it does not count.
-            let (l, r) = if x < next { (x, next) } else { (next, x) };
-            let (l, r) = (l.clamp(0.0, w as f64), r.clamp(0.0, w as f64));
-            let lf = l.floor();
-            let li = lf as usize;
-            let rc = r.ceil();
-            if rc <= lf + 1.0 {
-                let m = (0.5 * (l + r) - lf) as f32;
-                v[row + li] += d - d * m;
-                v[row + li + 1] += d * m;
-            } else {
-                let s = 1.0 / (r - l);
-                let xl = l - lf;
-                let a0 = 0.5 * s * (1.0 - xl) * (1.0 - xl);
-                let xr = r - rc + 1.0;
-                let am = 0.5 * s * xr * xr;
-                let ri = rc as usize;
-                v[row + li] += d * a0 as f32;
-                if ri == li + 2 {
-                    v[row + li + 1] += d * (1.0 - a0 - am) as f32;
-                } else {
-                    let a1 = s * (1.5 - xl);
-                    v[row + li + 1] += d * (a1 - a0) as f32;
-                    for i in li + 2..ri - 1 {
-                        v[row + i] += d * s as f32;
-                    }
-                    let a2 = a1 + (ri - li - 3) as f64 * s;
-                    v[row + ri - 1] += d * (1.0 - a2 - am) as f32;
-                }
-                v[row + ri] += d * am as f32;
-            }
-            x = next;
-        }
-    };
-    for l in lines {
-        for p in l.windows(2) {
-            edge((p[0].0 - x0, p[0].1 - y0), (p[1].0 - x0, p[1].1 - y0));
-        }
-        let (a, b) = (l[l.len() - 1], l[0]);
-        if a != b {
-            edge((a.0 - x0, a.1 - y0), (b.0 - x0, b.1 - y0));
-        }
-    }
-    let mut o = vec![0f32; w * h];
-    for y in 0..h {
-        let mut s = 0.0;
-        for x in 0..w {
-            s += v[y * step + x];
-            o[y * w + x] = s.abs().min(1.0);
-        }
-    }
-    Some(Mask { x: x0 as i64, y: y0 as i64, w, h, v: o })
-}
+// The filling itself is written in Kinetica: `library/areas.kin`.
 
-/// Coverage of a line with round ends and corners: how far each pixel is from
-/// the middle of the line. Where parts meet, the closest one counts.
-fn cover_line(lines: &[Vec<Pt>], r: f64, (cw, ch): (usize, usize)) -> Option<Mask> {
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in lines.iter().flatten() {
-        if !p.0.is_finite() || !p.1.is_finite() {
+/// What it keeps from one shape to the next one; see there.
+struct Work([i64; 8]);
+impl Drop for Work {
+    fn drop(&mut self) {
+        lib!(area_end(self.0.as_mut_ptr() => P) -> ())
+    }
+}
+impl Work {
+    /// The coverage of a shape in an area of this size.
+    fn mask(&mut self, lines: &[Vec<Pt>], (w, h): (usize, usize)) -> Option<Mask> {
+        let (p, n) = flat(lines);
+        let me = self.0.as_mut_ptr();
+        if lib!(area_mask(me => P, p.as_ptr() => *const Pt, n.as_ptr() => *const usize, n.len() => usize, p.len() => usize, w => usize, h => usize) -> i64) == 0 {
             return None;
         }
-        (x0, y0, x1, y1) = (x0.min(p.0), y0.min(p.1), x1.max(p.0), y1.max(p.1));
+        let (w, h) = (self.0[6] as usize, self.0[7] as usize);
+        let mut v = vec![0f32; w * h];
+        lib!(area_copy(me => P, v.as_mut_ptr() => *mut f32) -> ());
+        Some(Mask { x: self.0[4], y: self.0[5], w, h, v })
     }
-    let e = r + 1.0;
-    let (x0, y0) = ((x0 - e).floor().max(0.0), (y0 - e).floor().max(0.0));
-    let (x1, y1) = ((x1 + e).ceil().min(cw as f64), (y1 + e).ceil().min(ch as f64));
-    if x1 <= x0 || y1 <= y0 {
-        return None;
+}
+/// All points one after another, and how many every line has.
+fn flat(lines: &[Vec<Pt>]) -> (Vec<Pt>, Vec<usize>) {
+    (lines.concat(), lines.iter().map(|l| l.len()).collect())
+}
+impl Paint {
+    fn raw(&self) -> [f64; 10] {
+        let (a, b) = (self.a, self.b.unwrap_or(self.a));
+        let f = |n: bool| n as i32 as f64;
+        [a[0] as f64, a[1] as f64, a[2] as f64, a[3] as f64, b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64, f(self.b.is_some()), f(self.across)]
     }
-    let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
-    let mut v = vec![0f32; w * h];
-    // A line thinner than a pixel is weaker, not thinner.
-    let (r, k) = if r < 0.5 { (0.5, 2.0 * r) } else { (r, 1.0) };
-    for l in lines {
-        for p in l.windows(2) {
-            let (a, b) = ((p[0].0 - x0, p[0].1 - y0), (p[1].0 - x0, p[1].1 - y0));
-            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let len = dx * dx + dy * dy;
-            for y in (a.1.min(b.1) - e).max(0.0) as usize..((a.1.max(b.1) + e).ceil().max(0.0) as usize).min(h) {
-                let py = y as f64 + 0.5;
-                let (mut from, mut to) = (a.0.min(b.0) - e, a.0.max(b.0) + e);
-                if dy.abs() > 1e-6 {
-                    let (mid, half) = (a.0 + (py - a.1) * dx / dy, e * len.sqrt() / dy.abs());
-                    (from, to) = (from.max(mid - half), to.min(mid + half));
-                }
-                for x in from.max(0.0) as usize..(to.ceil().max(0.0) as usize).min(w) {
-                    let (qx, qy) = (x as f64 + 0.5 - a.0, py - a.1);
-                    let t = if len > 0.0 { ((qx * dx + qy * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
-                    let c = ((r + 0.5 - (qx - t * dx).hypot(qy - t * dy)).clamp(0.0, 1.0) * k) as f32;
-                    let o = &mut v[y * w + x];
-                    *o = o.max(c);
-                }
-            }
-        }
-    }
-    Some(Mask { x: x0 as i64, y: y0 as i64, w, h, v })
 }
 
 struct Glyph {
@@ -305,6 +211,7 @@ pub struct Draw {
     /// SVG elements, for a picture in memory.
     svg: Option<String>,
     grads: usize,
+    work: Work,
     glyphs: HashMap<(Face, char), Glyph>,
     /// Ready letters: face, letter, size and part of a pixel in quarters.
     ready: HashMap<(Face, char, u64, u8), Small>,
@@ -327,6 +234,7 @@ impl Draw {
             path: vec![],
             svg: None,
             grads: 0,
+            work: Work([0; 8]),
             glyphs: HashMap::new(),
             ready: HashMap::new(),
             metrics: HashMap::new(),
@@ -467,47 +375,15 @@ impl Draw {
         }
     }
 
-    fn blend(&mut self, k: &Mask, p: Paint) {
-        for y in 0..k.h {
-            let py = k.y + y as i64;
-            if py < 0 || py >= self.h as i64 {
-                continue;
-            }
-            let mut c = p.a;
-            if let Some(b) = p.b.filter(|_| !p.across) {
-                let t = (y as f32 + 0.5) / k.h as f32;
-                for i in 0..4 {
-                    c[i] += (b[i] - c[i]) * t;
-                }
-            }
-            let solid = c[3] >= 1.0;
-            let full = pack(c, 1.0);
-            for x in 0..k.w {
-                let a = k.v[y * k.w + x];
-                let px = k.x + x as i64;
-                if a < 0.002 || px < 0 || px >= self.w as i64 {
-                    continue;
-                }
-                if let Some(b) = p.b.filter(|_| p.across) {
-                    let t = (x as f32 + 0.5) / k.w as f32;
-                    c = std::array::from_fn(|i| p.a[i] + (b[i] - p.a[i]) * t);
-                }
-                let d = &mut self.px[py as usize * self.w + px as usize];
-                *d = if solid && a > 0.998 && !p.across { full } else { over(*d, pack(c, a)) };
-            }
-        }
-    }
     fn fill(&mut self, segs: &[Seg], p: Paint) {
-        if let Some(k) = cover(&flatten(segs), (self.w, self.h)) {
-            self.blend(&k, p);
-        }
+        let ((v, n), c) = (flat(&flatten(segs)), p.raw());
+        lib!(area_fill(self.work.0.as_mut_ptr() => P, v.as_ptr() => *const Pt, n.as_ptr() => *const usize, n.len() => usize, v.len() => usize, self.px.as_mut_ptr() => *mut u32, self.w => usize, self.h => usize, c.as_ptr() => *const f64) -> ());
         self.record(segs, p, None);
     }
     fn stroke(&mut self, segs: &[Seg], width: f64, p: Paint) {
         let r = (width * self.m.size() / 2.0).max(0.25);
-        if let Some(k) = cover_line(&flatten(segs), r, (self.w, self.h)) {
-            self.blend(&k, p);
-        }
+        let ((v, n), c) = (flat(&flatten(segs)), p.raw());
+        lib!(area_line(self.work.0.as_mut_ptr() => P, v.as_ptr() => *const Pt, n.as_ptr() => *const usize, n.len() => usize, v.len() => usize, r => f64, self.px.as_mut_ptr() => *mut u32, self.w => usize, self.h => usize, c.as_ptr() => *const f64) -> ());
         self.record(segs, p, Some(r * 2.0));
     }
     fn record(&mut self, segs: &[Seg], p: Paint, width: Option<f64>) {
@@ -606,7 +482,7 @@ impl Draw {
                         let mid = (real * 3.0).ceil();
                         let m = Mat([real, 0.0, 0.0, real, mid + part as f64 / 4.0, mid]);
                         let segs: Vec<Seg> = self.glyph(f, c).segs.iter().map(|s| m.seg(*s)).collect();
-                        let k = cover(&flatten(&segs), (mid as usize * 3, mid as usize * 2)).map(|mut k| {
+                        let k = self.work.mask(&flatten(&segs), (mid as usize * 3, mid as usize * 2)).map(|mut k| {
                             k.x -= mid as i64;
                             k.y -= mid as i64;
                             std::rc::Rc::new(k)
@@ -614,8 +490,8 @@ impl Draw {
                         self.ready.insert(key, k);
                     }
                     if let Some(k) = self.ready[&key].clone() {
-                        let k = Mask { x: k.x + at.0.floor() as i64, y: k.y + at.1.round() as i64, w: k.w, h: k.h, v: vec![] }.with(&k);
-                        self.blend_at(&k.0, k.1, p);
+                        let (x, y, c) = (k.x + at.0.floor() as i64, k.y + at.1.round() as i64, p.raw());
+                        lib!(area_blend(k.v.as_ptr() => *const f32, k.w => usize, k.h => usize, x => i64, y => i64, self.px.as_mut_ptr() => *mut u32, self.w => usize, self.h => usize, c.as_ptr() => *const f64) -> ());
                     }
                 } else {
                     let m = self.m.then([size, 0.0, 0.0, size, x, y]);
@@ -626,26 +502,6 @@ impl Draw {
             x += adv;
         }
     }
-    /// `blend` for a mask that is stored elsewhere.
-    fn blend_at(&mut self, at: &Mask, k: &Mask, p: Paint) {
-        let c = p.a;
-        for y in 0..k.h {
-            let py = at.y + y as i64;
-            if py < 0 || py >= self.h as i64 {
-                continue;
-            }
-            for x in 0..k.w {
-                let a = k.v[y * k.w + x];
-                let px = at.x + x as i64;
-                if a < 0.004 || px < 0 || px >= self.w as i64 {
-                    continue;
-                }
-                let d = &mut self.px[py as usize * self.w + px as usize];
-                *d = over(*d, pack(c, a));
-            }
-        }
-    }
-
     /// Average color of an area: red, green, blue, alpha, each 0 to 255.
     pub fn sample(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> [u32; 4] {
         let (a, b) = ((x0 as usize).min(self.w), (y0 as usize).min(self.h));
@@ -771,11 +627,6 @@ impl Draw {
         part(b"IDAT", &z);
         part(b"IEND", &[]);
         o
-    }
-}
-impl Mask {
-    fn with(self, k: &Mask) -> (Mask, &Mask) {
-        (self, k)
     }
 }
 

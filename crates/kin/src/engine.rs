@@ -15,45 +15,15 @@ const FIELD: char = '\u{2}';
 const SEED: &[u8] = include_bytes!("../../../compiler/kin.seed");
 
 unsafe extern "system" {
-    fn VirtualAlloc(at: *mut u8, size: usize, how: u32, access: u32) -> *mut u8;
-    fn VirtualProtect(at: *mut u8, size: usize, access: u32, old: *mut u32) -> i32;
     fn SetConsoleCtrlHandler(f: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
-}
-
-/// Puts the code into memory and gives the address of its start.
-fn load(seed: &[u8]) -> Option<usize> {
-    let f = |i: usize| Some(u32::from_le_bytes(seed.get(4 * i..4 * i + 4)?.try_into().ok()?) as usize);
-    let (entry, types, names, data, imports) = (f(0)?, seed.get(f(1)?..f(1)? + f(2)?)?, seed.get(f(3)?..f(3)? + f(4)?)?, f(5)?, f(6)?);
-    let mut table = vec![];
-    let syms: std::collections::HashMap<&str, usize> = kinrt::symbols().into_iter().map(|s| (s.0, s.2)).collect();
-    for n in std::str::from_utf8(names).ok()?.split('\n').skip(1).filter(|n| !n.is_empty()) {
-        table.push(kinrt::plain_symbol(n).or_else(|| syms.get(n.strip_prefix("rt_")?).copied())?);
-    }
-    if table.len() != imports || data < seed.len() {
-        return None;
-    }
-    let base = unsafe {
-        let base = VirtualAlloc(std::ptr::null_mut(), data + 8 * imports.max(1), 0x3000, 0x04);
-        if base.is_null() {
-            return None;
-        }
-        std::ptr::copy_nonoverlapping(seed.as_ptr(), base, seed.len());
-        std::ptr::copy_nonoverlapping(table.as_ptr(), base.add(data).cast(), table.len());
-        let mut old = 0;
-        // From now on the code can run, but nothing can change it.
-        if VirtualProtect(base, data, 0x20, &mut old) == 0 {
-            return None;
-        }
-        base as usize
-    };
-    kinrt::set_own_types(types);
-    Some(base + entry)
 }
 
 /// Runs the commands. They end the program themselves, or give one to run.
 pub fn commands() -> Result<String, String> {
     kinrt::host::more(answer);
-    kinrt::host::ask(load(SEED).ok_or("the compiler in this file is damaged")?)
+    let (code, types, _) = kinrt::loader::load(SEED, &|n| kinrt::symbols().get(n).map(|s| s.2)).ok_or("the compiler in this file is damaged")?;
+    kinrt::set_own_types(types);
+    kinrt::host::ask(code)
 }
 
 // ---- programs ----
@@ -193,7 +163,7 @@ fn build(t: &str, seed: bool) -> Result<(), String> {
     let p = Parts::new(t);
     let o = llvm::object(p.one("llvm")).map_err(|e| format!("cannot build: {e}"))?;
     let types = type_bytes(p.one("types"));
-    let b = if seed { link::image(&o, &types, "", 0, 4096).map(|r| r.0) } else { link::link(&o, &types, p.one("names"), p.one("window") == "1") };
+    let b = if seed { link::image(&o, &types, p.one("names"), 0, 4096).map(|r| r.0) } else { link::link(&o, &types, p.one("names"), p.one("window") == "1") };
     let out = p.one("out");
     std::fs::write(out, b.map_err(|e| format!("cannot build: {e}"))?).map_err(|e| format!("cannot write {out}: {e}"))
 }
@@ -299,7 +269,11 @@ fn answer(what: &str, t: &str) -> String {
         "version" => env!("CARGO_PKG_VERSION").into(),
         "names" => table(BUILTINS),
         "texts" => table(STR_METHODS),
-        "symbols" => kinrt::symbols().iter().map(|s| format!("{} {}\n", s.0, s.1)).collect(),
+        "symbols" => {
+            let mut v: Vec<String> = kinrt::symbols().values().map(|s| format!("{} {}\n", s.0, s.1)).collect();
+            v.sort_unstable();
+            v.concat()
+        }
         // The number of the first type and constant of the commands themselves.
         "own" => kinrt::OWN.to_string(),
         "inside" => inside::find(t).into_iter().map(|(n, t)| format!("{n}{FIELD}{t}")).collect::<Vec<_>>().join(&SECTION.to_string()),

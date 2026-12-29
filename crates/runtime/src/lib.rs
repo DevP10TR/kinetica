@@ -12,6 +12,8 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+#[macro_use]
+pub mod loader;
 pub mod app;
 mod bg;
 mod cli;
@@ -33,6 +35,7 @@ mod marks;
 pub mod style;
 pub mod sixel;
 pub mod host;
+mod memory;
 mod more;
 pub mod lines;
 pub mod motion;
@@ -53,6 +56,7 @@ use dll::*;
 use debug::{debug_enter, debug_leave, debug_line, debug_round, debug_var, debug_wait};
 use http::*;
 use map::*;
+use memory::*;
 use pattern::*;
 use page::*;
 use lines::*;
@@ -173,8 +177,20 @@ fn read_types(b: &[u8]) -> Vec<Desc> {
     v
 }
 
+static LIBRARY_TYPES: AtomicPtr<Vec<Desc>> = AtomicPtr::new(std::ptr::null_mut());
+/// The library has its own numbers too, from twice `OWN` on.
+pub fn set_library_types(b: &[u8]) {
+    LIBRARY_TYPES.store(Box::into_raw(Box::new(read_types(b))), Relaxed);
+}
+
 fn desc(t: i64) -> &'static Desc {
-    let (all, i) = if t < OWN { (&TYPES, t) } else { (&OWN_TYPES, t - OWN) };
+    let (all, i) = if t < OWN {
+        (&TYPES, t)
+    } else if t < 2 * OWN {
+        (&OWN_TYPES, t - OWN)
+    } else {
+        (&LIBRARY_TYPES, t - 2 * OWN)
+    };
     unsafe { &(&*all.load(Relaxed))[i as usize] }
 }
 fn is_heap(t: usize) -> bool {
@@ -1589,9 +1605,18 @@ extern "C" fn fmod(a: f64, b: f64) -> f64 {
     a % b
 }
 
-/// Every function compiled code may call: name, signature, address.
+/// Name, signature, address.
+pub type Symbol = (&'static str, &'static str, usize);
+
+/// Every function that compiled code may call. Those of the library take the place of others.
+pub fn symbols() -> &'static std::collections::HashMap<&'static str, Symbol> {
+    static ALL: std::sync::OnceLock<std::collections::HashMap<&'static str, Symbol>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| own_symbols().into_iter().chain(loader::library().iter().copied()).map(|s| (s.0, s)).collect())
+}
+
+/// The functions that are still written here.
 /// `i` is an integer or pointer, `f` a float; the result follows `>`.
-pub fn symbols() -> Vec<(&'static str, &'static str, usize)> {
+pub fn own_symbols() -> Vec<Symbol> {
     macro_rules! t { ($($n:ident $s:literal)*) => { vec![$((stringify!($n), $s, $n as *const () as usize)),*] } }
     t! {
         release "ii>" unshare "ii>i" new_struct "i>i" new_list "ii>i" list_grow "i>" list_fill "iiiii>i"
@@ -1610,7 +1635,8 @@ pub fn symbols() -> Vec<(&'static str, &'static str, usize)> {
         screen_move "ffi>f" screen_picture "iiii>" screen_icon "iiiiii>"
         chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" str_trim_start "i>i" str_trim_end "i>i" str_is_letters "i>i" str_is_digits "i>i" str_count "ii>i" str_find_last "ii>i"
         db_open "i>i" db_close "i>" db_run "iii>i" db_rows "iii>i" db_value "iii>i" db_json "iii>i" db_columns "ii>i" db_last_id "i>i" db_changes "i>i"
- host "ii>i" dll_wide "i>i" dll_plain "i>i" dll_whole "i>i" dll_uint "iiii>i" dll_int "iiii>i" dll_flag "iiii>i" dll_nothing "iiii>" dll_num "iiii>f" dll_text "iiii>i" dll_error ">i" dll_memory "ii>i" dll_free "i>" dll_read "iii>i" dll_write "iiii>" dll_read_text "iii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
+ mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
+        host "ii>i" dll_wide "i>i" dll_plain "i>i" dll_whole "i>i" dll_uint "iiii>i" dll_int "iiii>i" dll_flag "iiii>i" dll_nothing "iiii>" dll_num "iiii>f" dll_text "iiii>i" dll_error ">i" dll_memory "ii>i" dll_free "i>" dll_read "iii>i" dll_write "iiii>" dll_read_text "iii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
         hash_text "iii>i" hash_file "iii>i" hash_sign "ii>i" hash_secret "i>i" to_base64 "i>i" from_base64 "i>i" from_url "i>i"
         net_open "ii>i" net_listen "i>i" net_accept "i>i" net_send "ii>i" net_line "i>i" net_close "i>" bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" str_columns "i>i"
         window_open_bare "iff>" window_drag_area "ffff>" window_minimize ">" window_maximize ">" window_maximized ">i"
@@ -1639,8 +1665,8 @@ pub fn symbols() -> Vec<(&'static str, &'static str, usize)> {
         cli_about "i>" cli_option "iii>i" cli_on "ii>i" cli_rest ">i" diff "ii>i" delete_folder "i>i"
         process_run "i>i" process_code ">i" process_start "iii>i" process_read "i>i" process_write "ii>"
         process_resize "iii>" process_running "i>i" process_stop "i>"
-        const_get "i>i" const_set "iii>i" map_new ">i" map_find "ii>i" map_find_str "ii>i" map_put "ii>i" map_slot "iii>i" map_at "iiii>i" map_get "iii>i" map_has "iii>i" map_remove "iii>i"
-        map_clear "ii>" map_keys "ii>i" map_values "ii>i" map_next "ii>i" map_entry "ii>i" parallel "iiiii>i"
+        const_get "i>i" const_set "iii>i" 
+        parallel "iiiii>i"
         screen_mouse_x ">i" screen_mouse_y ">i" screen_row_at "iii>i"
         check_stop ">" web_open "i>i" web_open_all "i>i" web_next ">i" web_method ">i" web_path ">i" web_query "i>i" web_form "i>i"
         web_body ">i" web_header "i>i" web_cookie "i>i" web_part "i>i" web_match "i>i"

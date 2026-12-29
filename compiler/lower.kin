@@ -47,6 +47,8 @@ thing Whole_
  globals:int=0
  # For `kin debug`: every line may stop, and tells its variables.
  debug:flag=false
+ # The library itself: whole numbers go around at their ends, and nothing stops a loop.
+ bare:flag=false
 
 thing Low
  p:Whole_
@@ -390,15 +392,26 @@ to map_place(mut l:Low,b:TE,i:TE,at:int,add:flag)->Place
  key=l.compute(i)
  p=l.place_of(b)
  m=l.alone(p,b.ty)
- t=l.type_id(b.ty)
  a=0
- if add and i.ty!=Text:a=l.rt("map_put",[m,key.r])
- else if add:a=l.rt("map_slot",[m,key.r,t])
+ if add:a=l.rt(i.ty==Text?"map_put_str":"map_put",[m,key.r])
  else
-  x=l.whole(at)
-  a=l.rt("map_at",[m,key.r,t,x])
+  a=l.found_in(m,key.r,i.ty,b.ty,at)
  l.let_go(key,i.ty)
  give PMem("Elem",a,0)
+
+# The address of the value of a key, or 0.
+to find_in(mut l:Low,m:int,key:int,of:Ty)->int:give l.rt(of==Text?"map_find_str":"map_find",[m,key])
+
+# The same for a key that must be there.
+to found_in(mut l:Low,m:int,key:int,of:Ty,ty:Ty,at:int)->int
+ a=l.find_in(m,key,of)
+ o=l.whole(0)
+ z=l.when(l.bin("Eq",a,o),true)
+ t=l.type_id(ty)
+ l.rt_do("mem_no_key",[key,t,l.whole(at)])
+ l.emit(IDead)
+ l.done(z)
+ give a
 
 # ---- lists in loops ----
 

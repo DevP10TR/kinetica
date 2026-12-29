@@ -1,0 +1,39 @@
+//! What the library in Kinetica (folder `library`) still needs from here.
+
+use crate::*;
+
+unsafe extern "system" {
+    fn GetProcessHeap() -> usize;
+    fn HeapAlloc(heap: usize, how: u32, size: usize) -> *mut u8;
+    fn HeapFree(heap: usize, how: u32, p: *mut u8) -> i32;
+}
+
+/// Memory of `size` bytes; what is in it is not known.
+pub extern "C" fn mem_make(size: i64) -> i64 {
+    let p = unsafe { HeapAlloc(GetProcessHeap(), 0, size as usize) };
+    if p.is_null() || size < 0 {
+        fail("R07", 0, "out of memory");
+    }
+    p as i64
+}
+pub extern "C" fn mem_free(p: i64) {
+    if p != 0 {
+        unsafe { HeapFree(GetProcessHeap(), 0, p as *mut u8) };
+    }
+}
+/// An object from `new_struct`, whose count is not a part of `words`.
+pub extern "C" fn mem_free_object(p: P, words: i64) {
+    unsafe { free_obj(p, 1 + words as usize) }
+}
+/// About the type of a map, by its number: its keys are 1 text, 2 flags; its values are 4 counted,
+/// 8 flags, 16 in a box when they are optional.
+pub extern "C" fn mem_map_kinds(t: i64) -> i64 {
+    let Desc::Map(k, v) = desc(t) else { return 0 };
+    let flag = |t: usize| matches!(desc(t as i64), Desc::Bool) as i64;
+    is_heap(*k) as i64 | flag(*k) << 1 | (is_heap(*v) as i64) << 2 | flag(*v) << 3 | (boxed(*v) as i64) << 4 | (*k as i64) << 8 | (*v as i64) << 32
+}
+pub extern "C" fn mem_no_key(k: i64, t: i64, pos: i64) {
+    let mut s = String::new();
+    fmt(k, map::parts(t).0 as i64, true, &mut s);
+    fail("R08", pos, &format!("the map has no key {s}"))
+}

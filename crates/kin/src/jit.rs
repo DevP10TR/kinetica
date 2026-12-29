@@ -23,7 +23,9 @@ pub fn compile(p: &Program) -> HashMap<String, usize> {
     flags.set("probestack_strategy", "inline").unwrap();
     let isa = cranelift_native::builder().unwrap().finish(settings::Flags::new(flags)).unwrap();
     let mut jb = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
-    let syms = kinrt::symbols();
+    // Only what the program calls.
+    let used: std::collections::HashSet<&str> = p.funs.iter().flat_map(|f| f.blocks.iter().flatten()).filter_map(|i| if let I::Rt(_, n, _) = i { Some(*n) } else { None }).collect();
+    let syms: Vec<kinrt::Symbol> = used.iter().map(|n| kinrt::symbols()[n]).collect();
     for (n, _, a) in &syms {
         jb.symbol(format!("rt_{n}"), *a as *const u8);
     }
@@ -89,6 +91,8 @@ fn body(
     let mut refs: HashMap<FuncId, FuncRef> = HashMap::new();
     let none: [BlockArg; 0] = [];
     let mem = MemFlagsData::trusted();
+    // It may stand at an odd address.
+    let any = MemFlagsData::new();
     for (n, code) in f.blocks.iter().enumerate() {
         b.switch_to_block(blocks[n]);
         if n == 0 {
@@ -158,7 +162,14 @@ fn body(
                 I::Load(m, d, p, off) => {
                     let p = u(&mut b, p);
                     let v = match m {
-                        Mem::Byte => b.ins().uload8(types::I64, mem, p, *off),
+                        Mem::Byte | Mem::Raw1 => b.ins().uload8(types::I64, mem, p, *off),
+                        Mem::Raw2 => b.ins().uload16(types::I64, any, p, *off),
+                        Mem::Raw4 => b.ins().uload32(any, p, *off),
+                        Mem::RawF => {
+                            let v = b.ins().load(types::F32, any, p, *off);
+                            b.ins().fpromote(types::F64, v)
+                        }
+                        Mem::Raw => b.ins().load(ty(f.regs[*d as usize]), any, p, *off),
                         _ => b.ins().load(ty(f.regs[*d as usize]), mem, p, *off),
                     };
                     b.def_var(vars[*d as usize], v);
@@ -166,7 +177,14 @@ fn body(
                 I::Store(m, p, off, v) => {
                     let (p, v) = (u(&mut b, p), u(&mut b, v));
                     match m {
-                        Mem::Byte => b.ins().istore8(mem, v, p, *off),
+                        Mem::Byte | Mem::Raw1 => b.ins().istore8(mem, v, p, *off),
+                        Mem::Raw2 => b.ins().istore16(any, v, p, *off),
+                        Mem::Raw4 => b.ins().istore32(any, v, p, *off),
+                        Mem::RawF => {
+                            let v = b.ins().fdemote(types::F32, v);
+                            b.ins().store(any, v, p, *off)
+                        }
+                        Mem::Raw => b.ins().store(any, v, p, *off),
                         _ => b.ins().store(mem, v, p, *off),
                     };
                 }
@@ -252,6 +270,7 @@ fn bin(b: &mut FunctionBuilder, op: BinOp, x: Value, y: Value) -> Value {
         Add => return b.ins().iadd(x, y),
         Sub => return b.ins().isub(x, y),
         Mul => return b.ins().imul(x, y),
+        High => return b.ins().umulhi(x, y),
         SDiv => return b.ins().sdiv(x, y),
         UDiv => return b.ins().udiv(x, y),
         SRem => return b.ins().srem(x, y),

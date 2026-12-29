@@ -154,7 +154,97 @@ to test_word(env_:Names,file:text,word:text)->int
 # ---- a file of its own ----
 
 to llvm_text(r:Ready)->text
- give write_llvm(read_code(kin.host("symbols","").lines.map("symbol "+it).join("\n")+"\nentry main\n"+r.code))
+ give write_llvm(read_code(symbol_lines()+"\nentry main\n"+with_hot(r.code)))
+
+# ---- the library that programs run on ----
+
+# Its functions `rt_NAME` take the place of those called NAME in kin.exe. Their types get
+# numbers of their own, like those of the compiler.
+to library_parts(env_:Names,s:Sources,out:text)->[text]
+ p=checked(env_,s)
+ if not p.out.empty:stop_with(shown_problem(p.out[0],names_of(s),0))
+ own=2*(parse_int(kin.host("own",""))??0)
+ w=Whole_(first_const:own,bare:true)
+ w.types.first=own
+ lower_all(mut w,p.funs)
+ exports:[text]=[]
+ names:[text]=[]
+ each f in p.funs
+  if not f.name.starts_with("rt_"):continue
+  ps=f.vars[..f.params].map(it.ty)
+  w.funs.push(for_others("<entry {f.name}>",f.name,ps,f.gives))
+  exports.push("export <entry {f.name}>")
+  names.push("{f.name[3..]} {ps.map(sort_of(it)).join("")}>{f.gives==Nothing?"":sort_of(f.gives)}")
+ types=type_lines(mut w.types,p.env.things,p.env.kinds).join("\n")
+ hot=hot_code(w.funs)
+ if not write_file(out+".hot",hot):stop_with("cannot write {error()}")
+ code=code_text(w)
+ give [engine_part("llvm",[write_llvm(read_code(symbol_lines()+"\n"+exports.join("\n")+"\n"+code))]),engine_part("types",[types]),engine_part("names",[names.join("\t")]),engine_part("out",[out])]
+
+# Small functions of the library go into every built program that calls them, so that LLVM can
+# put them in the place of the call. Their names get a `*`, which no name of a program has.
+const HOT_SIZE=400
+
+to hot_code(funs:[Body_])->text
+ by:{text:Body_}={}
+ each f in funs:by[f.name]=f
+ good:{text:flag}={}
+ each f in funs
+  if not f.name.starts_with("rt_"):continue
+  all=[f.name]
+  size=0
+  fine=true
+  i=0
+  while i<all.len and fine
+   each b in by[all[i]].blocks:each x in b
+    size+=1
+    match x
+     # Another function that others call too stands alone.
+     ICall(d,n,v):if not n.starts_with("rt_") and not all.contains(n):all.push(n)
+     ILit,IAddr:fine=false
+     else:continue
+   i+=1
+  if fine and size<=HOT_SIZE:each n in all:good[n]=true
+ out:[text]=[]
+ each f in funs
+  if not good.contains(f.name):continue
+  g=f
+  g.name="*"+f.name
+  g.blocks=f.blocks.map(to(b) b.map(to(x) starred(x)))
+  show_body(g,mut out)
+ give out.join("\n")
+
+to starred(i:Ins)->Ins
+ match i
+  ICall(d,n,v):give n.starts_with("rt_")?IRt(d,n[3..],v):ICall(d,"*"+n,v)
+  else:give i
+
+# The code of a program with those functions of the library that it needs.
+to with_hot(code:text)->text
+ funs:{text:text}={}
+ each p in ("\n"+inside_file("hot")).split("\nfun ")[1..]:funs[p.split("\n")[0].split(" ")[2..].join(" ")]="fun "+p
+ out:[text]=[]
+ more_:[text]=[]
+ take_hot(code,funs,mut more_,mut out)
+ i=0
+ while i<more_.len
+  take_hot(funs[more_[i]],funs,mut more_,mut out)
+  i+=1
+ give out.join("\n")
+
+to take_hot(code:text,funs:{text:text},mut more_:[text],mut out:[text])
+ each l in code.lines
+  n=l.starts_with("call ")?l[(l.find(" : ")??0)+3..]:hot_name(l,funs)
+  out.push(n==""or l[0..1]=="c"?l:"call"+l[2..l.find(" : ")??0]+" : "+n)
+  if n.starts_with("*") and not more_.contains(n):more_.push(n)
+
+# What a call of the runtime is called there, or "".
+to hot_name(l:text,funs:{text:text})->text
+ if not l.starts_with("rt "):give ""
+ n="*rt_"+l[(l.find(" : ")??0)+3..]
+ give funs.contains(n)?n:""
+
+to symbol_lines()->text:give kin.host("symbols","").lines.map("symbol "+it).join("\n")
 
 # Whether the program has a window and no text of its own, so that it starts without a console.
 to has_only_window(r:Ready)->flag
@@ -197,13 +287,19 @@ to parts_word(env_:Names,a:[text])->int
   "llvm":o=llvm_text(ready_program(env_,s,false))
   "code":o=ready_program(env_,s,false).code
   "errors":o=checked(env_,s).out.map(shown_problem(it,names_of(s),0)+"\n").join("")
+  "library"
+   if a.len<3:stop_with("where to? for example: kin parts library library/all.kin library/kin.library")
+   e=kin.host("seed",library_parts(env_,s,a[2]).join(SECTION))
+   if e!="":stop_with(e)
+   say "OK {a[2]} ({(file_size(a[2])??0)/1024} KB)"
+   give 0
   "seed"
    if a.len<3:stop_with("where to? for example: kin parts seed compiler/seed.kin compiler/kin.seed")
    e=kin.host("seed",seed_parts(env_,s,a[2]).join(SECTION))
    if e!="":stop_with(e)
    say "OK {a[2]} ({(file_size(a[2])??0)/1024} KB)"
    give 0
-  else:stop_with("a part is code, errors, llvm or seed")
+  else:stop_with("a part is code, errors, llvm, library or seed")
  if a.len<3:kin.host("write",o)
  else if not write_file(a[2],o):stop_with("cannot write {error()}")
  give 0

@@ -33,6 +33,7 @@ to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?
 to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)->TE
  if m=="json" and (n=="write" or n=="read"):give c.json_value(n,given,at,expect)
  full="{m}.{n}"
+ if full=="dll.entry":give c.entry_address(given,at)
  if let b=c.env.builtins.get(full)
   if full=="kui.move" and given.len==3
    t=c.value(given[0].e)
@@ -51,6 +52,20 @@ to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)
  t=c.unknown("E219","{m} function",n,n_at,all)
  c.better_hint("see `kin learn {m}`")
  give t
+
+# `dll.entry(f)`: the address with which Windows and other libraries can call a function.
+to entry_address(mut c:Check,given:[Arg],at:int)->TE
+ n=given.len==1?given[0].e.name_in:""
+ if n=="" or c.env.any.contains(n) or not c.env.fns.contains(n)
+  c.err("E227",at,"`dll.entry` needs the name of a function","dll.entry(answer)")
+  give bad(at)
+ s=c.env.fns[n]
+ if s.params.any(it.changes or not it.ty.is_num) or not (s.gives==Nothing or s.gives.is_num)
+  c.err("E204",given[0].e.at,"a library can only call a function with int, uint and num")
+  give bad(at)
+ give te(Inline("=entry",[te(FnRef(n),Fn(types_in(s),s.gives),at)]),Uint,at)
+
+to types_in(s:Sig)->[Ty]:give s.params.map(it.ty)
 
 # The text of a value that is written out, or "".
 to letters_in(v:[TE],i:int)->text

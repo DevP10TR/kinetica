@@ -65,6 +65,7 @@ unsafe extern "C" {
 thread_local! {
     /// Texts that the function reads; they live until it has ended.
     static KEEP: RefCell<Vec<Vec<u16>>> = const { RefCell::new(vec![]) };
+    static FLOOR: Cell<usize> = const { Cell::new(0) };
     static ERROR: Cell<i64> = const { Cell::new(0) };
     /// The place of the call that runs, with its name.
     static NOW: RefCell<(i64, String)> = const { RefCell::new((0, String::new())) };
@@ -153,31 +154,31 @@ fn find(file: &str, name: &str) -> Result<usize, String> {
     Ok(f)
 }
 
-fn ready(file: P, name: P, v: P, pos: i64) -> (usize, *const i64, usize) {
+/// The call around this one, when a library calls a function of the program: how many texts
+/// it keeps, its place and its name.
+type Around = (usize, i64, String);
+fn ready(file: P, name: P, v: P, pos: i64) -> (usize, *const i64, usize, Around) {
     let (file, name) = unsafe { (st(file), st(name)) };
     let f = find(file, name).unwrap_or_else(|e| fail("R14", pos, &e));
     // The library may write to the terminal too.
     crate::flush();
-    NOW.with_borrow_mut(|n| {
-        n.0 = pos;
-        if n.1 != name {
-            n.1 = name.into();
-        }
-    });
+    let old = NOW.replace((pos, name.into()));
+    let old = (FLOOR.replace(KEEP.with_borrow(|k| k.len())), old.0, old.1);
     let n = unsafe { *v.add(1) } as usize;
-    (f, unsafe { *v.add(3) } as *const i64, n)
+    (f, unsafe { *v.add(3) } as *const i64, n, old)
 }
-fn done() {
+fn done(old: Around) {
     ERROR.set(unsafe { GetLastError() } as i64);
-    NOW.with_borrow_mut(|n| n.0 = 0);
-    KEEP.with_borrow_mut(|k| k.clear());
+    NOW.set((old.1, old.2));
+    FLOOR.set(old.0);
+    KEEP.with_borrow_mut(|k| k.truncate(old.0));
 }
 
 /// 64 bits: an address, a handle, a size.
 pub extern "C" fn dll_uint(file: P, name: P, v: P, pos: i64) -> i64 {
-    let (f, v, n) = ready(file, name, v, pos);
+    let (f, v, n, old) = ready(file, name, v, pos);
     let r = unsafe { kin_dll_call(f, v, n) };
-    done();
+    done(old);
     r
 }
 /// `int` of C has 32 bits; what stands above them means nothing.
@@ -192,20 +193,20 @@ pub extern "C" fn dll_nothing(file: P, name: P, v: P, pos: i64) {
     dll_uint(file, name, v, pos);
 }
 pub extern "C" fn dll_num(file: P, name: P, v: P, pos: i64) -> f64 {
-    let (f, v, n) = ready(file, name, v, pos);
+    let (f, v, n, old) = ready(file, name, v, pos);
     // The same code; only the place of the answer is another.
     let call: unsafe extern "C" fn(usize, *const i64, usize) -> f64 = unsafe { std::mem::transmute(kin_dll_call as *const ()) };
     let r = unsafe { call(f, v, n) };
-    done();
+    done(old);
     r
 }
 pub extern "C" fn dll_text(file: P, name: P, v: P, pos: i64) -> P {
     let wide = unsafe { st(name) }.ends_with('W');
-    let (f, v, n) = ready(file, name, v, pos);
+    let (f, v, n, old) = ready(file, name, v, pos);
     let r = unsafe { kin_dll_call(f, v, n) };
     // Before the end: it may be a part of a text that was given.
     let t = text_at(r, wide);
-    done();
+    done(old);
     mk_str(&t)
 }
 fn text_at(at: i64, wide: bool) -> String {

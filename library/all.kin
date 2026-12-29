@@ -1,0 +1,4 @@
+# The library that every program runs on, as far as it is written in Kinetica. A function
+# `rt_NAME` is what the compiler calls NAME. It works with addresses: see README.md.
+use maps
+use areas

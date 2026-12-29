@@ -13,6 +13,8 @@ thing Code
  symbols:[text]=[]
  texts:[text]=[]
  entry:text=""
+ # Of the library: the functions that others call. It has no entry.
+ exports:[text]=[]
  funs:[Fun]=[]
  # What each function gives, by its name.
  results:{text:text}={}
@@ -57,6 +59,7 @@ to read_code(src:text)->Code
    "symbol":c.symbols.push(rest_of(l,1))
    "text":c.texts.push(unquoted(rest_of(l,1)))
    "entry":c.entry=rest_of(l,1)
+   "export":c.exports.push(rest_of(l,1))
    "fun"
     v=l.split(" ")
     f=Fun(name:rest_of(l,3),gives:kind_name(v[1]),outside:v[2]=="1")
@@ -121,7 +124,8 @@ to write_llvm(c:Code)->text
   o.push("@lit{i} = private unnamed_addr constant [{w.len()} x i64] [{w.join(", ")}], align 8\n")
   i+=1
  each level in 0..LEVELS.len:each f in c.funs:write_fun(f,c,level,mut o)
- o.push("define void @kin_entry(i64 %m) nounwind \{\n  %c = icmp ne i64 %m, 0\n  br i1 %c, label %new, label %old\nnew:\n  call fastcc void {real_name(c.entry, 1)}()\n  ret void\nold:\n  call fastcc void {real_name(c.entry, 0)}()\n  ret void\n\}\n")
+ if not c.exports.empty:write_exports(c,mut o)
+ else:o.push("define void @kin_entry(i64 %m) nounwind \{\n  %c = icmp ne i64 %m, 0\n  br i1 %c, label %new, label %old\nnew:\n  call fastcc void {real_name(c.entry, 1)}()\n  ret void\nold:\n  call fastcc void {real_name(c.entry, 0)}()\n  ret void\n\}\n")
  each op in ["sadd","ssub","smul","uadd","usub","umul"]
   o.push("declare \{i64, i1\} @llvm.{op}.with.overflow.i64(i64, i64)\n")
  o.push("declare double @llvm.sqrt.f64(double)\ndeclare double @llvm.floor.f64(double)\ndeclare double @llvm.fabs.f64(double)\n")
@@ -132,10 +136,23 @@ to write_llvm(c:Code)->text
  o.push("!20 = !\{!\"branch_weights\", i32 1, i32 100000\}\n")
  give o.join("")
 
+# The library begins with writing the addresses of its functions into a table.
+to write_exports(c:Code,mut o:[text])
+ o.push("define void @kin_entry(i64 %m, ptr %t) nounwind \{\n  %c = icmp ne i64 %m, 0\n  br i1 %c, label %new, label %old\n")
+ each level in 0..LEVELS.len
+  o.push(level==1?"new:\n":"old:\n")
+  each i in 0..c.exports.len
+   o.push("  %p{level}_{i} = getelementptr i64, ptr %t, i64 {i}\n  store volatile ptr {real_name(c.exports[i],level)}, ptr %p{level}_{i}\n")
+  o.push("  ret void\n")
+ o.push("\}\n")
+
 const BINARY={"Add":"add i64","Sub":"sub i64","Mul":"mul i64","SDiv":"sdiv i64","UDiv":"udiv i64","SRem":"srem i64","URem":"urem i64","And":"and i64","Or":"or i64","Xor":"xor i64","Shl":"shl i64","AShr":"ashr i64","LShr":"lshr i64","FAdd":"fadd double","FSub":"fsub double","FMul":"fmul double","FDiv":"fdiv double"}
 const COMPARE={"Eq":"icmp eq i64","Ne":"icmp ne i64","SLt":"icmp slt i64","SLe":"icmp sle i64","ULt":"icmp ult i64","ULe":"icmp ule i64","FEq":"fcmp oeq double","FNe":"fcmp une double","FLt":"fcmp olt double","FLe":"fcmp ole double"}
 const SINGLE={"Sqrt":"call double @llvm.sqrt.f64(double #)","Floor":"call double @llvm.floor.f64(double #)","FAbs":"call double @llvm.fabs.f64(double #)","FNeg":"fneg double #","I2F":"sitofp i64 # to double","U2F":"uitofp i64 # to double","F2I":"fptosi double # to i64","F2U":"fptoui double # to i64","FBits":"bitcast double # to i64","BitsF":"bitcast i64 # to double"}
 const TAGS={"Head":"!11","Elem":"!12","Field":"!13","Var":"!14","Byte":"!15"}
+
+# Memory that can be the same as any other, and stand at any address.
+const RAW={"Raw":"","Raw1":"i8","Raw2":"i16","Raw4":"i32","RawF":"float"}
 
 # Writes one function; `n` counts the values it has named.
 thing Writer(o:[text],regs:[text],n:int=0)
@@ -154,6 +171,21 @@ to load(mut w:Writer,r:text)->text
  give v
 
 to store(mut w:Writer,r:text,v:text):w.line("store {w.reg(r)} {v}, ptr %r{r}")
+
+to load_raw(mut w:Writer,t:text,to_:text,at:text,r:text)
+ w.line("{r} = load {t==""?w.reg(to_):t}, ptr {at}, align 1")
+ if t=="":w.store(to_,r)
+ else
+  z=w.fresh()
+  w.line(t=="float"?"{z} = fpext float {r} to double":"{z} = zext {t} {r} to i64")
+  w.store(to_,z)
+
+to store_raw(mut w:Writer,t:text,from:text,x:text,at:text)
+ if t=="":w.line("store {w.reg(from)} {x}, ptr {at}, align 1")
+ else
+  z=w.fresh()
+  w.line(t=="float"?"{z} = fptrunc double {x} to float":"{z} = trunc i64 {x} to {t}")
+  w.line("store {t} {z}, ptr {at}, align 1")
 
 # The values of a call, each with its type.
 to load_all(mut w:Writer,regs:[text])->text
@@ -194,7 +226,18 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    a=w.load(v[3])
    b=w.load(v[4])
    r=w.fresh()
-   if let s=BINARY.get(v[1])
+   if v[1]=="High"
+    x=w.fresh()
+    y=w.fresh()
+    p=w.fresh()
+    q=w.fresh()
+    w.line("{x} = zext i64 {a} to i128")
+    w.line("{y} = zext i64 {b} to i128")
+    w.line("{p} = mul i128 {x}, {y}")
+    w.line("{q} = lshr i128 {p}, 64")
+    w.line("{r} = trunc i128 {q} to i64")
+    w.store(v[2],r)
+   else if let s=BINARY.get(v[1])
     w.line("{r} = {s} {a}, {b}")
     w.store(v[2],r)
    else
@@ -229,13 +272,15 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    r=w.fresh()
    w.line("{q} = inttoptr i64 {b} to ptr")
    w.line("{a} = getelementptr i8, ptr {q}, i64 {v[4]}")
-   if v[1]=="Byte"
+   if let t=RAW.get(v[1]):w.load_raw(t,v[2],a,r)
+   else if v[1]=="Byte"
     z=w.fresh()
     w.line("{r} = load i8, ptr {a}, !tbaa {TAGS[v[1]]}")
     w.line("{z} = zext i8 {r} to i64")
-    r=z
-   else:w.line("{r} = load {w.reg(v[2])}, ptr {a}, align 8, !tbaa {TAGS[v[1]]}")
-   w.store(v[2],r)
+    w.store(v[2],z)
+   else
+    w.line("{r} = load {w.reg(v[2])}, ptr {a}, align 8, !tbaa {TAGS[v[1]]}")
+    w.store(v[2],r)
   "store"
    b=w.load(v[2])
    x=w.load(v[4])
@@ -243,7 +288,8 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    a=w.fresh()
    w.line("{q} = inttoptr i64 {b} to ptr")
    w.line("{a} = getelementptr i8, ptr {q}, i64 {v[3]}")
-   if v[1]=="Byte"
+   if let t=RAW.get(v[1]):w.store_raw(t,v[4],x,a)
+   else if v[1]=="Byte"
     z=w.fresh()
     w.line("{z} = trunc i64 {x} to i8")
     w.line("store i8 {z}, ptr {a}, !tbaa {TAGS[v[1]]}")

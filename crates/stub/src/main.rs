@@ -27,11 +27,10 @@ fn main() {
         let mut names = std::str::from_utf8_unchecked(bytes(f(3), f(4))).split('\n');
         kinrt::set_file(names.next().unwrap());
         kinrt::set_args(std::env::args().skip(1).collect());
-        let syms = kinrt::symbols();
         let table = base.add(f(5)) as *mut usize;
         for (i, n) in names.filter(|n| !n.is_empty()).enumerate() {
             let a = match n {
-                _ => kinrt::plain_symbol(n).or_else(|| syms.iter().find(|s| n.strip_prefix("rt_") == Some(s.0)).map(|s| s.2)).unwrap_or_else(|| {
+                _ => kinrt::plain_symbol(n).or_else(|| kinrt::symbols().get(n.strip_prefix("rt_")?).map(|s| s.2)).unwrap_or_else(|| {
                     eprintln!("damaged program: {n} is missing");
                     std::process::exit(2);
                 }),

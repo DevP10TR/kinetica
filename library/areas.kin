@@ -1,0 +1,351 @@
+# Fills shapes and lines with smooth edges, straight into the pixels.
+#
+# A shape comes as points (x and y, 8 bytes each) and the number of points of every line in it.
+# `work` belongs to one picture: address of a buffer, its size in bytes, address of the
+# rows, how many rows there is room for, then x, y, width and height of the last area.
+# The buffer is all zeros between two shapes.
+#
+# A pixel is 0xAARRGGBB, its colors are multiplied by alpha already. A paint is red, green, blue
+# and alpha from 0 to 1, the same of a second color, 1 when there is a second one, and 1 when it
+# changes from left to right.
+const BUFFER=0
+const ROOM=8
+const ROWS=16
+const ROW_ROOM=24
+const LEFT=32
+const TOP=40
+const WIDTH=48
+const HEIGHT=56
+const NOTHING_HERE=1099511627776
+
+to low(a:num,b:num)->num:give a<b?a:b
+
+to high(a:num,b:num)->num:give a>b?a:b
+
+# Takes the rectangle of all points, a little larger, in the picture. False when nothing is in it.
+to measure(work:uint,points:uint,n:int,more_:num,w:int,h:int)->flag
+ x0=1e300
+ y0=1e300
+ x1=-1e300
+ y1=-1e300
+ fine=true
+ each i in 0..n
+  x=mem.num(points+uint(i)*16,0)
+  y=mem.num(points+uint(i)*16,8)
+  # Infinity minus itself is no number.
+  if x-x!=0.0 or y-y!=0.0:fine=false
+  x0=low(x0,x)
+  y0=low(y0,y)
+  x1=high(x1,x)
+  y1=high(y1,y)
+ if not fine or n==0:give false
+ x0=high(floor(x0-more_),0.0)
+ y0=high(floor(y0-more_),0.0)
+ x1=low(-floor(-(x1+more_)),num(w))
+ y1=low(-floor(-(y1+more_)),num(h))
+ if x1<=x0 or y1<=y0:give false
+ mem.put(work,LEFT,int(x0))
+ mem.put(work,TOP,int(y0))
+ mem.put(work,WIDTH,int(x1-x0))
+ mem.put(work,HEIGHT,int(y1-y0))
+ prepare(work,int(x1-x0)+2,int(y1-y0))
+ give true
+
+to prepare(work:uint,step:int,h:int)
+ size=step*h*4
+ if size>mem.get(work,ROOM)
+  mem.free(uint(mem.get(work,BUFFER)))
+  p=mem.make(size+8)
+  i=0
+  while i<size
+   mem.put(p+uint(i),0,0)
+   i+=8
+  mem.put(work,BUFFER,int(p))
+  mem.put(work,ROOM,size)
+ if h>mem.get(work,ROW_ROOM)
+  mem.free(uint(mem.get(work,ROWS)))
+  mem.put(work,ROWS,int(mem.make(h*16)))
+  mem.put(work,ROW_ROOM,h)
+ rows=uint(mem.get(work,ROWS))
+ each y in 0..h
+  mem.put(rows+uint(y)*16,0,NOTHING_HERE)
+  mem.put(rows+uint(y)*16,8,-1)
+
+to rt_area_end(work:uint)
+ mem.free(uint(mem.get(work,BUFFER)))
+ mem.free(uint(mem.get(work,ROWS)))
+
+to add(p:uint,x:num):mem.put_num4(p,0,mem.num4(p,0)+x)
+
+# Exact coverage: every edge adds the change that it makes to its row. A running sum over the row
+# gives the coverage.
+to edge(buf:uint,rows:uint,step:int,w:int,h:int,ax_:num,ay_:num,bx_:num,by_:num)
+ if ay_==by_:give
+ dir=1.0
+ ax=ax_
+ ay=ay_
+ bx=bx_
+ by=by_
+ if ay_>by_
+  dir=-1.0
+  ax=bx_
+  ay=by_
+  bx=ax_
+  by=ay_
+ if by<=0.0 or ay>=num(h):give
+ dx=(bx-ax)/(by-ay)
+ x=ay<0.0?ax-ay*dx:ax
+ wide=num(w)
+ last=min(int(-floor(-by)),h)
+ y=int(high(ay,0.0))
+ while y<last
+  dy=low(num(y+1),by)-high(num(y),ay)
+  next=x+dx*dy
+  d=dy*dir
+  # Left of the area counts at its edge; right of it does not count.
+  l=low(high(low(x,next),0.0),wide)
+  r=low(high(high(x,next),0.0),wide)
+  lf=floor(l)
+  li=int(lf)
+  rc=-floor(-r)
+  ri=li+1
+  p=buf+uint(y*step+li)*4
+  if rc<=lf+1.0
+   m=d*(0.5*(l+r)-lf)
+   add(p,d-m)
+   add(p+4,m)
+  else
+   s=1.0/(r-l)
+   xl=l-lf
+   a0=0.5*s*(1.0-xl)*(1.0-xl)
+   xr=r-rc+1.0
+   am=0.5*s*xr*xr
+   ri=int(rc)
+   e=buf+uint(y*step+ri)*4
+   add(p,d*a0)
+   if ri==li+2:add(p+4,d*(1.0-a0-am))
+   else
+    a1=s*(1.5-xl)
+    add(p+4,d*(a1-a0))
+    q=p+8
+    while q<e-4
+     add(q,d*s)
+     q+=4
+    add(e-4,d*(1.0-a1-num(ri-li-3)*s-am))
+   add(e,d*am)
+  row=rows+uint(y)*16
+  if li<mem.get(row,0):mem.put(row,0,li)
+  if ri>mem.get(row,8):mem.put(row,8,ri)
+  x=next
+  y+=1
+
+to all_edges(work:uint,points:uint,ends:uint,n:int)
+ buf=uint(mem.get(work,BUFFER))
+ rows=uint(mem.get(work,ROWS))
+ w=mem.get(work,WIDTH)
+ h=mem.get(work,HEIGHT)
+ x0=num(mem.get(work,LEFT))
+ y0=num(mem.get(work,TOP))
+ p=points
+ each i in 0..n
+  k=mem.get(ends+uint(i)*8,0)
+  first_x=mem.num(p,0)-x0
+  first_y=mem.num(p,8)-y0
+  x=first_x
+  y=first_y
+  each j in 1..k
+   p+=16
+   a=mem.num(p,0)-x0
+   b=mem.num(p,8)-y0
+   edge(buf,rows,w+2,w,h,x,y,a,b)
+   x=a
+   y=b
+  p+=16
+  edge(buf,rows,w+2,w,h,x,y,first_x,first_y)
+
+to part(v:num)->int:give int(v*255.0+0.5)
+
+to packed(r:num,g:num,b:num,a:num)->int:give part(a)<<24|part(r*a)<<16|part(g*a)<<8|part(b*a)
+
+# `s` drawn over `d`; `k` is what `s` lets through.
+to over(d:int,s:int,k:int)->int
+ x=(d&0xFF00FF)*k+0x800080
+ y=(d>>8&0xFF00FF)*k+0x800080
+ give s+((x+(x>>8&0xFF00FF))>>8&0xFF00FF)+((y+(y>>8&0xFF00FF))&0xFF00FF00)
+
+# Many pixels with the same coverage.
+to run(from:uint,n:int,r:num,g:num,b:num,a:num,cover:num)
+ if cover<0.002:give
+ whole=a>=1.0 and cover>0.998
+ s=packed(r,g,b,whole?1.0:a*cover)
+ k=255-(s>>24)
+ if whole or k==0:each i in 0..n:mem.put4(from+uint(i)*4,0,s)
+ else if s!=0:each i in 0..n:mem.put4(from+uint(i)*4,0,over(mem.get4(from+uint(i)*4,0),s,k))
+
+to dot(p:uint,r:num,g:num,b:num,a:num,cover:num)
+ if cover<0.002:give
+ whole=a>=1.0 and cover>0.998
+ s=packed(r,g,b,whole?1.0:a*cover)
+ mem.put4(p,0,whole?s:over(mem.get4(p,0),s,255-(s>>24)))
+
+# One color of a paint, `t` of the way to the second one.
+to mix(paint:uint,i:int,t:num)->num
+ a=mem.num(paint,i*8)
+ give a+(mem.num(paint,32+i*8)-a)*t
+
+to rt_area_fill(work:uint,points:uint,ends:uint,lines_:int,n:int,px:uint,w:int,h:int,paint:uint)
+ if not measure(work,points,n,0.0,w,h):give
+ all_edges(work,points,ends,lines_)
+ paint_rows(work,px,w,paint,true)
+
+# Blends the rows of the buffer into the picture and leaves zeros behind. `sums`: they hold changes.
+to paint_rows(work:uint,px:uint,pw:int,paint:uint,sums:flag)
+ buf=uint(mem.get(work,BUFFER))
+ rows=uint(mem.get(work,ROWS))
+ w=mem.get(work,WIDTH)
+ h=mem.get(work,HEIGHT)
+ step=sums?w+2:w
+ two=mem.num(paint,64)!=0.0
+ across=two and mem.num(paint,72)!=0.0
+ r=mem.num(paint,0)
+ g=mem.num(paint,8)
+ b=mem.num(paint,16)
+ a=mem.num(paint,24)
+ each y in 0..h
+  from=mem.get(rows+uint(y)*16,0)
+  till=mem.get(rows+uint(y)*16,8)
+  if till<from:continue
+  v=buf+uint(y*step)*4
+  to_=px+uint((mem.get(work,TOP)+y)*pw+mem.get(work,LEFT))*4
+  if two and not across
+   t=(num(y)+0.5)/num(h)
+   r=mix(paint,0,t)
+   g=mix(paint,1,t)
+   b=mix(paint,2,t)
+   a=mix(paint,3,t)
+  s=0.0
+  x=from
+  end=sums?w:min(till+1,w)
+  while x<end
+   z=x
+   # Many at once: no change here means that the coverage stays.
+   if x>till:z=end
+   else
+    while z+7<=till and mem.get(v+uint(z)*4,0)|mem.get(v+uint(z)*4,8)|mem.get(v+uint(z)*4,16)|mem.get(v+uint(z)*4,24)==0:z+=8
+    while z+1<=till and mem.get(v+uint(z)*4,0)==0:z+=2
+   if z>end:z=end
+   if z>x
+    if sums and s!=0.0
+     k=low(abs(s),1.0)
+     if across
+      while x<z
+       t=(num(x)+0.5)/num(w)
+       dot(to_+uint(x)*4,mix(paint,0,t),mix(paint,1,t),mix(paint,2,t),mix(paint,3,t),k)
+       x+=1
+     else:run(to_+uint(x)*4,z-x,r,g,b,a,k)
+    x=z
+    continue
+   k=mem.num4(v+uint(x)*4,0)
+   if sums
+    s+=k
+    k=low(abs(s),1.0)
+   if across
+    t=(num(x)+0.5)/num(w)
+    dot(to_+uint(x)*4,mix(paint,0,t),mix(paint,1,t),mix(paint,2,t),mix(paint,3,t),k)
+   else:dot(to_+uint(x)*4,r,g,b,a,k)
+   x+=1
+  each i in from..=till:mem.put4(v+uint(i)*4,0,0)
+
+# Only measures and fills the buffer; `rt_area_copy` takes the coverage out of it.
+to rt_area_mask(work:uint,points:uint,ends:uint,lines_:int,n:int,w:int,h:int)->int
+ if not measure(work,points,n,0.0,w,h):give 0
+ all_edges(work,points,ends,lines_)
+ give 1
+
+to rt_area_copy(work:uint,out:uint)
+ buf=uint(mem.get(work,BUFFER))
+ w=mem.get(work,WIDTH)
+ each y in 0..mem.get(work,HEIGHT)
+  s=0.0
+  each x in 0..w
+   p=buf+uint(y*(w+2)+x)*4
+   s+=mem.num4(p,0)
+   mem.put4(p,0,0)
+   mem.put_num4(out+uint(y*w+x)*4,0,low(abs(s),1.0))
+  mem.put(buf+uint(y*(w+2)+w)*4,0,0)
+
+# Letters that are ready: the coverage `mask` of `mw` times `mh` pixels, with its corner at x and y.
+to rt_area_blend(mask:uint,mw:int,mh:int,x0:int,y0:int,px:uint,w:int,h:int,paint:uint)
+ r=mem.num(paint,0)
+ g=mem.num(paint,8)
+ b=mem.num(paint,16)
+ a=mem.num(paint,24)
+ from=max(0,-x0)
+ till=min(mw,w-x0)
+ each y in max(0,-y0)..min(mh,h-y0)
+  v=mask+uint(y*mw)*4
+  to_=px+uint((y0+y)*w)*4
+  each x in from..till
+   k=mem.num4(v+uint(x)*4,0)
+   if k<0.004:continue
+   s=packed(r,g,b,a*k)
+   q=to_+uint(x0+x)*4
+   mem.put4(q,0,over(mem.get4(q,0),s,255-(s>>24)))
+
+# Lines with round ends and corners: how far each pixel is from the middle of the line. Where
+# parts meet, the closest one counts.
+to rt_area_line(work:uint,points:uint,ends:uint,lines_:int,n:int,r_:num,px:uint,w:int,h:int,paint:uint)
+ e=r_+1.0
+ if not measure(work,points,n,e,w,h):give
+ # A line thinner than a pixel is weaker, not thinner.
+ r=r_<0.5?0.5:r_
+ k=r_<0.5?2.0*r_:1.0
+ x0=num(mem.get(work,LEFT))
+ y0=num(mem.get(work,TOP))
+ p=points
+ each i in 0..lines_
+  each j in 1..mem.get(ends+uint(i)*8,0)
+   thick(work,mem.num(p,0)-x0,mem.num(p,8)-y0,mem.num(p,16)-x0,mem.num(p,24)-y0,r,e,k)
+   p+=16
+  p+=16
+ paint_rows(work,px,w,paint,false)
+
+to thick(work:uint,ax:num,ay:num,bx:num,by:num,r:num,e:num,k:num)
+ buf=uint(mem.get(work,BUFFER))
+ rows=uint(mem.get(work,ROWS))
+ w=mem.get(work,WIDTH)
+ h=mem.get(work,HEIGHT)
+ dx=bx-ax
+ dy=by-ay
+ len_=dx*dx+dy*dy
+ per=len_>0.0?1.0/len_:0.0
+ half=abs(dy)>0.000001?e*sqrt(len_)/abs(dy):0.0
+ y=int(high(low(ay,by)-e,0.0))
+ last=min(int(high(-floor(-(high(ay,by)+e)),0.0)),h)
+ while y<last
+  py=num(y)+0.5
+  from=low(ax,bx)-e
+  till=high(ax,bx)+e
+  if half>0.0
+   mid=ax+(py-ay)*dx/dy
+   from=high(from,mid-half)
+   till=low(till,mid+half)
+  x=int(high(from,0.0))
+  end=int(low(high(-floor(-till),0.0),num(w)))
+  if x<end
+   row=rows+uint(y)*16
+   # What is between two parts of a row stays 0.
+   if x<mem.get(row,0):mem.put(row,0,x)
+   if end-1>mem.get(row,8):mem.put(row,8,end-1)
+   v=buf+uint(y*w)*4
+   qy=py-ay
+   while x<end
+    qx=num(x)+0.5-ax
+    t=low(high((qx*dx+qy*dy)*per,0.0),1.0)
+    ox=qx-t*dx
+    oy=qy-t*dy
+    c=low(high(r+0.5-sqrt(ox*ox+oy*oy),0.0),1.0)*k
+    q=v+uint(x)*4
+    mem.put_num4(q,0,high(mem.num4(q,0),c))
+    x+=1
+  y+=1

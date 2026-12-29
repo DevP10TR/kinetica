@@ -1149,6 +1149,36 @@ fn commands_are_tested_in_kinetica() {
     assert!(ok && out.starts_with("OK "), "{out}");
 }
 
+/// So has the library, and what is built has the same library inside of its own code.
+#[test]
+fn library_is_tested_in_kinetica() {
+    let (out, ok) = kin_at(&root(), &["test", "library/tests.kin"]);
+    assert!(ok && out.starts_with("OK "), "{out}");
+    let d = scratch("library");
+    let t = std::fs::read_to_string(root().join("library/tests.kin")).unwrap();
+    let n = t.matches("\ntest \"").count();
+    // The same tests as a program.
+    let mut p = String::new();
+    let mut parts = t.split("\ntest \"");
+    p += parts.next().unwrap();
+    for (i, t) in parts.enumerate() {
+        let t = t.split_once('\n').unwrap().1;
+        let (body, rest) = t.split_once("\n\n").unwrap_or((t, ""));
+        p += &format!("\nto check{i}()\n{}\n\n{rest}\n", body.replace(" expect ", " must "));
+    }
+    let p: String = p.lines().map(|l| match l.split_once("must ") {
+        Some((a, b)) if !l.trim_start().starts_with('#') => format!("{a}must({b})\n"),
+        _ => format!("{l}\n"),
+    }).collect();
+    let calls: String = (0..n).map(|i| format!(" check{i}()\n")).collect();
+    std::fs::write(d.join("t.kin"), format!("{p}\nto must(ok:flag):if not ok:exit(9)\nstart\n{calls} say \"fine\"\n")).unwrap();
+    assert_eq!(kin_at(&d, &["run", "t.kin"]).0, "fine\nlive objects: 0\n");
+    let (out, ok) = kin_at(&d, &["build", "t.kin", "-o", "t.exe"]);
+    assert!(ok, "{out}");
+    let o = std::process::Command::new(d.join("t.exe")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "fine\n");
+}
+
 #[test]
 fn packages_come_and_go() {
     let d = scratch("packages");

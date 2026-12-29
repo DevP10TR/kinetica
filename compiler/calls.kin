@@ -38,6 +38,8 @@ to call_args(mut c:Check,n:text,ps:[Ty],given:[Arg],at:int)->[TE]
 
 # A call of the runtime. A `!` after the name adds the place in the program.
 to runtime(symbol:text,v:[TE],ty:Ty,at:int)->TE
+ # What needs no call.
+ if symbol.starts_with("="):give te(Inline(symbol,v),ty,at)
  if symbol.ends_with("!"):give te(Rt(symbol[..symbol.len-1],v+[te(KInt(at),Int,at)]),ty,at)
  give te(Rt(symbol,v),ty,at)
 

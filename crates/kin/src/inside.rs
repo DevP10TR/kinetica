@@ -67,6 +67,7 @@ const ONE: Texts = texts! {
     "agents" "../guide/AGENTS.md"
     "errors" "../guide/errors.txt"
     "session" "session.ps1"
+    "hot" "../../../library/kin.library.hot"
     "editor" "../../../examples/editor.kin"
     "site" "../../../docs/site.kin"
     "book" "../../../docs/book.txt"

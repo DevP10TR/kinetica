@@ -15,6 +15,8 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
+    /// The upper half of a product without signs.
+    High,
     SDiv,
     UDiv,
     SRem,
@@ -70,6 +72,12 @@ pub enum Mem {
     Field,
     /// Variables whose address is taken.
     Var,
+    /// Any memory: 8, 1, 2 or 4 bytes, and a fraction of 4 bytes. It can be the same as all others.
+    Raw,
+    Raw1,
+    Raw2,
+    Raw4,
+    RawF,
 }
 
 #[derive(Clone, Debug)]
@@ -123,13 +131,13 @@ macro_rules! by_name {
     ($n:expr, $t:ident: $($x:ident)*) => { match $n { $(stringify!($x) => $t::$x,)* _ => return None } };
 }
 fn bin_op(n: &str) -> Option<BinOp> {
-    Some(by_name!(n, BinOp: Add Sub Mul SDiv UDiv SRem URem And Or Xor Shl AShr LShr Eq Ne SLt SLe ULt ULe FAdd FSub FMul FDiv FEq FNe FLt FLe))
+    Some(by_name!(n, BinOp: Add Sub Mul High SDiv UDiv SRem URem And Or Xor Shl AShr LShr Eq Ne SLt SLe ULt ULe FAdd FSub FMul FDiv FEq FNe FLt FLe))
 }
 fn un_op(n: &str) -> Option<UnOp> {
     Some(by_name!(n, UnOp: Sqrt Floor FAbs FNeg I2F U2F F2I F2U FBits BitsF))
 }
 fn mem(n: &str) -> Option<Mem> {
-    Some(by_name!(n, Mem: Head Elem Byte Field Var))
+    Some(by_name!(n, Mem: Head Elem Byte Field Var Raw Raw1 Raw2 Raw4 RawF))
 }
 fn unquote(s: &str) -> Option<String> {
     let mut o = String::with_capacity(s.len());
@@ -152,7 +160,7 @@ fn unquote(s: &str) -> Option<String> {
 
 /// Reads the code that the compiler in Kinetica writes: one instruction on a line.
 pub fn read(s: &str) -> Option<Program> {
-    let names: std::collections::HashMap<&str, &'static str> = kinrt::symbols().into_iter().map(|s| (s.0, s.0)).collect();
+    let names = kinrt::symbols();
     let mut p = Program::default();
     for l in s.lines() {
         let (w, rest) = l.split_once(' ').unwrap_or((l, ""));
@@ -211,7 +219,7 @@ pub fn read(s: &str) -> Option<Program> {
                 I::Addr(d.parse().ok()?, n.into())
             }
             "call" => I::Call(to!(), name.into(), all!()),
-            "rt" => I::Rt(to!(), names.get(name)?, all!()),
+            "rt" => I::Rt(to!(), names.get(name)?.0, all!()),
             "callptr" => I::CallPtr(to!(), n!(), all!()),
             "jmp" => I::Jmp(n!()),
             "br" => I::Br(n!(), n!(), n!(), v.next()? == "1"),

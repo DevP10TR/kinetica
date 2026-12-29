@@ -51,10 +51,12 @@ to math(mut l:Low,op:text,a:int,b:int,ty:Ty,at:int,eb:TE)->int
  if is_bits(op)
   o=BIT_OPS.get(op)??(signed?"AShr":"LShr")
   n=int_in(eb)??-1
-  if (op=="<<" or op==">>") and (n<0 or n>63)
+  if (op=="<<" or op==">>") and (n<0 or n>63) and not l.p.bare
    m=l.whole(63)
    l.stop_if(l.bin("ULt",m,b),6,at)
   give l.bin(o,a,b)
+ if l.p.bare
+  if let o=INT_OPS.get(op):give l.bin(o,a,b)
  if let o=INT_OPS.get(op)
   r=l.new_reg("i")
   c=l.new_reg("i")
@@ -67,7 +69,7 @@ to math(mut l:Low,op:text,a:int,b:int,ty:Ty,at:int,eb:TE)->int
  if n!=0 and n!=-1:give l.bin(o,a,b)
  z=l.whole(0)
  l.stop_if(l.bin("Eq",b,z),2,at)
- if signed
+ if signed and not l.p.bare
   # The smallest integer divided by -1 does not fit, and traps in hardware.
   m=l.whole(-1)
   k=l.whole(SMALLEST)
@@ -458,12 +460,11 @@ to compute(mut l:Low,e:TE)->Val
   KMap(v)
    m=l.new_reg("i")
    l.emit(IMov(m,l.rt("map_new",[])))
-   t=l.type_id(e.ty)
    each i in 0..v.len/2
     key=l.compute(v[2*i])
     x=v[2*i+1]
     y=l.own(x)
-    a=l.rt("map_slot",[m,key.r,t])
+    a=l.rt(v[2*i].ty==Text?"map_put_str":"map_put",[m,key.r])
     old=l.fetch_from("Elem",sort_of(x.ty),a,0)
     l.emit(IStore("Elem",a,0,y))
     l.release(old,x.ty)
@@ -511,8 +512,7 @@ to compute(mut l:Low,e:TE)->Val
   Index(b,i,id)
    if b.ty.is_map
     v=l.compute_all([b,i])
-    t=l.type_id(b.ty)
-    a=l.rt("map_at",[v[0].r,v[1].r,t,l.whole(e.at)])
+    a=l.found_in(v[0].r,v[1].r,i.ty,b.ty,e.at)
     r=l.fetch_from("Elem",k,a,0)
     out=l.out_of(r,v[0],b.ty,e.ty)
     l.let_go(v[1],i.ty)
@@ -610,7 +610,7 @@ to compute_two(mut l:Low,op:text,a:TE,b:TE,e:TE)->Val
 # `m.get(k) ?? default` looks straight into the map.
 to look_up(mut l:Low,m:TE,key:TE,b:TE,ty:Ty)->Val
  v=l.compute_all([m,key])
- p=l.rt(key.ty==Text?"map_find_str":"map_find",regs_of(v))
+ p=l.find_in(v[0].r,v[1].r,key.ty)
  out=l.new_reg(sort_of(ty))
  yes=l.open_block
  no=l.open_block
@@ -664,9 +664,58 @@ to compare(mut l:Low,op:text,a:TE,b:TE)->int
  l.let_all_go(v,[a,b])
  give r
 
+const MEMORY={"get":"Raw","get1":"Raw1","get2":"Raw2","get4":"Raw4","num":"Raw","num4":"RawF"}
+
+# Memory by its address, without any check, and what else is one instruction.
+to direct(mut l:Low,n:text,v:[TE],e:TE)->Val
+ if n=="entry"
+  match v[0].k
+   FnRef(f):give borrowed(l.entry_of(f,v[0].ty))
+   else:give borrowed(0)
+ # The text goes to the one who asks: nobody else counts it any more.
+ if n=="give":give borrowed(l.own(v[0]))
+ if n=="take":give val(l.compute(v[0]).r,true)
+ if n=="at"
+  t=l.compute(v[0])
+  if t.own:l.hold(t.r,v[0].ty)
+  give borrowed(t.r)
+ a=l.compute(v[0]).r
+ if n=="high":give borrowed(l.bin("High",a,l.compute(v[1]).r))
+ # A place that is known now becomes a part of the instruction.
+ off=int_in(v[1])??0
+ if int_in(v[1])==none or abs(off)>1000000
+  a=l.bin("Add",a,l.compute(v[1]).r)
+  off=0
+ if let m=MEMORY.get(n):give borrowed(l.fetch_from(m,sort_of(e.ty),a,off))
+ m=MEMORY[n.replace("put_num","num").replace("put","get")]
+ l.emit(IStore(m,a,off,l.compute(v[2]).r))
+ give borrowed(a)
+
+# The function `n` as others call it: with the rules of C.
+to entry_of(mut l:Low,n:text,ty:Ty)->int
+ outer="<entry {n}>"
+ if not l.p.names.contains(outer)
+  match ty
+   Fn(ps,ret):l.add_fun(for_others(outer,n,ps,ret))
+   else:give 0
+ a=l.new_reg("i")
+ l.emit(IAddr(a,outer))
+ give a
+
+to for_others(outer:text,n:text,ps:[Ty],ret:Ty)->Body_
+ regs=ps.map(sort_of(it))
+ params:[int]=[]
+ each i in 0..ps.len:params.push(i)
+ r=-1
+ if ret!=Nothing
+  r=regs.len
+  regs.push(sort_of(ret))
+ give Body_(name:outer,params:params,gives:ret==Nothing?"-":sort_of(ret),regs:regs,blocks:[[ICall(r,n,params),IRet(r)]],outside:true)
+
 # What the code generator writes itself, and functions of the runtime that need a type.
 to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
  if n=="bg":give val(l.start_task(args_[0]),true)
+ if n.starts_with("="):give l.direct(n[1..],args_,e)
  if n=="task_wait"
   t=l.compute(args_[0])
   r=l.rt("task_wait",[t.r])
@@ -686,6 +735,7 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
   "b2i":r=x
   "f2i","f2u"
    i=n=="f2i"
+   if l.p.bare:give borrowed(l.un(i?"F2I":"F2U",x))
    lo=l.real(i?-TWO63:-1.0)
    hi=l.real(i?TWO63:TWO63*2.0)
    a=l.bin(i?"FLe":"FLt",lo,x)
@@ -696,7 +746,7 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
    r=l.un(i?"F2I":"F2U",x)
   "sign"
    z=l.whole(0)
-   l.stop_if(l.bin("SLt",x,z),4,at)
+   if not l.p.bare:l.stop_if(l.bin("SLt",x,z),4,at)
   "abs"
    if e.ty==Num:r=l.un("FAbs",x)
    else
@@ -718,6 +768,9 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
    l.emit(IMov(r,y))
    l.done(z)
   "list_len":r=l.head_of(x,8)
+  "map_has"
+   o=l.whole(0)
+   r=l.bin("Ne",l.find_in(x,v[1].r,args_[1].ty),o)
   "json_write"
    b=l.as_bits(x)
    r=l.rt(n,[b,l.type_id(args_[0].ty)])

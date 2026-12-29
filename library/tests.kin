@@ -1,0 +1,114 @@
+# Tests of the library, through the language: `kin test library/tests.kin`.
+
+# The same as a map, but slow and simple.
+thing Slow(k:[int]=[],v:[int]=[])
+
+to put_slow(mut s:Slow,k:int,v:int)
+ if let i=s.k.index(k):s.v[i]=v
+ else
+  s.k.push(k)
+  s.v.push(v)
+
+to drop_slow(mut s:Slow,k:int)
+ if let i=s.k.index(k)
+  s.k.remove(i)
+  s.v.remove(i)
+
+test "maps do what a list of pairs does"
+ each most in [3,40,700]
+  m:{int:int}={}
+  names:{text:int}={}
+  s=Slow()
+  each i in 0..4000
+   k=random(0,most)*(random(0,1)==0?1:-1)
+   match random(0,5)
+    0,1,2
+     m[k]=i
+     names["key {k}"]=i
+     s.put_slow(k,i)
+    3
+     expect m.contains(k)==s.k.contains(k) and names.contains("key {k}")==s.k.contains(k)
+     m.remove(k)
+     names.remove("key {k}")
+     s.drop_slow(k)
+    4
+     want=-1
+     if let j=s.k.index(k):want=s.v[j]
+     expect (m.get(k)??-1)==want and (names.get("key {k}")??-1)==want
+    else
+     if random(0,300)==0
+      m.clear()
+      names.clear()
+      s=Slow()
+  expect m.keys==s.k and m.values==s.v and m.len==s.k.len
+  expect names.keys==s.k.map("key {it}") and names.values==s.v
+  copy=m
+  copy[12345678]=1
+  expect m.len+1==copy.len and not m.contains(12345678)
+  copy.remove(12345678)
+  expect copy==m
+  sum=0
+  each k,v in m:sum+=k*v
+  want=0
+  each i in 0..s.k.len:want+=s.k[i]*s.v[i]
+  expect sum==want
+
+test "values that are counted"
+ m:{text:[text]}={}
+ each i in 0..2000
+  k="k{i%50}"
+  m[k]=(m.get(k)??[])+["{i}"]
+ n=m
+ n["k1"].push("more")
+ expect m["k1"].len==40 and n["k1"].len==41
+ if let l=n.remove("k2"):expect l[0]=="2" and l.len==40
+ expect n.get("k2")==none and m["k2"].len==40
+ flags:{flag:flag}={true:false}
+ flags[false]=true
+ expect flags.keys==[true,false] and flags.values==[false,true] and flags.get(true)==false
+ long:{text:int}={}
+ each i in 0..40:long["abcdefgh".repeat(3)[..i%25]]=i
+ expect long.len==25 and long["abcdefghabcdefg"]==15+25-25+(15+25<40?25:0)
+
+to look_up(k:int,m:{int:text})->text:give m.get(k)??"?"
+
+test "a map that all cores read"
+ m:{int:text}={}
+ each i in 0..1000:m[i]="v{i}"
+ r=parallel(look_up,[3,999,1000,5],[m;4][0])
+ expect r==["v3","v999","?","v5"]
+
+to compare(a:uint,b:uint)->int:give dll.read(a,8)-dll.read(b,8)
+to sort_bytes(at:uint,n:uint,size:uint,f:uint) from "ucrtbase.dll qsort"
+to seen_window(h:uint,p:uint)->int
+ dll.write(p,8,dll.read(p,8)+1)
+ give 1
+to EnumWindows(f:uint,p:uint)->flag from "user32.dll"
+
+test "libraries call functions of the program"
+ p=dll.memory(800)
+ each i in 0..100:dll.write(p+uint(i)*8,8,i*37%101)
+ sort_bytes(p,100,8,dll.entry(compare))
+ v:[int]=[]
+ each i in 0..100:v.push(dll.read(p+uint(i)*8,8))
+ sorted=v
+ sorted.sort()
+ expect v==sorted and v[0]==0
+ dll.write(p,8,0)
+ expect EnumWindows(dll.entry(seen_window),p) and dll.read(p,8)>0
+ dll.free(p)
+
+test "shapes"
+ draw.canvas(20,20,1)
+ draw.clear("black")
+ draw.rect(5,5,10,10,"white")
+ a=draw.look(20)
+ draw.line(0,0,20,20,1,"red")
+ expect a!=draw.look(20)
+ # Outside of the picture, far away and of no size.
+ draw.rect(-50,-50,20,20,"red")
+ draw.circle(1000000,5,3,"red")
+ draw.rect(3,3,0,0,"red")
+ draw.line(-1000,-1000,5000,5000,0.1,"blue")
+ draw.circle(10,10,1000,"green")
+ expect draw.look(20)!=a
