@@ -16,7 +16,7 @@ The name of a folder alone, such as `E:\My games`, goes there too. You may also 
 Tasks in the background: our terminal shows them behind the button next to "minimize". In Windows Terminal the tab says how many run, and they are listed under the line where you type.
 
 ## Your own icons
-`icon(paths, "x")` in a line of text and `kui.icon(...)` in a full-screen program show an icon as high as one line; the program may ask for more lines. They are real pictures in our terminal and in Windows Terminal from version 1.22. `kui.paint` shows drawings and photos the same way. See `examples/todo_terminal.kin` and `kin learn icons`.
+`icon(paths, "x")` in a line of text and `shell.icon(...)` in a full-screen program show an icon as high as one line; the program may ask for more lines. They are real pictures in our terminal and in Windows Terminal from version 1.22. `shell.paint` shows drawings and photos the same way. See `examples/todo_terminal.kin` and `kin learn icons`.
 
 `Ctrl+Shift+F` looks for a word in everything that was printed.
 

@@ -525,12 +525,25 @@ All of this is built in. Try the examples with `kin run`, and read more with the
 
 | You want | Example | Topic |
 |---|---|---|
+| a tool or a script in the terminal, line by line | | shell |
 | an app for a window or the terminal, with buttons and lists | `examples/todo.kin` | kui |
 | a website | `examples/website.kin` | web, web.look |
 | a server for other programs (API) | | web.server |
 | a 3D world or game | `examples/planets.kin` | world |
 | a 2D game or your own drawing in a window | `examples/icons.kin` | draw, draw.window |
-| a terminal program that places every letter itself | `examples/files.kin` | kui.grid |
+| a terminal program that places every letter itself | `examples/files.kin` | shell.grid |
+
+## A terminal program
+`shell` is the ordinary terminal: text goes from top to bottom.
+```kin
+start
+    n = shell.choose("What do you drink?", ["Tea", "Coffee"])
+    if n < 0
+        exit(1)
+    say shell.color("Good choice", "bold green")
+    shell.table(["Drink", "Price"], [["Tea", "2.50"], ["Coffee", "3.10"]])
+```
+Apps with buttons, lists and panes are made with `kui`, also when they run in a terminal.
 
 ## An app in a few lines
 ```kin
@@ -633,7 +646,7 @@ The name of a folder alone, such as `E:\My games`, goes there too. You may also 
 Tasks in the background: our terminal shows them behind the button next to "minimize". In Windows Terminal the tab says how many run, and they are listed under the line where you type.
 
 ## Your own icons
-`icon(paths, "x")` in a line of text and `kui.icon(...)` in a full-screen program show an icon as high as one line; the program may ask for more lines. They are real pictures in our terminal and in Windows Terminal from version 1.22. `kui.paint` shows drawings and photos the same way. See `examples/todo_terminal.kin` and `kin learn icons`.
+`icon(paths, "x")` in a line of text and `shell.icon(...)` in a full-screen program show an icon as high as one line; the program may ask for more lines. They are real pictures in our terminal and in Windows Terminal from version 1.22. `shell.paint` shows drawings and photos the same way. See `examples/todo_terminal.kin` and `kin learn icons`.
 
 `Ctrl+Shift+F` looks for a word in everything that was printed.
 
@@ -1121,7 +1134,7 @@ draw.text_width(text, size, style)   draw.text_height(size, style)   draw.snap(x
 draw.turn(degrees) clockwise around the current 0, 0; use it after `shift`
 Plain numbers and int are fine for all sizes.
 Colors: black red green yellow blue magenta cyan white gray orange pink purple brown bright_red ... none, "#rrggbb", "#rrggbbaa" (aa: 00 clear, ff solid).
-In a window: `kin learn draw.window`. In a terminal: small icons `kin learn icons`, a large picture `kui.paint(x, y, w, h)`.
+In a window: `kin learn draw.window`. In a terminal: small icons `kin learn icons`, a large picture `shell.paint(x, y, w, h)`.
 === /ref/draw_window
 # draw.window: a real window for `draw`, with mouse and keys; clipboard
 Draw the whole frame every time with `kin learn draw`, then `show`.
@@ -1278,7 +1291,7 @@ kin out 1 error      lines with a word kin stop 1    end it and all that it star
 An agent that sees the model's output as it arrives can send it to `kin live --stream FILE`: errors come back while the text is still being written.
 === /ref/icons
 # icons: your own small icons in a terminal, as large as you say
-An icon is one line high, like a letter, and two cells wide, which makes a square. Never use blocks, braille or `kui.paint` for icons: they need many cells. Write SVG paths in a square of 24 units:
+An icon is one line high, like a letter, and two cells wide, which makes a square. Never use blocks, braille or `shell.paint` for icons: they need many cells. Write SVG paths in a square of 24 units:
 ```kin
 const TRASH=["M4 7h16","M9 7v-3h6v3","M6 7l1 13h10l1 -13","M10 11v5","M14 11v5"]
 const DONE=["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z","M8 12l3 3l5 -6"]
@@ -1287,13 +1300,13 @@ start
  say icon(DONE,"x")+" finished" # in a line of text
  each line in icon(TRASH,"d",size:3).lines # 3 lines high, 6 cells wide
   say line+" text next to it"
- kui.grid("Icons")
- while kui.next_key()==""
-  kui.icon(2,1,1,"green",DONE,"x") # x, y, lines, style, paths, instead
-  kui.put(5,1,"finished","") # 2 cells and a space
-  kui.icon(2,3,4,"red on #202020",TRASH,"d") # larger: 4 lines, 8 cells
-  kui.show()
- kui.close()
+ shell.grid("Icons")
+ while shell.next_key()==""
+  shell.icon(2,1,1,"green",DONE,"x") # x, y, lines, style, paths, instead
+  shell.put(5,1,"finished","") # 2 cells and a space
+  shell.icon(2,3,4,"red on #202020",TRASH,"d") # larger: 4 lines, 8 cells
+  shell.show()
+ shell.close()
 ```
 The last text (`"x"`) stands there when a terminal shows no pictures.
 Pictures work in the Kinetica terminal and in Windows Terminal from version 1.22. Look at your screen: `KIN_SCREEN="80x24 wait2 save:a.png" kin run main.kin` makes a picture of it.
@@ -1359,50 +1372,8 @@ kui.tree(name, lines, chosen, h) -> int: two spaces before a line for every step
 kui.row()   kui.card()   kui.side(w)   kui.box(style)   each until kui.end()
 Colors, round corners: `kin learn style`. Panels, code, menus, search: `kin learn editor`. Talks with AI, markdown, pictures: `kin learn chat`.
 In the terminal: `kui.terminal(title)` instead of `kui.open`; all parts stay the same. ctrl+q closes it.
-Two parts of one kind need different labels. Tab moves between parts. All of `draw` works too. Letters by their place: `kin learn kui.grid`.
+Two parts of one kind need different labels. Tab moves between parts. All of `draw` works too. Letters by their place: `kin learn shell.grid`.
 Test without a window: KIN_WINDOW="640x420 wait3 @300,40 t e a wait2 save:a.png close" kin run main.kin
-=== /ref/kui_grid
-# kui.grid: every letter of the terminal by its place: games, animation, own tables
-Apps with buttons and fields are easier with ready parts: `kin learn kui`. Here you draw the whole frame yourself, then `show`.
-```kin
-start
- items=[["tea","2.50"],["milk","1.25"]]
- selected=0
- wide=0.0
- kui.grid("Shop")
- while true
-  w=kui.width()
-  h=kui.height()
-  animate wide to num(w) over 300 # num; moves a bit in every frame
-  kui.frame("Shop",0,0,int(wide),h-1,true) # title, x, y, w, h, active
-  kui.cells("items",2,1,int(wide)-4,h-3,["Name","Price"],items,selected)
-  kui.put(1,h-1,"up/down choose, q quit","dim")
-  kui.show() # draws, waits for the next frame
-  key=kui.next_key() # "" when nothing was pressed
-  if key=="q":break
-  if key=="down":selected=min(selected+1,items.len-1)
-  if key=="up":selected=max(selected-1,0)
-  if kui.clicked()
-   row=kui.row_at("items",kui.mouse_x(),kui.mouse_y())
-   if row>=0:selected=row
- kui.close()
-```
-Keys: `a` `A` ` ` up down left right enter esc tab shift+tab backspace delete home end pageup pagedown f1 ctrl+s wheelup wheeldown. ctrl+c always quits.
-Styles: `bold dim underline reverse`, a color, `on` a color: `"bold yellow on blue"`, `"#ff8800"`. Colors: black red green yellow blue magenta cyan white gray bright_red ...
-Icons as small as a letter: `kui.icon(x, y, 1, "red", paths, "d")`, `kin learn icons`. More: `kin learn kui.grid.more`.
-=== /ref/kui_grid_more
-# kui.grid.more: progress, text input, colors, animation details, testing
-kui.fill(x, y, w, h, style)          a colored area
-kui.bar(x, y, w, part)          part is 0.0 to 1.0
-kui.spinner() -> text                 a turning symbol, while something loads
-text = kui.edit(text, key)           applies a key press to typed text
-animate x to target over ms             x is an num variable, field or element; write it inside the frame loop
-kui.ease(name, target, ms) -> num    glides to target; starts at 0; a new target starts a new move
-kui.cells(name, x, y, w, h, headers, rows, selected)   scrolls by itself; rows is [[text]]; -1 selects nothing
-kui.paint(x, y, w, h)              shows what you drew with `draw` (`kin learn draw`), also a file with `draw.picture`; in full quality while it does not move. Not for icons: `kui.icon`
-Test without a terminal: set KIN_SCREEN to a size and keys, one per frame:
-KIN_SCREEN="80x24 down down wait20 print q" kin run main.kin
-`save:a.png` makes a picture of the screen, `print` writes the frame as text, `colors` also shows colored empty cells as letters, `waitN` lets N frames pass, `space` is the space key, `@10,5` clicks.
 === /ref/library
 # library: modules inside of kin, `use lists`, and packages of others, `kin add`
 ```kin
@@ -1574,6 +1545,66 @@ process.write(id, text)   types into the program: "\r" is enter, "\u{3}" is ctrl
 process.resize(id, columns, rows)
 env(name) -> text?   set_env(name, value)   environment variables; programs that start later get them
 `stop` also closes a program that still runs. An unknown id does nothing.
+=== /ref/shell
+# shell: programs in the ordinary terminal, line by line: colors, tables, questions, progress
+```kin
+start
+ name=ask "Name? "
+ say shell.color("Hello {name}","bold green")
+ n=shell.choose("What to do?",["Copy","Count"]) # arrows and enter; -1 when nothing was chosen
+ if n<0:exit(1)
+ each i in 0..=100
+  shell.progress("Working",num(i)/100.0) # one line that fills up
+  sleep(10)
+ shell.table(["File","Size"],[["a.txt","12"],["long.txt","4"]])
+```
+shell.color(text, style) -> text: `bold dim underline reverse`, a color, `on` a color, as in "bold white on #1f6feb"
+shell.clear() empties the terminal
+Without a terminal (into a file, for an AI agent) all of it is plain text, and `choose` reads a number.
+Save it as `NAME.kinx` and a double click runs it. Commands inside: `kin learn process`. Options: `kin learn cli`.
+Every letter by its place, for games: `kin learn shell.grid`. Apps with buttons, lists and panes: `kin learn kui`.
+=== /ref/shell_grid
+# shell.grid: every letter of the terminal by its place: games, animation, own tables
+Apps with buttons and fields are easier with ready parts: `kin learn kui`. Here you draw the whole frame yourself, then `show`.
+```kin
+start
+ items=[["tea","2.50"],["milk","1.25"]]
+ selected=0
+ wide=0.0
+ shell.grid("Shop")
+ while true
+  w=shell.width()
+  h=shell.height()
+  animate wide to num(w) over 300 # num; moves a bit in every frame
+  shell.frame("Shop",0,0,int(wide),h-1,true) # title, x, y, w, h, active
+  shell.cells("items",2,1,int(wide)-4,h-3,["Name","Price"],items,selected)
+  shell.put(1,h-1,"up/down choose, q quit","dim")
+  shell.show() # draws, waits for the next frame
+  key=shell.next_key() # "" when nothing was pressed
+  if key=="q":break
+  if key=="down":selected=min(selected+1,items.len-1)
+  if key=="up":selected=max(selected-1,0)
+  if shell.clicked()
+   row=shell.row_at("items",shell.mouse_x(),shell.mouse_y())
+   if row>=0:selected=row
+ shell.close()
+```
+Keys: `a` `A` ` ` up down left right enter esc tab shift+tab backspace delete home end pageup pagedown f1 ctrl+s wheelup wheeldown. ctrl+c always quits.
+Styles: `bold dim underline reverse`, a color, `on` a color: `"bold yellow on blue"`, `"#ff8800"`. Colors: black red green yellow blue magenta cyan white gray bright_red ...
+Icons as small as a letter: `shell.icon(x, y, 1, "red", paths, "d")`, `kin learn icons`. More: `kin learn shell.grid.more`.
+=== /ref/shell_grid_more
+# shell.grid.more: progress, text input, colors, animation details, testing
+shell.fill(x, y, w, h, style)          a colored area
+shell.bar(x, y, w, part)          part is 0.0 to 1.0
+shell.spinner() -> text                 a turning symbol, while something loads
+text = shell.edit(text, key)           applies a key press to typed text
+animate x to target over ms             x is an num variable, field or element; write it inside the frame loop
+shell.ease(name, target, ms) -> num    glides to target; starts at 0; a new target starts a new move
+shell.cells(name, x, y, w, h, headers, rows, selected)   scrolls by itself; rows is [[text]]; -1 selects nothing
+shell.paint(x, y, w, h)              shows what you drew with `draw` (`kin learn draw`), also a file with `draw.picture`; in full quality while it does not move. Not for icons: `shell.icon`
+Test without a terminal: set KIN_SCREEN to a size and keys, one per frame:
+KIN_SCREEN="80x24 down down wait20 print q" kin run main.kin
+`save:a.png` makes a picture of the screen, `print` writes the frame as text, `colors` also shows colored empty cells as letters, `waitN` lets N frames pass, `space` is the space key, `@10,5` clicks.
 === /ref/style
 # style: colors, round corners, borders and sizes of the parts of kui
 The parts look good without any style. The same words work in the terminal and in a window.

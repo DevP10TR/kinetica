@@ -200,7 +200,9 @@ fn picture(folder: bool, name: &str) -> (&'static str, &'static str) {
     }
     let end = name.rsplit_once('.').map_or("", |x| x.1);
     match end {
-        "kin" => ("59;130;246", "M3 12c3 -10 6 -10 9 0s6 10 9 0"),
+        // The logo: cosine is blue, sine in front of it is white.
+        "kin" => ("59;130;246", "M3 4.5c4 0 5 15 9 15s5 -15 9 -15|#ffffff M3 12c3 -10 6 -10 9 0s6 10 9 0"),
+        "kinx" => ("74;222;128", "M3 4.5c4 0 5 15 9 15s5 -15 9 -15|#ffffff M3 12c3 -10 6 -10 9 0s6 10 9 0"),
         "rs" | "py" | "js" | "ts" | "tsx" | "c" | "cpp" | "h" | "cs" | "java" | "go" | "html" | "css" | "ps1" | "bat" | "cmd" | "sh" => ("196;160;255", "M8 7l-5 5l5 5|M16 7l5 5l-5 5|M14 4l-4 16"),
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => ("134;239;172", "M4 5h16v14h-16z|M4 16l5 -5l4 4l3 -3l4 4|M15 9l0 .01"),
         "db" | "sqlite" | "csv" | "sql" => ("251;191;36", "M4 6c0 -4 16 -4 16 0c0 4 -16 4 -16 0|M4 6v12c0 4 16 4 16 0v-12|M4 12c0 4 16 4 16 0"),

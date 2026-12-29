@@ -83,7 +83,8 @@ pub fn into(folder: Option<&str>) -> Done<()> {
         Err(_) => None,
     };
     write(&a, agents(old))?;
-    println!("OK Kinetica {VERSION} is in {}\n  AGENTS.md  what an AI model has to know\n  .kin       the language", d.display());
+    let name = d.file_name().map_or(d.display().to_string(), |n| n.to_string_lossy().into_owned());
+    println!("Added AGENTS.md and .kin to {name}\nNext: kin code");
     Ok(())
 }
 
@@ -145,10 +146,8 @@ pub fn install() -> Done<()> {
     make(&p.dir)?;
     let kin = p.dir.join("kin.exe");
     replace(&me()?, &kin)?;
-    println!("OK kin.exe        {}", p.dir.display());
 
     let terminal = terminal(&p)?;
-    println!("OK the terminal   {}", terminal.display());
 
     let classes = format!(r"{}Software\Classes", p.base);
     let exe = kin.display();
@@ -168,7 +167,6 @@ pub fn install() -> Done<()> {
     set(&format!(r"{SCRIPT}\shell\edit\command"), &format!("\"{exe}\" code --window \"%1\""))?;
     set(".kin", FILE)?;
     set(".kinx", SCRIPT)?;
-    println!("OK icons          .kin opens the code, .kinx runs");
 
     if !p.fixed {
         let key = format!("{}Environment", p.base);
@@ -180,16 +178,15 @@ pub fn install() -> Done<()> {
             win::set(&key, "Path", &new, expand)?;
         }
     }
-    println!("OK the command    `kin` works in every new terminal");
-    if shortcut(&p.link, &terminal) {
-        println!("OK the Start menu Kinetica Terminal");
-    } else {
-        println!("the Start menu could not be changed; the terminal can do it in its settings");
-    }
+    let linked = shortcut(&p.link, &terminal);
     if !p.test {
         win::tell();
     }
-    println!("`kin install off` takes all of this back.");
+    println!("Installed Kinetica {VERSION}\nAdded kin, Kinetica Terminal and file icons");
+    if !linked {
+        println!("The Start menu could not be changed; open {}", terminal.display());
+    }
+    println!("Undo: kin install off");
     Ok(())
 }
 
@@ -221,9 +218,9 @@ pub fn remove() -> Done<()> {
     if !p.test {
         win::tell();
     }
-    println!("OK Windows no longer knows Kinetica");
+    println!("Removed Kinetica {VERSION}");
     if !p.fixed && p.dir.exists() {
-        println!("A program there still runs; delete this folder later: {}", p.dir.display());
+        println!("A program there still runs. Delete this folder later: {}", p.dir.display());
     }
     Ok(())
 }
@@ -240,7 +237,7 @@ fn terminal(p: &Place) -> Done<PathBuf> {
         for (n, t) in TERMINAL {
             write(&d.join(n), t)?;
         }
-        println!("   making the terminal...");
+        println!("Building the terminal...");
         let out = d.join("terminal.exe");
         let o = std::process::Command::new(me()?).arg("build").arg(d.join("main.kin")).arg("-o").arg(&out).output().map_err(|e| e.to_string())?;
         if !o.status.success() {
@@ -275,7 +272,7 @@ pub fn offer() {
     if installed() || !std::io::stdin().is_terminal() || !win::own_console() {
         return;
     }
-    print!("Install Kinetica {VERSION}? It adds the command `kin`, icons for .kin files and a terminal. [y/n] ");
+    print!("Install Kinetica {VERSION}? [y/n] ");
     let _ = std::io::stdout().flush();
     let mut s = String::new();
     let _ = std::io::stdin().read_line(&mut s);

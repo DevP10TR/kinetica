@@ -401,6 +401,7 @@ impl Draw {
         let (old, k) = (self.m, size / 24.0);
         self.m = old.then([k, 0.0, 0.0, k, x, y]);
         for t in paths {
+            let (c, t) = own_color(t, c);
             let v: Vec<Seg> = svg_path(t).0.iter().map(|g| self.m.seg(*g)).collect();
             self.stroke(&v, 2.0, paint(c));
         }
@@ -979,6 +980,10 @@ mod font {
 
 /// Reads the `d` text of an SVG path. On an error, gives the part before it,
 /// the place of the error in letters and what is wrong.
+/// A line of a ready icon can have a color of its own: `#ffffff M4 12h16`.
+fn own_color<'a>(t: &'a str, c: &'a str) -> (&'a str, &'a str) {
+    t.split_once(' ').filter(|x| x.0.len() == 7 && x.0.starts_with('#')).unwrap_or((c, t))
+}
 pub fn svg_path(d: &str) -> (Vec<Seg>, Option<(usize, String)>) {
     let b: Vec<char> = d.chars().collect();
     let mut o: Vec<Seg> = vec![];
@@ -1173,8 +1178,9 @@ pub extern "C" fn draw_icon(x: f64, y: f64, size: f64, c: P, paths: P) {
         // The picture keeps the paths as they were written.
         let svg = d.svg.take();
         for t in &paths {
+            let (own, t) = own_color(t, "");
             let v: Vec<Seg> = svg_path(t).0.iter().map(|g| d.m.seg(*g)).collect();
-            d.stroke(&v, 2.0, p);
+            d.stroke(&v, 2.0, if own.is_empty() { p } else { paint(own) });
         }
         d.svg = svg;
         if let Some(o) = &mut d.svg {
@@ -1188,8 +1194,10 @@ pub extern "C" fn draw_icon(x: f64, y: f64, size: f64, c: P, paths: P) {
                 hex(p.a)
             );
             for t in &paths {
+                let (own, t) = own_color(t, "");
+                let own = if own.is_empty() { String::new() } else { format!(" stroke=\"{own}\"") };
                 let t = t.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
-                let _ = writeln!(o, "    <path d=\"{t}\"/>");
+                let _ = writeln!(o, "    <path{own} d=\"{t}\"/>");
             }
             *o += "  </g>\n";
         }

@@ -160,14 +160,23 @@ pub fn picture(c: char, cells: usize, front: u32, back: u32) -> String {
     let Some((paths, line, size)) = shape(c) else { return String::new() };
     let side = 20 * size;
     let mut d = crate::draw::Draw::new(side, side, side as f64 / 24.0);
-    d.icon(0.0, 0.0, 24.0, "#ffffff", &paths.split('|').collect::<Vec<_>>());
+    d.icon(0.0, 0.0, 24.0, &format!("#{front:06x}"), &paths.split('|').collect::<Vec<_>>());
     let w = side.min(10 * cells);
     // Seven steps between the color of the icon and the color behind it make smooth edges.
-    let mix = |n: u32, k: u32| (((front >> k & 255) * n + (back >> k & 255) * (7 - n)) / 7) << k;
+    // One color is exact; only an icon with colors of its own is read back from the dots.
+    let many = paths.contains('#');
     let px: Vec<u32> = (0..20 * w)
-        .map(|i| match ((d.px[(line * 20 + i / w) * side + i % w] >> 24) * 7 + 127) / 255 {
-            0 => 0,
-            n => 0xff00_0000 | mix(n, 16) | mix(n, 8) | mix(n, 0),
+        .map(|i| {
+            let p = d.px[(line * 20 + i / w) * side + i % w];
+            let a = p >> 24;
+            match (a * 7 + 127) / 255 {
+                0 => 0,
+                n => {
+                    let one = |k: u32| if many { ((p >> k & 255) * 255 / a).min(255) } else { front >> k & 255 };
+                    let mix = |k: u32| (one(k) * n + (back >> k & 255) * (7 - n)) / 7 << k;
+                    0xff00_0000 | mix(16) | mix(8) | mix(0)
+                }
+            }
         })
         .collect();
     let o = pack(&px, w);

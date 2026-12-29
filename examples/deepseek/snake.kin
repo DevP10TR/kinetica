@@ -1,6 +1,6 @@
 to draw_game(w: int, h: int, bw: int, bh: int, board_x: int, board_y: int, score: int, sx: [int], sy: [int], food_x: int, food_y: int)
-    kui.frame("Snake", 0, 0, w, h - 1, true)
-    kui.put(1, 1, "Score: {score}", "bold green")
+    shell.frame("Snake", 0, 0, w, h - 1, true)
+    shell.put(1, 1, "Score: {score}", "bold green")
     each ry in 0..bh
         row = ""
         each cx in 0..bw
@@ -14,24 +14,24 @@ to draw_game(w: int, h: int, bw: int, bh: int, board_x: int, board_y: int, score
                     else
                         ch = "#"
             row = "{row}{ch}"
-        kui.put(board_x, board_y + ry, row, "green")
+        shell.put(board_x, board_y + ry, row, "green")
     if food_x >= 0
-        kui.put(board_x + food_x, board_y + food_y, "*", "bold red")
-    kui.put(board_x + sx[sx.len() - 1], board_y + sy[sy.len() - 1], "@", "bold yellow")
-    kui.put(1, h - 1, "Arrows steer   r restart   q quit", "dim")
+        shell.put(board_x + food_x, board_y + food_y, "*", "bold red")
+    shell.put(board_x + sx[sx.len() - 1], board_y + sy[sy.len() - 1], "@", "bold yellow")
+    shell.put(1, h - 1, "Arrows steer   r restart   q quit", "dim")
 
 start
-    kui.grid("Snake")
+    shell.grid("Snake")
     done = false
     while not done
-        w = kui.width()
-        h = kui.height()
+        w = shell.width()
+        h = shell.height()
         if w < 24 or h < 12
-            kui.frame("Snake", 0, 0, w, h, true)
-            kui.put(2, 2, "Terminal too small", "bold red")
-            kui.put(2, 3, "Resize the window or press q", "dim")
-            kui.show()
-            key = kui.next_key()
+            shell.frame("Snake", 0, 0, w, h, true)
+            shell.put(2, 2, "Terminal too small", "bold red")
+            shell.put(2, 3, "Resize the window or press q", "dim")
+            shell.show()
+            key = shell.next_key()
             if key == "q"
                 done = true
             continue
@@ -66,8 +66,8 @@ start
         frame = 0
         while playing and not done
             draw_game(w, h, bw, bh, board_x, board_y, score, sx, sy, food_x, food_y)
-            kui.show()
-            key = kui.next_key()
+            shell.show()
+            key = shell.next_key()
             if key == "q"
                 done = true
             else if key == "up"
@@ -143,13 +143,13 @@ start
             draw_game(w, h, bw, bh, board_x, board_y, score, sx, sy, food_x, food_y)
             gx = board_x + bw / 2 - 5
             gy = board_y + bh / 2 - 1
-            kui.put(gx, gy, "GAME OVER", "bold red")
-            kui.put(gx + 1, gy + 1, "Score: {score}", "bold yellow")
-            kui.put(board_x + 2, gy + 3, "r restart   q quit", "bold white")
-            kui.show()
-            key = kui.next_key()
+            shell.put(gx, gy, "GAME OVER", "bold red")
+            shell.put(gx + 1, gy + 1, "Score: {score}", "bold yellow")
+            shell.put(board_x + 2, gy + 3, "r restart   q quit", "bold white")
+            shell.show()
+            key = shell.next_key()
             if key == "q"
                 done = true
             else if key == "r"
                 over = false
-    kui.close()
+    shell.close()

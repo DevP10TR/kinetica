@@ -39,15 +39,15 @@ start
     active = 0
     frames = 0
 
-    kui.grid("Kinetica Dashboard")
+    shell.grid("Kinetica Dashboard")
     start = clock()
     last_frame = start
     last_update = start
     logs.push([clock_str(0.0), "dashboard started"])
 
     while true
-        w = kui.width()
-        h = kui.height()
+        w = shell.width()
+        h = shell.height()
 
         now = clock()
         dt = now - last_frame
@@ -84,16 +84,16 @@ start
 
         log_h = max(1, h - top_h - 1)
 
-        kui.frame("Clock", 0, 0, clock_w, top_h, active == 0)
-        kui.frame("Bars", chart_x, 0, chart_w, top_h, active == 1)
-        kui.frame("Log", 0, top_h, w, log_h, active == 2)
+        shell.frame("Clock", 0, 0, clock_w, top_h, active == 0)
+        shell.frame("Bars", chart_x, 0, chart_w, top_h, active == 1)
+        shell.frame("Log", 0, top_h, w, log_h, active == 2)
 
         elapsed_sec = int(elapsed_ms / 1000.0)
-        kui.put(2, 1, "Uptime", "dim")
-        kui.put(2, 2, clock_str(elapsed_ms), "bold cyan")
-        kui.put(2, 4, "Seconds  " + text(elapsed_sec), "green")
-        kui.put(2, 5, "Frames   " + text(frames), "green")
-        kui.put(2, 6, "Bars     " + text(BAR_COUNT), "green")
+        shell.put(2, 1, "Uptime", "dim")
+        shell.put(2, 2, clock_str(elapsed_ms), "bold cyan")
+        shell.put(2, 4, "Seconds  " + text(elapsed_sec), "green")
+        shell.put(2, 5, "Frames   " + text(frames), "green")
+        shell.put(2, 6, "Bars     " + text(BAR_COUNT), "green")
 
         bar_max = max(1, chart_w - 12)
         bars_to_draw = max(0, min(BAR_COUNT, top_h - 2))
@@ -109,16 +109,16 @@ start
                 filled = bar_max
             bar = times("█", filled) + times("░", bar_max - filled)
             line = pad2(i + 1) + " " + bar + " " + text(int(current[i]))
-            kui.put(chart_x + 2, i + 1, line, bar_style)
+            shell.put(chart_x + 2, i + 1, line, bar_style)
 
         log_table_h = max(1, log_h - 2)
         log_table_w = max(1, w - 4)
-        kui.cells("log", 2, top_h + 1, log_table_w, log_table_h, ["Time", "Event"], logs, selected_log)
+        shell.cells("log", 2, top_h + 1, log_table_w, log_table_h, ["Time", "Event"], logs, selected_log)
 
-        kui.put(1, h - 1, "Active: " + window_name(active) + "   tab: next window   q: quit", "dim")
-        kui.show()
+        shell.put(1, h - 1, "Active: " + window_name(active) + "   tab: next window   q: quit", "dim")
+        shell.show()
 
-        key = kui.next_key()
+        key = shell.next_key()
         if key == "q"
             break
         if key == "tab"
@@ -135,4 +135,4 @@ start
             if key == "down"
                 selected_log = min(selected_log + 1, logs.len() - 1)
 
-    kui.close()
+    shell.close()

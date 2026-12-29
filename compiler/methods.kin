@@ -13,7 +13,7 @@ const EACH_USE={"sort":"xs.sort(to(x) x.price)","map":"xs.map(to(x) x * 2)","fin
 # Functions of `draw` that end with a text which is no color.
 const NO_COLOR={"save":true,"path":true,"picture":true,"open":true,"open_bare":true,"title":true,"held":true,"pointer":true}
 
-const LOOSE={"draw":true,"kui":true,"world":true}
+const LOOSE={"draw":true,"shell":true,"kui":true,"world":true}
 
 to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?)->TE
  at=e.at
@@ -44,7 +44,7 @@ to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)
   v=c.call_args(b.name,types_of(b.takes),given,at)
   if c.out.len==mark
    if m=="kui" or m=="web" or m=="world":c.check_look(m,n,v,given)
-   if m=="draw" or m=="kui" and n=="icon":c.check_drawing(m,n,b,v,given)
+   if m=="draw" or m=="shell" and n=="icon":c.check_drawing(m,n,b,v,given)
   give runtime(b.symbol,v,type_of(b.gives),at)
  start_=m+"."
  all=c.env.builtins.keys.filter(it.starts_with(start_)).map(it[start_.len..])
@@ -86,7 +86,7 @@ to check_drawing(mut c:Check,m:text,n:text,b:Builtin,v:[TE],given:[Arg])
  paths:[TE]=[]
  if n=="path":paths=v
  if n=="icon"
-  k=m=="kui"?v.len-2:v.len-1
+  k=m=="shell"?v.len-2:v.len-1
   if k>=0
    match v[k].k
     KList(w):paths=w
@@ -99,7 +99,7 @@ to check_drawing(mut c:Check,m:text,n:text,b:Builtin,v:[TE],given:[Arg])
   i=parse_int(wrong[..wrong.find(" ")??0])??0
   c.err("E229",p.at+1+i,wrong[(wrong.find(" ")??0)+1..],"write it like `d` in SVG: M x y, l dx dy, h, v, c, a, z")
  k=-1
- if m!="kui" and not NO_COLOR.contains(n)
+ if m!="shell" and not NO_COLOR.contains(n)
   if n=="icon":k=3
   else if b.takes.ends_with("text"):k=v.len-1
  if k<0 or k>=v.len or not v[k].is_written:give

@@ -50,10 +50,10 @@ start
     adding = false
     input_text = ""
     pct = 0.0
-    kui.grid("Todo")
+    shell.grid("Todo")
     while true
-        w = kui.width()
-        h = kui.height()
+        w = shell.width()
+        h = shell.height()
         n = tasks.len()
         done_count = 0
         each t in tasks
@@ -64,8 +64,8 @@ start
             target = num(done_count) / num(n) * 100.0
         animate pct to target over 300
 
-        kui.frame("Todo", 0, 0, w, h - 1, true)
-        kui.put(2, 1, "Progress {int(pct)}%  ({done_count}/{n})", "bold")
+        shell.frame("Todo", 0, 0, w, h - 1, true)
+        shell.put(2, 1, "Progress {int(pct)}%  ({done_count}/{n})", "bold")
 
         bar_w = w - 4
         filled = int(pct / 100.0 * num(bar_w))
@@ -79,8 +79,8 @@ start
         right = ""
         each i in 0..(bar_w - filled)
             right = right + "░"
-        kui.put(2, 2, left, "bold green")
-        kui.put(2 + filled, 2, right, "dim")
+        shell.put(2, 2, left, "bold green")
+        shell.put(2 + filled, 2, right, "dim")
 
         rows: [[text]] = []
         each i in 0..n
@@ -88,16 +88,16 @@ start
             if tasks[i].done
                 mark = "x"
             rows.push([mark, tasks[i].text])
-        kui.cells("tasks", 2, 4, w - 4, h - 8, ["", "Task"], rows, selected)
+        shell.cells("tasks", 2, 4, w - 4, h - 8, ["", "Task"], rows, selected)
 
         if adding
-            kui.put(2, h - 3, "> " + input_text + "_", "bold yellow")
-            kui.put(2, h - 1, "type a task, enter to save, esc to cancel", "dim")
+            shell.put(2, h - 3, "> " + input_text + "_", "bold yellow")
+            shell.put(2, h - 1, "type a task, enter to save, esc to cancel", "dim")
         else
-            kui.put(2, h - 3, "a add   space toggle   d delete   q quit", "dim")
+            shell.put(2, h - 3, "a add   space toggle   d delete   q quit", "dim")
 
-        kui.show()
-        key = kui.next_key()
+        shell.show()
+        key = shell.next_key()
         if adding
             if key == "enter"
                 if input_text != ""
@@ -138,4 +138,4 @@ start
             else if key == "a"
                 adding = true
                 input_text = ""
-    kui.close()
+    shell.close()

@@ -66,6 +66,28 @@ const HELP: &str = "Kinetica - a fast language for people and AI
   kin hook                 check after an AI agent edits a file (see `kin learn agents`)
 ";
 
+/// A sentence for a person; a program or an AI agent gets the short word.
+pub fn done(short: &str, sentence: &str) {
+    use std::io::IsTerminal;
+    println!("{}", if std::io::stdout().is_terminal() { sentence } else { short });
+}
+/// An error with colors, for a person.
+fn colored(t: &str) -> String {
+    use std::io::IsTerminal;
+    if !std::io::stdout().is_terminal() || std::env::var_os("NO_COLOR").is_some() {
+        return t.into();
+    }
+    let (first, rest) = t.split_once('\n').unwrap_or((t, ""));
+    let mut p = first.splitn(3, ' ');
+    let (code, place, msg) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+    let mut o = format!("\x1b[1;91m{code}\x1b[0m \x1b[90m{place}\x1b[0m \x1b[1m{msg}\x1b[0m");
+    for l in rest.lines() {
+        let (a, b) = l.split_once(": ").map_or(("", l), |x| x);
+        o += &if a.is_empty() { format!("\n{b}") } else { format!("\n\x1b[94m{a}\x1b[0m: {b}") };
+    }
+    o
+}
+
 fn die(msg: &str) -> ! {
     eprintln!("{msg}");
     exit(2)
@@ -97,13 +119,13 @@ pub fn report(src: &Sources, d: &[Diag], ok: bool) -> bool {
     let ids = st.number(src, d);
     st.save();
     for (x, id) in d.iter().zip(ids).take(3) {
-        println!("{}", x.render(&src.names(), id));
+        println!("{}", colored(&x.render(&src.names(), id)));
     }
     if d.len() > 3 {
         println!("+{} more", d.len() - 3);
     }
     if d.is_empty() && ok {
-        println!("OK");
+        done("OK", &format!("No errors in {}", src.files[0].0));
     }
     d.is_empty()
 }
@@ -219,8 +241,9 @@ fn test(file: Option<&str>, word: String) -> i32 {
     }
     match (good, bad) {
         (0, 0) => println!("there are no tests; write one: `test \"adds\"` and below it `expect 1 + 1 == 2`"),
-        (g, 0) => println!("OK {g} tests"),
-        (g, b) => println!("{b} failed, {g} OK"),
+        (1, 0) => done("OK 1 tests", "1 test passed"),
+        (g, 0) => done(&format!("OK {g} tests"), &format!("All {g} tests passed")),
+        (g, b) => println!("{b} failed, {g} passed"),
     }
     (bad > 0) as i32
 }
@@ -246,13 +269,14 @@ fn build(args: &[String]) {
     }
     // Every function is declared at the top; only calls count.
     let uses = |s: &str| ir.lines().any(|l| !l.starts_with("declare") && l.contains(s));
-    let windowed = (uses("@rt_window_") || uses("@rt_app_") && !uses("@rt_app_terminal")) && !uses("@rt_screen_") && !uses("@rt_input");
+    let windowed = (uses("@rt_window_") || uses("@rt_app_") && !uses("@rt_app_terminal")) && !uses("@rt_screen_") && !uses("@rt_shell_") && !uses("@rt_input");
     let exe = llvm::object(&ir).and_then(|o| link::link(&o, &front::type_bytes(a.types.iter().map(|s| s.as_str())), &src.names().join("\t"), windowed)).unwrap_or_else(|e| die(&format!("cannot build: {e}")));
     let out = out.unwrap_or_else(|| std::path::Path::new(file).with_extension("exe").to_string_lossy().into_owned());
     if let Err(e) = std::fs::write(&out, &exe) {
         die(&format!("cannot write {out}: {e}"));
     }
-    println!("OK {out} ({} KB)", exe.len() / 1024);
+    let kb = exe.len() / 1024;
+    done(&format!("OK {out} ({kb} KB)"), &format!("Built {out}, {kb} KB"));
 }
 
 /// Runs a program that was opened with a double click: its window must not vanish with the message.
@@ -310,7 +334,7 @@ fn convert(files: &[String]) -> i32 {
         } else if std::fs::write(f, new).is_err() {
             die(&format!("cannot write {f}"));
         } else {
-            println!("OK {f}");
+            done(&format!("OK {f}"), &format!("Converted {f}"));
         }
     }
     0

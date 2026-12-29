@@ -7,20 +7,26 @@ use crate::parser::split;
 
 const TYPES: &[(&str, &str)] = &[("i64", "int"), ("u64", "uint"), ("f64", "num"), ("str", "text"), ("bool", "flag"), ("parse_i64", "parse_int"), ("parse_f64", "parse_num")];
 /// Four pairs of modes did nearly the same; each pair is one now. Most functions kept their names.
-const MODES: &[(&str, &str)] = &[("scene", "world"), ("window", "draw"), ("page", "web"), ("screen", "kui")];
+const MODES: &[(&str, &str)] = &[("scene", "world"), ("window", "draw"), ("page", "web"), ("screen", "shell")];
 const MOVED: &[(&str, &str)] = &[
     ("window.close", "draw.quit"), ("page.save", "web.keep"), ("page.saved", "web.kept"), ("web.save", "web.download"),
-    ("web.json", "web.send_json"), ("screen.open", "kui.grid"), ("screen.key", "kui.next_key"), ("screen.text", "kui.put"),
-    ("screen.window", "kui.frame"), ("screen.table", "kui.cells"), ("screen.progress", "kui.bar"), ("screen.picture", "kui.paint"),
+    ("web.json", "web.send_json"), ("screen.open", "shell.grid"), ("screen.key", "shell.next_key"), ("screen.text", "shell.put"),
+    ("screen.window", "shell.frame"), ("screen.table", "shell.cells"), ("screen.progress", "shell.bar"), ("screen.picture", "shell.paint"),
+    // Drawing by places was a part of `kui` for a short time.
+    ("kui.grid", "shell.grid"), ("kui.next_key", "shell.next_key"), ("kui.put", "shell.put"), ("kui.fill", "shell.fill"), ("kui.frame", "shell.frame"), ("kui.cells", "shell.cells"), ("kui.bar", "shell.bar"), ("kui.edit", "shell.edit"), ("kui.paint", "shell.paint"), ("kui.icon", "shell.icon"), ("kui.row_at", "shell.row_at"),
 ];
 /// These names mean parts of a page now; in a loop with `web.next` they were answers.
 const ANSWERS: &[(&str, &str)] = &[("web.html", "web.send"), ("web.text", "web.send_text"), ("web.file", "web.send_file")];
+
+/// After `kui.grid` these belong to `shell` too.
+const BOTH: &[&str] = &["show", "close", "width", "height", "ease", "spinner", "clicked", "mouse_x", "mouse_y"];
 
 /// What is known about the whole piece: its own names, and whether it answers requests.
 #[derive(Default)]
 struct Around {
     names: Vec<String>,
     answers: bool,
+    grid: bool,
 }
 impl Around {
     fn of(t: &[Token]) -> Around {
@@ -30,7 +36,8 @@ impl Around {
             let Tok::Ident(n) = &k.tok else { continue };
             if op(i + 1, ".") {
                 a.answers |= n == "web" && matches!(t.get(i + 2).map(|t| &t.tok), Some(Tok::Ident(n)) if n == "next");
-            } else if MODES.iter().any(|m| m.0 == n) && !(i > 0 && op(i - 1, ".")) {
+                a.grid |= n == "kui" && matches!(t.get(i + 2).map(|t| &t.tok), Some(Tok::Ident(x)) if x == "grid") || n == "screen" && matches!(t.get(i + 2).map(|t| &t.tok), Some(Tok::Ident(x)) if x == "open");
+            } else if (n == "kui" || MODES.iter().any(|m| m.0 == n)) && !(i > 0 && op(i - 1, ".")) {
                 a.names.push(n.clone());
             }
         }
@@ -42,7 +49,7 @@ impl Around {
         }
         let full = format!("{module}.{name}");
         let find = |t: &[(&str, &str)]| t.iter().find(|m| m.0 == full).map(|m| m.1.to_string());
-        find(MOVED).or_else(|| find(ANSWERS).filter(|_| self.answers)).or_else(|| MODES.iter().find(|m| m.0 == module).map(|m| format!("{}.{name}", m.1)))
+        find(MOVED).or_else(|| (self.grid && module == "kui" && BOTH.contains(&name)).then(|| format!("shell.{name}"))).or_else(|| find(ANSWERS).filter(|_| self.answers)).or_else(|| MODES.iter().find(|m| m.0 == module).map(|m| format!("{}.{name}", m.1)))
     }
 }
 
@@ -139,9 +146,9 @@ pub fn convert(src: &str) -> String {
     let mut all = vec![];
     let pieces: Vec<_> = split(src).into_iter().filter_map(|c| lex(&c.text, Pos { line: c.line, col: 1 }, false).ok()).collect();
     // A function without the loop can still answer.
-    let answers = pieces.iter().any(|t| Around::of(t).answers);
+    let (answers, grid) = (pieces.iter().any(|t| Around::of(t).answers), pieces.iter().any(|t| Around::of(t).grid));
     for t in pieces {
-        edits(&t, &Around { answers, ..Around::of(&t) }, &mut all);
+        edits(&t, &Around { answers, grid, ..Around::of(&t) }, &mut all);
     }
     apply_edits(src, &all.into_iter().map(|x| x.2).collect::<Vec<_>>())
 }

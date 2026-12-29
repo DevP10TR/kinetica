@@ -161,16 +161,31 @@ pub const BUILTINS: &[(&str, &str, &str, &str)] = &[
     ("current_dir", "", "text", "current_dir"),
     ("join_path", "text,text", "text", "join_path"),
     ("parent_dir", "text", "text", "parent_dir"),
-    ("kui.grid", "text", "", "screen_open"),
+    ("shell.grid", "text", "", "screen_open"),
     ("kui.width", "", "int", "screen_width"),
     ("kui.height", "", "int", "screen_height"),
-    ("kui.next_key", "", "text", "screen_key"),
-    ("kui.put", "int,int,text,text", "", "screen_text"),
-    ("kui.fill", "int,int,int,int,text", "", "screen_fill"),
-    ("kui.frame", "text,int,int,int,int,flag", "", "screen_window"),
-    ("kui.cells", "text,int,int,int,int,[text],[[text]],int", "", "screen_table"),
-    ("kui.bar", "int,int,int,num", "", "screen_progress"),
-    ("kui.edit", "text,text", "text", "screen_edit"),
+    // Both have these: the ordinary terminal and apps.
+    ("shell.show", "", "flag", "app_show"),
+    ("shell.close", "", "", "screen_close"),
+    ("shell.width", "", "int", "screen_width"),
+    ("shell.height", "", "int", "screen_height"),
+    ("shell.ease", "text,num,int", "num", "screen_ease"),
+    ("shell.spinner", "", "text", "screen_spinner"),
+    ("shell.clicked", "", "flag", "screen_clicked"),
+    ("shell.mouse_x", "", "int", "screen_mouse_x"),
+    ("shell.mouse_y", "", "int", "screen_mouse_y"),
+    ("shell.color", "text,text", "text", "shell_color"),
+    ("shell.clear", "", "", "shell_clear"),
+    ("shell.table", "[text],[[text]]", "", "shell_table"),
+    ("shell.progress", "text,num", "", "shell_progress"),
+    ("shell.choose", "text,[text]", "int", "shell_choose"),
+    ("shell.next_key", "", "text", "screen_key"),
+    ("shell.put", "int,int,text,text", "", "screen_text"),
+    ("shell.fill", "int,int,int,int,text", "", "screen_fill"),
+    ("shell.frame", "text,int,int,int,int,flag", "", "screen_window"),
+    ("shell.cells", "text,int,int,int,int,[text],[[text]],int", "", "screen_table"),
+    ("shell.bar", "int,int,int,num", "", "screen_progress"),
+    ("shell.edit", "text,text", "text", "screen_edit"),
     ("kui.ease", "text,num,int", "num", "screen_ease"),
     // What `animate x to y over ms` stands for.
     ("kui.move", "num,num,int", "num", "screen_move"),
@@ -178,8 +193,8 @@ pub const BUILTINS: &[(&str, &str, &str, &str)] = &[
     ("kui.clicked", "", "flag", "screen_clicked"),
     ("kui.mouse_x", "", "int", "screen_mouse_x"),
     ("kui.mouse_y", "", "int", "screen_mouse_y"),
-    ("kui.paint", "int,int,int,int", "", "screen_picture"),
-    ("kui.icon", "int,int,int,text,[text],text", "", "screen_icon"),
+    ("shell.paint", "int,int,int,int", "", "screen_picture"),
+    ("shell.icon", "int,int,int,text,[text],text", "", "screen_icon"),
     ("chr", "int", "text", "chr"),
     ("ord", "text", "int", "ord"),
     ("db.open", "text", "int?", "db_open"),
@@ -411,7 +426,7 @@ pub const BUILTINS: &[(&str, &str, &str, &str)] = &[
     ("process.resize", "int,int,int", "", "process_resize"),
     ("process.running", "int", "flag", "process_running"),
     ("process.stop", "int", "", "process_stop"),
-    ("kui.row_at", "text,int,int", "int", "screen_row_at"),
+    ("shell.row_at", "text,int,int", "int", "screen_row_at"),
     ("web.open", "int", "flag", "web_open"),
     ("web.open_all", "int", "flag", "web_open_all"),
     ("web.next", "", "flag", "web_next"),
@@ -515,7 +530,7 @@ pub const BUILTINS: &[(&str, &str, &str, &str)] = &[
     ("shared.remove", "text,text", "flag", "shared_remove"),
 ];
 /// Names that stand before a dot: `draw.line`.
-pub const MODULES: &[&str] = &["kui", "web", "draw", "world", "json", "time", "shared", "process", "clipboard", "bg", "cli", "db", "hash", "net", "kin"];
+pub const MODULES: &[&str] = &["shell", "kui", "web", "draw", "world", "json", "time", "shared", "process", "clipboard", "bg", "cli", "db", "hash", "net", "kin"];
 pub const STR_METHODS: &[(&str, &str, &str, &str)] = &[
     ("len", "", "int", "str_len"),
     ("columns", "", "int", "str_columns"),
@@ -2607,7 +2622,7 @@ impl<'a> Ck<'a> {
                             return te(TK::Float(0.0), Ty::Bad);
                         }
                     }
-                    let (mark, loose) = (self.out.len(), ["draw", "kui", "world"].contains(&m.as_str()));
+                    let (mark, loose) = (self.out.len(), ["draw", "shell", "kui", "world"].contains(&m.as_str()));
                     self.loose = loose;
                     let a = self.call_args(b.0, &sig_tys(b.1), args, pos);
                     // So can a style.
@@ -2635,15 +2650,15 @@ impl<'a> Ck<'a> {
                         }
                     }
                     // A color that is written out can be checked here.
-                    if (m == "draw" || m == "kui" && n == "icon") && self.out.len() == mark {
+                    if (m == "draw" || m == "shell" && n == "icon") && self.out.len() == mark {
                         let at = match n.as_str() {
-                            _ if m == "kui" => usize::MAX,
+                            _ if m == "shell" => usize::MAX,
                             "icon" => 3,
                             "save" | "path" | "picture" | "open" | "open_bare" | "title" | "held" | "pointer" => usize::MAX,
                             _ if b.1.ends_with("text") => a.len() - 1,
                             _ => usize::MAX,
                         };
-                        let paths: &[TE] = match a.iter().rev().nth((m == "kui") as usize).map(|t| &t.k) {
+                        let paths: &[TE] = match a.iter().rev().nth((m == "shell") as usize).map(|t| &t.k) {
                             Some(TK::List(v)) if n == "icon" => v,
                             Some(TK::Str(_)) if n == "path" => &a[..],
                             _ => &[],

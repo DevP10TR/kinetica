@@ -31,10 +31,10 @@ start
     adding = false
     draft = ""
     bar = 0.0
-    kui.grid("Todo")
+    shell.grid("Todo")
     while true
-        w = kui.width()
-        h = kui.height()
+        w = shell.width()
+        h = shell.height()
         total = tasks.len()
         done_count = 0
         each t in tasks
@@ -50,21 +50,21 @@ start
             if t.done
                 mark = "[x]"
             rows.push([mark, t.text])
-        kui.frame("Todo", 0, 0, w, h - 1, true)
+        shell.frame("Todo", 0, 0, w, h - 1, true)
         pct = int(bar * 100.0)
-        kui.put(2, 1, "Progress {done_count}/{total} ({pct}%)", "dim")
-        kui.bar(2, 2, w - 4, bar)
-        kui.cells("tasks", 2, 4, w - 4, h - 7, ["", "Task"], rows, selected)
+        shell.put(2, 1, "Progress {done_count}/{total} ({pct}%)", "dim")
+        shell.bar(2, 2, w - 4, bar)
+        shell.cells("tasks", 2, 4, w - 4, h - 7, ["", "Task"], rows, selected)
         if total == 0 and not adding
-            kui.put(3, 5, "No tasks yet. Press a to add one.", "dim")
+            shell.put(3, 5, "No tasks yet. Press a to add one.", "dim")
         if adding
-            kui.put(1, h - 1, "New task: " + draft + "_  enter save  esc cancel", "yellow")
+            shell.put(1, h - 1, "New task: " + draft + "_  enter save  esc cancel", "yellow")
         else
-            kui.put(1, h - 1, "up/down move   a add   space done   d delete   q quit", "dim")
-        kui.show()
-        key = kui.next_key()
+            shell.put(1, h - 1, "up/down move   a add   space done   d delete   q quit", "dim")
+        shell.show()
+        key = shell.next_key()
         if adding
-            draft = kui.edit(draft, key)
+            draft = shell.edit(draft, key)
             if key == "enter"
                 body = draft.trim()
                 if body.len() > 0
@@ -105,4 +105,4 @@ start
             else if key == "end" or key == "pagedown"
                 if tasks.len() > 0
                     selected = tasks.len() - 1
-    kui.close()
+    shell.close()

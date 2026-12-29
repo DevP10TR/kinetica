@@ -3,7 +3,7 @@ thing Box
 
 start
     b = Box(x: 0)
-    kui.grid("t")
+    shell.grid("t")
     frames = 0
     while b.x < 40.0
         before = b.x
@@ -11,7 +11,7 @@ start
         if b.x <= before
             say "stuck"
             break
-        kui.show()
+        shell.show()
         frames += 1
-    kui.close()
+    shell.close()
     say b.x, frames > 5, frames < 100

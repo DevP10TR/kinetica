@@ -222,10 +222,10 @@ start
     pending = Expense(ts: 0, name: "", category: "", amount: 0.0)
     bars: [Bar] = []
 
-    kui.grid("Expenses")
+    shell.grid("Expenses")
     while true
-        w = kui.width()
-        h = kui.height()
+        w = shell.width()
+        h = shell.height()
 
         list = filter_expenses(expenses, query)
 
@@ -263,8 +263,8 @@ start
             if shown_title_q.len() > 12
                 shown_title_q = shown_title_q.slice(0, 12)
             title = "{title}  [{shown_title_q}]"
-        kui.frame(title, 0, 0, left_w, h - 1, left_active)
-        kui.frame("Summary", right_x, 0, right_w, h - 1, false)
+        shell.frame(title, 0, 0, left_w, h - 1, left_active)
+        shell.frame("Summary", right_x, 0, right_w, h - 1, false)
 
         rows: [[text]] = []
         each e in list
@@ -272,33 +272,33 @@ start
             amount_s = "{e.amount:.2}"
             rows.push([date_s, e.name, e.category, amount_s])
 
-        kui.cells("expenses", 1, 1, left_w - 2, h - 3, ["Date", "Name", "Category", "Amount"], rows, selected)
+        shell.cells("expenses", 1, 1, left_w - 2, h - 3, ["Date", "Name", "Category", "Amount"], rows, selected)
 
         if list.len() == 0
             if query.trim() == ""
-                kui.put(3, 3, "No expenses yet. Press a to add one.", "dim")
+                shell.put(3, 3, "No expenses yet. Press a to add one.", "dim")
             else
-                kui.put(3, 3, "Nothing matches that filter.", "dim")
+                shell.put(3, 3, "Nothing matches that filter.", "dim")
 
         rx = right_x + 2
         rw = right_w - 4
         ry = 2
-        kui.put(rx, ry, "TOTAL", "dim")
+        shell.put(rx, ry, "TOTAL", "dim")
         all_total = total(list)
         total_s = "{all_total:.2}"
-        kui.put(rx, ry + 1, total_s, "bold green")
+        shell.put(rx, ry + 1, total_s, "bold green")
 
-        kui.put(rx, ry + 3, "THIS MONTH", "dim")
+        shell.put(rx, ry + 3, "THIS MONTH", "dim")
         now = time.now()
         month_key = time.text(now, "YYYY-MM")
         mt = month_total(list, month_key)
         month_s = "{mt:.2}"
-        kui.put(rx, ry + 4, month_s, "bold cyan")
+        shell.put(rx, ry + 4, month_s, "bold cyan")
 
         cat_label = "BY CATEGORY"
         if query.trim() != ""
             cat_label = "BY CATEGORY (shown)"
-        kui.put(rx, ry + 6, cat_label, "dim")
+        shell.put(rx, ry + 6, cat_label, "dim")
 
         by = ry + 8
         max_rows = h - 2 - by
@@ -312,56 +312,56 @@ start
         if bar_w < 3
             bar_w = 3
         if bars.len() == 0
-            kui.put(rx, by, "No expenses yet", "dim")
+            shell.put(rx, by, "No expenses yet", "dim")
         each i in 0..show_n
             name = bars[i].name
             if name.len() > 9
                 name = name.slice(0, 9)
-            kui.put(rx, by + i, name.pad_right(10), "yellow")
+            shell.put(rx, by + i, name.pad_right(10), "yellow")
             part = bars[i].value
             if part < 0.0
                 part = 0.0
             if part > 1.0
                 part = 1.0
-            kui.bar(bar_x, by + i, bar_w, part)
+            shell.bar(bar_x, by + i, bar_w, part)
             v = bars[i].amount
             val_s = "{v:.2}"
-            kui.put(bar_x + bar_w, by + i, val_s.pad_left(8), "white")
+            shell.put(bar_x + bar_w, by + i, val_s.pad_left(8), "white")
         if bars.len() > show_n and max_rows > 0
             rest = bars.len() - show_n
-            kui.put(rx, by + max_rows - 1, "+{rest} more", "dim")
+            shell.put(rx, by + max_rows - 1, "+{rest} more", "dim")
         if save_problem != ""
-            kui.put(rx, h - 3, save_problem, "bold red")
+            shell.put(rx, h - 3, save_problem, "bold red")
 
-        kui.fill(0, h - 1, w, 1, "white on blue")
+        shell.fill(0, h - 1, w, 1, "white on blue")
         if mode == "filter"
             shown_q = query
             if shown_q.len() > 38
                 shown_q = shown_q.slice(shown_q.len() - 38, shown_q.len())
-            kui.put(0, h - 1, " Filter: {shown_q}_   enter keep   esc clear   {list.len()} shown", "bold white on blue")
+            shell.put(0, h - 1, " Filter: {shown_q}_   enter keep   esc clear   {list.len()} shown", "bold white on blue")
         else if mode == "add"
-            kui.put(0, h - 1, " Add expense: type, tab/enter next field, esc cancel", "bold white on blue")
+            shell.put(0, h - 1, " Add expense: type, tab/enter next field, esc cancel", "bold white on blue")
         else if mode == "confirm"
-            kui.put(0, h - 1, " Delete? press y to delete, n or esc to cancel", "bold white on blue")
+            shell.put(0, h - 1, " Delete? press y to delete, n or esc to cancel", "bold white on blue")
         else
             if query != ""
                 shown_q = query
                 if shown_q.len() > 16
                     shown_q = shown_q.slice(shown_q.len() - 16, shown_q.len())
-                kui.put(0, h - 1, " up/down   a add   d delete   / edit   esc clear [{shown_q}]   q quit", "bold white on blue")
+                shell.put(0, h - 1, " up/down   a add   d delete   / edit   esc clear [{shown_q}]   q quit", "bold white on blue")
             else
-                kui.put(0, h - 1, " up/down choose   a add   d delete   / filter   q quit", "bold white on blue")
+                shell.put(0, h - 1, " up/down choose   a add   d delete   / filter   q quit", "bold white on blue")
 
         if mode == "add"
             fw = min(52, w - 4)
             fh = 10
             fx = (w - fw) / 2
             fy = (h - fh) / 2
-            kui.frame("Add expense", fx, fy, fw, fh, true)
+            shell.frame("Add expense", fx, fy, fw, fh, true)
             lx = fx + 2
             iw = fw - 4
 
-            kui.put(lx, fy + 1, "Name", "bold yellow")
+            shell.put(lx, fy + 1, "Name", "bold yellow")
             show_name = f_name
             if field == 0
                 show_name = show_name + "_"
@@ -369,12 +369,12 @@ start
                 show_name = show_name.slice(show_name.len() - (iw - 2), show_name.len())
             show_name = " " + show_name
             if field == 0
-                kui.fill(lx, fy + 2, iw, 1, "white on blue")
-                kui.put(lx, fy + 2, show_name.pad_right(iw), "bold white on blue")
+                shell.fill(lx, fy + 2, iw, 1, "white on blue")
+                shell.put(lx, fy + 2, show_name.pad_right(iw), "bold white on blue")
             else
-                kui.put(lx, fy + 2, show_name.pad_right(iw), "white")
+                shell.put(lx, fy + 2, show_name.pad_right(iw), "white")
 
-            kui.put(lx, fy + 3, "Category", "bold yellow")
+            shell.put(lx, fy + 3, "Category", "bold yellow")
             show_cat = f_category
             if field == 1
                 show_cat = show_cat + "_"
@@ -382,12 +382,12 @@ start
                 show_cat = show_cat.slice(show_cat.len() - (iw - 2), show_cat.len())
             show_cat = " " + show_cat
             if field == 1
-                kui.fill(lx, fy + 4, iw, 1, "white on blue")
-                kui.put(lx, fy + 4, show_cat.pad_right(iw), "bold white on blue")
+                shell.fill(lx, fy + 4, iw, 1, "white on blue")
+                shell.put(lx, fy + 4, show_cat.pad_right(iw), "bold white on blue")
             else
-                kui.put(lx, fy + 4, show_cat.pad_right(iw), "white")
+                shell.put(lx, fy + 4, show_cat.pad_right(iw), "white")
 
-            kui.put(lx, fy + 5, "Amount", "bold yellow")
+            shell.put(lx, fy + 5, "Amount", "bold yellow")
             show_amt = f_amount
             if field == 2
                 show_amt = show_amt + "_"
@@ -395,39 +395,39 @@ start
                 show_amt = show_amt.slice(show_amt.len() - (iw - 2), show_amt.len())
             show_amt = " " + show_amt
             if field == 2
-                kui.fill(lx, fy + 6, iw, 1, "white on blue")
-                kui.put(lx, fy + 6, show_amt.pad_right(iw), "bold white on blue")
+                shell.fill(lx, fy + 6, iw, 1, "white on blue")
+                shell.put(lx, fy + 6, show_amt.pad_right(iw), "bold white on blue")
             else
-                kui.put(lx, fy + 6, show_amt.pad_right(iw), "white")
+                shell.put(lx, fy + 6, show_amt.pad_right(iw), "white")
 
             if form_msg != ""
-                kui.put(lx, fy + 7, form_msg, "bold red")
+                shell.put(lx, fy + 7, form_msg, "bold red")
             else
-                kui.put(lx, fy + 7, "Amount must be a number above 0", "dim")
-            kui.put(lx, fy + 8, "tab/enter next   esc cancel   empty = Other", "dim")
+                shell.put(lx, fy + 7, "Amount must be a number above 0", "dim")
+            shell.put(lx, fy + 8, "tab/enter next   esc cancel   empty = Other", "dim")
 
         if mode == "confirm"
             cw = min(46, w - 4)
             ch = 6
             fx = (w - cw) / 2
             fy = (h - ch) / 2
-            kui.frame("Delete expense", fx, fy, cw, ch, true)
+            shell.frame("Delete expense", fx, fy, cw, ch, true)
             lx = fx + 2
-            kui.put(lx, fy + 1, "Delete this expense?", "bold white")
+            shell.put(lx, fy + 1, "Delete this expense?", "bold white")
             p_name = pending.name
             p_cat = pending.category
             p_amt = "{pending.amount:.2}"
             info = "{p_name}   {p_cat}   {p_amt}"
             if info.len() > cw - 4
                 info = info.slice(0, cw - 4)
-            kui.put(lx, fy + 2, info, "bold yellow")
-            kui.put(lx, fy + 4, "y", "bold green")
-            kui.put(lx + 1, fy + 4, " delete      ", "white")
-            kui.put(lx + 13, fy + 4, "n / esc", "bold green")
-            kui.put(lx + 20, fy + 4, " cancel", "white")
+            shell.put(lx, fy + 2, info, "bold yellow")
+            shell.put(lx, fy + 4, "y", "bold green")
+            shell.put(lx + 1, fy + 4, " delete      ", "white")
+            shell.put(lx + 13, fy + 4, "n / esc", "bold green")
+            shell.put(lx + 20, fy + 4, " cancel", "white")
 
-        kui.show()
-        key = kui.next_key()
+        shell.show()
+        key = shell.next_key()
 
         if key == "ctrl+c"
             break
@@ -479,11 +479,11 @@ start
             else if key != ""
                 form_msg = ""
                 if field == 0
-                    f_name = kui.edit(f_name, key)
+                    f_name = shell.edit(f_name, key)
                 else if field == 1
-                    f_category = kui.edit(f_category, key)
+                    f_category = shell.edit(f_category, key)
                 else
-                    f_amount = kui.edit(f_amount, key)
+                    f_amount = shell.edit(f_amount, key)
         else if mode == "confirm"
             if key == "y" or key == "Y"
                 idx = -1
@@ -517,7 +517,7 @@ start
                     else if selected < list.len() - 1
                         selected += 1
             else if key != ""
-                new_q = kui.edit(query, key)
+                new_q = shell.edit(query, key)
                 if new_q != query
                     query = new_q
                     selected = 0
@@ -564,9 +564,9 @@ start
                 query = ""
                 selected = 0
 
-        if kui.clicked() and (mode == "list" or mode == "filter")
-            row = kui.row_at("expenses", kui.mouse_x(), kui.mouse_y())
+        if shell.clicked() and (mode == "list" or mode == "filter")
+            row = shell.row_at("expenses", shell.mouse_x(), shell.mouse_y())
             if row >= 0 and row < list.len()
                 selected = row
 
-    kui.close()
+    shell.close()

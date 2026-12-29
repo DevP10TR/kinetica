@@ -36,5 +36,5 @@ kui.tree(name, lines, chosen, h) -> int: two spaces before a line for every step
 kui.row()   kui.card()   kui.side(w)   kui.box(style)   each until kui.end()
 Colors, round corners: `kin learn style`. Panels, code, menus, search: `kin learn editor`. Talks with AI, markdown, pictures: `kin learn chat`.
 In the terminal: `kui.terminal(title)` instead of `kui.open`; all parts stay the same. ctrl+q closes it.
-Two parts of one kind need different labels. Tab moves between parts. All of `draw` works too. Letters by their place: `kin learn kui.grid`.
+Two parts of one kind need different labels. Tab moves between parts. All of `draw` works too. Letters by their place: `kin learn shell.grid`.
 Test without a window: KIN_WINDOW="640x420 wait3 @300,40 t e a wait2 save:a.png close" kin run main.kin

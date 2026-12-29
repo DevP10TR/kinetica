@@ -25,7 +25,7 @@ start
 - `b = a` copies. A function changes an argument only with `mut`, in both places: `to add(mut xs: [int])`, `add(mut xs)`.
 - `use lib/shapes` reads `lib/shapes.kin`.
 - `and or not`, `else if`, `each i in 0..n`, `repeat 3`, `while`, `ask "Name? "`. `kind` and `match`: `kin learn kinds`.
-- Background: `t=bg f(x)`, `t.wait`. `kin learn kui` (apps), `web`, `draw`, `world` (3D), `process`, `data` (JSON), `pattern`, `test`.
+- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `data` (JSON), `pattern`, `test`.
 - These exist: `random(1, 6)`, `clock()`, `min max abs sqrt floor`, `s.lines()`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`; one: `kin learn sort`.
 
 Work loop:

@@ -775,7 +775,7 @@ fn tests_tell_only_failures() {
     assert_eq!(run(&["test", "main.kin", "main"]), ("OK 1 tests\n".into(), 0));
     assert_eq!(run(&["run", "main.kin"]), ("2\n".into(), 0));
     std::fs::write(d.join("main.kin"), main(4)).unwrap();
-    assert_eq!(run(&["test", "main.kin"]), ("FAILED main\n  T01 main.kin:7:5 expected 4, got 3\n1 failed, 1 OK\n".into(), 1));
+    assert_eq!(run(&["test", "main.kin"]), ("FAILED main\n  T01 main.kin:7:5 expected 4, got 3\n1 failed, 1 passed\n".into(), 1));
 }
 
 /// The documentation is a website in Kinetica inside of `kin.exe`; it needs no files.
@@ -846,7 +846,7 @@ fn windows_need_no_console() {
 #[test]
 fn screens_are_saved_as_pictures() {
     let d = scratch("save");
-    let src = "start\n    draw.canvas(10, 10, 1)\n    draw.rect(0, 0, 10, 10, \"#ff0000\")\n    say draw.save(\"in.png\")\n    draw.canvas(40, 40, 1)\n    say draw.picture(0, 0, 20, 0, \"in.png\"), draw.picture(0, 0, 0, 0, \"none.png\")\n    kui.grid(\"T\")\n    while kui.next_key() != \"q\"\n        kui.fill(0, 0, 10, 3, \"on #0000ff\")\n        kui.paint(0, 0, 4, 2)\n        kui.icon(6, 0, 1, \"white\", [\"M0 12h24\"], \"-\")\n        kui.show()\n    kui.close()\n    draw.canvas(100, 60, 1)\n    draw.picture(0, 0, 0, 0, \"out.png\")\n    say draw.look(10)\n";
+    let src = "start\n    draw.canvas(10, 10, 1)\n    draw.rect(0, 0, 10, 10, \"#ff0000\")\n    say draw.save(\"in.png\")\n    draw.canvas(40, 40, 1)\n    say draw.picture(0, 0, 20, 0, \"in.png\"), draw.picture(0, 0, 0, 0, \"none.png\")\n    shell.grid(\"T\")\n    while shell.next_key() != \"q\"\n        shell.fill(0, 0, 10, 3, \"on #0000ff\")\n        shell.paint(0, 0, 4, 2)\n        shell.icon(6, 0, 1, \"white\", [\"M0 12h24\"], \"-\")\n        shell.show()\n    shell.close()\n    draw.canvas(100, 60, 1)\n    draw.picture(0, 0, 0, 0, \"out.png\")\n    say draw.look(10)\n";
     std::fs::write(d.join("a.kin"), src).unwrap();
     let o = Command::new(KIN).current_dir(&d).args(["run", "a.kin"]).env("KIN_SCREEN", "10x3 wait1 save:out.png print q").output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout).replace('\r', "");
@@ -1276,7 +1276,7 @@ fn a_project_has_its_own_kinetica() {
     std::fs::write(d.join("AGENTS.md"), "# Mine\r\nKeep this.\r\n").unwrap();
     std::fs::write(d.join("a.kin"), "start: say \"here\"\n").unwrap();
     let (out, ok) = kin_in(&d, &["into"]);
-    assert!(ok && out.starts_with("OK Kinetica"), "{out}");
+    assert!(ok && out.starts_with("Added AGENTS.md and .kin to ") && out.ends_with("\nNext: kin code\n"), "{out}");
     let first = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
     assert!(first.starts_with("# Mine\nKeep this.\n\n<!-- kinetica") && first.contains(".kin/kin.exe") && first.contains("Work loop"), "{first}");
     // Its own copy works, and does the same again.
@@ -1428,4 +1428,27 @@ start
     let out = scripted("moving", code, "KIN_WEB", "/ ; click Send");
     assert!(out.starts_with("true\n> /\n") && out.contains("message sent"), "{out}");
     assert!(!out.contains("missing"), "{out}");
+}
+
+#[test]
+fn shell_is_plain_text_for_a_program() {
+    let d = scratch("shell_lines");
+    let src = "start\n n=shell.choose(\"Which?\",[\"Tea\",\"Coffee\"])\n say shell.color(\"picked {n}\",\"bold green on black\")\n shell.progress(\"half\",0.5)\n shell.progress(\"all\",1)\n shell.table([\"File\",\"Size\"],[[\"a.txt\",\"12\"],[\"żółw.txt\",\"4\"]])\n shell.clear()\n say shell.choose(\"Which?\",[\"Tea\"])\n";
+    std::fs::write(d.join("a.kin"), src).unwrap();
+    let mut p = Command::new(KIN).args(["run", "a.kin"]).current_dir(&d).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    p.stdin.take().unwrap().write_all(b"2\n7\n").unwrap();
+    let out = String::from_utf8(p.wait_with_output().unwrap().stdout).unwrap().replace("\r\n", "\n");
+    assert_eq!(out, "Which?\n1  Tea\n2  Coffee\npicked 1\n100%  all\nFile      Size\na.txt     12\nżółw.txt  4\nWhich?\n1  Tea\n-1\n");
+    // Drawing by places was a part of `kui` before.
+    std::fs::write(d.join("b.kin"), "start\n kui.grid(\"T\")\n while kui.show()\n  kui.put(0,0,\"{kui.width()}\",\"\")\n  if kui.next_key()==\"q\":break\n kui.close()\n").unwrap();
+    std::fs::write(d.join("c.kin"), "start\n kui.open(\"T\",300,200)\n while kui.show():kui.text(\"{kui.width()}\")\n").unwrap();
+    let (out, ok) = kin_at(&d, &["check", "b.kin"]);
+    assert!(!ok && out.contains("`kui.grid` is written `shell.grid`"), "{out}");
+    let old = std::fs::read_to_string(d.join("c.kin")).unwrap();
+    kin_at(&d, &["convert", "b.kin", "c.kin"]);
+    let new = std::fs::read_to_string(d.join("b.kin")).unwrap();
+    assert!(!new.contains("kui.") && new.contains("while shell.show()"), "{new}");
+    assert_eq!(std::fs::read_to_string(d.join("c.kin")).unwrap(), old);
+    assert_eq!(kin_at(&d, &["check", "b.kin"]), ("OK\n".to_string(), true));
+    std::fs::remove_dir_all(d).unwrap();
 }

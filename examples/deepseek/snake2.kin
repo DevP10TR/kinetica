@@ -27,7 +27,7 @@ to new_food(xs: [int], ys: [int]) -> Food
     give Food(x: -1, y: -1)
 
 start
-    kui.grid("Snake")
+    shell.grid("Snake")
     snake_x: [int] = []
     snake_y: [int] = []
     each i in 0..4
@@ -45,40 +45,40 @@ start
     last_step = clock()
     quit = false
     while not quit
-        w = kui.width()
-        h = kui.height()
+        w = shell.width()
+        h = shell.height()
         bx = max(0, (w - COLS * 2) / 2)
         by = max(2, (h - ROWS) / 2)
         step_ms = max(70.0, 140.0 - num(score) * 4.0)
 
-        kui.fill(0, 0, w, h, "black on black")
+        shell.fill(0, 0, w, h, "black on black")
         if bx >= 1 and by >= 1
-            kui.fill(bx - 1, by - 1, COLS * 2 + 2, ROWS + 2, "blue on blue")
-        kui.fill(bx, by, COLS * 2, ROWS, "black on black")
-        kui.put(bx, by - 2, "SNAKE", "bold bright_green")
-        kui.put(bx + 7, by - 2, "Score: {score}", "bold bright_white")
-        kui.put(bx, h - 1, "arrows move    q quit", "dim")
+            shell.fill(bx - 1, by - 1, COLS * 2 + 2, ROWS + 2, "blue on blue")
+        shell.fill(bx, by, COLS * 2, ROWS, "black on black")
+        shell.put(bx, by - 2, "SNAKE", "bold bright_green")
+        shell.put(bx + 7, by - 2, "Score: {score}", "bold bright_white")
+        shell.put(bx, h - 1, "arrows move    q quit", "dim")
 
         if food_x >= 0
-            kui.fill(bx + food_x * 2, by + food_y, 2, 1, "bright_red on red")
+            shell.fill(bx + food_x * 2, by + food_y, 2, 1, "bright_red on red")
         each i in 0..snake_x.len()
             cx = bx + snake_x[i] * 2
             cy = by + snake_y[i]
             if i == 0
-                kui.fill(cx, cy, 2, 1, "bold bright_white on bright_green")
+                shell.fill(cx, cy, 2, 1, "bold bright_white on bright_green")
             else
-                kui.fill(cx, cy, 2, 1, "bright_green on green")
+                shell.fill(cx, cy, 2, 1, "bright_green on green")
 
         if game_over
             ox = bx + (COLS * 2 - 34) / 2
             oy = by + (ROWS - 6) / 2
-            kui.fill(ox, oy, 34, 6, "white on blue")
-            kui.put(ox + 12, oy + 1, "GAME OVER", "bold bright_yellow on blue")
-            kui.put(ox + 12, oy + 2, "Score: {score}", "bright_white on blue")
-            kui.put(ox + 8, oy + 4, "r restart   q quit", "bright_white on blue")
+            shell.fill(ox, oy, 34, 6, "white on blue")
+            shell.put(ox + 12, oy + 1, "GAME OVER", "bold bright_yellow on blue")
+            shell.put(ox + 12, oy + 2, "Score: {score}", "bright_white on blue")
+            shell.put(ox + 8, oy + 4, "r restart   q quit", "bright_white on blue")
 
-        kui.show()
-        key = kui.next_key()
+        shell.show()
+        key = shell.next_key()
         if key == "q"
             quit = true
         else if game_over
@@ -154,4 +154,4 @@ start
                         food_y = nf.y
                         if food_x < 0
                             game_over = true
-    kui.close()
+    shell.close()

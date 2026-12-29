@@ -31,4 +31,4 @@ draw.text_width(text, size, style)   draw.text_height(size, style)   draw.snap(x
 draw.turn(degrees) clockwise around the current 0, 0; use it after `shift`
 Plain numbers and int are fine for all sizes.
 Colors: black red green yellow blue magenta cyan white gray orange pink purple brown bright_red ... none, "#rrggbb", "#rrggbbaa" (aa: 00 clear, ff solid).
-In a window: `kin learn draw.window`. In a terminal: small icons `kin learn icons`, a large picture `kui.paint(x, y, w, h)`.
+In a window: `kin learn draw.window`. In a terminal: small icons `kin learn icons`, a large picture `shell.paint(x, y, w, h)`.

@@ -223,6 +223,25 @@ fn style(s: &str) -> Style {
     r
 }
 
+/// The same words as codes for a terminal.
+pub fn codes(look: &str) -> String {
+    let s = style(look);
+    let mut o = String::new();
+    for (bit, code) in [(BOLD, "1"), (DIM, "2"), (UNDER, "4"), (REV, "7")] {
+        if s.attr & bit != 0 {
+            o += &format!("\x1b[{code}m");
+        }
+    }
+    for (c, k) in [(s.fg, 0), (s.bg, 10)] {
+        match c {
+            0 => {}
+            1..=8 => o += &format!("\x1b[{}m", c + 29 + k),
+            9..=16 => o += &format!("\x1b[{}m", c + 81 + k),
+            _ => o += &format!("\x1b[{};2;{};{};{}m", 38 + k, c >> 16 & 255, c >> 8 & 255, c & 255),
+        }
+    }
+    o
+}
 pub fn width(s: &str) -> i64 {
     s.chars().map(|c| c.width().unwrap_or(0) as i64).sum()
 }

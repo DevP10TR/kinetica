@@ -3,12 +3,25 @@ All of this is built in. Try the examples with `kin run`, and read more with the
 
 | You want | Example | Topic |
 |---|---|---|
+| a tool or a script in the terminal, line by line | | shell |
 | an app for a window or the terminal, with buttons and lists | `examples/todo.kin` | kui |
 | a website | `examples/website.kin` | web, web.look |
 | a server for other programs (API) | | web.server |
 | a 3D world or game | `examples/planets.kin` | world |
 | a 2D game or your own drawing in a window | `examples/icons.kin` | draw, draw.window |
-| a terminal program that places every letter itself | `examples/files.kin` | kui.grid |
+| a terminal program that places every letter itself | `examples/files.kin` | shell.grid |
+
+## A terminal program
+`shell` is the ordinary terminal: text goes from top to bottom.
+```kin
+start
+    n = shell.choose("What do you drink?", ["Tea", "Coffee"])
+    if n < 0
+        exit(1)
+    say shell.color("Good choice", "bold green")
+    shell.table(["Drink", "Price"], [["Tea", "2.50"], ["Coffee", "3.10"]])
+```
+Apps with buttons, lists and panes are made with `kui`, also when they run in a terminal.
 
 ## An app in a few lines
 ```kin

@@ -5,15 +5,18 @@ use tokens
 const OLD_NAMES={"i64":"int","u64":"uint","f64":"num","str":"text","bool":"flag","parse_i64":"parse_int","parse_f64":"parse_num"}
 
 # Four pairs of modes did nearly the same; each pair is one now. Most functions kept their names.
-const MODES={"scene":"world","window":"draw","page":"web","screen":"kui"}
+const MODES={"scene":"world","window":"draw","page":"web","screen":"shell"}
 
-const MOVED={"window.close":"draw.quit","page.save":"web.keep","page.saved":"web.kept","web.save":"web.download","web.json":"web.send_json","screen.open":"kui.grid","screen.key":"kui.next_key","screen.text":"kui.put","screen.window":"kui.frame","screen.table":"kui.cells","screen.progress":"kui.bar","screen.picture":"kui.paint"}
+const MOVED={"window.close":"draw.quit","page.save":"web.keep","page.saved":"web.kept","web.save":"web.download","web.json":"web.send_json","screen.open":"shell.grid","screen.key":"shell.next_key","screen.text":"shell.put","screen.window":"shell.frame","screen.table":"shell.cells","screen.progress":"shell.bar","screen.picture":"shell.paint","kui.grid":"shell.grid","kui.next_key":"shell.next_key","kui.put":"shell.put","kui.fill":"shell.fill","kui.frame":"shell.frame","kui.cells":"shell.cells","kui.bar":"shell.bar","kui.edit":"shell.edit","kui.paint":"shell.paint","kui.icon":"shell.icon","kui.row_at":"shell.row_at"}
+
+# After `kui.grid` these belong to `shell` too.
+const BOTH=["show","close","width","height","ease","spinner","clicked","mouse_x","mouse_y"]
 
 # These names mean parts of a page now; in a loop with `web.next` they were answers.
 const ANSWERS={"web.html":"web.send","web.text":"web.send_text","web.file":"web.send_file"}
 
 # What is known about the whole piece: its own names, and whether it answers requests.
-thing Around(names:{text:flag}={},answers:flag=false)
+thing Around(names:{text:flag}={},answers:flag=false,grid:flag=false)
 
 to around(t:[Token])->Around
  a=Around()
@@ -22,13 +25,15 @@ to around(t:[Token])->Around
   n=t[i].s
   if sign_at(t,i+1,".")
    if n=="web" and is_kind_at(t,i+2,Word) and t[i+2].s=="next":a.answers=true
-  else if MODES.contains(n) and not (i>0 and sign_at(t,i-1,".")):a.names[n]=true
+   if is_kind_at(t,i+2,Word) and (n=="kui" and t[i+2].s=="grid" or n=="screen" and t[i+2].s=="open"):a.grid=true
+  else if (n=="kui" or MODES.contains(n)) and not (i>0 and sign_at(t,i-1,".")):a.names[n]=true
  give a
 
 to moved(a:Around,m:text,n:text)->text?
  if a.names.contains(m):give none
  full="{m}.{n}"
  if let new=MOVED.get(full):give new
+ if a.grid and m=="kui" and BOTH.contains(n):give "shell.{n}"
  if a.answers
   if let new=ANSWERS.get(full):give new
  if let new=MODES.get(m):give "{new}.{n}"

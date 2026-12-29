@@ -149,45 +149,45 @@ to prompt_key(mut a:App,key:text)
   else:a.mode="browse"
  else if key=="enter":finish(mut a)
  else
-  a.text=kui.edit(a.text,key)
+  a.text=shell.edit(a.text,key)
   if a.mode=="filter"
    a.filter=a.text
    refresh(mut a,"")
 
 to draw(a:App)
- w=kui.width()
- h=kui.height()
+ w=shell.width()
+ h=shell.height()
  # The left window slides open when the program starts.
- left=int(kui.ease("open",num(w*55/100),350))
- kui.frame(a.dir,0,0,left,h-2,a.mode=="browse")
- kui.cells("files",2,1,left-3,h-4,["Name","Size"],a.rows,a.selected)
+ left=int(shell.ease("open",num(w*55/100),350))
+ shell.frame(a.dir,0,0,left,h-2,a.mode=="browse")
+ shell.cells("files",2,1,left-3,h-4,["Name","Size"],a.rows,a.selected)
  title="Preview"
  if let e=current(a):title=e.name
- kui.frame(title,left,0,w-left,h-2,false)
+ shell.frame(title,left,0,w-left,h-2,false)
  y=1
  each line in a.preview
   if y>=h-3:break
-  kui.put(left+2,y,line[..max(0,w-left-4)],"")
+  shell.put(left+2,y,line[..max(0,w-left-4)],"")
   y+=1
  # Position in the list, moving smoothly.
  part=0.0
  if a.shown.len>1:part=num(a.selected)/num(a.shown.len-1)
- kui.bar(0,h-2,w,kui.ease("position",part,200))
+ shell.bar(0,h-2,w,shell.ease("position",part,200))
  if a.mode=="browse"
-  kui.put(1,h-1,"enter open  ← up  / filter  n new  r rename  d delete  q quit","dim")
-  kui.put(w-a.status.len-1,h-1,a.status,"yellow")
- else if a.mode=="filter":kui.put(1,h-1,"Filter: {a.text}█","bold yellow")
+  shell.put(1,h-1,"enter open  ← up  / filter  n new  r rename  d delete  q quit","dim")
+  shell.put(w-a.status.len-1,h-1,a.status,"yellow")
+ else if a.mode=="filter":shell.put(1,h-1,"Filter: {a.text}█","bold yellow")
  else
-  box=int(kui.ease("box {a.mode}",46,150))
+  box=int(shell.ease("box {a.mode}",46,150))
   x=(w-box)/2
-  kui.frame(a.mode,x,h/2-2,box,4,true)
+  shell.frame(a.mode,x,h/2-2,box,4,true)
   message=a.text+"█"
   help="enter confirm   esc cancel"
   if a.mode=="delete"
    help="y yes   any other key no"
    if let e=current(a):message="Delete {e.name} for good?"
-  kui.put(x+2,h/2-1,message[..max(0,box-4)],"bold")
-  kui.put(x+2,h/2,help[..max(0,box-4)],"dim")
+  shell.put(x+2,h/2-1,message[..max(0,box-4)],"bold")
+  shell.put(x+2,h/2,help[..max(0,box-4)],"dim")
 
 start
  dir=current_dir()
@@ -198,24 +198,24 @@ start
  if a.dir!=dir or a.status.starts_with("cannot")
   say a.status
   exit(1)
- kui.grid("Files")
+ shell.grid("Files")
  last_click=-1000.0
  while true
   load_preview(mut a)
   draw(a)
-  kui.show()
-  if kui.clicked() and a.mode=="browse"
-   row=kui.row_at("files",kui.mouse_x(),kui.mouse_y())
+  shell.show()
+  if shell.clicked() and a.mode=="browse"
+   row=shell.row_at("files",shell.mouse_x(),shell.mouse_y())
    if row>=0
     again=row==a.selected and clock()-last_click<400
     a.selected=row
     last_click=clock()
     if again:open_entry(mut a)
-  key=kui.next_key()
+  key=shell.next_key()
   while key!=""
    if a.mode!="browse":prompt_key(mut a,key)
    else if key=="q"
-    kui.close()
+    shell.close()
     give
-   else:browse_key(mut a,key,kui.height()-6)
-   key=kui.next_key()
+   else:browse_key(mut a,key,shell.height()-6)
+   key=shell.next_key()
