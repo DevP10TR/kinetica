@@ -49,6 +49,5 @@ Kinetica is young. Not everything that works in Python works here. This list is 
 | a function that changes the variables around it (`nonlocal`) | it can read them; give back the new value |
 | tuples as values in lists and maps | a thing |
 | exact decimals | count money in cents, as `int` |
-| support in editors | `kin check`, `kin test`, `kin debug` |
 | the 500,000 packages of Python, such as numpy or pytorch | start a Python program with `process.run` |
 | Linux and Mac | only Windows for now |

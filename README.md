@@ -147,13 +147,16 @@ Everything up to the machine code is written in Kinetica, in [compiler](compiler
 - Assignment copies. Inside, values are shared and copied only when one of them changes, so memory is freed exactly, without a garbage collector and without cycles.
 - `link` puts the compiled code into a small ready-made program, so building needs no linker or SDK.
 
+## VS Code
+
+`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Its source is in [editors/vscode](editors/vscode). Other editors can use `kin check FILE --editor` and `kin debug-server` (Debug Adapter Protocol).
+
 ## What is missing
 
 Until these are done, this stays a demo:
 
 - a signed `kin.exe`
 - a promise that words stay the same (version 1.0) and a full description of the language
-- support in VS Code and other editors
 - packages: sharing code and using the code of others
 - calling libraries written in C
 - Linux and macOS

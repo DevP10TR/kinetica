@@ -1,0 +1,33 @@
+{
+  "scopeName": "source.kinetica",
+  "name": "Kinetica",
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "name": "comment.line.number-sign.kinetica", "match": "#.*$" },
+        { "name": "string.quoted.triple.kinetica", "begin": "\"\"\"", "end": "\"\"\"", "patterns": [{ "include": "#inside" }] },
+        { "name": "string.quoted.double.kinetica", "begin": "\"", "end": "\"|$", "patterns": [{ "include": "#inside" }] },
+        { "match": "^\\s*(to)\\s+([A-Za-z_]\\w*)", "captures": { "1": { "name": "storage.type.function.kinetica" }, "2": { "name": "entity.name.function.kinetica" } } },
+        { "match": "^\\s*(thing|kind)\\s+([A-Za-z_]\\w*)", "captures": { "1": { "name": "storage.type.kinetica" }, "2": { "name": "entity.name.type.kinetica" } } },
+        { "name": "keyword.control.kinetica", "match": "^\\s*(start|test|use)\\b" },
+        { "name": "keyword.control.kinetica", "match": "\\b(if|else|while|each|in|give|break|continue|match|expect)\\b" },
+        { "name": "keyword.operator.word.kinetica", "match": "\\b(and|or|not|is|bg|to)\\b" },
+        { "name": "storage.modifier.kinetica", "match": "\\b(let|mut|const)\\b" },
+        { "name": "constant.language.kinetica", "match": "\\b(true|false|none|it)\\b" },
+        { "name": "support.type.kinetica", "match": "\\b(int|uint|num|text|flag)\\b(?!\\s*[(.=])" },
+        { "name": "support.function.kinetica", "match": "\\bsay\\b" },
+        { "name": "constant.numeric.kinetica", "match": "\\b(0x[0-9a-fA-F_]+|0b[01_]+|\\d[\\d_]*(\\.\\d+)?([eE][+-]?\\d+)?)\\b" },
+        { "match": "\\b([a-z_]\\w*)(?=\\()", "name": "entity.name.function.call.kinetica" },
+        { "match": "\\b[A-Z]\\w*\\b", "name": "entity.name.type.kinetica" },
+        { "name": "keyword.operator.kinetica", "match": "->|\\?\\?|\\.\\.|[-+*/%<>=!?&|^~]=?" }
+      ]
+    },
+    "inside": {
+      "patterns": [
+        { "name": "constant.character.escape.kinetica", "match": "\\\\.|\\{\\{|\\}\\}" },
+        { "name": "meta.embedded.kinetica", "begin": "\\{", "end": "\\}|(?=$)", "beginCaptures": { "0": { "name": "punctuation.section.embedded.kinetica" } }, "endCaptures": { "0": { "name": "punctuation.section.embedded.kinetica" } }, "patterns": [{ "include": "#code" }] }
+      ]
+    }
+  }
+}

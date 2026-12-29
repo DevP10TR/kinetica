@@ -35,3 +35,8 @@ It stops before line 4 and waits. Press Enter to run one line. Write the name of
 
 - Without a number it stops at the first line.
 - Words for your program come after `--`, as in `kin debug main.kin 4 -- notes.txt`.
+
+## In VS Code
+The file `kinetica.vsix` from the page of the releases teaches VS Code Kinetica. Open Extensions, then `...`, then "Install from VSIX".
+- Mistakes are marked while you write, and `Ctrl` with `.` repairs those that have one clear repair.
+- Click left of a line number to stop there, then press `F5`. Values are shown next to the program.

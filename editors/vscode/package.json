@@ -1,0 +1,58 @@
+{
+  "name": "kinetica",
+  "displayName": "Kinetica",
+  "description": "Colors, errors while you write, repairs, help and a debugger for the language Kinetica",
+  "version": "0.5.0",
+  "publisher": "DevP10TR",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": { "type": "git", "url": "https://github.com/DevP10TR/kinetica.git" },
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages", "Debuggers", "Linters", "Formatters"],
+  "main": "./extension.js",
+  "activationEvents": ["onDebugResolve:kinetica"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": "limited", "description": "Programs can be checked but not started.", "restrictedConfigurations": ["kinetica.path"] }
+  },
+  "contributes": {
+    "languages": [{ "id": "kinetica", "aliases": ["Kinetica"], "extensions": [".kin", ".kinx"], "configuration": "./language.json" }],
+    "grammars": [{ "language": "kinetica", "scopeName": "source.kinetica", "path": "./kinetica.tmLanguage.json" }],
+    "breakpoints": [{ "language": "kinetica" }],
+    "configuration": {
+      "title": "Kinetica",
+      "properties": {
+        "kinetica.path": { "type": "string", "default": "kin", "scope": "machine", "description": "Where kin.exe is, when the command `kin` is not installed." }
+      }
+    },
+    "commands": [
+      { "command": "kinetica.run", "title": "Kinetica: Run this file", "icon": "$(play)" },
+      { "command": "kinetica.debug", "title": "Kinetica: Debug this file", "icon": "$(debug-alt)" },
+      { "command": "kinetica.test", "title": "Kinetica: Run the tests of this file" },
+      { "command": "kinetica.short", "title": "Kinetica: Write this file short" }
+    ],
+    "menus": {
+      "editor/title/run": [
+        { "command": "kinetica.run", "when": "resourceLangId == kinetica", "group": "navigation@1" },
+        { "command": "kinetica.debug", "when": "resourceLangId == kinetica", "group": "navigation@2" }
+      ]
+    },
+    "debuggers": [
+      {
+        "type": "kinetica",
+        "label": "Kinetica",
+        "languages": ["kinetica"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": { "type": "string", "description": "The file to start", "default": "${file}" },
+              "args": { "type": "array", "items": { "type": "string" }, "description": "Words for the program", "default": [] },
+              "cwd": { "type": "string", "description": "The folder it runs in", "default": "${workspaceFolder}" },
+              "stopOnEntry": { "type": "boolean", "description": "Stop at the first line", "default": false }
+            }
+          }
+        },
+        "initialConfigurations": [{ "type": "kinetica", "request": "launch", "name": "Kinetica: this file", "program": "${file}" }]
+      }
+    ]
+  }
+}

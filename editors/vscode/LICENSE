@@ -1,0 +1,50 @@
+Kinetica License, version 1.0 (draft)
+Copyright (c) 2026 DevP10TR. All rights not given below are reserved.
+
+"Kinetica" is the programming language, its compiler, terminal, editor, library,
+guide, documentation, name and logo, as source code or as a program.
+"Your program" is anything you write in Kinetica, as source code or built.
+
+1. What you may do, free of charge, also in a company
+   a. Use Kinetica on any number of computers, to learn, to work and to earn money.
+   b. Write programs in Kinetica. They belong to you. You choose their license,
+      you may sell them, and you owe nothing for them.
+   c. Give away your built programs. They contain a part of Kinetica that they
+      need to run (the runtime). You may pass that part on inside your program,
+      without fees and without naming Kinetica.
+   d. Copy examples from the guide, the documentation and the folder `examples`
+      into your programs and change them. The result is your program.
+   e. Pass on official, unchanged releases of Kinetica together with this file,
+      free of charge, also inside a project (as `kin into` does) or with your program.
+   f. Read the source code, and change a copy for your own use.
+   g. Make a public fork, change it there, and send your changes to the official
+      project (for example as a pull request). You need not ask before.
+      The fork keeps this file and says at the top of its README that it is
+      a fork and not the official Kinetica.
+
+2. What you may not do without written permission of the author
+   a. Publish, sell or pass on a changed version of Kinetica as a product of its
+      own: with built programs to download, in a package manager, or under
+      another name. A fork as in 1g is not this.
+   b. Publish a programming language or a compiler made from its source code.
+   c. Sell Kinetica itself, or use its name or logo for another product.
+      You may always say that your program is written in Kinetica.
+   d. Remove this file or the notices of other authors.
+
+3. Changes that you propose
+   Anyone may propose a change. The author decides what becomes a part of the
+   official Kinetica. Your change stays yours, and by sending it you allow the
+   author to use, change and publish it as a part of Kinetica under any license.
+
+4. Parts of other authors
+   Kinetica contains parts with their own licenses, listed in THIRD_PARTY.md.
+   Those licenses hold for those parts, and nothing here limits them.
+
+5. End
+   Your rights end when you break section 2 and do not repair it within 30 days
+   after you learn of it. Your programs stay yours, and you may go on passing on
+   those that were already built.
+
+6. No warranty
+   Kinetica is given as it is, without any warranty. As far as the law allows,
+   the author is not liable for any damage that comes from its use.
