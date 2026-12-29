@@ -157,7 +157,6 @@ Until these are done, this stays a demo:
 
 - a signed `kin.exe`
 - a promise that words stay the same (version 1.0) and a full description of the language
-- packages: sharing code and using the code of others
 - calling libraries written in C
 - Linux and macOS
 - programs that run for weeks, tested under load, and a security review of `web`

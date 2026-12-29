@@ -491,7 +491,7 @@ csv: read_csv(text, ",") -> [[text]] write_csv(rows, ",") read_ini(text) -> {tex
 folders: all_files(folder) -> [text] files_ending(folder, ".kin") folder_size file_name file_kind zip_folder(folder, zip) unzip(zip, folder)
 matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [num]?
 big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
-Packages: `kin add FOLDER`, `kin add https://github.com/NAME/PROJECT` or `kin add NAME/PROJECT`, then `use project`. They lie in `packages`, `packages.txt` keeps the versions, `kin add` alone brings back what is missing, `kin remove NAME`. A package is a folder with NAME.kin. It is a program of somebody else: read it before you run it.
+Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It is a program of somebody else: read it before you run it.
 
 # lists: [T]
 ```kin

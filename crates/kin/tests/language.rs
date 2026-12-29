@@ -1147,6 +1147,17 @@ fn packages_come_and_go() {
     assert_eq!(kin_at(&app, &["add"]).0, "shapes added\n");
     assert_eq!(kin_at(&app, &["remove", "shapes"]).0, "shapes removed\n");
     assert!(kin_at(&app, &["check", "main.kin"]).0.starts_with("E124 "));
+    // The same files or none.
+    assert!(kin_at(&app, &["add", "../shapes"]).1);
+    std::fs::write(app.join("packages/shapes/shapes.kin"), "to area(w: int, h: int) -> int\n    give 0\n").unwrap();
+    assert!(kin_at(&app, &["add"]).0.contains("was changed here"));
+    std::fs::write(d.join("shapes/shapes.kin"), "to area(w: int, h: int) -> int\n    give 1\n").unwrap();
+    std::fs::remove_dir_all(app.join("packages/shapes")).unwrap();
+    assert!(!kin_at(&app, &["add"]).1 && !app.join("packages/shapes").exists());
+    // A list of somebody else cannot name a place outside.
+    std::fs::write(app.join("packages.txt"), "../../shapes\t../shapes\t\t\n").unwrap();
+    std::fs::rename(d.join("shapes"), d.join("shape")).unwrap();
+    assert!(!kin_at(&app, &["add"]).1);
     // A folder that is no package leaves nothing behind.
     std::fs::create_dir_all(d.join("empty")).unwrap();
     assert!(!kin_at(&app, &["add", "../empty"]).1);

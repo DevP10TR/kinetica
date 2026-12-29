@@ -38,7 +38,7 @@ fn newest(list: &str) -> Option<String> {
 }
 
 /// The sum that proves that a file came whole; Windows counts it.
-fn sum(data: &[u8]) -> Done<String> {
+pub fn sum(data: &[u8]) -> Done<String> {
     #[link(name = "bcrypt")]
     unsafe extern "system" {
         fn BCryptHash(kind: usize, key: *const u8, key_len: u32, data: *const u8, len: u32, out: *mut u8, out_len: u32) -> i32;

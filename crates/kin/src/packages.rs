@@ -1,6 +1,6 @@
 //! The library that is inside of kin.exe, and packages of other people: `kin add`, `kin remove`.
 //! A package is a folder with NAME.kin (or main.kin) in `packages` next to the program;
-//! `packages.txt` remembers where each came from.
+//! `packages.txt` remembers where each came from, its exact version and the sum of its files.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,18 +37,20 @@ struct Entry {
     name: String,
     source: String,
     commit: String,
+    /// SHA-256 of all its files; empty in lists of older versions.
+    sum: String,
 }
 fn entries(root: &Path) -> Vec<Entry> {
     let t = std::fs::read_to_string(root.join("packages.txt")).unwrap_or_default();
     t.lines()
         .filter_map(|l| {
             let mut w = l.split('\t');
-            Some(Entry { name: w.next()?.into(), source: w.next()?.into(), commit: w.next().unwrap_or("").into() })
+            Some(Entry { name: w.next()?.into(), source: w.next()?.into(), commit: w.next().unwrap_or("").into(), sum: w.next().unwrap_or("").into() })
         })
         .collect()
 }
 fn save(root: &Path, v: &[Entry]) -> Result<(), String> {
-    let t: String = v.iter().map(|e| format!("{}\t{}\t{}\n", e.name, e.source, e.commit)).collect();
+    let t: String = v.iter().map(|e| format!("{}\t{}\t{}\t{}\n", e.name, e.source, e.commit, e.sum)).collect();
     std::fs::write(root.join("packages.txt"), t).map_err(|e| format!("cannot write packages.txt: {e}"))
 }
 
@@ -74,8 +76,34 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     if o.status.success() { Ok(text(&o.stdout)) } else { Err(text(&o.stderr)) }
 }
 
-/// Puts one package into its place and returns its version.
-fn fetch(root: &Path, name: &str, source: &str, commit: &str) -> Result<String, String> {
+/// The sum of all files with their names, the same on every computer: git may write other ends of lines.
+fn sum(d: &Path) -> Result<String, String> {
+    fn all(d: &Path, before: &str, v: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(d)? {
+            let e = e?;
+            let n = format!("{before}{}", e.file_name().to_string_lossy());
+            if e.file_type()?.is_dir() { all(&e.path(), &format!("{n}/"), v)? } else { v.push((n, e.path())) }
+        }
+        Ok(())
+    }
+    let wrong = |e: std::io::Error| format!("cannot read {}: {e}", d.display());
+    let mut v = vec![];
+    all(d, "", &mut v).map_err(wrong)?;
+    v.sort();
+    let mut list = String::new();
+    for (n, p) in v {
+        let b = std::fs::read(p).map_err(wrong)?;
+        let b = String::from_utf8(b).map_or_else(|e| e.into_bytes(), |t| t.replace("\r\n", "\n").into_bytes());
+        list += &format!("{}  {n}\n", crate::update::sum(&b)?);
+    }
+    crate::update::sum(list.as_bytes())
+}
+
+/// Puts one package into its place and returns its version and sum. With `known` it must be this one.
+fn fetch(root: &Path, name: &str, source: &str, commit: &str, known: &str) -> Result<(String, String), String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return Err(format!("`{name}` is no name for a package"));
+    }
     let all = root.join("packages");
     let (new, place) = (all.join(format!(".new-{}", std::process::id())), all.join(name));
     std::fs::create_dir_all(&new).map_err(|e| format!("cannot create {}: {e}", new.display()))?;
@@ -83,8 +111,17 @@ fn fetch(root: &Path, name: &str, source: &str, commit: &str) -> Result<String, 
         let mut version = String::new();
         if source.contains("://") || source.starts_with("git@") {
             git(&new, &["init", "-q"])?;
-            git(&new, &["fetch", "-q", "--depth", "1", "--", source, if commit.is_empty() { "HEAD" } else { commit }])?;
-            git(&new, &["-c", "core.symlinks=false", "checkout", "-q", "FETCH_HEAD"])?;
+            let take = |what: &str| git(&new, &["fetch", "-q", "--depth", "1", "--", source, what]);
+            if commit.is_empty() {
+                take("HEAD")?;
+            } else if commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                take(commit)?;
+            } else {
+                // A version has a tag, with or without the `v`.
+                let tag = commit.trim_start_matches('v');
+                take(&format!("refs/tags/v{tag}")).or_else(|_| take(&format!("refs/tags/{tag}"))).map_err(|_| format!("{source} has no version {commit}"))?;
+            }
+            git(&new, &["-c", "core.symlinks=false", "-c", "core.autocrlf=false", "checkout", "-q", "FETCH_HEAD"])?;
             version = git(&new, &["rev-parse", "HEAD"])?;
             // Files of git may be read-only, which Windows does not delete.
             let out = all.join(format!(".out-{}", std::process::id()));
@@ -97,11 +134,15 @@ fn fetch(root: &Path, name: &str, source: &str, commit: &str) -> Result<String, 
         if !new.join(format!("{name}.kin")).exists() && !new.join("main.kin").exists() {
             return Err(format!("{source} is not a package: it has no {name}.kin and no main.kin"));
         }
+        let sum = sum(&new)?;
+        if !known.is_empty() && known != sum {
+            return Err(format!("{name} is not what it was when it was added: {source} has other files now; `kin add {source}` takes them"));
+        }
         if place.exists() {
             clear(&place);
         }
         std::fs::rename(&new, &place).map_err(|e| format!("cannot write {}: {e}", place.display()))?;
-        Ok(version)
+        Ok((version, sum))
     })();
     if r.is_err() {
         clear(&new);
@@ -137,26 +178,40 @@ pub fn add(args: &[String]) -> Result<(), String> {
     let mut v = entries(&root);
     if args.is_empty() {
         if v.is_empty() {
-            println!("kin add FOLDER, kin add https://github.com/NAME/PROJECT or kin add NAME/PROJECT");
+            println!("kin add FOLDER, kin add NAME/PROJECT, kin add NAME/PROJECT@1.2.0 or kin add https://github.com/NAME/PROJECT");
         }
-        for e in &v {
-            if root.join("packages").join(&e.name).exists() {
+        let mut old = false;
+        for e in &mut v {
+            let place = root.join("packages").join(&e.name);
+            if !place.exists() {
+                (e.commit, e.sum) = fetch(&root, &e.name, &e.source, &e.commit, &e.sum)?;
+                old = true;
+                println!("{} added", e.name);
+            } else if e.sum.is_empty() || e.sum == sum(&place)? {
                 println!("{} is here", e.name);
             } else {
-                fetch(&root, &e.name, &e.source, &e.commit)?;
-                println!("{} added", e.name);
+                println!("{} was changed here; remove packages/{0} and write `kin add` to get it back", e.name);
             }
         }
-        return Ok(());
+        return if old { save(&root, &v) } else { Ok(()) };
     }
-    let mut todo: Vec<String> = args.to_vec();
+    // With the exact version, for what another package needs.
+    let mut todo: Vec<(String, String, String)> = args.iter().map(|a| (a.clone(), String::new(), String::new())).collect();
     let mut first = args.len();
     while !todo.is_empty() {
-        let s = todo.remove(0);
+        let (mut s, mut commit, known) = todo.remove(0);
         let asked = first > 0;
         first = first.saturating_sub(1);
         if s.starts_with('-') {
             return Err(format!("{s} is not a source"));
+        }
+        if asked
+            && !root.join(&s).is_dir()
+            && let Some((a, b)) = s.clone().rsplit_once('@')
+            && a.contains('/')
+            && !b.contains(['/', ':'])
+        {
+            (s, commit) = (a.into(), b.into());
         }
         let source = if !s.contains("://") && !root.join(&s).is_dir() && s.split('/').filter(|p| !p.is_empty()).count() == 2 && !s.contains('\\') { format!("https://github.com/{s}") } else { s };
         let name = name_of(&source);
@@ -167,11 +222,12 @@ pub fn add(args: &[String]) -> Result<(), String> {
         if !asked && v.iter().any(|e| e.name == name) {
             continue;
         }
-        let commit = fetch(&root, &name, &source, "")?;
-        println!("{name} added; write `use {name}`");
+        let was = v.iter().find(|e| e.name == name).map(|e| e.sum.clone());
+        let (commit, sum) = fetch(&root, &name, &source, &commit, &known)?;
+        println!("{name} {}; write `use {name}`", if was.as_ref() == Some(&sum) { "is the same as before" } else if was.is_some() { "renewed" } else { "added" });
         v.retain(|e| e.name != name);
-        todo.extend(entries(&root.join("packages").join(&name)).into_iter().filter(|e| e.source.contains("://")).map(|e| e.source));
-        v.push(Entry { name, source, commit });
+        todo.extend(entries(&root.join("packages").join(&name)).into_iter().filter(|e| e.source.starts_with("https://")).map(|e| (e.source, e.commit, e.sum)));
+        v.push(Entry { name, source, commit, sum });
         save(&root, &v)?;
     }
     Ok(())

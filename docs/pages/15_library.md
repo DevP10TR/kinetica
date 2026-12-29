@@ -45,5 +45,13 @@ A package is a folder with Kinetica files that somebody else can use:
 kin add ../shapes
 kin add https://github.com/NAME/PROJECT
 ```
-Then write `use shapes`. The files lie in the folder `packages`, and `packages.txt` remembers where they came from. `kin add` alone brings back what is missing, `kin remove shapes` takes one away.
+Then write `use shapes`. The files lie in the folder `packages`, and `packages.txt` remembers where they came from, the exact version and a sum of all files. `kin remove shapes` takes one away.
+
+| Write | It does |
+|---|---|
+| `kin add ann/shapes@1.2.0` | takes this version (the tag `v1.2.0` of the project) |
+| `kin add ann/shapes` again | takes the newest |
+| `kin add` | brings back what is missing, always the same files as the first time, and tells what was changed |
+
+Give `packages.txt` to others together with your program; they write `kin add` and have the same as you. If somebody put other files into the same version, you get an error and not the files.
 A package is a program of another person. Read it before you run it.
