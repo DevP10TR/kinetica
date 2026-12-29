@@ -3,7 +3,7 @@
 <p align="center">A small, fast language for people and for AI models.<br>Terminal tools, apps, websites, drawings and 3D worlds, from one file.</p>
 
 > [!WARNING]
-> **This is a demo, not a finished language.** It is version 0.1, for Windows x86-64 only. Words can still change, there will be bugs, and there is no download yet: you build it from the source. Please do not use it for anything important.
+> **This is a demo, not a finished language.** It is version 0.1, for Windows x86-64 only. Words can still change, there will be bugs. Please do not use it for anything important.
 >
 > This project is not connected with Kinetica, the database company.
 
@@ -61,7 +61,17 @@ $ kin fix F1 shop.kin
 OK
 ```
 
-## Try it
+## Get it
+
+Download the zip from [Releases](https://github.com/DevP10TR/kinetica/releases), unpack it and open `kin.exe`. It needs nothing else. The file is not signed yet, so Windows may warn at the first start.
+
+```text
+kin.exe run examples/guess.kin
+kin.exe doc
+kin.exe install
+```
+
+## Build it yourself
 
 Needs Rust (MSVC) and LLVM 23.1.7 for Windows unpacked in `third_party/llvm`; without LLVM everything but `kin build` works.
 
@@ -138,7 +148,7 @@ Everything up to the machine code is written in Kinetica, in [compiler](compiler
 
 Until these are done, this stays a demo:
 
-- a ready `kin.exe` to download, signed, and `kin update`
+- a signed `kin.exe`, and `kin update`
 - a promise that words stay the same (version 1.0) and a full description of the language
 - a debugger, and support in VS Code and other editors
 - packages: sharing code and using the code of others

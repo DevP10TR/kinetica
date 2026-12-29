@@ -1,0 +1,98 @@
+# Builds and tests Kinetica. A tag such as v0.1.0 also makes a release from the same files.
+name: kinetica
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+env:
+  LLVM: 23.1.7
+  LLVM_SHA256: 3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag and Cargo.toml name the same version
+        if: github.ref_type == 'tag'
+        run: |
+          v=$(grep -m1 '^version' crates/kin/Cargo.toml | cut -d'"' -f2)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "the tag is $GITHUB_REF_NAME, Cargo.toml says $v"; exit 1; }
+          grep -q "^## $v" CHANGELOG.md || { echo "CHANGELOG.md has no part for $v"; exit 1; }
+      - uses: actions/cache@v6
+        id: llvm
+        with:
+          path: third_party/llvm
+          key: llvm-${{ env.LLVM }}-libs-1
+      - name: LLVM, checked by its sum
+        if: steps.llvm.outputs.cache-hit != 'true'
+        run: |
+          f=clang+llvm-$LLVM-x86_64-pc-windows-msvc.tar.xz
+          curl -fsSL --retry 3 -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM/$f"
+          echo "$LLVM_SHA256  llvm.tar.xz" | sha256sum -c -
+          7z x llvm.tar.xz -so | 7z x -si -ttar -ollvm-all > /dev/null
+          rm llvm.tar.xz
+          mkdir -p third_party/llvm/bin third_party/llvm/lib
+          cp llvm-all/*/bin/llvm-config.exe third_party/llvm/bin/
+          cp llvm-all/*/lib/*.lib third_party/llvm/lib/
+          rm -rf llvm-all
+          du -sh third_party/llvm
+      - name: Build
+        run: cargo build --release --locked
+      - name: Test
+        run: cargo test --release --locked -p kin
+      - name: The compiler in Kinetica makes itself again
+        run: |
+          target/release/kin.exe parts seed compiler/seed.kin seed.new
+          cmp seed.new compiler/kin.seed
+      - name: The program works alone in an empty folder
+        run: |
+          mkdir "$RUNNER_TEMP/alone" && cp target/release/kin.exe "$RUNNER_TEMP/alone/" && cp examples/deepseek/primes.kin "$RUNNER_TEMP/alone/p.kin" && cd "$RUNNER_TEMP/alone"
+          ./kin.exe version
+          ./kin.exe run p.kin > run.txt
+          ./kin.exe build p.kin && ./p.exe > built.txt
+          cmp run.txt built.txt && head -5 run.txt
+      - name: Files of the release
+        run: |
+          v=$(target/release/kin.exe version | cut -d' ' -f2)
+          mkdir -p out/kinetica-$v
+          cp target/release/kin.exe LICENSE THIRD_PARTY.md CHANGELOG.md docs/release/README.txt out/kinetica-$v/
+          cp -r examples out/kinetica-$v/examples
+          (cd out && 7z a -mx=9 kinetica-$v-windows-x64.zip kinetica-$v > /dev/null && rm -r kinetica-$v)
+          cp target/release/kin.exe out/kin.exe
+          (cd out && sha256sum kin.exe *.zip | sed 's/ \*/  /' | tee SHA256SUMS.txt)
+          awk -v v="## $v" 'index($0,v)==1{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          cat docs/release/notes.md >> notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kinetica
+          path: |
+            out
+            notes.md
+          retention-days: 14
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: kinetica
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Kinetica ${GITHUB_REF_NAME#v} (demo)" --notes-file notes.md out/*
