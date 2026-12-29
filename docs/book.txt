@@ -1291,7 +1291,7 @@ kin out 1 error      lines with a word kin stop 1    end it and all that it star
 An agent that sees the model's output as it arrives can send it to `kin live --stream FILE`: errors come back while the text is still being written.
 === /ref/icons
 # icons: your own small icons in a terminal, as large as you say
-An icon is one line high, like a letter, and two cells wide, which makes a square. Never use blocks, braille or `shell.paint` for icons: they need many cells. Write SVG paths in a square of 24 units:
+An icon is one line high, like a letter, and two cells wide, which makes a square. Never use blocks, braille or `shell.paint` for icons: they need many cells. Write SVG paths in a square of 24 units; one path can have a color of its own, `"#ffffff M4 12h16"`:
 ```kin
 const TRASH=["M4 7h16","M9 7v-3h6v3","M6 7l1 13h10l1 -13","M10 11v5","M14 11v5"]
 const DONE=["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z","M8 12l3 3l5 -6"]
@@ -1794,8 +1794,11 @@ web.motion(words), until `web.end()`. Appearing, also several together: fade ris
  Under the mouse: `over lift`, `over grow`, `over glow`. Without an end: `float` `pulse` `spin` `flow` (light runs along lines), then milliseconds for one round
  Changing to another page glides by itself. People who switched animations off in their system see none.
 web.box(style), until `web.end()`: `web.box("center on #161b22 to #1f2937 round 20 pad 40")`
-web.style(part, style): the words of `kin learn style`, as in `kui`. Parts: page title text weak link button input list head card tabs check slider progress line code menu message; `button over`, `button Send` for one
+web.style(part, style): the words of `kin learn style`, as in `kui`. Parts: page bar title text weak link button input list head card tabs check slider progress line code menu message; `button over`, `button Send` for one
 web.drawing(width): each visitor has a picture of their own, so draw it in every round
+web.bar(): a line at the top that stays, until `web.end()`; put one `web.row()` in it   web.contents(): "On this page" at the right, made of the headings
+web.tile("/path"), until `web.end()`: a card that is a link as a whole, for `web.columns`
+Only on websites, words of a style: `size 72` letters (smaller on a phone), `white into #6ba1ff` letters that change color, `glow #2563eb` light around
 Blocks of `web.code` have a button that copies them.
 === /ref/web_server
 # web.server: APIs, answers in your own HTML, asking other sites (websites from ready parts: `web`)

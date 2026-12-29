@@ -41,6 +41,9 @@ web.motion(words), until `web.end()`. Appearing, also several together: fade ris
  Under the mouse: `over lift`, `over grow`, `over glow`. Without an end: `float` `pulse` `spin` `flow` (light runs along lines), then milliseconds for one round
  Changing to another page glides by itself. People who switched animations off in their system see none.
 web.box(style), until `web.end()`: `web.box("center on #161b22 to #1f2937 round 20 pad 40")`
-web.style(part, style): the words of `kin learn style`, as in `kui`. Parts: page title text weak link button input list head card tabs check slider progress line code menu message; `button over`, `button Send` for one
+web.style(part, style): the words of `kin learn style`, as in `kui`. Parts: page bar title text weak link button input list head card tabs check slider progress line code menu message; `button over`, `button Send` for one
 web.drawing(width): each visitor has a picture of their own, so draw it in every round
+web.bar(): a line at the top that stays, until `web.end()`; put one `web.row()` in it   web.contents(): "On this page" at the right, made of the headings
+web.tile("/path"), until `web.end()`: a card that is a link as a whole, for `web.columns`
+Only on websites, words of a style: `size 72` letters (smaller on a phone), `white into #6ba1ff` letters that change color, `glow #2563eb` light around
 Blocks of `web.code` have a button that copies them.

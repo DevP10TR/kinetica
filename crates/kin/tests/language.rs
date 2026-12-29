@@ -1452,3 +1452,17 @@ fn shell_is_plain_text_for_a_program() {
     assert_eq!(kin_at(&d, &["check", "b.kin"]), ("OK\n".to_string(), true));
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn pages_have_a_bar_contents_and_tiles() {
+    let d = scratch("look2");
+    let src = "to visit()\n while web.show()\n  web.bar()\n  web.row()\n  web.link(\"Home\",\"/\")\n  web.end()\n  web.end()\n  web.contents()\n  web.style(\"title\",\"white into #6ba1ff size 72\")\n  web.box(\"glow #2563eb size 20\")\n  web.title(\"Hi\")\n  web.end()\n  web.heading(\"One `a`\")\n  web.tile(\"/two\")\n  web.heading(\"In a tile\")\n  web.end()\n  web.heading(\"Two\")\nstart:say web.write(\"a.html\",visit)\n";
+    std::fs::write(d.join("a.kin"), src).unwrap();
+    let (out, ok) = kin_at(&d, &["run", "a.kin"]);
+    assert!(ok && out.starts_with("true\n"), "{out}");
+    let h = std::fs::read_to_string(d.join("a.html")).unwrap();
+    for part in ["<header><div class=row><a href=\"/\"", "</div></header>", "<h2 id=\"h:0\">One <code>a</code></h2>", "<h2>In a tile</h2></a>", "<button data-h=\"h:0\">One a</button><button data-h=\"h:1\">Two</button></nav>", "background-clip:text", "clamp(41.76px,6.55vw,72px)", "0 0 90px -20px #2563eb", "data-p=\"/two\""] {
+        assert!(h.contains(part), "{part}\n{}", &h[h.find("<body").unwrap()..]);
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}

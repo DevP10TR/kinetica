@@ -1,6 +1,6 @@
 # icons: your own small icons in a terminal, as large as you say
 keys: icon icons terminal tui screen small size symbol button ikona ikony terminal mała rozmiar przycisk
-An icon is one line high, like a letter, and two cells wide, which makes a square. Never use blocks, braille or `shell.paint` for icons: they need many cells. Write SVG paths in a square of 24 units:
+An icon is one line high, like a letter, and two cells wide, which makes a square. Never use blocks, braille or `shell.paint` for icons: they need many cells. Write SVG paths in a square of 24 units; one path can have a color of its own, `"#ffffff M4 12h16"`:
 ```kin
 const TRASH=["M4 7h16","M9 7v-3h6v3","M6 7l1 13h10l1 -13","M10 11v5","M14 11v5"]
 const DONE=["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z","M8 12l3 3l5 -6"]

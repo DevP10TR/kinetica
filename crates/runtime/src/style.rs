@@ -28,8 +28,12 @@ pub struct Style {
     pub gap: Option<f64>,
     pub wide: Option<f64>,
     pub high: Option<f64>,
+    /// Only on websites: the size of letters, their second color, a light around.
+    pub size: Option<f64>,
+    pub into: Option<u32>,
+    pub glow: Option<u32>,
 }
-const WORDS: &str = "a color, `on` COLOR, `to` COLOR, bold, plain, hidden, shown, floating, left, center, right, round N, border COLOR, flat, pad N, gap N, wide N, high N, accent COLOR";
+const WORDS: &str = "a color, `on` COLOR, `to` COLOR, bold, plain, hidden, shown, floating, left, center, right, round N, border COLOR, flat, pad N, gap N, wide N, high N, accent COLOR, and on websites size N, into COLOR, glow COLOR";
 
 /// Reads a style, or tells the word that is wrong.
 pub fn parse(t: &str) -> Result<Style, String> {
@@ -49,6 +53,8 @@ pub fn parse(t: &str) -> Result<Style, String> {
                 (s.back, s.back2) = (Some(need(it.next(), w)?), None);
             }
             "to" if back => s.back2 = Some(need(it.next(), w)?),
+            "into" => s.into = Some(need(it.next(), w)?),
+            "glow" => s.glow = Some(need(it.next(), w)?),
             "border" => s.border = Some(need(it.next(), w)?),
             "accent" if it.clone().next().and_then(color).is_some() => s.accent = Some(need(it.next(), w)?),
             "flat" => s.border = Some(0),
@@ -60,13 +66,14 @@ pub fn parse(t: &str) -> Result<Style, String> {
             "left" => s.align = Some(0),
             "center" => s.align = Some(1),
             "right" => s.align = Some(2),
-            "round" | "pad" | "gap" | "wide" | "high" => {
+            "round" | "pad" | "gap" | "wide" | "high" | "size" => {
                 let n = it.next().and_then(|n| n.parse::<f64>().ok()).filter(|n| (0.0..=10_000.0).contains(n)).ok_or(format!("`{w}` needs a number after it, like `{w} 10`"))?;
                 *match w {
                     "round" => &mut s.round,
                     "pad" => &mut s.pad,
                     "gap" => &mut s.gap,
                     "wide" => &mut s.wide,
+                    "size" => &mut s.size,
                     _ => &mut s.high,
                 } = Some(n);
             }
@@ -81,7 +88,7 @@ impl Style {
             self.back2 = None;
         }
         macro_rules! put { ($($f:ident)*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* } }
-        put!(color back back2 border accent bold hidden floating align round pad gap wide high);
+        put!(color back back2 border accent bold hidden floating align round pad gap wide high size into glow);
     }
 }
 

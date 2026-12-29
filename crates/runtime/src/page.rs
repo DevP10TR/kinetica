@@ -79,12 +79,37 @@ struct Visitor {
     page: Draft,
 }
 
+impl Draft {
+    fn here(&mut self) -> &mut String {
+        if self.in_bar {
+            &mut self.bar
+        } else if self.in_side {
+            &mut self.side
+        } else {
+            &mut self.html
+        }
+    }
+    fn close(&mut self) {
+        match self.open.pop() {
+            Some("aside") => self.in_side = false,
+            Some("bar") => self.in_bar = false,
+            Some("tile") => self.here().push_str("</a>"),
+            Some(_) => self.here().push_str("</div>"),
+            None => {}
+        }
+    }
+}
 /// The page as far as it is drawn in this round.
 #[derive(Default)]
 struct Draft {
     html: String,
     side: String,
     in_side: bool,
+    bar: String,
+    in_bar: bool,
+    /// The headings, for `web.contents`.
+    heads: Vec<String>,
+    contents: bool,
     outline: String,
     open: Vec<&'static str>,
     ids: HashMap<String, usize>,
@@ -224,7 +249,7 @@ fn draw(f: impl FnOnce(&mut Visitor)) {
 
 impl Visitor {
     fn put(&mut self, html: &str) {
-        if self.page.in_side { &mut self.page.side } else { &mut self.page.html }.push_str(html);
+        self.page.here().push_str(html);
     }
     /// A line for programs and AI models, which read no HTML.
     fn tell(&mut self, s: &str) {
@@ -292,20 +317,22 @@ impl Visitor {
 
     fn answer(&mut self) {
         let mut d = std::mem::take(&mut self.page);
-        while let Some(end) = d.open.pop() {
-            if end == "aside" {
-                d.in_side = false;
-            } else {
-                if d.in_side { &mut d.side } else { &mut d.html }.push_str("</div>");
-            }
+        while !d.open.is_empty() {
+            d.close();
+        }
+        if d.contents && d.heads.len() > 1 {
+            let links: String = d.heads.iter().enumerate().map(|(i, h)| format!("<button data-h=\"h:{i}\">{h}</button>")).collect();
+            d.html = format!("<div class=text>{}</div><nav class=toc aria-label=\"On this page\"><b>On this page</b>{links}</nav>", d.html);
         }
         let main = if d.wide { " class=wide" } else { "" };
         let theme = if d.theme.is_empty() { String::new() } else { format!(" data-theme={}", d.theme) };
         let style = if d.style.is_empty() { String::new() } else { format!(" style=\"{}\"", d.style) };
         let (class, side) = if d.side.is_empty() { ("", String::new()) } else { (" class=sided", format!("<aside>{}</aside>", d.side)) };
+        let (barred, bar) = if d.bar.is_empty() { ("", String::new()) } else { (" data-bar", format!("<header>{}</header>", d.bar)) };
+        let side = bar + &side;
         let rules: String = d.rules.iter().map(|r| r.1.as_str()).collect();
         let rules = if rules.is_empty() { rules } else { format!("<style>{rules}</style>") };
-        let open = format!("<div id=k{class}{theme}{style}>{rules}");
+        let open = format!("<div id=k{class}{barred}{theme}{style}>{rules}");
         let a = Answer {
             html: format!("{open}{side}<main{main}>{}</main></div>", d.html),
             side: format!("{open}{side}"),
@@ -705,7 +732,17 @@ fn text(t: P, open: &str, close: &str, mark: &str) {
     });
 }
 pub extern "C" fn page_heading(t: P) {
-    text(t, "<h2>", "</h2>", "## ");
+    let t = unsafe { st(t) };
+    draw(|v| {
+        v.tell(&format!("## {t}"));
+        let id = if v.page.in_side || v.page.in_bar || !v.page.open.iter().all(|o| *o == "motion") {
+            String::new()
+        } else {
+            v.page.heads.push(esc(&t.replace(['`', '*'], "")));
+            format!(" id=\"h:{}\"", v.page.heads.len() - 1)
+        };
+        v.put(&format!("<h2{id}>{}</h2>", rich(t)));
+    });
 }
 pub extern "C" fn page_text(t: P) {
     text(t, "<p>", "</p>", "");
@@ -760,10 +797,12 @@ pub extern "C" fn page_progress(x: f64) {
         v.put(&format!("<div class=bar role=progressbar aria-valuenow={x}><i style=\"width:{x}%\"></i></div>"));
     });
 }
+fn good(to: &str) -> bool {
+    ["/", "#", "https://", "http://", "mailto:"].iter().any(|p| to.starts_with(p)) && !to.starts_with("//")
+}
 pub extern "C" fn page_link(t: P, to: P) {
     let (t, to) = unsafe { (st(t), st(to)) };
-    let ok = ["/", "#", "https://", "http://", "mailto:"].iter().any(|p| to.starts_with(p)) && !to.starts_with("//");
-    let to = if ok { to } else { "#" };
+    let to = if good(to) { to } else { "#" };
     draw(|v| {
         v.page.links.push(to.into());
         v.tell(&format!("link {t} -> {to}"));
@@ -802,7 +841,11 @@ pub extern "C" fn page_file(t: P, p: P) {
 pub extern "C" fn page_icon(size: f64, color: P, paths: P) {
     let c = css(unsafe { st(color) }).map_or("currentColor".into(), |c| c.1);
     let paths = unsafe { items(paths) };
-    let s: String = paths.iter().map(|p| format!("<path pathLength=1 d=\"{}\"/>", esc(unsafe { st(*p as P) }))).collect();
+    let s: String = paths.iter().map(|p| {
+        let (own, p) = crate::draw::own_color(unsafe { st(*p as P) }, "");
+        let own = css(own).map_or(String::new(), |c| format!(" stroke=\"{}\"", c.1));
+        format!("<path{own} pathLength=1 d=\"{}\"/>", esc(p))
+    }).collect();
     draw(|v| v.put(&format!("<svg class=i width={size} height={size} viewBox=\"0 0 24 24\" fill=none stroke=\"{c}\" stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true>{s}</svg>")));
 }
 pub extern "C" fn page_html(t: P) {
@@ -972,10 +1015,29 @@ pub extern "C" fn page_side() {
     });
 }
 pub extern "C" fn page_end() {
-    draw(|v| match v.page.open.pop() {
-        Some("aside") => v.page.in_side = false,
-        Some(_) => v.put("</div>"),
-        None => {}
+    draw(|v| v.page.close());
+}
+/// The line at the top, which stays while the page moves.
+pub extern "C" fn page_bar() {
+    draw(|v| {
+        v.tell("bar");
+        v.page.open.push("bar");
+        v.page.in_bar = true;
+    });
+}
+/// "On this page": the headings, at the right on a wide screen.
+pub extern "C" fn page_contents() {
+    draw(|v| v.page.contents = true);
+}
+/// A card that is a link as a whole.
+pub extern "C" fn page_tile(to: P) {
+    let to = unsafe { st(to) };
+    let to = if good(to) { to } else { "#" };
+    draw(|v| {
+        v.page.links.push(to.into());
+        v.tell(&format!("tile -> {to}"));
+        v.put(&format!("<a class=tile href=\"{}\">", esc(to)));
+        v.page.open.push("tile");
     });
 }
 

@@ -981,7 +981,7 @@ mod font {
 /// Reads the `d` text of an SVG path. On an error, gives the part before it,
 /// the place of the error in letters and what is wrong.
 /// A line of a ready icon can have a color of its own: `#ffffff M4 12h16`.
-fn own_color<'a>(t: &'a str, c: &'a str) -> (&'a str, &'a str) {
+pub fn own_color<'a>(t: &'a str, c: &'a str) -> (&'a str, &'a str) {
     t.split_once(' ').filter(|x| x.0.len() == 7 && x.0.starts_with('#')).unwrap_or((c, t))
 }
 pub fn svg_path(d: &str) -> (Vec<Seg>, Option<(usize, String)>) {

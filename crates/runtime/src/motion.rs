@@ -67,7 +67,7 @@ pub fn css(s: &Style, part: &str) -> String {
         // `readable`: what is easier to read on the color behind.
         if c > ACCENT { back.filter(|b| *b != ACCENT).map_or("var(--on)".into(), |b| color(crate::style::readable(b))) } else { color(c) }
     });
-    if let Some(c) = ink {
+    if let Some(c) = &ink {
         let _ = match part {
             "page" => write!(o, "--ink:{c};color:{c};"),
             "progress" | "slider" | "check" => write!(o, "--main:{c};"),
@@ -103,6 +103,16 @@ pub fn css(s: &Style, part: &str) -> String {
     if s.wide.is_some() {
         o += "max-width:100%;";
     }
+    if let Some(n) = s.size {
+        // Large letters become smaller on a phone.
+        let _ = if n > 30.0 { write!(o, "font-size:clamp({}px,{:.2}vw,{n}px);line-height:1.08;letter-spacing:-.025em;", (n * 0.58).max(28.0), n / 11.0) } else { write!(o, "font-size:{n}px;") };
+    }
+    if let (Some(a), Some(b)) = (&ink, s.into) {
+        let _ = write!(o, "background:linear-gradient(100deg,{a},{});background-clip:text;-webkit-text-fill-color:transparent;padding-bottom:.14em;", color(b));
+    }
+    if let Some(c) = s.glow {
+        let _ = write!(o, "box-shadow:0 0 90px -20px {};", color(c));
+    }
     match s.bold {
         Some(true) => o += "font-weight:700;",
         Some(false) => o += "font-weight:400;",
@@ -136,6 +146,7 @@ pub fn rule(name: &str, s: &Style) -> String {
     let base = match part {
         "page" => "#k",
         "title" => "#k h1",
+        "bar" => "#k header",
         "text" => "#k p",
         "weak" => "#k .note",
         "link" => "#k main a",
@@ -143,7 +154,7 @@ pub fn rule(name: &str, s: &Style) -> String {
         "input" | "prompt" => "#k .f :is(input:not([type=range]),textarea,select)",
         "list" => "#k ul",
         "head" => "#k th",
-        "card" => "#k .card",
+        "card" => "#k :is(.card,.tile)",
         "tabs" => "#k .tabs button",
         "check" => "#k .c",
         "slider" => "#k [type=range]",
