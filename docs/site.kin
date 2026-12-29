@@ -1,5 +1,4 @@
 # The documentation of Kinetica: a website written in Kinetica. `kin doc` runs it.
-# The home page, the moving logo and the themes were first written by an AI agent (DeepSeek in CMDAI Code).
 #   kin run docs/site.kin          visit it at http://127.0.0.1:8080
 #   kin run docs/site.kin write    makes docs/book.txt, which `kin doc` shows, and docs/llms.txt for AI models
 #   kin run docs/site.kin html     makes docs/index.html, for a host that cannot run programs
@@ -84,10 +83,6 @@ to show(text:text)
    web.table(cells(line),rows)
   else if line.trim!="":web.text(line)
 
-to menu(title:text,chapters:[Chapter])
- web.heading(title)
- each c in chapters:web.link(c.title,c.path)
-
 # All chapters as one text, which is a part of `kin.exe`. A chapter starts with `=== PATH`.
 to whole_book()->text
  out=""
@@ -106,99 +101,265 @@ test "a book is read back"
  expect cs.map(to(c) c.title)==["One","Two"]
  expect cs[1].path=="/ref/b"
 
-# The first sentence of a chapter, for its card.
-to excerpt(text:text)->text
- code=false
- each line in text.lines
-  if line.starts_with("```"):code=not code
-  else if not code and line!="" and not "#|-".contains(line[..1])
-   if let end=line.find(". "):give line[..end+1]
-   give line
- give ""
+# ---- look: calm, from left to right, one accent, and nothing moves by itself ----
 
-test "a card shows the first sentence"
- expect excerpt("# One\n```kin\nsay 1\n```\nFirst one. Second.\n")=="First one."
- expect excerpt("# One\n- list\n")==""
+const INK="#111827|#eceff4"
+const SOFT="#4b5563|#9aa4b5"
+const BLUE="#1d4ed8|#5b9dff"
+const PAGE="#fcfcfd|#0a0c11"
+const PANE="#f1f3f7|#12161f"
+const LINE="#d9dee7|#222938"
 
-to wave(ahead:num,color:text)
- each i in 0..=60
-  x=4.0+num(i)*4.0
-  y=60.0-44.0*sin((num(i)*6.0+ahead)*0.0174533)
-  if i==0:draw.start(x,y)
-  else:draw.to(x,y)
- draw.stroke(6,color)
+to look()
+ web.theme(dark()?"dark":"light")
+ web.accent(BLUE)
+ web.style("page","{INK} on {PAGE} size 16")
+ web.style("bar","on {PAGE} border {PAGE}")
+ web.style("menu","on {PAGE} border {PAGE}")
+ web.style("title","mono size 34 bold")
+ web.style("weak","{SOFT} size 14")
+ web.style("code","on {PANE} border {PANE} round 4 pad 18")
+ web.style("button","mono size 14 {INK} on {PANE} border {LINE} round 4 pad 9")
+ web.style("button over","{BLUE} border {BLUE}")
+ web.style("input","on {PANE} border {PANE} round 4")
+ web.style("line","{LINE}")
+ web.style("tabs","mono size 14 {SOFT}")
+ web.motion("still")
+ web.end()
 
-to home(lessons:[Chapter])
- web.wide()
- web.box("center pad 30")
- web.motion("draw 1600 float")
- draw.canvas(248,120,1)
- wave(0.0,"#3b82f6")
- wave(90.0,"#c084fc")
- web.drawing(300)
+to mark(size:num)
+ web.icon(size,"#3b82f6",["M3 4.5c4 0 5 15 9 15s5 -15 9 -15","{INK} M3 12c3 -10 6 -10 9 0s6 10 9 0"])
+
+to bar()
+ web.bar()
+ web.row()
+ mark(24)
+ web.link("Kinetica","/")
+ web.link("Guide","/start")
+ web.link("Reference","/ref/basics")
+ now=dark()?0:1
+ picked=web.choose("Theme",["Dark","Light"],now)
+ if picked!=now
+  web.keep("theme",picked==0?"dark":"light")
+  look()
  web.end()
- web.motion("rise blur 700 each 120")
- web.title("Kinetica")
- web.text("A small, fast language for people and AI models. One program makes everything: apps, websites, drawings, 3D worlds and commands.")
+ web.end()
+
+# ---- the start page ----
+
+to dark()->flag:give web.kept("theme")!="light"
+
+to section(name:text,about:text)
+ web.space(72)
+ web.row()
+ web.box("wide 250")
+ web.box("mono size 17 bold")
+ web.text(name.upper)
+ web.end()
+ web.box(SOFT)
+ web.text(about)
+
+# Closes the left side of a section and opens the right one.
+to beside()
  web.end()
  web.end()
- web.motion("rise 500 each 70 over lift")
+ web.box("wide 36")
+ web.end()
+ web.box("left")
+
+to done()
+ web.end()
+ web.end()
+
+const TESTS=["fib","matmul","map","sieve","nbody","text"]
+const WHAT=["a function that calls itself","multiplies two tables of numbers","counts in a map","finds prime numbers","moves planets by their gravity","takes a long text apart"]
+const NAMES=["Kinetica","C++","C++ native","Rust"]
+
+# Milliseconds from the table in README.md: Kinetica, C++, C++ for this processor, Rust.
+to times(i:int)->[int]
+ give [[281,490,493,488],[46,84,47,89],[92,140,132,95],[72,74,78,74],[189,200,190,178],[24,31,33,22]][i]
+
+to round1(x:num)->text
+ n=int(round(x*10.0))
+ give "{n/10}.{n%10}"
+
+to speed(at:int)->int
+ section("Really fast","Compiled to machine code. Checks every sum and every place in a list, and still keeps up with C++ and Rust.")
+ web.note("Best of 5 runs on one core of one computer. Small tests do not show that every program is this fast.")
+ beside()
+ pick=web.tabs(TESTS,at)
+ ms=times(pick)
+ most=num(max(max(ms[0],ms[1]),max(ms[2],ms[3])))
+ web.box(SOFT)
+ web.text("`{TESTS[pick]}` {WHAT[pick]}")
+ web.end()
+ web.space(10)
+ each i in 0..NAMES.len
+  name=NAMES[i]
+  web.row()
+  web.box("mono size 14 wide 88 "+(i==0?BLUE:SOFT))
+  web.text(name)
+  web.end()
+  web.box("accent "+(i==0?BLUE:"#b6bdca|#3a4356"))
+  web.space(8)
+  web.progress(num(ms[i])/most)
+  web.end()
+  web.box("mono size 14 right wide 62 "+(i==0?INK:SOFT))
+  web.text("{ms[i]} ms")
+  web.end()
+  web.end()
+ done()
+ give pick
+
+const WRONG="start\n total = 0\n each price in [4, 12, 7]\n  total += price\n say \"Total: {{totl}}\""
+
+to repair()
+ section("Errors with the repair","An error has a line, a reason, and very often the repair itself. One command puts it in.")
+ beside()
+ web.code(WRONG,"kin")
+ web.code("$ kin check shop.kin\nE216 shop.kin:5:15 unknown name `totl`\n  fix F1: total\n\n$ kin fix F1 shop.kin\nOK\n\n$ kin run shop.kin\nTotal: 23","")
+ done()
+
+const MODES=["shell","kui","web","draw","world"]
+
+to source(mode:text)->text
+ if mode=="shell":give "start\n say shell.color(\"Good morning\",\"bold green\")\n rows=[[\"Tea\",\"2.50\"],[\"Coffee\",\"3.10\"]]\n shell.table([\"Drink\",\"Price\"],rows)"
+ if mode=="kui":give "start\n kui.open(\"Counter\",320,200)\n n=0\n while kui.show()\n  kui.title(\"Clicked {{n}} times\")\n  if kui.button(\"Click me\"):n+=1"
+ if mode=="web":give "to visit()\n name=\"\"\n while web.show()\n  name=web.input(\"Your name\",name)\n  if name!=\"\":web.text(\"Hello, **{{name}}**!\")\n\nstart:web.run(8080,visit)"
+ if mode=="draw":give "to wave(ahead:num,color:text)\n each i in 0..=60\n  x=num(i)*4\n  y=60-40*sin((num(i)*6+ahead)*0.0174533)\n  if i==0:draw.start(x,y)\n  else:draw.to(x,y)\n draw.stroke(6,color)"
+ give "start\n world.open(\"Orbit\")\n sun=world.add(\"ball 0.9 orange\",0,1.6,0)\n earth=world.add(\"ball 0.4 #3b82f6\",2.6,2.1,0)\n earth.join(sun)\n sun.spin(40)\n while world.show()\n  if draw.key()==\"esc\":break"
+
+const ABOUT=["Terminal programs: colors, tables, questions and progress.","Apps in a window or in the terminal, from ready parts.","Websites without HTML. Every visitor has values of their own.","Icons, curves and pictures, saved as svg or png.","3D worlds: solids that move, a camera and lights."]
+
+# What the visitor chose on this page.
+thing Tried(mode:int=0,test:int=0,short:int=0,who:int=0)
+
+to modes(mut t:Tried)
+ section("One language","No packages, no second language for the web, no HTML. The same few words everywhere.")
+ beside()
+ t.mode=web.tabs(MODES,t.mode)
+ web.text(ABOUT[t.mode])
+ web.code(source(MODES[t.mode]),"kin")
+ done()
+
+const READABLE="to grade(points: int) -> text\n    if points > 90\n        give \"great\"\n    else\n        give \"good\"\n\nstart\n    results = {{\"Ann\": 96, \"Bo\": 72}}\n    each name, points in results\n        say \"{{name}}: {{grade(points)}}\""
+const SHORT="to grade(points:int)->text:give points>90?\"great\":\"good\"\n\nstart\n results={{\"Ann\":96,\"Bo\":72}}\n each name,points in results:say \"{{name}}: {{grade(points)}}\""
+
+to signs(at:int)->int
+ section("Readable or short","An AI model pays for every sign. `kin short` and `kin nice` turn one form into the other; the program stays the same.")
+ beside()
+ pick=web.tabs(["readable","short"],at)
+ code=pick==0?READABLE:SHORT
+ web.code(code,"kin")
+ web.note("{code.len} signs"+(pick==1?", {100-SHORT.len*100/READABLE.len}% less than the readable form":""))
+ done()
+ give pick
+
+to one_file()
+ section("One file","`kin.exe` needs nothing else on the computer. Neither do the programs you build.")
+ beside()
+ web.table(["Command","What it does"],[["`kin run app.kin`","runs it at once"],["`kin check app.kin`","finds every mistake before it runs"],["`kin test app.kin`","runs the tests written next to the code"],["`kin build app.kin`","makes `app.exe`; the smallest has about 3 MB"],["`kin code`","opens the editor"],["`kin update`","takes the newest version from GitHub"],["`kin learn web`","shows how to write a website, or anything else"]])
+ done()
+
+to all_chapters(all:[Chapter])
+ section("Learn it","The guide starts from zero. The reference is what AI models read, one page for each subject.")
+ beside()
  web.columns(3)
- each c in lessons
-  web.card()
-  web.heading(c.title)
-  web.text(excerpt(c.text))
-  web.link("Read","{c.path}")
+ lessons=all.filter(to(c) not c.path.starts_with("/ref/"))
+ part=(lessons.len+2)/3
+ each k in 0..3
+  web.box("left gap 0")
+  each i in 0..lessons.len
+   if i/part==k
+    web.box("gap 5")
+    web.link(lessons[i].title,lessons[i].path)
+    web.end()
   web.end()
  web.end()
- web.end()
+ web.link("Open the reference","/ref/basics")
+ done()
 
-# Colors of the light or the dark theme; the system decides until the reader does.
-to colors(theme:text)
- web.theme(theme)
- web.style("card","round 16 pad 24")
- web.style("code","round 12")
- web.accent(theme=="light"?"#2563eb":"#3b82f6")
+to home(all:[Chapter],mut t:Tried)
+ web.name("Kinetica: one small language for everything you build")
+ web.space(26)
+ web.row()
+ mark(58)
+ web.box("mono size 58 bold")
+ web.text("kinetica")
+ web.end()
+ web.end()
+ web.space(14)
+ web.box("mono size 17")
+ web.text("A small, fast language for people and for AI models.")
+ web.text("Terminal tools, apps, websites, drawings and 3D worlds, from one file.")
+ web.end()
+ web.text("Version 0.2, for Windows. Young: words can still change.")
+ web.space(10)
+ t.who=web.tabs(["you","your AI agent"],t.who)
+ if t.who==0:web.code("kin run hello.kin","")
+ else:web.code("kin into my_project","")
+ web.note(t.who==0?"`kin` alone opens the shell. `kin install` makes the command known everywhere.":"Puts Kinetica and a short guide into the folder, so that any agent can write it at once.")
+ t.test=speed(t.test)
+ repair()
+ modes(mut t)
+ t.short=signs(t.short)
+ one_file()
+ all_chapters(all)
+ web.space(60)
+ web.line()
+ web.note("This site is a program in Kinetica: `docs/site.kin`. Source and downloads: [github.com/DevP10TR/kinetica](https://github.com/DevP10TR/kinetica).")
+
+# ---- the chapters ----
+
+to menu(title:text,chapters:[Chapter])
+ if chapters.len==0:give
+ web.heading(title)
+ each c in chapters:web.link(c.title,c.path)
+
+to next_to(all:[Chapter],here:text)
+ i=all.map(to(c) c.path).index(here)??0
+ web.space(40)
+ web.line()
+ web.row()
+ if i>0:web.link("← {all[i-1].title}",all[i-1].path)
+ if i+1<all.len:web.link("{all[i+1].title} →",all[i+1].path)
+ web.end()
 
 to visit()
  all:[Chapter]=[]
- live=args().len>1
- if live:all=chapters(args()[1])
+ if args().len>1:all=chapters(args()[1])
  else
   all=lessons()
   each c in reference():all.push(c)
+ # In a file for a web host nothing answers, so there the search looks only at the links.
+ live=args().len==0 or args()[0]!="html"
  query=""
- themes=["","light","dark"]
+ t=Tried()
  while web.show()
+  look()
+  bar()
+  here=web.path()
+  if here=="/"
+   web.wide()
+   home(all,mut t)
+   continue
   web.side()
-  web.row()
-  web.icon(28,"#3b82f6",["M3 12c3 -10 6 -10 9 0s6 10 9 0"])
-  web.link("Kinetica","/")
-  web.end()
   found=all
   if live
    query=web.input("Search",query)
    q=query.trim.lower
    found=all.filter(to(c) c.text.lower.contains(q))
   else:web.search("Search")
-  here=web.path()
-  if live
-   now=themes.index(web.kept("theme"))??0
-   picked=web.choose("Theme",["As the system","Light","Dark"],now)
-   web.keep("theme",themes[picked])
-   colors(themes[picked])
-  else:colors("")
-  menu("Learn",found.filter(to(c) not c.path.starts_with("/ref/")))
+  menu("Guide",found.filter(to(c) not c.path.starts_with("/ref/")))
   menu("Reference",found.filter(to(c) c.path.starts_with("/ref/")))
   web.end()
   open=all.filter(to(c) c.path==here)
-  if here=="/":home(all.filter(to(c) not c.path.starts_with("/ref/")))
-  else if open.len==0:web.title("There is no such page")
+  if open.len==0:web.title("There is no such page")
   each c in open
    web.name("{c.title} - Kinetica")
-   web.motion("rise 400")
+   web.contents()
    show(c.text)
-   web.end()
+   next_to(all,here)
 
 start
  what=""

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Commands of `kin` that need no `kin` in front.
-pub const OWN: &[&str] = &["run", "check", "fix", "build", "live", "learn", "explain", "into", "install", "version", "doc", "test", "short", "nice"];
+pub const OWN: &[&str] = &["run", "check", "fix", "build", "live", "learn", "explain", "into", "install", "update", "version", "doc", "test", "short", "nice"];
 const KEYWORDS: &[&str] = &["to", "thing", "kind", "use", "each", "repeat", "say", "give", "fn", "struct", "enum", "match", "const", "import", "if", "else", "while", "for", "return", "break", "continue", "not", "true", "false", "none", "animate", "print", "let", "def", "class"];
 /// What `cmd` knows without a program.
 const CMD: &[&str] = &[

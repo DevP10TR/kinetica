@@ -12,7 +12,7 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The function of the program that makes a page, and the code that calls it.
 #[derive(Clone, Copy)]
@@ -30,6 +30,8 @@ impl Visit {
 }
 
 const MOST: usize = 2000;
+/// Bytes that a page may send at once: what people type.
+const MOST_EVENT: usize = 2 << 20;
 /// A visitor who gives no sign for so long has left. Browsers slow down hidden pages to one sign per minute.
 const GONE: Duration = Duration::from_secs(180);
 const ANSWER: Duration = Duration::from_secs(60);
@@ -126,11 +128,17 @@ struct Draft {
 }
 
 thread_local!(static ME: RefCell<Option<Visitor>> = const { RefCell::new(None) });
-static VISITORS: Mutex<Option<HashMap<String, Sender<Event>>>> = Mutex::new(None);
+struct Place {
+    to: Sender<Event>,
+    since: Instant,
+    /// Has done something; a page that was only fetched makes room first.
+    used: bool,
+}
+static VISITORS: Mutex<Option<HashMap<String, Place>>> = Mutex::new(None);
 /// Files that some page shows; nothing else is handed out.
 static FILES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-fn visitors<T>(f: impl FnOnce(&mut HashMap<String, Sender<Event>>) -> T) -> T {
+fn visitors<T>(f: impl FnOnce(&mut HashMap<String, Place>) -> T) -> T {
     f(VISITORS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())
 }
 
@@ -369,7 +377,17 @@ pub fn broke(text: &str) -> bool {
 fn start(f: Visit, cookies: &[(String, String)], file: bool) -> Option<(String, Sender<Event>)> {
     let id = web::secret();
     let (tx, rx) = mpsc::channel();
-    if !visitors(|v| v.len() < MOST && v.insert(id.clone(), tx.clone()).is_none()) {
+    let there = visitors(|v| {
+        if v.len() >= MOST {
+            let old = v.iter().filter(|(_, p)| !p.used).min_by_key(|(_, p)| p.since).map(|(k, _)| k.clone());
+            if old.is_none_or(|k| v.remove(&k).is_none()) {
+                return false;
+            }
+        }
+        v.insert(id.clone(), Place { to: tx.clone(), since: Instant::now(), used: false });
+        true
+    });
+    if !there {
         return None;
     }
     let mut v = Visitor {
@@ -475,7 +493,12 @@ fn serve(f: Visit, req: &Request) -> Response {
             visitors(|v| v.remove(&id));
             return reply(204, "", "");
         }
-        let Some(to) = visitors(|v| v.get(&id).cloned()) else { return reply(410, TEXT, "gone") };
+        let Some(to) = visitors(|v| {
+            v.get_mut(&id).map(|p| {
+                p.used = true;
+                p.to.clone()
+            })
+        }) else { return reply(410, TEXT, "gone") };
         let values = req.form.iter().filter_map(|(k, v)| Some((k.strip_prefix("v.")?.to_string(), v.clone()))).collect();
         let Some(a) = ask(&to, Event { values, click: get(&req.form, "c"), path: get(&req.form, "p"), reply: None }) else { return reply(410, TEXT, "gone") };
         let mut r = reply(if a.broken { 500 } else { 200 }, HTML, a.html.clone());
@@ -512,7 +535,10 @@ fn serve(f: Visit, req: &Request) -> Response {
     let script = format!("const SID={},EVERY={},SAY={};{JS}{}", js(&id), a.every, js(&a.say), include_str!("page_live.js"));
     let mut r = reply(200, HTML, whole(&a.html, &a.title, &script));
     r.extra = cookies(&a);
-    r.extra.push(("Cache-Control".into(), "no-store".into()));
+    // Another website may not show this one inside of it and catch the clicks.
+    for (k, v) in [("Cache-Control", "no-store"), ("X-Frame-Options", "SAMEORIGIN"), ("Referrer-Policy", "same-origin")] {
+        r.extra.push((k.into(), v.into()));
+    }
     r
 }
 
@@ -592,7 +618,7 @@ fn run(port: i64, f: Visit, all: bool) -> i64 {
             };
             let end = end.clone();
             let _ = std::thread::Builder::new().spawn(move || {
-                web::talk(&mut s, &end, |r| Some(serve(f, r)));
+                web::talk(&mut s, &end, !all, MOST_EVENT, |r| Some(serve(f, r)));
             });
         }
     });

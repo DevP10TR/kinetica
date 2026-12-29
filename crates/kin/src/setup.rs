@@ -13,7 +13,7 @@ fn write(p: &Path, t: impl AsRef<[u8]>) -> Done<()> {
 fn make(d: &Path) -> Done<()> {
     std::fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))
 }
-fn me() -> Done<PathBuf> {
+pub fn me() -> Done<PathBuf> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 fn same(a: &Path, b: &Path) -> bool {
@@ -21,7 +21,7 @@ fn same(a: &Path, b: &Path) -> bool {
 }
 
 /// A program that runs cannot be written, but it can get another name.
-fn replace(from: &Path, to: &Path) -> Done<()> {
+pub fn replace(from: &Path, to: &Path) -> Done<()> {
     if same(from, to) {
         return Ok(());
     }
@@ -185,6 +185,18 @@ pub fn install() -> Done<()> {
     Ok(())
 }
 
+/// After an update the installed terminal is made again by the new program.
+pub fn renew(exe: &Path) -> Done<()> {
+    let p = place()?;
+    if (installed() || p.test) && exe.parent().is_some_and(|d| same(d, &p.dir)) {
+        let o = std::process::Command::new(exe).arg("install").output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(format!("the program is new, but `kin install` failed: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+    }
+    Ok(())
+}
+
 pub fn remove() -> Done<()> {
     let p = place()?;
     let classes = format!(r"{}Software\Classes", p.base);
@@ -205,7 +217,7 @@ pub fn remove() -> Done<()> {
                 win::set(&key, "Path", &new.join(";"), expand)?;
             }
         }
-        for f in ["terminal.exe", "terminal.old", "kin.old", "kin.exe"] {
+        for f in ["terminal.exe", "terminal.old", "kin.old", "kin.before", "kin.exe"] {
             let _ = std::fs::remove_file(p.dir.join(f));
         }
         let _ = std::fs::remove_dir(&p.dir);

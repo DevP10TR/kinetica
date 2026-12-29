@@ -3,7 +3,7 @@
 <p align="center">A small, fast language for people and for AI models.<br>Terminal tools, apps, websites, drawings and 3D worlds, from one file.</p>
 
 > [!WARNING]
-> **This is a demo, not a finished language.** It is version 0.1, for Windows x86-64 only. Words can still change, there will be bugs. Please do not use it for anything important.
+> **This is a demo, not a finished language.** It is an early version, for Windows x86-64 only. Words can still change, there will be bugs. Please do not use it for anything important.
 >
 > This project is not connected with Kinetica, the database company.
 
@@ -97,6 +97,7 @@ Learn it from the [guide](docs/pages/01_start.md), or look into the [examples](e
 kin                      open the shell; it also runs every program and command
 kin into [FOLDER]        put the language into a project: AGENTS.md and `.kin` with kin.exe
 kin install              the command `kin`, icons, a double click, the terminal (`install off` undoes it)
+kin update               the newest release; `kin update back` returns to the one before
 kin run FILE             run at once
 kin build FILE           make a fast standalone .exe
 kin check FILE           OK, or up to three exact errors
@@ -148,7 +149,7 @@ Everything up to the machine code is written in Kinetica, in [compiler](compiler
 
 Until these are done, this stays a demo:
 
-- a signed `kin.exe`, and `kin update`
+- a signed `kin.exe`
 - a promise that words stay the same (version 1.0) and a full description of the language
 - a debugger, and support in VS Code and other editors
 - packages: sharing code and using the code of others

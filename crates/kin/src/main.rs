@@ -27,6 +27,7 @@ mod system;
 mod tools;
 mod words;
 mod types;
+mod update;
 
 use diag::Diag;
 use project::fixes::{State, automatic};
@@ -41,6 +42,7 @@ const HELP: &str = "Kinetica - a fast language for people and AI
                            language itself in `.kin`; without a name into this folder
   kin install              the command `kin`, icons, a double click and the terminal for
                            this user of Windows; `kin install off` takes it back
+  kin update               the newest release; `kin update back` returns to the one before
   kin run FILE [ARGS]      run a program
   kin build FILE [-o EXE]  make a fast, standalone .exe
   kin check FILE           check a program; prints OK or errors
@@ -358,7 +360,7 @@ fn doc(topic: &str) {
         let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(2)));
         let mut b = [0; 12];
         use std::io::{Read, Write};
-        c.write_all(b"GET /_kin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").is_ok() && c.read_exact(&mut b).is_ok() && b.ends_with(b"405")
+        c.write_all(b"GET /_kin HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").is_ok() && c.read_exact(&mut b).is_ok() && b.ends_with(b"405")
     };
     // The number belongs to the version, so that a new `kin` does not show old pages.
     let first = 5400 + (BOOK.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 900) as u16;
@@ -530,6 +532,7 @@ fn main() {
             Some(_) => Err("kin install   or   kin install off".into()),
         }
         .unwrap_or_else(|e| die(&e)),
+        Some("update") => update::update(&args[1..]).unwrap_or_else(|e| die(&e)),
         Some("new") => die("a project is made with `kin into NAME`"),
         Some("doubleclick") => die("`kin install` does this now: a double click runs .kinx"),
         Some("learn") => print!("{}", guide::learn(&args[1..].join(" "))),

@@ -579,7 +579,7 @@ fn web_server_answers_real_clients() {
     std::thread::sleep(Duration::from_millis(200));
     let mut fast = TcpStream::connect(("127.0.0.1", port)).unwrap();
     fast.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    send(&mut fast, "GET /hello/Ania HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    send(&mut fast, "GET /hello/Ania HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     let mut fbuf: Vec<u8> = Vec::new();
     let (st, h, body) = read_http(&mut fast, &mut fbuf, true);
     assert_eq!(st, 200);
@@ -593,7 +593,7 @@ fn web_server_answers_real_clients() {
     // HEAD sends the length but no body.
     let mut hs = TcpStream::connect(("127.0.0.1", port)).unwrap();
     hs.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    send(&mut hs, "HEAD /hello/Bob HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    send(&mut hs, "HEAD /hello/Bob HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     let mut hbuf: Vec<u8> = Vec::new();
     let (st, h, _) = read_http(&mut hs, &mut hbuf, false);
     assert_eq!(st, 200);
@@ -604,7 +604,7 @@ fn web_server_answers_real_clients() {
     // Two requests on one keep-alive connection.
     let mut ka = TcpStream::connect(("127.0.0.1", port)).unwrap();
     ka.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    send(&mut ka, "GET /hello/One HTTP/1.1\r\nHost: x\r\n\r\nGET /hello/Two HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    send(&mut ka, "GET /hello/One HTTP/1.1\r\nHost: localhost\r\n\r\nGET /hello/Two HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     let mut kbuf: Vec<u8> = Vec::new();
     let (st, h, body) = read_http(&mut ka, &mut kbuf, true);
     assert_eq!((st, body.as_str()), (200, "<h1>One</h1>"));
@@ -615,7 +615,7 @@ fn web_server_answers_real_clients() {
     // Cookies and headers go in and out; a line break in a cookie value is removed.
     s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    send(&mut s, "GET /cookie HTTP/1.1\r\nHost: x\r\nCookie: sid=42\r\nX-Token: abc\r\nConnection: close\r\n\r\n");
+    send(&mut s, "GET /cookie HTTP/1.1\r\nHost: localhost\r\nCookie: sid=42\r\nX-Token: abc\r\nConnection: close\r\n\r\n");
     buf.clear();
     let (st, h, body) = read_http(&mut s, &mut buf, true);
     assert_eq!((st, body.as_str()), (200, "ok"));
@@ -626,15 +626,15 @@ fn web_server_answers_real_clients() {
     // Files stay inside the program folder.
     let mut fs = TcpStream::connect(("127.0.0.1", port)).unwrap();
     fs.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    send(&mut fs, "GET /f/data.txt HTTP/1.1\r\nHost: x\r\n\r\n");
+    send(&mut fs, "GET /f/data.txt HTTP/1.1\r\nHost: localhost\r\n\r\n");
     let mut fbuf2: Vec<u8> = Vec::new();
     let (st, h, body) = read_http(&mut fs, &mut fbuf2, true);
     assert_eq!((st, body.as_str()), (200, "hello file\n"));
     assert!(h.contains("content-type: text/plain; charset=utf-8"), "{h}");
-    send(&mut fs, "GET /escape1 HTTP/1.1\r\nHost: x\r\n\r\n");
+    send(&mut fs, "GET /escape1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
     let (st, _, body) = read_http(&mut fs, &mut fbuf2, true);
     assert_eq!((st, body.as_str()), (404, "no file"));
-    send(&mut fs, "GET /escape2 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    send(&mut fs, "GET /escape2 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     let (st, _, body) = read_http(&mut fs, &mut fbuf2, true);
     assert_eq!((st, body.as_str()), (404, "no file"));
 
@@ -650,7 +650,7 @@ fn web_server_answers_real_clients() {
     // Quit answers and closes the server.
     let mut q = TcpStream::connect(("127.0.0.1", port)).unwrap();
     q.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    send(&mut q, "GET /quit HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    send(&mut q, "GET /quit HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     let mut qbuf: Vec<u8> = Vec::new();
     let (st, _, body) = read_http(&mut q, &mut qbuf, true);
     assert_eq!((st, body.as_str()), (200, "bye"));
@@ -743,8 +743,8 @@ fn websites_need_no_html() {
         }
         panic!("no server");
     };
-    let get = |path: &str| ask(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
-    let post = |b: String| ask(format!("POST /_kin HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{b}", b.len()));
+    let get = |path: &str| ask(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"));
+    let post = |b: String| ask(format!("POST /_kin HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{b}", b.len()));
     let id = |t: &str| t.split("SID=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
     let (a, b) = (id(&get("/")), id(&get("/")));
     assert!(a != b && a.len() == 32);
@@ -785,7 +785,7 @@ fn documentation_is_a_website() {
     std::fs::create_dir_all(&d).unwrap();
     let o = Command::new(KIN).args(["doc"]).current_dir(&d).env("KIN_WEB", "/ref/functions ; input Search=json").output().unwrap();
     let t = String::from_utf8_lossy(&o.stdout).to_string();
-    assert!(o.status.success() && t.contains("functions: every built-in function") && t.contains("- link") && !t.contains("- link \"Data"), "{t}");
+    assert!(o.status.success() && t.contains("functions: every built-in function") && t.contains("- link Maps") && !t.contains("- link Data "), "{t}");
 }
 
 #[test]
@@ -1330,6 +1330,110 @@ fn installing_can_be_undone() {
     assert!(!d.join("Kinetica").exists() && !value(r"Software\Classes\.kin", "").contains("Kinetica.File"));
     assert!(value("Environment", "Path").trim_end().ends_with(old));
     let _ = Command::new("reg").args(["delete", &base, "/f"]).output();
+}
+
+/// From a server of the test: a damaged file changes nothing, a good one can be taken back.
+#[test]
+fn an_update_is_checked_and_can_be_undone() {
+    use std::io::{Read, Write};
+    let d = scratch("update");
+    std::fs::write(d.join("new.kin"), "start:say \"kin 9.9.9\"\n").unwrap();
+    if !kin_in(&d, &["build", "new.kin"]).1 {
+        return; // built without LLVM
+    }
+    let new = std::fs::read(d.join("new.exe")).unwrap();
+    let hash = Command::new("certutil").arg("-hashfile").arg(d.join("new.exe")).arg("SHA256").output().unwrap();
+    let good = String::from_utf8_lossy(&hash.stdout).lines().nth(1).unwrap().trim().to_string();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for c in listener.incoming() {
+            let Ok(mut c) = c else { continue };
+            let mut b = vec![0; 4096];
+            let n = c.read(&mut b).unwrap_or(0);
+            let ask = String::from_utf8_lossy(&b[..n]).into_owned();
+            let path = ask.split(' ').nth(1).unwrap_or("").to_string();
+            let body = match path.as_str() {
+                "/bad/list" | "/good/list" => br#"[{"tag_name":"v0.0.9"},{"tag_name":"v9.9.9"}]"#.to_vec(),
+                "/old/list" => br#"[{"tag_name":"v0.0.9"}]"#.to_vec(),
+                "/bad/v9.9.9/SHA256SUMS.txt" => format!("{}  kin.exe\n", "0".repeat(64)).into_bytes(),
+                "/good/v9.9.9/SHA256SUMS.txt" => format!("{}  x.zip\n{good}  kin.exe\n", "0".repeat(64)).into_bytes(),
+                p if p.ends_with("/v9.9.9/kin.exe") => new.clone(),
+                _ => vec![],
+            };
+            let _ = c.write_all(format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", if body.is_empty() { 404 } else { 200 }, body.len()).as_bytes());
+            let _ = c.write_all(&body);
+        }
+    });
+    let exe = d.join("kin.exe");
+    std::fs::copy(KIN, &exe).unwrap();
+    let go = |exe: &std::path::Path, from: &str, args: &[&str]| {
+        let o = Command::new(exe).args(args).env("KIN_UPDATE_TEST", format!("http://127.0.0.1:{port}/{from}")).output().unwrap();
+        (String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr), o.status.success())
+    };
+    let own = go(&exe, "", &["version"]).0;
+    assert!(go(&exe, "old", &["update"]).0.contains("is the newest"));
+    let (out, ok) = go(&exe, "bad", &["update"]);
+    assert!(!ok && out.contains("damaged") && go(&exe, "", &["version"]).0 == own, "{out}");
+    let (out, ok) = go(&exe, "good", &["update"]);
+    assert!(ok && out.contains("to 9.9.9") && go(&exe, "", &["version"]).0.trim() == "kin 9.9.9", "{out}");
+    // The copy from before takes its place again.
+    let before = d.join("again.exe");
+    std::fs::rename(d.join("kin.before"), &before).unwrap();
+    std::fs::rename(&exe, d.join("again.before")).unwrap();
+    let (out, ok) = go(&before, "", &["update", "back"]);
+    assert!(ok && out.contains("9.9.9 is back"), "{out}");
+}
+
+/// Requests that people send who want to break in.
+#[test]
+fn a_server_refuses_tricks() {
+    use std::io::{Read, Write};
+    let d = scratch("tricks");
+    std::fs::create_dir_all(d.join(".hidden folder")).unwrap();
+    std::fs::write(d.join(".hidden folder/config"), "secret").unwrap();
+    std::fs::write(d.join("open.txt"), "fine").unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    std::fs::write(d.join("a.kin"), format!("start\n if not web.open({port}):exit(1)\n while web.next()\n  if not web.send_file(web.path()[1..])\n   web.status(404)\n   web.send_text(\"no\")\n")).unwrap();
+    let mut p = Command::new(KIN).args(["run", "a.kin"]).current_dir(&d).env_remove("KIN_HOST").spawn().unwrap();
+    let ask = |t: String| {
+        for _ in 0..200 {
+            if let Ok(mut c) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+                c.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                c.write_all(t.as_bytes()).unwrap();
+                let mut b = vec![];
+                let _ = c.read_to_end(&mut b);
+                return String::from_utf8_lossy(&b).into_owned();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        "no server".into()
+    };
+    let get = |path: &str, host: &str| ask(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"));
+    let raw = |h: &str, body: &str| ask(format!("POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{h}\r\n\r\n{body}"));
+    let mut seen = vec![];
+    let mut is = |what: &str, got: String, code: &str| {
+        if !got.starts_with(&format!("HTTP/1.1 {code} ")) || got.contains("secret") {
+            seen.push(format!("{what}: {got}"));
+        }
+    };
+    is("a file", get("/open.txt", "localhost:1"), "200");
+    is("an address", get("/open.txt", "[::1]:80"), "200");
+    // The short name that Windows gives to a hidden folder; where there are none, there is no file.
+    is("a short name", get("/HIDDEN~1/config", "localhost"), "404");
+    is("a hidden name", get("/.hidden%20folder/config", "localhost"), "404");
+    is("the folder above", get("/..%5c..%5cCargo.toml", "localhost"), "404");
+    is("a strange name", get("/open.txt", "evil.example"), "403");
+    is("two lengths", raw("Content-Length: 1\r\nTransfer-Encoding: chunked", "0\r\n\r\n"), "400");
+    is("a hidden coding", raw("Transfer-Encoding: xchunked", "0\r\n\r\n"), "400");
+    is("a space in a name", raw("Content-Length : 1", "a"), "400");
+    is("a line that goes on", raw("A: b\r\n c: d", ""), "400");
+    is("a length with a sign", raw("Content-Length: +1", "a"), "400");
+    is("a chunk with a sign", raw("Transfer-Encoding: chunked", "+1\r\na\r\n0\r\n\r\n"), "400");
+    let kind = get("/open.txt", "localhost").contains("X-Content-Type-Options: nosniff");
+    let _ = p.kill();
+    let _ = p.wait();
+    assert!(seen.is_empty() && kind, "{seen:#?}");
 }
 
 /// Modes were joined: the old names are one error, whose fix changes all of them.

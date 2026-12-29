@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_HEADER: usize = 32 * 1024;
 const MAX_BODY: usize = 10 * 1024 * 1024;
@@ -19,6 +19,11 @@ const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_GET: usize = 8 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// From the first letter of a request to the end of its head, and of its body.
+const HEAD_TIME: Duration = Duration::from_secs(10);
+const BODY_TIME: Duration = Duration::from_secs(60);
+/// Connections at the same time; each has a thread.
+const MAX_TALKS: usize = 1000;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 const LIVE_PATH: &str = "/__kin_live";
 
@@ -75,6 +80,7 @@ struct Shared {
     tx: Mutex<Sender<Incoming>>,
     stop: Arc<AtomicBool>,
     id: String,
+    local: bool,
 }
 
 static WEB: Mutex<Option<Web>> = Mutex::new(None);
@@ -350,7 +356,7 @@ fn open(port: i64, all: bool) -> i64 {
     }
     let (tx, rx) = mpsc::channel::<Incoming>();
     let stop = Arc::new(AtomicBool::new(false));
-    let shared = Arc::new(Shared { tx: Mutex::new(tx), stop: stop.clone(), id: id.clone() });
+    let shared = Arc::new(Shared { tx: Mutex::new(tx), stop: stop.clone(), id: id.clone(), local: !all });
     let s2 = shared.clone();
     let spawned = std::thread::Builder::new().name("kin-web".into()).spawn(move || accept_loop(listener, s2));
     if spawned.is_err() {
@@ -591,7 +597,9 @@ pub fn safe_path(p: &str) -> Option<PathBuf> {
     let full = base.join(rel);
     let canon = full.canonicalize().ok()?;
     let cbase = base.canonicalize().ok()?;
-    if !canon.starts_with(&cbase) {
+    // Windows also knows `.git` as `GIT~1`, so the real names are looked at once more.
+    let inside = canon.strip_prefix(&cbase).ok()?;
+    if inside.iter().any(|p| p.to_string_lossy().starts_with('.')) {
         return None;
     }
     Some(canon)
@@ -716,8 +724,13 @@ pub extern "C" fn web_live() -> P {
 
 // ---- the HTTP server ----
 
-fn fill(stream: &mut TcpStream, buf: &mut Vec<u8>) -> std::io::Result<usize> {
+fn fill(stream: &mut TcpStream, buf: &mut Vec<u8>, end: Option<Instant>) -> std::io::Result<usize> {
     let mut tmp = [0u8; 8192];
+    let left = end.map_or(READ_TIMEOUT, |e| e.saturating_duration_since(Instant::now()).min(READ_TIMEOUT));
+    if left.is_zero() {
+        return Err(std::io::ErrorKind::TimedOut.into());
+    }
+    let _ = stream.set_read_timeout(Some(left));
     loop {
         match stream.read(&mut tmp) {
             Ok(n) => {
@@ -734,23 +747,31 @@ fn find_head(buf: &[u8]) -> Option<usize> {
     find_sub(buf, b"\r\n\r\n").map(|i| i + 4)
 }
 
-fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, bool), ReadErr> {
+fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>, most: usize) -> Result<(Request, bool), ReadErr> {
     while buf.starts_with(b"\r\n") {
         buf.drain(..2);
+    }
+    // A client that sends one letter now and then may not hold its place for long.
+    let mut end = None;
+    if !buf.is_empty() {
+        end = Some(Instant::now() + HEAD_TIME);
     }
     let mut head_end = find_head(buf);
     while head_end.is_none() {
         if buf.len() > MAX_HEADER {
             return Err(ReadErr::Bad(431, "header too large"));
         }
-        match fill(stream, buf) {
+        match fill(stream, buf, end) {
             Ok(0) => {
                 if buf.is_empty() {
                     return Err(ReadErr::Closed);
                 }
                 return Err(ReadErr::Bad(400, "bad request"));
             }
-            Ok(_) => head_end = find_head(buf),
+            Ok(_) => {
+                end.get_or_insert_with(|| Instant::now() + HEAD_TIME);
+                head_end = find_head(buf);
+            }
             Err(_) => return Err(ReadErr::Closed),
         }
     }
@@ -784,7 +805,7 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
         let Some((name, value)) = h.split_once(':') else {
             return Err(ReadErr::Bad(400, "bad header"));
         };
-        let name = name.trim();
+        // A space before `:` or a line that goes on is read in another way by some servers.
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
             return Err(ReadErr::Bad(400, "bad header"));
         }
@@ -796,10 +817,10 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
     let mut length: Option<usize> = None;
     for (k, v) in &headers {
         if k == "content-length" {
-            let Ok(n) = v.trim().parse::<usize>() else {
+            let Some(n) = v.parse::<usize>().ok().filter(|_| v.bytes().all(|b| b.is_ascii_digit())) else {
                 return Err(ReadErr::Bad(400, "bad content-length"));
             };
-            if n > MAX_BODY {
+            if n > most {
                 return Err(ReadErr::Bad(413, "body too large"));
             }
             if let Some(old) = length
@@ -810,9 +831,13 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
             length = Some(n);
         }
     }
-    let chunked = headers
-        .iter()
-        .any(|(k, v)| k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked"));
+    let mut coding = headers.iter().filter(|(k, _)| k == "transfer-encoding").map(|(_, v)| v.to_ascii_lowercase());
+    let chunked = match (coding.next(), coding.next()) {
+        (None, _) => false,
+        (Some(v), None) if v == "chunked" && length.is_none() && version == "HTTP/1.1" => true,
+        // Two servers in a row could disagree about where such a request ends.
+        (Some(_), _) => return Err(ReadErr::Bad(400, "bad transfer-encoding")),
+    };
     let want_continue = headers
         .iter()
         .any(|(k, v)| k == "expect" && v.to_ascii_lowercase().contains("100-continue"));
@@ -820,6 +845,7 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
         let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
         let _ = stream.flush();
     }
+    end = Some(Instant::now() + BODY_TIME);
     let mut body: Vec<u8> = Vec::new();
     let consumed;
     if chunked {
@@ -832,7 +858,7 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
                 if buf.len().saturating_sub(pos) > 64 {
                     return Err(ReadErr::Bad(400, "bad chunk"));
                 }
-                match fill(stream, buf) {
+                match fill(stream, buf, end) {
                     Ok(0) => return Err(ReadErr::Bad(400, "bad chunk")),
                     Ok(_) => {}
                     Err(_) => return Err(ReadErr::Closed),
@@ -840,11 +866,11 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
             };
             let text = String::from_utf8_lossy(&buf[pos..nl]).into_owned();
             let size_txt = text.split(';').next().unwrap_or("").trim().to_string();
-            let Ok(size) = usize::from_str_radix(&size_txt, 16) else {
+            let Some(size) = usize::from_str_radix(&size_txt, 16).ok().filter(|_| size_txt.bytes().all(|b| b.is_ascii_hexdigit())) else {
                 return Err(ReadErr::Bad(400, "bad chunk"));
             };
             pos = nl + 2;
-            if size > MAX_BODY || body.len() + size > MAX_BODY {
+            if size > most || body.len() + size > most {
                 return Err(ReadErr::Bad(413, "body too large"));
             }
             if size == 0 {
@@ -856,7 +882,7 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
                         if buf.len().saturating_sub(pos) > MAX_HEADER {
                             return Err(ReadErr::Bad(400, "bad chunk"));
                         }
-                        match fill(stream, buf) {
+                        match fill(stream, buf, end) {
                             Ok(0) => return Err(ReadErr::Bad(400, "bad chunk")),
                             Ok(_) => {}
                             Err(_) => return Err(ReadErr::Closed),
@@ -872,7 +898,7 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
             }
             let need = pos + size + 2;
             while buf.len() < need {
-                match fill(stream, buf) {
+                match fill(stream, buf, end) {
                     Ok(0) => return Err(ReadErr::Bad(400, "bad chunk")),
                     Ok(_) => {}
                     Err(_) => return Err(ReadErr::Closed),
@@ -888,7 +914,7 @@ fn parse_request(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Request, 
     } else {
         let n = length.unwrap_or(0);
         while buf.len() < head_end + n {
-            match fill(stream, buf) {
+            match fill(stream, buf, end) {
                 Ok(0) => return Err(ReadErr::Bad(400, "incomplete body")),
                 Ok(_) => {}
                 Err(_) => return Err(ReadErr::Closed),
@@ -948,6 +974,8 @@ fn wire(resp: &Response, head_only: bool, keep: bool) -> Vec<u8> {
     if !resp.content_type.is_empty() {
         let _ = write!(out, "Content-Type: {}\r\n", clean(&resp.content_type));
     }
+    // A browser may not guess another kind of file than the one that is written here.
+    out.extend_from_slice(b"X-Content-Type-Options: nosniff\r\n");
     let _ = write!(out, "Content-Length: {}\r\n", resp.body.len());
     let _ = write!(out, "Connection: {}\r\n", if keep { "keep-alive" } else { "close" });
     for (k, v) in &resp.extra {
@@ -963,6 +991,18 @@ fn wire(resp: &Response, head_only: bool, keep: bool) -> Vec<u8> {
 /// Cannot be guessed: the numbers come from the random source of the system.
 pub fn secret() -> String {
     use std::hash::{BuildHasher, Hasher, RandomState};
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(from: usize, out: *mut u8, n: u32, flags: u32) -> i32;
+        }
+        let mut b = [0u8; 16];
+        // 2: the generator that Windows prefers.
+        if unsafe { BCryptGenRandom(0, b.as_mut_ptr(), 16, 2) } == 0 {
+            return b.iter().map(|b| format!("{b:02x}")).collect();
+        }
+    }
     (0..2).map(|_| format!("{:016x}", RandomState::new().build_hasher().finish())).collect()
 }
 
@@ -978,31 +1018,55 @@ pub fn base64(b: &[u8]) -> String {
     o
 }
 
+/// Names of this computer, addresses, and the names in KIN_HOST (a server behind another one).
+fn own_name(host: &str) -> bool {
+    let name = if host.starts_with('[') { host.split(']').next().unwrap_or("").trim_start_matches('[') } else { host.split(':').next().unwrap_or("") }.to_ascii_lowercase();
+    name.is_empty()
+        || name == "localhost"
+        || name.ends_with(".localhost")
+        || name.parse::<IpAddr>().is_ok()
+        || std::env::var("KIN_HOST").is_ok_and(|v| v.split([',', ' ']).any(|h| h.eq_ignore_ascii_case(&name)))
+}
+
 /// Answers requests on one connection until it ends; `None` ends it.
-pub fn talk(stream: &mut TcpStream, stop: &AtomicBool, mut answer: impl FnMut(&Request) -> Option<Response>) {
+/// `local`: the server listens only on this computer, and answers only to names of this computer.
+/// Otherwise a strange website could give its own name the address 127.0.0.1 and read the pages.
+pub fn talk(stream: &mut TcpStream, stop: &AtomicBool, local: bool, most: usize, mut answer: impl FnMut(&Request) -> Option<Response>) {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+    let _ = stream.set_nodelay(true);
+    static TALKS: AtomicUsize = AtomicUsize::new(0);
+    struct Talk;
+    impl Drop for Talk {
+        fn drop(&mut self) {
+            TALKS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let many = TALKS.fetch_add(1, Ordering::SeqCst) >= MAX_TALKS;
+    let _talk = Talk;
+    let plain = |status: u16, msg: &str| Response { status, content_type: "text/plain; charset=utf-8".into(), extra: vec![], body: format!("{msg}\n").into_bytes() };
+    if many {
+        let _ = stream.write_all(&wire(&plain(503, "too many connections"), false, false));
+        return;
+    }
     let mut buf: Vec<u8> = Vec::new();
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let (req, keep) = match parse_request(stream, &mut buf) {
+        let (req, keep) = match parse_request(stream, &mut buf, most) {
             Ok(v) => v,
             Err(ReadErr::Closed) => break,
             Err(ReadErr::Bad(code, msg)) => {
-                let r = Response {
-                    status: code,
-                    content_type: "text/plain; charset=utf-8".into(),
-                    extra: vec![],
-                    body: format!("{msg}\n").into_bytes(),
-                };
-                let _ = stream.write_all(&wire(&r, false, false));
+                let _ = stream.write_all(&wire(&plain(code, msg), false, false));
                 let _ = stream.flush();
                 break;
             }
         };
+        if local && !own_name(header_value(&req.headers, "host").unwrap_or("")) {
+            let _ = stream.write_all(&wire(&plain(403, "this server answers only to localhost; for another name set KIN_HOST=example.com"), false, false));
+            break;
+        }
         let Some(resp) = answer(&req) else { break };
         if stream.write_all(&wire(&resp, req.method == "HEAD", keep)).is_err() {
             break;
@@ -1015,7 +1079,7 @@ pub fn talk(stream: &mut TcpStream, stop: &AtomicBool, mut answer: impl FnMut(&R
 }
 
 fn handle_conn(mut stream: TcpStream, shared: Arc<Shared>) {
-    talk(&mut stream, &shared.stop, |req| {
+    talk(&mut stream, &shared.stop, shared.local, MAX_BODY, |req| {
         if req.path == LIVE_PATH && (req.method == "GET" || req.method == "HEAD") {
             return Some(Response { status: 200, content_type: "text/plain; charset=utf-8".into(), extra: vec![], body: shared.id.clone().into_bytes() });
         }
