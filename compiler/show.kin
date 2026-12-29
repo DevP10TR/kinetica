@@ -2,8 +2,12 @@
 use tokens
 use tree
 
+# What divides the parts of an answer. In a text of a program they are written as `\s` and `\f`.
+const SECTION="\u{1}"
+const FIELD="\u{2}"
+
 to quoted(s:text)->text
- give "\""+s.replace("\\","\\\\").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t").replace("\"","\\\"")+"\""
+ give "\""+s.replace("\\","\\\\").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t").replace("\"","\\\"").replace(SECTION,"\\s").replace(FIELD,"\\f")+"\""
 
 to spot(at:int)->text:give "{line_of(at)}:{col_of(at)}"
 

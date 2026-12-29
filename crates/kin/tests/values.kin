@@ -104,3 +104,6 @@ start
     g = (bg adder(7)).wait
     say g(1)
     say parallel(to(x) x + count, [1, 2, 3]), parallel(g, [1, 2])
+    # Characters that the compiler uses for itself.
+    s = "a\u{1}b\u{2}c\\s"
+    say s.split("\u{1}").len, s.split("\u{2}").len, s.len, s.ends_with("\\s")

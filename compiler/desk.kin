@@ -18,9 +18,6 @@ use shell
 use form
 use old
 
-const SECTION="\u{1}"
-const FIELD="\u{2}"
-
 to named_builtins(s:text)->{text:Builtin}
  out:{text:Builtin}={}
  each l in s.lines

@@ -11,7 +11,8 @@ test "words and patterns"
  expect has_match("aXbXc","*x*c") and not has_match("","?") and has_match("","*")
 
 test "sizes and paths"
- expect [999,2434,5000000].map(short_size(it))==["999","2.4k","5.0M"]
+ sizes=[999,2434,5000000].map(short_size(it))
+ expect sizes==["999","2.4k","5.0M"]
  expect full_path("C:\\a\\.\\b\\..\\c")=="C:\\a\\c"
  expect typed_path("c/Windows")=="C:\\Windows" and typed_path("src/x")=="src\\x"
  expect folder_of("a\\b.txt")=="a\\" and folder_of("b.txt")=="" and last_name("a/b.txt")=="b.txt"

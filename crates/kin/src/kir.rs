@@ -146,6 +146,8 @@ fn unquote(s: &str) -> Option<String> {
                 'n' => '\n',
                 'r' => '\r',
                 't' => '\t',
+                's' => '\x01',
+                'f' => '\x02',
                 c => c,
             },
             c => c,

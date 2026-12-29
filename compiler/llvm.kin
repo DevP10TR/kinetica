@@ -1,5 +1,6 @@
 # Register code to LLVM's text form: the last part of the compiler.
 # It reads the register code that `lower.kin` makes, as text.
+use show
 use tokens
 
 # Every function exists twice: for any 64-bit processor of the last 15 years,
@@ -24,7 +25,10 @@ to unquoted(s:text)->text
   c=cs[i]
   if c=="\\"
    i+=1
-   c=ESCAPES.get(cs[i])??cs[i]
+   c=cs[i]
+   if c=="s":c=SECTION
+   else if c=="f":c=FIELD
+   else:c=ESCAPES.get(c)??c
   out.push(c)
   i+=1
  give out.join("")
