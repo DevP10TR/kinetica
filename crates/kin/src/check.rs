@@ -336,6 +336,7 @@ pub const BUILTINS: &[(&str, &str, &str, &str)] = &[
     ("kui.question", "text,text,text", "text?", "app_question!"),
     ("kui.files", "[text],int", "int", "app_files!"),
     ("kui.closed", "", "int", "app_closed!"),
+    ("kui.quit", "", "flag", "app_quit!"),
     ("kui.code", "text,text,text,num", "text", "app_code!"),
     ("kui.mark", "text,int,text", "", "app_mark!"),
     ("kui.suggest", "text,[text]", "", "app_suggest!"),

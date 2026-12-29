@@ -133,6 +133,9 @@ pub struct State {
     menus: Vec<String>,
     menus_now: Vec<String>,
     closed: i64,
+    /// The program itself decides about its end; the person wants the end now.
+    asks: bool,
+    leaving: bool,
     /// The program gives the keys to the part with this name.
     want: String,
     codes: HashMap<String, code::Code>,
@@ -280,9 +283,16 @@ fn ink(x: &style::Style, l: &Look) -> Style {
 fn panel(s: &State, c: &mut Screen, r: Rect, x: &style::Style, half: bool, label: &str, l: &Look) {
     let border = x.border.filter(|b| *b != 0);
     let round = x.round.unwrap_or(0.0);
+    let name = cut(&format!(" {label} "), r.w - 4);
+    if border.is_some() && !label.is_empty() {
+        c.gap = name.width() as i64;
+    }
     c.panel((r.x, r.y - s.scroll, r.w, r.h), half, round, x.back.map(|b| (b, x.back2.unwrap_or(b))), border, s.head);
     if let (Some(b), false) = (border, label.is_empty()) {
-        put(s, c, r.x + 2, r.y, &format!(" {label} "), r.w - 4, Style { fg: if b == l.accent { b } else { l.weak }, bg: KEEP, attr: 0 });
+        let y = r.y - s.scroll;
+        if y >= s.head {
+            c.label(r.x + 2, y, &name, Style { fg: if b == l.accent { b } else { l.weak }, bg: KEEP, attr: 0 });
+        }
     } else if !label.is_empty() {
         put(s, c, r.x + 2, r.y, label, r.w - 4, st(l.weak, KEEP));
     }
@@ -520,7 +530,15 @@ pub fn show() -> bool {
         if !s.boxes.is_empty() {
             finish(s, c);
         }
+        use crate::window::{LEAVE, STAY};
+        use std::sync::atomic::Ordering::Relaxed;
+        let asks = std::mem::take(&mut s.asks);
+        STAY.store(asks, Relaxed);
         c.show();
+        if asks && (LEAVE.swap(false, Relaxed) || c.keys.iter().any(|k| k == "ctrl+q")) {
+            c.keys.retain(|k| k != "ctrl+q");
+            s.leaving = true;
+        }
         if c.closed {
             return Some(false);
         }

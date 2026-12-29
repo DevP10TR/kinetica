@@ -58,6 +58,8 @@ impl Editor {
         let mut row = 0;
         // While tab goes through the names: where they start, all of them, the current one.
         let mut tab: Option<(usize, Vec<String>, usize, Vec<char>)> = None;
+        // A key that was read while a pasted text was taken in one go.
+        let mut next = None;
         let mut out = stdout();
         loop {
             let w = terminal::size().map_or(80, |s| s.0.max(2)) as usize;
@@ -97,13 +99,13 @@ impl Editor {
                 let _ = out.flush();
             };
             let mut same = true;
-            while same && !poll(std::time::Duration::from_millis(500)).unwrap_or(true) {
+            while same && next.is_none() && !poll(std::time::Duration::from_millis(500)).unwrap_or(true) {
                 same = below(w) == under;
             }
             if !same {
                 continue;
             }
-            let k = match read() {
+            let k = match next.take().map_or_else(read, |k| Ok(Event::Key(k))) {
                 Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => k,
                 Ok(_) => continue,
                 Err(_) => return Entry::End,
@@ -162,6 +164,20 @@ impl Editor {
                 KeyCode::Char(c) => {
                     t.insert(at, c);
                     at += 1;
+                    // A pasted text is drawn once, not after every letter.
+                    while next.is_none() && poll(std::time::Duration::ZERO).unwrap_or(false) {
+                        match read() {
+                            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match k.code {
+                                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) || k.modifiers.contains(KeyModifiers::ALT) => {
+                                    t.insert(at, c);
+                                    at += 1;
+                                }
+                                _ => next = Some(k),
+                            },
+                            Ok(_) => {}
+                            Err(_) => break,
+                        }
+                    }
                 }
                 KeyCode::Backspace if at > 0 => {
                     at -= 1;

@@ -1490,3 +1490,28 @@ fn panels_can_be_round() {
     assert!(lines[low + 1].contains(" below"), "{out}");
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn a_label_keeps_the_colors_under_it() {
+    let d = scratch("label");
+    std::fs::write(d.join("a.kin"), "start\n kui.style(\"page\",\"white on #000000\")\n kui.style(\"input\",\"on #0000ff border #ff0000 round 12\")\n kui.terminal(\"T\")\n while kui.show():kui.input(\"Search\",\"\")\n").unwrap();
+    std::fs::write(d.join("b.kin"), "start\n draw.canvas(800,240,1)\n draw.picture(0,0,800,240,\"out.png\")\n say draw.look(80)\n").unwrap();
+    let o = Command::new(KIN).current_dir(&d).args(["run", "a.kin"]).env("KIN_SCREEN", "40x6 wait2 print save:out.png ctrl+q").output().unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout).contains("─ Search ─"), "{}", String::from_utf8_lossy(&o.stdout));
+    let (out, _) = kin_in(&d, &["run", "b.kin"]);
+    let lines: Vec<&str> = out.lines().collect();
+    // The line has a gap for the label, but over it is still the page and under it the field.
+    let at = lines.iter().position(|l| l.contains("bbbbbbbb")).unwrap();
+    assert_eq!((&lines[at - 1][8..10], &lines[at][8..10]), ("kk", "bb"), "{out}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// A program that asks for it ends itself, so it can save first.
+#[test]
+fn an_app_can_ask_before_it_closes() {
+    let d = scratch("quit");
+    std::fs::write(d.join("a.kin"), "start\n n=0\n kui.terminal(\"T\")\n while kui.show()\n  if kui.quit():n+=1\n  if n==2:break\n say \"asked {n}\"\n").unwrap();
+    let o = Command::new(KIN).current_dir(&d).args(["run", "a.kin"]).env("KIN_SCREEN", "20x4 wait1 ctrl+q wait2 ctrl+q wait2").output().unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout).contains("asked 2"), "{} {}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    std::fs::remove_dir_all(d).unwrap();
+}

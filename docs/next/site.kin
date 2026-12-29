@@ -1,0 +1,48 @@
+use look
+use book
+use home
+use gallery
+
+to menu(all:[Chapter],here:text)
+ web.side()
+ web.search("Search")
+ each g in ["Basics","Programs","Tools","Reference"]
+  items=all.filter(to(c) group_of(c.path)==g)
+  if items.len>0
+   web.heading(g)
+   each c in items
+    web.link(c.title,c.path)
+ web.end()
+
+to visit(all:[Chapter])
+ while web.show()
+  web.wide()
+  here=web.path()
+  theme(chosen())
+  bar(here)
+  if here=="/"
+   home()
+   continue
+  if here=="/examples"
+   web.space(24)
+   gallery.examples()
+   continue
+  menu(all,here)
+  if here=="/learn"
+   learn_page(all)
+   continue
+  found=find(all,here)
+  if found.len==0
+   web.title("There is no such page")
+   web.text("The address does not match a chapter of the guide.")
+   web.link("Go to the start","/start")
+   continue
+  each c in found
+   web.name("{c.title} - Kinetica")
+   web.space(24)
+   chapter_page(c)
+   book.prev_next(all,here)
+
+start
+ all=book.load()
+ if not web.run(8096,to() visit(all)):say "port 8096 is busy"

@@ -43,6 +43,7 @@ const every=s=>{clearTimeout(ev);if(s>0)ev=setTimeout(()=>{q.t=1;send()},s*1000)
 addEventListener('input',e=>{const t=e.target;if(t.dataset.s!==undefined)return sift(t);if(t.dataset.v===undefined)return;q.v[t.id]=get(t);clearTimeout(tm);tm=setTimeout(send,/checkbox|select/.test(t.type)?0:200)});
 addEventListener('click',e=>{
   const a=e.target.closest('a'),b=e.target.closest('button');
+  if(b&&b.dataset.m!==undefined){b.parentNode.classList.toggle('open');return}
   if(b&&b.dataset.c!==undefined){navigator.clipboard.writeText(b.previousSibling.textContent).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)},()=>{const r=document.createRange();r.selectNodeContents(b.previousSibling);getSelection().removeAllRanges();getSelection().addRange(r);toast('Selected: press Ctrl+C')})}
   else if(b&&b.dataset.t!==undefined){q.v[b.parentNode.id]=b.dataset.t;send()}
   else if(b&&b.dataset.h){const h=[...document.querySelectorAll('[id="'+b.dataset.h+'"]')].find(h=>h.offsetParent);if(h)h.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}

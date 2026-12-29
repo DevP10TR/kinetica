@@ -327,7 +327,7 @@ impl Visitor {
         let main = if d.wide { " class=wide" } else { "" };
         let theme = if d.theme.is_empty() { String::new() } else { format!(" data-theme={}", d.theme) };
         let style = if d.style.is_empty() { String::new() } else { format!(" style=\"{}\"", d.style) };
-        let (class, side) = if d.side.is_empty() { ("", String::new()) } else { (" class=sided", format!("<aside>{}</aside>", d.side)) };
+        let (class, side) = if d.side.is_empty() { ("", String::new()) } else { (" class=sided", format!("<aside><button class=mb data-m aria-label=Menu>Menu</button>{}</aside>", d.side)) };
         let (barred, bar) = if d.bar.is_empty() { ("", String::new()) } else { (" data-bar", format!("<header>{}</header>", d.bar)) };
         let side = bar + &side;
         let rules: String = d.rules.iter().map(|r| r.1.as_str()).collect();

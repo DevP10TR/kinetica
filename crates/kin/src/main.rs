@@ -309,8 +309,11 @@ fn code_editor(mut args: Vec<String>) {
         }
         return;
     }
-    if let Some(f) = args.last_mut().filter(|a| !a.starts_with("--")) {
+    if let Some(f) = args.iter_mut().rfind(|a| !a.starts_with("--")) {
         *f = std::path::absolute(&*f).map_or(f.clone(), |p| p.to_string_lossy().into_owned());
+        // The terminal panel begins in the folder that is open.
+        let p = std::path::Path::new(&*f);
+        let _ = std::env::set_current_dir(if p.is_dir() { p } else { p.parent().unwrap_or(p) });
     }
     let src = Sources::load("editor.kin", EDITOR.replace('\r', ""));
     start(&src, &code(&src), args);

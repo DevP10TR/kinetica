@@ -26,6 +26,8 @@ pub const BOLD: u8 = 1;
 pub const DIM: u8 = 2;
 pub const UNDER: u8 = 4;
 pub const REV: u8 = 8;
+/// The letter lies on the picture of its cell.
+pub const ON: u8 = 16;
 
 /// As a background: the one that is there already.
 pub const KEEP: u32 = 0x4000_0000;
@@ -82,6 +84,8 @@ pub struct Screen {
     /// The cells are drawn in a window of our own; `closed` after somebody closed it.
     win: bool,
     pub closed: bool,
+    /// How many cells the next border leaves open for its label.
+    pub gap: i64,
     /// The last frame in the window, and its size.
     ready: (Vec<u32>, usize, usize),
     tables: HashMap<String, Table>,
@@ -162,6 +166,7 @@ fn blank(w: i64, h: i64, script: Option<VecDeque<String>>, win: bool) -> Screen 
         clip: (0, 0, w, h),
         win,
         closed: false,
+        gap: 0,
         ready: (vec![], 0, 0),
         tables: HashMap::new(),
         eases: HashMap::new(),
@@ -483,6 +488,43 @@ impl Screen {
                     d.image(x, y, big(n).0, big(n).1, &crate::image::Image { w: 10 * n, h: 20, px });
                 }
             }
+        }
+        for (i, c) in self.now.iter().enumerate().filter(|x| lines[x.0 / w] && x.1.pic.0 != 0 && x.1.s.attr & ON != 0) {
+            let (x, y) = place(i);
+            d.ui_text(x, y + up, &c.ch.to_string(), size, &format!("mono #{:06x}", look(c.s).0));
+        }
+    }
+    /// A label in the line of a border: the letters lie on what is there, and the colors under them stay.
+    pub fn label(&mut self, x: i64, y: i64, t: &str, s: Style) {
+        for (n, ch) in t.chars().enumerate() {
+            let i = x + n as i64;
+            let k = (y * self.w + i) as usize;
+            if !self.inside(i, y) || unicode_width::UnicodeWidthStr::width(t) != t.chars().count() || self.now[k].pic.0 == 0 {
+                self.text(i, y, &t.chars().skip(n).collect::<String>(), s);
+                return;
+            }
+            if ch == ' ' {
+                continue;
+            }
+            if crate::sixel::how() == crate::sixel::How::Script {
+                self.now[k].ch = ch;
+                self.now[k].s = Style { fg: s.fg, attr: s.attr | ON, ..self.now[k].s };
+                continue;
+            }
+            // A terminal has either a letter or a picture in a cell, so the letter goes into the picture.
+            let (Some(px), Some(p)) = (self.seen(k), self.pictures.get(&self.now[k].pic.0)) else { continue };
+            let under = p.under[self.now[k].pic.1 as usize];
+            let fg = crate::sixel::rgb(s.fg, crate::sixel::FRONT);
+            let id = px.iter().fold(0x811c_9dc5u32 ^ under ^ fg.rotate_left(8) ^ ch as u32, |h, v| (h ^ v).wrapping_mul(16_777_619).rotate_left(5)) | 1;
+            if !self.pictures.contains_key(&id) {
+                let mut d = crate::draw::Draw::new(10, 20, 1.0);
+                d.px = px.iter().map(|p| 0xff00_0000 | p).collect();
+                let size = 10.0 / d.ui_char_width('M', 1.0, "mono");
+                let up = (20.0 - d.ui_height(size, "mono")) / 2.0;
+                d.ui_text(0.0, up, &ch.to_string(), size, &format!("mono #{fg:06x}"));
+                self.pictures.insert(id, Picture { w: 1, px: d.px, under: vec![under] });
+            }
+            self.now[k].pic = (id, 0);
         }
     }
     /// Lines of text; an icon is its other text.
@@ -948,6 +990,7 @@ impl Screen {
         let r = round.min(wide / 2.0 - ix).min(high / 2.0 - iy).max(0.0);
         // How many cells the round part of a corner takes.
         let (cw, ch) = (((r + ix) / 10.0).ceil() as i64, ((r + iy) / 20.0).ceil() as i64);
+        let gap = std::mem::take(&mut self.gap);
         let corner = |i: i64, j: i64| r >= 1.0 && (i < cw || i >= w - cw) && (j < ch || j >= h - ch);
         for j in 0..h {
             for i in 0..w {
@@ -956,6 +999,7 @@ impl Screen {
                 if fill.is_none() && !rim && !(fine && corner(i, j)) {
                     continue;
                 }
+                let bare = j == 0 && (2..2 + gap).contains(&i);
                 let c = at(i);
                 let old = self.now[k];
                 let bg = old.s.bg;
@@ -963,7 +1007,9 @@ impl Screen {
                 let maybe = fine && (corner(i, j) || border.is_some() && rim || halves);
                 let seen = if maybe { self.seen(k) } else { None };
                 let dots = maybe && (!halves || corner(i, j) || seen.is_some());
-                if let (Some(b), true) = (border, rim) {
+                if bare && !fine {
+                    self.put(x + i, y + j, ' ', Style { fg: 0, bg: KEEP, attr: 0 });
+                } else if let (Some(b), true) = (border, rim && !bare) {
                     let sharp = round < 1.0;
                     let ch = match (i == 0, i == w - 1, j == 0, j == h - 1) {
                         (true, _, true, _) => if sharp { '┌' } else { '╭' },
@@ -992,7 +1038,7 @@ impl Screen {
                         let far = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - r;
                         let part = (0.5 - far).clamp(0.0, 1.0);
                         // The line is two dots wide.
-                        let line = if border.is_some() { part * (far + 2.5).clamp(0.0, 1.0) } else { 0.0 };
+                        let line = if border.is_some() && !bare { part * (far + 2.5).clamp(0.0, 1.0) } else { 0.0 };
                         let inner = if fill.is_some() { part } else { 0.0 };
                         any |= inner < 0.98;
                         let under = seen.as_ref().map(|v| v[n as usize]);

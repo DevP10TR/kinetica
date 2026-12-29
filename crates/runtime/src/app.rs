@@ -2232,6 +2232,10 @@ pub extern "C" fn app_closed(pos: i64) -> i64 {
     need("closed", pos);
     tui::closed()
 }
+pub extern "C" fn app_quit(pos: i64) -> i64 {
+    need("quit", pos);
+    tui::quit() as i64
+}
 pub extern "C" fn app_code(name: P, text: P, lang: P, h: f64, pos: i64) -> P {
     need("code", pos);
     match tui::code(t(name), t(text), t(lang), h) {

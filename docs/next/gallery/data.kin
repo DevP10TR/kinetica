@@ -1,0 +1,13 @@
+thing Song
+ title: text
+ minutes: num
+ tags: [text]
+
+start
+ text = json.write([Song(title: "Blue", minutes: 3.5, tags: ["calm"])])
+ say text
+ songs: [Song]? = json.read(text)
+ if let list = songs
+  say list[0].title
+ else
+  say error()

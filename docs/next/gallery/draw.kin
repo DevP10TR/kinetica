@@ -1,0 +1,9 @@
+to heart(x:num,y:num,size:num,color:text)
+ draw.icon(x,y,size,color,["M12 20l-7.5 -7.5a5 5 0 0 1 7.5 -6.5a5 5 0 0 1 7.5 6.5z",])
+
+start
+ draw.canvas(24, 24, 10)
+ heart(0.0, 0.0, 24.0, "#3b82f6")
+ say draw.look(48)
+ say draw.save("heart.svg")
+ say draw.save("heart.png")

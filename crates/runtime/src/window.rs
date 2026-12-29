@@ -127,6 +127,9 @@ pub extern "C" fn window_pointer(n: P) {
     };
     input(|i| i.pointer = n);
 }
+/// The program decides itself about its end: the cross of the window only tells it so.
+pub static STAY: AtomicBool = AtomicBool::new(false);
+pub static LEAVE: AtomicBool = AtomicBool::new(false);
 /// Shows the frame. Gives false when the window was closed.
 pub extern "C" fn window_show() -> i64 {
     if input(|i| i.closed) {
@@ -155,6 +158,10 @@ pub extern "C" fn window_show() -> i64 {
             Some((w, h)) if (w, h) != (d.w, d.h) => d.resize(w, h, scale),
             _ => d.start_frame(),
         }
+    }
+    if input(|i| i.closed) && STAY.load(Relaxed) {
+        input(|i| i.closed = false);
+        LEAVE.store(true, Relaxed);
     }
     if input(|i| i.closed) {
         window_close();

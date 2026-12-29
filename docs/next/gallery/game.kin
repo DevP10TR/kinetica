@@ -1,0 +1,14 @@
+start
+ secret = random(1, 100)
+ tries = 0
+ say "I picked a number from 1 to 100."
+ while true
+  guess = parse_int(ask "Your guess: ")??0
+  tries += 1
+  if guess < secret
+   say "More."
+  else if guess > secret
+   say "Less."
+  else
+   say "Yes! {tries} tries."
+   break

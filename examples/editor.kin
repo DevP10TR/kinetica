@@ -1,37 +1,91 @@
-# A small code editor: files, tabs, colors, search, errors of `kin check` and a terminal.
-# Run it: kin code [folder or file]      or in a window of its own: kin code --window
+# Kinetica editor: files, tabs, search, check, git, terminal.
+# Run: kin code [folder]    or in a window of its own: kin code --window [folder]
 
 const SKIP=[".git",".kin","target","node_modules","__pycache__",".venv","dist","build"]
 
-const COMMANDS=["Open a file  ctrl+p","Find in all files  ctrl+shift+f","Save  ctrl+s","Close the tab  ctrl+shift+w","Files on the left  ctrl+b","Terminal  ctrl+t","Changes  f4","Run this file  f5","Check this file  f6","Quit"]
+const FILES=["M13 2h-8a2 2 0 0 0 -2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12z","M13 2v8h8"]
+const FIND=["M11 4a7 7 0 1 0 .01 0z","M16 16l5 5"]
+const GIT=["M6 4a2 2 0 1 0 0 4a2 2 0 0 0 0 -4","M18 10a2 2 0 1 0 0 4a2 2 0 0 0 0 -4","M6 8v12","M18 14c0 -5 -12 -1 -12 -6"]
+const WARN=["M12 3l10 18h-20z","M12 10v5","M12 17v1"]
+const GEAR=["M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0 -8z","M12 2l2 3h3l1 3 2 2-2 2-1 3h-3l-2 3-2-3h-3l-1-3-2-2 2-2 1-3h3z"]
+const PLUS=["M12 5v14","M5 12h14"]
+const FOLDER_PLUS=["M3 6h6l2 2h10v11h-18z","M12 11v5","M9 13h6"]
+const REFRESH=["M20 12a8 8 0 1 1 -3 -6","M20 4v5h-5"]
+const LOGO=["#ffffff M2 17c4 -9 8 6 12 -1s6 -6 8 -5","#3b82f6 M2 21c4 -9 8 6 12 -1s6 -6 8 -5"]
+
+const KIN_NAMES=["start","to","give","if","else","each","while","repeat","kind","match","thing","use","const","mut","ask","say","flag","int","uint","num","text","none","true","false","let","and","or","not","in","continue","is","from","for","return",
+"parse_int","parse_num","abs","min","max","sqrt","floor","round","ceil","pow","sin","cos","tan","atan2","exp","log","random","clock","sleep","parallel",
+"read_file","write_file","append_file","list_dir","delete_file","delete_folder","make_dir","rename_file","copy_file","file_exists","file_size","file_time","parent_dir","join_path","current_dir","args","env","set_env","program_path","icon","error",
+"split","join","trim","upper","lower","contains","replace","find","find_last","lines","chars","starts_with","ends_with","push","pop","remove","insert","sort","filter","map","sum","any","all","count","index","len","empty","first","last","reverse","unique",
+"kui","bg","shell","process","cli","json","time","clipboard","diff","exit","text","chr","ord"]
+
+const COMMANDS=["Open a file  ctrl+p","Find in all files  ctrl+shift+f","Save  ctrl+s","Save all","Close the tab  ctrl+shift+w","Files on the left  ctrl+b","Terminal  ctrl+t","Changes  f4","Run this file  f5","Check this file  f6","Go to line  ctrl+g","Go to function  ctrl+shift+o","New file","New folder","Rename","Delete","Replace in all files  ctrl+shift+r","Split view  f7","Source control  f8","Problems  f9","Settings","Build","Quit"]
 
 thing File
  path:text
  text:text
- saved:text # what is on the disk
+ saved:text
 
 thing Editor
  folder:text
- tree:[text] # lines for `kui.tree`
- paths:[text] # the path of each of them; "" for a folder
- names:[text] # files only, for the search
+ tree:[text]
+ paths:[text]
+ dirs:[flag]
+ names:[text]
  open:[File]
  at:int
- problems:{text:[text]} # path -> "line text"
+ problems:{text:[text]}
 
-to scan(mut e:Editor,folder:text,inward:text)
+thing Last
+ folder:text
+ files:[text]
+
+thing Prefs
+ light:flag
+ no_side:flag
+ no_check:flag
+ recents:[Last]
+
+to tint(paths:[text],color:text)->[text]
+ give paths.map(to(p) color+" "+p)
+
+to icon_of(paths:[text],mark:text)->text
+ give icon(tint(paths,"#3b82f6"),mark)
+
+to plain_icon(paths:[text],mark:text)->text
+ give icon(tint(paths,"#8b949e"),mark)
+
+to scan(folder:text,inward:text,mut tree:[text],mut paths:[text],mut dirs:[flag],mut names:[text],base:text)
  each d in list_dir(folder)??[]
-  if SKIP.contains(d.name) or e.paths.len>5000:continue
+  if SKIP.contains(d.name) or paths.len>5000:continue
   path=join_path(folder,d.name)
-  e.tree.push(inward+d.name)
-  if d.is_dir
-   e.paths.push("")
-   scan(mut e,path,inward+"  ")
-  else
-   e.paths.push(path)
-   e.names.push(short(e,path))
+  tree.push(inward+d.name)
+  paths.push(path)
+  dirs.push(d.is_dir)
+  if d.is_dir:scan(path,inward+"  ",mut tree,mut paths,mut dirs,mut names,base)
+  else:names.push(rel(base,path))
 
-to short(e:Editor,path:text)->text:give path[e.folder.len+1..path.len]
+to rel(base:text,path:text)->text
+ if path.len>base.len:give path[base.len+1..path.len]
+ give path
+
+to rescan(mut e:Editor, mut line:int)
+ t:[text]=[]
+ p:[text]=[]
+ d:[flag]=[]
+ n:[text]=[]
+ scan(e.folder,"",mut t,mut p,mut d,mut n,e.folder)
+ if t.join("\n")!=e.tree.join("\n")
+  old=""
+  if line>=0 and line<e.paths.len:old=e.paths[line]
+  e.tree=t
+  e.paths=p
+  e.dirs=d
+  e.names=n
+  line=0
+  if old!=""
+   each i in 0..p.len
+    if p[i]==old:line=i
 
 to load(mut e:Editor,path:text)
  each i in 0..e.open.len
@@ -45,40 +99,193 @@ to load(mut e:Editor,path:text)
   kui.focus(path)
  else:kui.message("Cannot open: "+error())
 
-to save(mut e:Editor)
- if e.open.len==0:give
- f=e.open[e.at]
+to save_at(mut e:Editor,i:int)->text
+ if i<0 or i>=e.open.len:give ""
+ f=e.open[i]
  if write_file(f.path,f.text)
-  e.open[e.at].saved=f.text
+  e.open[i].saved=f.text
   kui.message("Saved")
- else:kui.message("Cannot save: "+error())
+  give f.path
+ kui.message("Cannot save: "+error())
+ give ""
 
-to close(mut e:Editor,i:int)
+to save_current(mut e:Editor)->text
+ give save_at(mut e,e.at)
+
+to close_at(mut e:Editor,i:int)
  e.open.remove(i)
  e.at=max(0,min(e.at,e.open.len-1))
 
-# Closes a file, or asks first if it is not saved.
-to leave(mut e:Editor,i:int)
- if i<0 or i>=e.open.len:give
- if e.open[i].text==e.open[i].saved:close(mut e,i)
- else
-  e.at=i
-  kui.pop("close")
-
-# "E204 main.kin:4:9 text" -> the number of the line and the text
-to read_problems(out:text)->[text]
- v:[text]=[]
- each l in out.lines
-  if let g=l.groups("^([EW]\\d+) .*:(\\d+):\\d+ (.*)"):v.push("{g[2]} {g[1]} {g[3]}")
- give v
+to leave(mut e:Editor,i:int)->text
+ if i<0 or i>=e.open.len:give ""
+ if e.open[i].text==e.open[i].saved
+  close_at(mut e,i)
+  give ""
+ give e.open[i].path
 
 to name_of(f:File)->text
  name=f.path.split("\\").last??f.path
  if f.text!=f.saved:give "● "+name
  give name
 
+to is_kin(p:text)->flag:give p.ends_with(".kin") or p.ends_with(".kinx")
+
+to lang_of(p:text)->text
+ if p.ends_with(".kin") or p.ends_with(".kinx"):give "Kinetica"
+ if p.ends_with(".md"):give "Markdown"
+ if p.ends_with(".json"):give "JSON"
+ if p.ends_with(".html") or p.ends_with(".htm"):give "HTML"
+ if p.ends_with(".css"):give "CSS"
+ if p.ends_with(".py"):give "Python"
+ if p.ends_with(".js"):give "JavaScript"
+ give "Text"
+
+to read_problems(out:text)->[text]
+ v:[text]=[]
+ each l in out.lines
+  if let g=l.groups("^([EW]\\d+) .*:(\\d+):\\d+ (.*)"):v.push("{g[2]} {g[1]} {g[3]}")
+ give v
+
+to word_at(text:text)->[text]
+ seen:{text:flag}={}
+ out:[text]=[]
+ w=""
+ each c in text.chars
+  ok=(c>="a" and c<="z") or (c>="A" and c<="Z") or (c>="0" and c<="9") or c=="_"
+  if ok:w+=c
+  else
+   if w.len>1 and not seen.contains(w)
+    seen[w]=true
+    out.push(w)
+   w=""
+ if w.len>1 and not seen.contains(w):out.push(w)
+ give out
+
+to suggestions(text:text,extra:[text])->[text]
+ seen:{text:flag}={}
+ out:[text]=[]
+ each w in extra
+  if w!="" and not seen.contains(w)
+   seen[w]=true
+   out.push(w)
+ each w in word_at(text)
+  if not seen.contains(w)
+   seen[w]=true
+   out.push(w)
+ give out
+
+to hit_text(l:text)->text
+ v=l.split("\t")
+ if v.len<4:give l
+ give v[3].trim+"  "+(v[0].split("\\").last??"")+":"+v[1]
+
+to git_path(line:text)->text
+ p=line[3..].trim
+ if (p.find(" -> ")??-1)>=0:p=p.split(" -> ").last??p
+ give p.trim.replace("\"","")
+
+to git_quote(s:text)->text
+ give "\""+s.replace("\"","'")+"\""
+
+to parse_git(out:text)->(text,[text])
+ branch=""
+ changes:[text]=[]
+ each l in out.lines
+  if l.starts_with("## ")
+   rest=l[3..]
+   if rest.starts_with("No commits yet on ")
+    branch=rest[18..]
+   else
+    branch=rest.split("...")[0].split(" ")[0]
+  else if l.len>3:changes.push(l)
+ give branch,changes
+
+to flatten_problems(e:Editor)->([text],[text],[int])
+ labels:[text]=[]
+ paths:[text]=[]
+ lines:[int]=[]
+ each p,items in e.problems
+  each item in items
+   cut=item.find(" ")??0
+   labels.push("{rel(e.folder,p)}:{item[..cut]} {item[cut+1..]}")
+   paths.push(p)
+   lines.push(parse_int(item[..cut])??1)
+ give labels,paths,lines
+
+to symbols_of(text:text)->([text],[int])
+ labels:[text]=[]
+ lines:[int]=[]
+ n=0
+ each l in text.lines
+  n+=1
+  if let g=l.groups("^to ([a-zA-Z0-9_]+) *\\(")
+   labels.push("{g[1]}  line {n}")
+   lines.push(n)
+  else if let g2=l.groups("^thing ([a-zA-Z0-9_]+)")
+   labels.push("{g2[1]}  line {n}")
+   lines.push(n)
+ give labels,lines
+
+to settings_path()->text
+ home=env("USERPROFILE")??""
+ if home=="":home=env("HOME")??""
+ if home=="":home=current_dir()
+ give join_path(join_path(home,".kinetica"),"editor.json")
+
+to save_prefs(p:Prefs)
+ path=settings_path()
+ dir=parent_dir(path)
+ if list_dir(dir)==none:make_dir(dir)
+ write_file(path,json.write(p))
+
+to remember(p:Prefs,folder:text,files:[text],mut prefs:Prefs)
+ found=false
+ each i in 0..prefs.recents.len
+  if prefs.recents[i].folder==folder
+   prefs.recents[i]=Last(folder:folder,files:files)
+   found=true
+ if not found:prefs.recents.push(Last(folder:folder,files:files))
+
+to apply_dark()
+ kui.theme("dark")
+ kui.style("page","#e6edf3 on #0b0e14 accent #3b82f6")
+ kui.style("pane","on #131822 round 14 pad 10")
+ kui.style("split","hidden")
+ kui.style("card","on #131822 round 14 pad 10")
+ kui.style("input","on #1c2330 round 12")
+ kui.style("button","#e6edf3 on #1c2330 round 12")
+ kui.style("button over","on #263248")
+ kui.style("list","on #131822 round 12")
+ kui.style("list chosen","on #263248 round 10")
+ kui.style("tab","#8b949e on #131822 round 12")
+ kui.style("tab chosen","bold white on #263248 round 12")
+ kui.style("editor","#d4d4d4 on #131822")
+ kui.style("shell","#d4d4d4 on #131822")
+ kui.style("palette","on #1c2330 round 14 pad 10")
+ kui.style("menu","on #1c2330 round 12")
+ kui.style("pane head","#8b949e bold")
+
+to apply_light()
+ kui.theme("light")
+ kui.style("page","#1f2328 on #f6f8fa accent #3b82f6")
+ kui.style("pane","on #ffffff round 14 pad 10")
+ kui.style("split","hidden")
+ kui.style("card","on #ffffff round 14 pad 10")
+ kui.style("input","on #eaeef2 round 12")
+ kui.style("button","#1f2328 on #eaeef2 round 12")
+ kui.style("button over","on #d0d7de")
+ kui.style("list","on #ffffff round 12")
+ kui.style("list chosen","on #dbeafe round 10")
+ kui.style("tab","#57606a on #ffffff round 12")
+ kui.style("tab chosen","bold #1f2328 on #dbeafe round 12")
+ kui.style("editor","#1f2328 on #ffffff")
+ kui.style("shell","#1f2328 on #ffffff")
+ kui.style("palette","on #ffffff round 14 pad 10")
+ kui.style("menu","on #ffffff round 12")
+ kui.style("pane head","#57606a bold")
+
 start
- cli.about("A small code editor")
+ cli.about("The Kinetica code editor")
  window=cli.on("window w","in a window of its own")
  rest=cli.rest()
  folder=current_dir()
@@ -88,118 +295,778 @@ start
   if file_exists(folder) and list_dir(folder)==none
    first=folder
    folder=parent_dir(first)
- e=Editor(folder:folder,tree:[],paths:[],names:[],open:[],at:0,problems:{})
- scan(mut e,e.folder,"")
- line=0
+ if folder.ends_with("\\"):folder=folder[..(folder.len-1)]
+ e=Editor(folder:folder,tree:[],paths:[],dirs:[],names:[],open:[],at:0,problems:{})
+ light=false
  side=true
- terminal=false
- view=0 # 0 code, 1 changes
- check=-1
- checked=""
- report=""
- found:[text]=[]
- search=-1
- word=""
- if window:kui.window("Editor",1100,700)
- else:kui.terminal("Editor")
+ check_on=true
+ prefs=Prefs(light:false,no_side:false,no_check:false,recents:[])
+ if let txt=read_file(settings_path())
+  p:Prefs?=json.read(txt)
+  if let pp=p:prefs=pp
+ light=prefs.light
+ side=not prefs.no_side
+ check_on=not prefs.no_check
+ if window:kui.window("Kinetica Editor",1200,760)
+ else:kui.terminal("Kinetica Editor")
+ apply_dark()
+ # recent files of this folder
+ line=0
+ rescan(mut e,mut line)
  if first!="":load(mut e,first)
+ else
+  each r in prefs.recents
+   if r.folder==e.folder
+    each f in r.files
+     if file_exists(f):load(mut e,f)
  each p in ["main.kin","README.md"]
   if e.open.len==0 and e.names.contains(p):load(mut e,join_path(e.folder,p))
+ # git project?
+ r=process.run("git -C "+git_quote(e.folder)+" rev-parse --is-inside-work-tree")
+ git_ok=process.code()==0 and r.trim=="true"
+ git_branch=""
+ git_changes:[text]=[]
+ git_id=-1
+ git_at=clock()-3000
+ git_out=""
+ git_sel=-1
+ git_act_id=-1
+ git_act_out=""
+ git_act_kind=""
+ git_diff_id=-1
+ git_diff_show=""
+ git_diff_new=""
+ git_diff_path=""
+ git_diff_sig=""
+ git_force=0
+ git_msg=""
+ view=0
+ activity=0
+ bottom_tab=0
+ prob_sel=-1
+ hit_sel=-1
+ search_word=""
+ replace_word=""
+ search_id=-1
+ found:[text]=[]
+ rep_paths:[text]=[]
+ rep_word=""
+ rep_with=""
+ check_id=-1
+ check_path=""
+ check_out=""
+ pending_path=""
+ pending_at=0.0
+ fix_wanted=""
+ fix_id=-1
+ build_id=-1
+ build_out=""
+ out_text=""
+ pending_send=""
+ split=false
+ at2=0
+ line2=0
+ last_scan=clock()
+ last_light=not light
+ qkind=""
+ qtext=""
+ qstart=""
+ qpath=""
+ qdir=""
+ query=""
+ ckind=""
+ ctext=""
+ cbuttons:[text]=[]
+ ctarget=""
+ quitting=false
+ sug_path=""
+ sug_text=""
+ sug_items:[text]=[]
+ sym_items:[text]=[]
+ sym_lines:[int]=[]
+ tree_menu=["Open","New file","New folder","Rename","Delete","Read again","Copy path"]
  while kui.show()
-  # The keys work at once, and ctrl+k shows all of this with a search.
+  if light!=last_light
+   if light:apply_light()
+   else:apply_dark()
+   last_light=light
   do=kui.commands(COMMANDS)
   some=e.open.len>0
   if do==0:kui.pop("files")
-  else if do==1:kui.pop("search")
-  else if do==2:save(mut e)
-  else if do==3:leave(mut e,e.at)
-  else if do==4:side=not side
-  else if do==5
-   terminal=not terminal
-   if terminal:kui.focus("terminal")
-  else if do==6:view=1-view
-  else if do==7 and some
-   save(mut e)
-   terminal=true
-   kui.send("terminal","kin run \"{e.open[e.at].path}\"\n")
+  else if do==1
+   activity=1
+   side=true
+   kui.focus("Find")
+  else if do==2 and some
+   s=save_current(mut e)
+   if s!="" and check_on and is_kin(s)
+    pending_path=s
+    pending_at=clock()+400
+  else if do==3
+   each i in 0..e.open.len
+    if e.open[i].text!=e.open[i].saved
+     s=save_at(mut e,i)
+     if s!="" and check_on and is_kin(s)
+      pending_path=s
+      pending_at=clock()+400
+  else if do==4 and some
+   p=leave(mut e,e.at)
+   if p!=""
+    ckind="close"
+    ctext="This file is not saved. Save it before it is closed?"
+    cbuttons=["Save","Do not save","Cancel"]
+    ctarget=p
+    kui.pop("confirm")
+  else if do==5:side=not side
+  else if do==6
+   bottom_tab=0
+   kui.focus("terminal")
+  else if do==7:view=view==1 ? 0 : 1
   else if do==8 and some
-   checked=e.open[e.at].path
-   report=""
-   check=bg.run("kin check \"{checked}\"")
-  else if do==9:break
-  if check>=0:report+=bg.read(check)
-  if check>=0 and not bg.running(check)
-   e.problems[checked]=read_problems(report)
-   kui.message("{e.problems[checked].len()} errors")
-   check=-1
+   s=save_current(mut e)
+   bottom_tab=0
+   kui.focus("terminal")
+   pending_send="kin run \""+e.open[e.at].path+"\"\n"
+  else if do==9 and some
+   check_path=e.open[e.at].path
+   check_out=""
+   if check_id>=0:bg.stop(check_id)
+   check_id=bg.run("kin check \""+check_path+"\"")
+  else if do==10 and some
+   qkind="goto"
+   qtext="Go to line"
+   qstart="1"
+   kui.pop("q")
+  else if do==11 and some
+   sym_items,sym_lines=symbols_of(e.open[e.at].text)
+   kui.pop("symbols")
+  else if do==12
+   if line>=0 and line<e.paths.len
+    qdir=e.dirs[line] ? e.paths[line] : parent_dir(e.paths[line])
+   else:qdir=e.folder
+   qkind="newfile"
+   qtext="Name of the new file"
+   qstart=""
+   kui.pop("q")
+  else if do==13
+   if line>=0 and line<e.paths.len
+    qdir=e.dirs[line] ? e.paths[line] : parent_dir(e.paths[line])
+   else:qdir=e.folder
+   qkind="newfolder"
+   qtext="Name of the new folder"
+   qstart=""
+   kui.pop("q")
+  else if do==14 and line>=0 and line<e.paths.len
+   qpath=e.paths[line]
+   qkind="rename"
+   qtext="New name"
+   qstart=qpath.split("\\").last??qpath
+   kui.pop("q")
+  else if do==15 and line>=0 and line<e.paths.len
+   ckind="delete"
+   ctarget=e.paths[line]
+   ctext="Delete "+ctarget+" to the Recycle Bin?"
+   cbuttons=["Delete","Cancel"]
+   kui.pop("confirm")
+  else if do==16
+   activity=1
+   side=true
+   kui.focus("Replace")
+  else if do==17
+   if not split and some
+    if e.open.len>1
+     split=true
+     at2=(e.at+1)%e.open.len
+    else
+     kui.pop("splitpick")
+   else:split=false
+  else if do==18
+   activity=2
+   side=true
+   git_force+=1
+  else if do==19
+   activity=3
+   side=true
+   bottom_tab=1
+  else if do==20
+   activity=4
+   side=true
+  else if do==21 and some
+   s=save_current(mut e)
+   bottom_tab=2
+   out_text="Building "+s+"\n"
+   if build_id>=0:bg.stop(build_id)
+   build_id=bg.run("kin build \""+s+"\"")
+  if do==22 or kui.quit()
+   any_unsaved=e.open.any(it.text!=it.saved)
+   if any_unsaved
+    ckind="quit"
+    ctext="Some files are not saved. Save them before quitting?"
+    cbuttons=["Save all","Do not save","Cancel"]
+    kui.pop("confirm")
+   else:quitting=true
+  # background reads
+  if check_id>=0
+   check_out+=bg.read(check_id)
+   if not bg.running(check_id)
+    bgcode=bg.code(check_id)
+    e.problems[check_path]=read_problems(check_out)
+    out_text="Check "+check_path+": "+text(e.problems[check_path].len)+" problems\n"+check_out
+    if fix_wanted!=""
+     if check_out.contains("fix F1"):fix_id=bg.run("kin fix F1 \""+check_path+"\"")
+     fix_wanted=""
+    check_id=-1
+  if fix_id>=0
+   if not bg.running(fix_id)
+    fix_out=bg.read(fix_id)
+    out_text="Fix "+check_path+"\n"+fix_out
+    fix_id=-1
+    if let t=read_file(check_path)
+     each i in 0..e.open.len
+      if e.open[i].path==check_path
+       e.open[i].text=t
+       e.open[i].saved=t
+    check_out=""
+    check_id=bg.run("kin check \""+check_path+"\"")
+  if build_id>=0
+   build_out+=bg.read(build_id)
+   if not bg.running(build_id)
+    out_text+=build_out
+    if bg.code(build_id)==0:kui.message("Built")
+    else:kui.message("Build failed")
+    build_id=-1
+  # pending check a moment after saving
+  if pending_path!="" and clock()>=pending_at
+   check_path=pending_path
+   pending_path=""
+   check_out=""
+   if check_id>=0:bg.stop(check_id)
+   check_id=bg.run("kin check \""+check_path+"\"")
+  # disk refresh and reload unchanged files
+  if clock()-last_scan>2000
+   last_scan=clock()
+   rescan(mut e,mut line)
+   each i in 0..e.open.len
+    if e.open[i].text==e.open[i].saved
+     if let t=read_file(e.open[i].path)
+      if t!=e.open[i].saved
+       e.open[i].text=t
+       e.open[i].saved=t
+  # git status in background
+  if git_ok and git_id<0 and git_act_id<0 and clock()-git_at>2500
+   git_at=clock()
+   git_id=bg.run("git -C "+git_quote(e.folder)+" status --porcelain=v1 --branch")
+   git_act_out=""
+  if git_id>=0
+   git_out+=bg.read(git_id)
+   if not bg.running(git_id)
+    git_branch,git_changes=parse_git(git_out)
+    if git_sel>=git_changes.len:git_sel=-1
+    git_out=""
+    git_id=-1
+    if git_sel>=git_changes.len:git_sel=max(0,git_changes.len-1)
+  if git_act_id>=0
+   git_act_out+=bg.read(git_act_id)
+   if not bg.running(git_act_id)
+    if git_act_out.trim!=""
+     out_text=git_act_out
+     bottom_tab=2
+    if git_act_kind=="commit":git_msg=""
+    git_act_id=-1
+    git_at=clock()-3000
+    git_force+=1
+  if git_diff_id>=0
+   git_diff_show+=bg.read(git_diff_id)
+   if not bg.running(git_diff_id)
+    git_diff_new=read_file(join_path(e.folder,git_diff_path))??""
+    git_diff_id=-1
+  # fetch the diff of the chosen changed file
+  if activity==2 and git_ok and git_changes.len>0 and git_diff_id<0 and git_sel<git_changes.len
+   relp=git_path(git_changes[git_sel])
+   sig=relp+"#"+text(git_force)+"#"+text(git_changes.len)
+   if sig!=git_diff_sig
+    git_diff_sig=sig
+    git_diff_path=relp
+    git_diff_show=""
+    git_diff_id=bg.run("git -C "+git_quote(e.folder)+" show "+git_quote("HEAD:"+relp))
+  if activity==2 and not git_ok
+   git_changes=[]
+  # search in all files in background
+  if search_id>=0
+   each l in bg.read(search_id).lines
+    if found.len<2000:found.push(l)
+   if not bg.running(search_id)
+    search_id=-1
+  # ---------------- UI ----------------
+  if side:kui.columns("main",[56,250,0])
+  else:kui.columns("main",[56,0])
+  # activity column
+  kui.pane("")
+  a_files=activity==0 ? icon_of(FILES,"F") : plain_icon(FILES,"F")
+  a_find=activity==1 ? icon_of(FIND,"S") : plain_icon(FIND,"S")
+  a_git=activity==2 ? icon_of(GIT,"G") : plain_icon(GIT,"G")
+  a_warn=activity==3 ? icon_of(WARN,"!") : plain_icon(WARN,"!")
+  a_gear=activity==4 ? icon_of(GEAR,"=") : plain_icon(GEAR,"=")
+  if kui.button(a_files)
+   activity=0
+   if not side:side=true
+  if kui.button(a_find)
+   activity=1
+   side=true
+  if kui.button(a_git)
+   activity=2
+   side=true
+   git_force+=1
+  if kui.button(a_warn)
+   activity=3
+   side=true
+  if kui.button(a_gear)
+   activity=4
+   side=true
+  kui.end()
+  # side panel
   if side
-   kui.columns("main",[240,0])
-   kui.pane("FILES")
-   new=kui.tree("tree",e.tree,line,0)
-   if new!=line and new>=0
-    line=new
-    if e.paths[new]!="":load(mut e,e.paths[new])
-   choice=kui.context("tree",["Read again","Copy the path"])
-   if choice==0
-    e.tree=[]
-    e.paths=[]
-    e.names=[]
-    scan(mut e,e.folder,"")
-   else if choice==1 and line<e.paths.len:clipboard.set(e.paths[line])
-   kui.end()
-  else:kui.columns("alone",[0])
-  kui.pane("")
-  if terminal:kui.stack("right",[0,220])
-  else:kui.stack("one",[0])
-  kui.pane("")
-  if e.open.len==0
-   kui.space(40)
-   kui.title("Nothing is open")
-   kui.text("ctrl+p finds a file, ctrl+shift+f finds a word in all files.")
-  else
-   e.at=kui.files(e.open.map(to(f) name_of(f)),e.at)
-   leave(mut e,kui.closed())
-  if e.open.len>0
-   f=e.open[e.at]
-   if view==1:kui.changes(f.path,f.saved,f.text,f.path,0)
+   if activity==0
+    kui.pane("FILES")
+    kui.row()
+    if kui.button(plus_icon(PLUS,"+"))
+     if line>=0 and line<e.paths.len
+      qdir=e.dirs[line] ? e.paths[line] : parent_dir(e.paths[line])
+     else:qdir=e.folder
+     qkind="newfile"
+     qtext="Name of the new file"
+     qstart=""
+     kui.pop("q")
+    if kui.button(plus_icon(FOLDER_PLUS,"D"))
+     if line>=0 and line<e.paths.len
+      qdir=e.dirs[line] ? e.paths[line] : parent_dir(e.paths[line])
+     else:qdir=e.folder
+     qkind="newfolder"
+     qtext="Name of the new folder"
+     qstart=""
+     kui.pop("q")
+    if kui.button(plus_icon(REFRESH,"R"))
+     rescan(mut e,mut line)
+    kui.end()
+    new=kui.tree("tree",e.tree,line,0)
+    if new>=0 and new!=line
+     line=new
+     if not e.dirs[new]:load(mut e,e.paths[new])
+    choice=kui.context("tree",tree_menu)
+    if choice>=0 and e.paths.len>0
+     my=num(kui.mouse_y())
+     nmenu=tree_menu.len
+     cy=my-num(choice)
+     if cy>num(kui.height())-num(nmenu)-1.0:cy=my+num(nmenu-1-choice)
+     ri=int(floor(cy-5.0))
+     if ri>=0 and ri<e.paths.len:line=ri
+     if line>=0 and line<e.paths.len
+      target=e.paths[line]
+      if choice==0 and not e.dirs[line]:load(mut e,target)
+      else if choice==1
+       qdir=e.dirs[line] ? target : parent_dir(target)
+       qkind="newfile"
+       qtext="Name of the new file"
+       qstart=""
+       kui.pop("q")
+      else if choice==2
+       qdir=e.dirs[line] ? target : parent_dir(target)
+       qkind="newfolder"
+       qtext="Name of the new folder"
+       qstart=""
+       kui.pop("q")
+      else if choice==3
+       qpath=target
+       qkind="rename"
+       qtext="New name"
+       qstart=target.split("\\").last??target
+       kui.pop("q")
+      else if choice==4
+       ckind="delete"
+       ctarget=target
+       ctext="Delete "+target+" to the Recycle Bin?"
+       cbuttons=["Delete","Cancel"]
+       kui.pop("confirm")
+      else if choice==5:rescan(mut e,mut line)
+      else if choice==6:clipboard.set(target)
+    kui.end()
+   else if activity==1
+    kui.pane("SEARCH")
+    nw=kui.input("Find",search_word)
+    if nw!=search_word
+     search_word=nw
+     found=[]
+     hit_sel=-1
+     if search_id>=0:bg.stop(search_id)
+     search_id=-1
+     if search_word.len>1:search_id=bg.find(e.folder,search_word)
+    rw=kui.input("Replace",replace_word)
+    if rw!=replace_word:replace_word=rw
+    if kui.button("Replace all") and search_word.len>0 and found.len>0
+     rep_paths=[]
+     each l in found
+      fp=l.split("\t")[0]
+      if fp!="" and not rep_paths.contains(fp):rep_paths.push(fp)
+     rep_word=search_word
+     rep_with=replace_word
+     ckind="replace"
+     ctext="Replace \"{rep_word}\" with \"{rep_with}\" in {rep_paths.len} files?"
+     cbuttons=["Replace all","Cancel"]
+     kui.pop("confirm")
+    kui.text("{found.len} matches")
+    labels=found.map(to(l) hit_text(l))
+    hs=kui.list("searchresults",labels,hit_sel,0)
+    if hs>=0 and hs<found.len and hs!=hit_sel
+     hit_sel=hs
+     v=found[hs].split("\t")
+     load(mut e,v[0])
+     kui.go(v[0],parse_int(v[1])??1,parse_int(v[2])??1)
+    kui.end()
+   else if activity==2
+    kui.pane("SOURCE CONTROL")
+    if not git_ok
+     kui.space(8)
+     kui.text("This folder is not a git project.")
+     kui.space(4)
+     kui.text("Open a folder inside a git repository to see changes.")
+    else
+     kui.text("branch  {git_branch}")
+     if kui.button("Stage all") and git_changes.len>0
+      git_act_kind="stageall"
+      git_act_out=""
+      git_act_id=bg.run("git -C "+git_quote(e.folder)+" add -A")
+     if git_changes.len==0:kui.text("No changes.")
+     else if kui.button("Stage") and git_sel>=0 and git_sel<git_changes.len
+      relp=git_path(git_changes[git_sel])
+      git_act_kind="stage"
+      git_act_out=""
+      git_act_id=bg.run("git -C "+git_quote(e.folder)+" add -- "+git_quote(relp))
+     git_msg=kui.input("Commit message",git_msg)
+     if kui.button("Commit") and git_msg.trim!="" and git_changes.len>0
+      git_act_kind="commit"
+      git_act_out=""
+      git_act_id=bg.run("git -C "+git_quote(e.folder)+" commit -m "+git_quote(git_msg))
+     labels=git_changes.map(to(l) git_label(l))
+     gs=kui.list("gitlist",labels,git_sel,0)
+     if gs>=0 and gs<git_changes.len and gs!=git_sel
+      git_sel=gs
+      view=2
+      git_force+=1
+    kui.end()
+   else if activity==3
+    kui.pane("PROBLEMS")
+    plabels,ppaths,plines=flatten_problems(e)
+    if plabels.len==0
+     kui.space(6)
+     kui.text("No problems.")
+    if kui.button("Check now") and some
+     check_path=e.open[e.at].path
+     check_out=""
+     if check_id>=0:bg.stop(check_id)
+     check_id=bg.run("kin check \""+check_path+"\"")
+    if kui.button("Fix") and check_path!=""
+     fix_wanted=check_path
+     check_out=""
+     if check_id>=0:bg.stop(check_id)
+     check_id=bg.run("kin check \""+check_path+"\"")
+    ps=kui.list("problemspanel",plabels,prob_sel,0)
+    if ps>=0 and ps<ppaths.len and ps!=prob_sel
+     prob_sel=ps
+     load(mut e,ppaths[ps])
+     kui.go(ppaths[ps],plines[ps],1)
+    kui.end()
    else
-    each p in e.problems.get(f.path)??[]
-     cut=p.find(" ")??0
-     kui.mark(f.path,parse_int(p[..cut])??0,p[cut+1..p.len])
-    e.open[e.at].text=kui.code(f.path,f.text,f.path,0)
+    kui.pane("SETTINGS")
+    old_light=light
+    old_side=side
+    old_check=check_on
+    light=kui.toggle("Light theme",light)
+    side=kui.toggle("Side panel",side)
+    check_on=kui.toggle("Check after saving",check_on)
+    if light!=old_light or side!=old_side or check_on!=old_check
+     prefs.light=light
+     prefs.no_side=not side
+     prefs.no_check=not check_on
+     save_prefs(prefs)
+    kui.space(6)
+    kui.text("Settings are kept in:")
+    kui.text(settings_path())
+    kui.space(6)
+    kui.text("Shortcuts:")
+    kui.text("ctrl+p  open a file")
+    kui.text("ctrl+shift+f  find in all files")
+    kui.text("ctrl+g  go to line")
+    kui.text("ctrl+shift+o  go to function")
+    kui.text("f5  run   f6  check")
+    kui.end()
+  # main area
+  kui.pane("")
+  if some
+   prev_at=e.at
+   e.at=kui.files(e.open.map(to(f) name_of(f)),e.at)
+   if e.at!=prev_at:view=0
+   ci=kui.closed()
+   if ci>=0
+    cp=leave(mut e,ci)
+    if cp!=""
+     ckind="close"
+     ctext="This file is not saved. Save it before it is closed?"
+     cbuttons=["Save","Do not save","Cancel"]
+     ctarget=cp
+     kui.pop("confirm")
+   if e.open.len>0 and e.at>=0 and e.at<e.open.len
+    f=e.open[e.at]
+    crumbs=rel(e.folder,f.path).split("\\").join("  ›  ")
+    kui.text(crumbs+"    "+lang_of(f.path))
+    kui.stack("editorarea",[0,170])
+    kui.pane("")
+    if view==1
+     kui.changes(f.path,f.saved,f.text,f.path,0)
+    else if view==2 and git_diff_path!=""
+     kui.row()
+     kui.text("git diff  "+git_diff_path)
+     if kui.button("Back to code"):view=0
+     kui.end()
+     kui.changes("gitdiff",git_diff_show,git_diff_new,git_diff_path,0)
+    else
+     if split and e.open.len>1
+      if at2<0 or at2>=e.open.len:at2=0
+      if at2==e.at:at2=(e.at+1)%e.open.len
+      f2=e.open[at2]
+      kui.columns("splitview",[0,0])
+      kui.pane("")
+      update_suggestions(mut sug_path,mut sug_text,mut sug_items,f.path,f.text)
+      each p in e.problems.get(f.path)??[]
+       cut=p.find(" ")??0
+       kui.mark(f.path,parse_int(p[..cut])??0,p[cut+1..p.len])
+      kui.suggest(f.path,sug_items)
+      e.open[e.at].text=kui.code(f.path,f.text,f.path,0)
+      kui.end()
+      kui.pane("")
+      if kui.button("Close split"):split=false
+      update_suggestions(mut sug_path,mut sug_text,mut sug_items,f2.path,f2.text)
+      each p in e.problems.get(f2.path)??[]
+       cut=p.find(" ")??0
+       kui.mark(f2.path,parse_int(p[..cut])??0,p[cut+1..p.len])
+      kui.suggest(f2.path,sug_items)
+      e.open[at2].text=kui.code(f2.path,f2.text,f2.path,0)
+      kui.end()
+      kui.end()
+     else
+      update_suggestions(mut sug_path,mut sug_text,mut sug_items,f.path,f.text)
+      each p in e.problems.get(f.path)??[]
+       cut=p.find(" ")??0
+       kui.mark(f.path,parse_int(p[..cut])??0,p[cut+1..p.len])
+      kui.suggest(f.path,sug_items)
+      e.open[e.at].text=kui.code(f.path,f.text,f.path,0)
+    kui.end()
+    kui.pane("")
+    bottom_tab=kui.tabs(["Terminal","Problems","Output"],bottom_tab)
+    if bottom_tab==0
+     kui.shell("terminal","",0)
+     if pending_send!=""
+      kui.send("terminal",pending_send)
+      pending_send=""
+    else if bottom_tab==1
+     plabels,ppaths,plines=flatten_problems(e)
+     if plabels.len==0:kui.text("No problems.")
+     pl=kui.list("problemsbottom",plabels,prob_sel,0)
+     if pl>=0 and pl<ppaths.len and pl!=prob_sel
+      prob_sel=pl
+      load(mut e,ppaths[pl])
+      kui.go(ppaths[pl],plines[pl],1)
+    else
+     kui.text(out_text)
+    kui.end()
+    kui.end()
+  else
+   kui.space(16)
+   kui.text(icon(LOGO,"K",size:5))
+   kui.title("Kinetica Editor")
+   kui.text("Open a file to start, or pick one of the recent files.")
+   kui.space(8)
+   recent:[text]=[]
+   each r in prefs.recents
+    if r.folder==e.folder:recent=r.files
+   if recent.len>0
+    kui.text("Recent files")
+    each rp in recent
+     if file_exists(rp)
+      if kui.link(rel(e.folder,rp)):load(mut e,rp)
+   kui.space(8)
+   kui.text("Main keys")
+   kui.text("ctrl+p  open a file     ctrl+shift+f  find in all files")
+   kui.text("ctrl+s  save     ctrl+g  go to line     ctrl+shift+o  go to function")
+   kui.text("f5  run     f6  check     ctrl+k  all commands")
   kui.end()
-  if terminal
-   kui.pane("TERMINAL")
-   kui.shell("terminal","",0)
-   kui.end()
   kui.end()
-  kui.end()
-  kui.end()
-  answer=kui.confirm("close","This file is not saved. Save it before it is closed?",["Save","Do not save","Cancel"])
-  if answer==0:save(mut e)
-  if answer==0 or answer==1:close(mut e,e.at)
+  # status line
+  errcount=0
+  if some:errcount=(e.problems.get(e.open[e.at].path)??[]).len
+  lang=""
+  if some:lang=lang_of(e.open[e.at].path)
+  branch=git_ok and git_branch!="" ? "  "+git_branch : ""
+  pos=""
+  if some
+   p=e.open[e.at].path
+   pos="line {kui.line_at(p)}, column {kui.column_at(p)}"
+  kui.status("{branch}   {errcount} problems   {pos}   {lang}","Ctrl+K commands")
+  # palettes
   pick=kui.palette("files","Open a file",e.names)
   if pick>=0:load(mut e,join_path(e.folder,e.names[pick]))
-  # The search in all files goes on in the background while you type.
-  now=kui.typed("search")
-  if now!=word
-   word=now
-   found=[]
-   if search>=0:bg.stop(search)
-   search=-1
-   if word.len>1:search=bg.find(e.folder,word)
-  if search>=0 and found.len<2000:each l in bg.read(search).lines:found.push(l)
-  hit=kui.results("search","Find in all files",found.map(to(l) hit_text(l)))
-  if hit>=0
-   v=found[hit].split("\t")
-   load(mut e,v[0])
-   kui.go(e.open[e.at].path,parse_int(v[1])??1,parse_int(v[2])??1)
-  if e.open.len>0
-   p=e.open[e.at].path
-   kui.status("{short(e, p)}   line {kui.line_at(p)}, column {kui.column_at(p)}","ctrl+k all commands")
+  spick=kui.palette("splitpick","Open a file on the right",e.names)
+  if spick>=0
+   load(mut e,join_path(e.folder,e.names[spick]))
+   if e.open.len>1
+    at2=e.at
+    split=true
+    if at2==e.at and e.open.len>1:at2=(e.at+1)%e.open.len
+    else if e.open[at2].path==e.open[e.at].path:at2=(e.at+1)%e.open.len
+   view=0
+  sympick=kui.palette("symbols","Go to function",sym_items)
+  if sympick>=0 and sympick<sym_lines.len and some
+   kui.go(e.open[e.at].path,sym_lines[sympick],1)
+  # question dialog
+  if qkind!=""
+   if let answer=kui.question("q",qtext,qstart)
+    a=answer.trim
+    if a!=""
+     if qkind=="goto" and some
+      ln=parse_int(a)??1
+      kui.go(e.open[e.at].path,ln,1)
+     else if qkind=="newfile"
+      path=join_path(qdir,a)
+      if file_exists(path):kui.message("Already exists")
+      else if write_file(path,"")
+       rescan(mut e,mut line)
+       load(mut e,path)
+      else:kui.message("Cannot create: "+error())
+     else if qkind=="newfolder"
+      path=join_path(qdir,a)
+      if make_dir(path):rescan(mut e,mut line)
+      else:kui.message("Cannot create: "+error())
+     else if qkind=="rename"
+      to=join_path(parent_dir(qpath),a)
+      if rename_file(qpath,to)
+       each i in 0..e.open.len
+        if e.open[i].path==qpath:e.open[i].path=to
+       rescan(mut e,mut line)
+       load(mut e,to)
+      else:kui.message("Cannot rename: "+error())
+    qkind=""
+  # confirm dialog
+  if ckind!=""
+   ans=kui.confirm("confirm",ctext,cbuttons)
+   if ans>=0
+    if ckind=="close"
+     if ans==0
+      each i in 0..e.open.len
+       if e.open[i].path==ctarget
+        s=save_at(mut e,i)
+        if s!="" and check_on and is_kin(s)
+         pending_path=s
+         pending_at=clock()+400
+     if ans==0 or ans==1
+      each i in 0..e.open.len
+       if e.open[i].path==ctarget
+        close_at(mut e,i)
+        break
+    else if ckind=="quit"
+     if ans==0
+      each i in 0..e.open.len
+       if e.open[i].text!=e.open[i].saved
+        s=save_at(mut e,i)
+        if s!="" and check_on and is_kin(s)
+         pending_path=s
+         pending_at=clock()+400
+      quitting=true
+     else if ans==1:quitting=true
+    else if ckind=="delete"
+     if ans==0
+      fire=bg.run("kin do \"bin \\\""+ctarget+"\\\"\"")
+      kui.message("Moved to the Recycle Bin")
+      last_scan=clock()-2000
+    else if ckind=="replace"
+     if ans==0
+      changed=0
+      each fp in rep_paths
+       if let t=read_file(fp)
+        if t.contains(rep_word)
+         nt=t.replace(rep_word,rep_with)
+         if write_file(fp,nt)
+          changed+=1
+          each i in 0..e.open.len
+           if e.open[i].path==fp
+            e.open[i].text=nt
+            e.open[i].saved=nt
+      kui.message("Replaced in {changed} files")
+      rep_paths=[]
+      if search_id>=0:bg.stop(search_id)
+      found=[]
+      if search_word.len>1:search_id=bg.find(e.folder,search_word)
+    ckind=""
+  if quitting:break
+ # save settings and recent files
+ remember(prefs,e.folder,e.open.map(to(f) f.path),mut prefs)
+ prefs.light=light
+ prefs.no_side=not side
+ prefs.no_check=not check_on
+ save_prefs(prefs)
 
-# "path\tline\tcolumn\ttext" -> "text  path:line"
-to hit_text(l:text)->text
- v=l.split("\t")
- if v.len<4:give l
- give v[3].trim+"  "+(v[0].split("\\").last??"")+":"+v[1]
+to git_label(l:text)->text
+ code=l[..2].trim
+ if code=="":code="M"
+ p=git_path(l)
+ give code+"  "+p
+
+to plus_icon(paths:[text],mark:text)->text
+ give icon(tint(paths,"#8b949e"),mark)
+
+to update_suggestions(mut path:text, mut text0:text, mut items:[text], p:text,t:text)
+ if path!=p or text0!=t
+  path=p
+  text0=t
+  items=suggestions(t,KIN_NAMES)
+
+test "problems are read from check output"
+ ps=read_problems("E204 x.kin:4:8 expected int, got text\n  fix F1: parse_int(...) ?? 0\nE110 y.kin:2:8 bad\n")
+ expect ps.len==2
+ expect ps[0]=="4 E204 expected int, got text"
+ expect ps[1]=="2 E110 bad"
+
+test "git status is parsed"
+ b,ch=parse_git("## main...origin/main\n M a.kin\n?? lib/b.kin\nA  c.kin\n")
+ expect b=="main"
+ expect ch.len==3
+ expect git_path(ch[0])=="a.kin"
+ expect git_path(ch[1])=="lib/b.kin"
+ b2,ch2=parse_git("## No commits yet on main\n?? a.kin\n")
+ expect b2=="main"
+ expect ch2.len==1
+
+test "search hit text"
+ expect hit_text("demo\\a.kin\t3\t5\t  say x")=="say x  a.kin:3"
+ expect hit_text("plain")=="plain"
+
+test "words and symbols"
+ ws=word_at("to foo_bar(x) give x_y + foo_bar")
+ expect ws.contains("foo_bar")
+ expect ws.contains("give")
+ expect ws.len==4
+ labels,lns=symbols_of("to alpha(x:int)->int\n give x\nthing Bar(a:int)\nstart\n say 1")
+ expect labels.len==2
+ expect lns[0]==1
+ expect lns[1]==3
+
+test "suggestions are unique"
+ s=suggestions("say hello",["say","world","to"])
+ expect s.contains("say")
+ expect s.contains("hello")
+ expect s.filter(it=="say").len==1
+
+test "languages"
+ expect lang_of("a.kin")=="Kinetica"
+ expect lang_of("a.py")=="Python"
+ expect lang_of("a.txt")=="Text"
+ expect is_kin("x.kinx")
+ expect not is_kin("x.md")

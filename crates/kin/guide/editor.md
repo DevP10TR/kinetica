@@ -29,10 +29,11 @@ kui.commands(items): the keys work, ctrl+k opens a search   kui.menu(label, item
 kui.palette(name, hint, items): search   kui.results(name, hint, items): you search by kui.typed(name)   kui.confirm(name, text, buttons)
 kui.question(name, text, start) -> text?   All but `commands`, `menu`, `context` open with kui.pop(name).
 kui.key("ctrl+s") -> flag   kui.focus(name)   kui.tip(text): on the part before
+kui.quit() -> flag: ctrl+q or the cross of the window; a program that asks for it is not closed, it ends its loop itself
 kui.files(names, at) -> int: tabs with ×; then kui.closed() -> int
 Code: kui.code(name, text, language or file, h) -> text: colors, undo, ctrl+f, ctrl+h, ctrl+space, ctrl+/, alt+up
 kui.mark(name, line, text or "+" "~" "-"), kui.suggest(name, items) before it   kui.word(name)   kui.picked(name)   kui.insert(name, text)
 kui.line_at(name)   kui.column_at(name)   kui.go(name, line, column)   kui.changes(name, old, new, language, h): a diff
-kui.shell(name, command, h) -> flag: a terminal, "" is cmd   kui.send(name, text)
+kui.shell(name, command, h) -> flag: a terminal, "" is the shell of Kinetica   kui.send(name, text)
 Styles: pane "pane head" split tab palette tip editor "editor chosen" number select found keyword string comment digit function type shell.
 A whole editor: examples/editor.kin.

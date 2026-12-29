@@ -753,6 +753,14 @@ pub fn closed() -> i64 {
     with(|s, _, _| std::mem::replace(&mut s.closed, -1))
 }
 
+/// Whether the person wants to close the app. A program that asks for it closes itself.
+pub fn quit() -> bool {
+    with(|s, _, _| {
+        s.asks = true;
+        std::mem::take(&mut s.leaving)
+    })
+}
+
 // ---- code ----
 
 /// Works with the code of a name between the frames.
@@ -1048,6 +1056,13 @@ pub fn changes(name: &str, lines: &[String], lang: &str, h: f64) {
 
 // ---- a terminal ----
 
+/// The shell of Kinetica: the kin.exe that runs now, or the one in PATH. Without any, the shell of Windows.
+fn own_shell() -> String {
+    let me = std::env::current_exe().ok().filter(|p| p.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("kin")));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let kin = me.or_else(|| std::env::split_paths(&path).map(|d| d.join("kin.exe")).find(|p| p.is_file()));
+    kin.map_or_else(|| std::env::var("COMSPEC").unwrap_or("cmd".into()), |p| format!("\"{}\"", p.display()))
+}
 /// Runs a command in a panel; true while it runs. Enter starts it again after its end.
 pub fn shell(name: &str, cmd: &str, h: f64) -> bool {
     with(|s, c, l| {
@@ -1055,7 +1070,7 @@ pub fn shell(name: &str, cmd: &str, h: f64) -> bool {
         let id = format!("v:{name}");
         let f = s.has_focus(&id, r);
         let (w, high) = ((r.w - 1).max(2) as usize, r.h.max(2) as usize);
-        let cmd = if cmd.is_empty() { std::env::var("COMSPEC").unwrap_or("cmd".into()) } else { cmd.into() };
+        let cmd = if cmd.is_empty() { own_shell() } else { cmd.into() };
         let begin = || Shell { vt: Vt::new(w, high), id: pr::begin(&cmd, w as i64, high as i64), up: 0, from: None, to: (0, 0) };
         let mut v = s.shells.remove(name).unwrap_or_else(begin);
         if (v.vt.w, v.vt.h) != (w, high) {
