@@ -1,5 +1,4 @@
-# Reads a request of kin.exe and writes the answer: see crates/kin/src/front.rs.
-# Both are sections, with fields between them.
+# The whole compiler, and how its code is written for the engine in kin.exe.
 use tokens
 use tree
 use parser
@@ -25,148 +24,10 @@ to named_builtins(s:text)->{text:Builtin}
   if f.len==4:out[f[0]]=Builtin(name:f[0],takes:f[1],gives:f[2],symbol:f[3])
  give out
 
-to write_problem(d:Problem)->text
- label=d.label
- if d.fix.len>0 and label=="":label=d.fix[0].text==""?"remove it":d.fix[0].text.trim_end
- v=["problem",d.code,text(d.at),d.msg,d.cause,d.hint,label,text(d.pending)]
- each e in d.fix
-  v.push(text(e.at))
-  v.push(text(e.end))
-  v.push(e.text)
- give v.join(FIELD)
-
-thing Request
- # check, code, test, llvm, seed, open, define or entry, or a tool for the text
- mode:text=""
- env:Names
- files:[File]=[]
- # The item that is still being written.
- open:Chunk?=none
- # For the shell.
- defs:[Chunk]=[]
- vars:{text:Shared}={}
- slot:int=0
- src:text=""
- # For `short`, `nice`, `read`, `edit`, `cut`, `convert`, `page` and `moved`.
- wanted:[text]=[]
- work:Whole_=Whole_()
- symbols:[text]=[]
-
-to whole_of(s:text)->int:give parse_int(s)??0
-
-to read_request(s:text)->Request
- r=Request(env:first_names())
- each x in s.split(SECTION)
-  f=x.split(FIELD)
-  match f[0]
-   "mode":r.mode=f[1]
-   "names":r.env.builtins=named_builtins(f[1])
-   "texts":r.env.texts=named_builtins(f[1])
-   "library"
-    each l in f[1].lines
-     w=l.split(" ")
-     if not r.env.library.contains(w[0]):r.env.library[w[0]]=w[1]
-   "symbols":r.symbols=f[1].lines
-   "file":r.files.push(File(name:f[1],text:f[2]))
-   "open":r.open=Chunk(text:f[2],line:whole_of(f[1]))
-   "def":r.defs.push(Chunk(text:f[2],line:whole_of(f[1])))
-   "var":r.vars[f[1]]=Shared(slot:whole_of(f[2]),ty:read_type(f[3]))
-   "slot":r.slot=whole_of(f[1])
-   "globals":r.work.globals=whole_of(f[1])
-   # The number of the first type and constant, and types that have a number already.
-   "first"
-    r.work.types.first=whole_of(f[1])
-    r.work.first_const=whole_of(f[2])
-   "type":r.work.types.id_of(read_type(f[1]))
-   "source":r.src=f[1]
-   "wanted":r.wanted.push(f[1])
-   else:r.mode=r.mode
- give r
-
-to answer(request:text)->text
- r=read_request(request)
- out=["ok"]
- match r.mode
-  "define":r.answer_define(mut out)
-  "entry":r.answer_entry(mut out)
-  "short":write_formed(other_form(r.src,true,r.wanted.contains("drop")),mut out)
-  "nice":write_formed(other_form(r.src,false,false),mut out)
-  "read":write_pieces(read_pieces(r.src,r.wanted),mut out)
-  "edit":write_pieces(edit_pieces(r.src,r.wanted.join("")),mut out)
-  "cut":write_pieces(cut_pieces(r.src,r.wanted),mut out)
-  "convert":out.push("text"+FIELD+converted(r.src))
-  "page":out.push("text"+FIELD+convert_page(r.src))
-  "moved":out.push("text"+FIELD+new_name(r.src))
-  else:r.answer_program(mut out)
- give out.join(SECTION)
-
-to write_formed(f:Formed,mut out:[text])
- if let d=f.bad:out.push(write_problem(d))
- else:out.push("text"+FIELD+f.out)
-
-to write_pieces(p:Pieces,mut out:[text])
- if let d=p.wrong:out.push(write_problem(d))
- else if p.bad!="":out.push("bad"+FIELD+p.bad)
- else:out.push("text"+FIELD+p.head)
-
 # What `scene.box` is called now, or "".
 to new_name(full:text)->text
  v=full.split(".")
  give v.len>1 ? moved(Around(),v[0],v[1..].join("."))??"" : ""
-
-to answer_program(r:Request,mut out:[text])
- chunks:[Chunk]=[]
- each i in 0..r.files.len:chunks+=file_chunks(r.files[i],i)
- p=check_all(r.env,chunks)
- each d in in_file_order(p.out):out.push(write_problem(d))
- out.push("functions"+FIELD+text(p.env.fns.len))
- if p.env.fns.contains("main"):out.push("main")
- each f in p.funs:if f.name.starts_with("test "):out.push("test"+FIELD+f.name[5..])
- if let c=r.open
-  answer_open(p.env,c,mut out)
-  give
- if r.mode=="check" or not p.out.empty:give
- w=r.work
- w.debug=r.mode=="debug"
- lower_all(mut w,r.mode=="test"?p.funs:p.funs.filter(not it.name.starts_with("test ")))
- if r.mode=="llvm" or r.mode=="seed":out.push("llvm"+FIELD+write_llvm(read_code(r.symbols.map("symbol "+it).join("\n")+"\nentry main\n"+code_text(w))))
- else:out.push("code"+FIELD+code_text(w))
- out.push("types"+FIELD+type_lines(mut w.types,p.env.things,p.env.kinds).join("\n"))
-
-# The last item of a text that is still being written. What it says so far can be wrong already.
-to answer_open(env_:Names,c:Chunk,mut out:[text])
- r=parse_chunk(c)
- if let d=r.bad
-  out.push("unread")
-  out.push(write_problem(d))
-  give
- out.push("open")
- match r.item
-  IsFunction(f)
-   env=env_
-   all=collect(mut env,[r.item])
-   all+=check_function(mut env,f).out
-   each d in all:out.push(write_problem(d))
-  else:give
-
-to answer_define(r:Request,mut out:[text])
- e=define(r.env,r.defs,r.src)
- each d in e.out:out.push(write_problem(d))
- if e.uses:out.push("use")
- each d in e.defs:out.push(["def",d.name,d.sort,text(d.from.line),d.from.text,text(e.fresh.contains(d.name))].join(FIELD))
-
-to answer_entry(r:Request,mut out:[text])
- e=run_entry(r.env,r.defs,r.vars,r.slot,r.src)
- each d in e.out:out.push(write_problem(d))
- if not e.out.empty:give
- env=r.env
- collect(mut env,e.defs.map(it.item))
- w=r.work
- lower_all(mut w,e.funs)
- out.push("code"+FIELD+code_text(w))
- out.push("types"+FIELD+type_lines(mut w.types,env.things,env.kinds).join("\n"))
- each t in w.types.list:out.push("type"+FIELD+t.code_of)
- each a in e.added:out.push(["var",a.name,text(a.slot),a.ty.code_of].join(FIELD))
 
 # Everything that the code generators need to know.
 to code_text(w:Whole_)->text

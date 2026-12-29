@@ -31,11 +31,13 @@ const NO_HANDLE=0xffffffffffffffff
 # The number of ctrl+c so far.
 to stops_now()->text:give kin.host("stops","")
 
-to in_terminal()->flag
+# -10 is the input, -11 the output.
+to is_console(n:int)->flag
  m=dll.memory(4)
- is_one=GetConsoleMode(GetStdHandle(-11),m)
+ is_one=GetConsoleMode(GetStdHandle(n),m)
  dll.free(m)
  give is_one
+to in_terminal()->flag:give is_console(-11)
 
 # Windows takes paths of more than 260 letters only when they are whole and marked.
 to for_windows(p:text)->text:give p.len>240 and not p.starts_with("\\\\")?"\\\\?\\"+full_path(p):p

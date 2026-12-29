@@ -1,0 +1,163 @@
+# What `kin` does with its words. What it writes it writes itself; the answer is a program that the
+# engine in kin.exe has to run, or nothing.
+use program
+use live
+use start
+use prompt
+use debugger
+use learn
+use packages
+use setup
+use update
+
+const HELP="""
+        Kinetica - a fast language for people and AI
+
+          kin                      open the shell; there you can leave out `kin`
+          kin into [FOLDER]        put Kinetica into a project: AGENTS.md for AI models and the
+                                   language itself in `.kin`; without a name into this folder
+          kin install              the command `kin`, icons, a double click and the terminal for
+                                   this user of Windows; `kin install off` takes it back
+          kin update               the newest release; `kin update back` returns to the one before
+          kin run FILE [ARGS]      run a program
+          kin debug FILE [LINE..]  stop before lines, look at variables, go on step by step
+          kin build FILE [-o EXE]  make a fast, standalone .exe
+          kin check FILE           check a program; prints OK or errors
+          kin fix F1               apply one suggested fix; `kin fix all` applies the safe ones
+          kin code [FILE]          the editor; --window opens it in a window of its own
+          kin open FILE.kinx       run it and keep the window open, as a double click does
+          kin convert FILE...      write old Kinetica code in the present language
+          kin read FILE [NAME]     what is in a file, or one function of it
+          kin edit FILE            put functions from input in the place of the old ones, and check;
+                                   `kin edit FILE drop NAME` takes one out
+          kin short FILE [-w]      the same program with the fewest tokens; -w writes it to the file
+          kin nice FILE [-w]       the same program, easy to read
+          kin live FILE            check on every save
+          kin live --stream FILE   read a program from input, report errors while it
+                                   is still being written, then save it to FILE
+          kin learn [TOPIC]        what to know before writing; also takes a description
+          kin doc [TOPIC]          the documentation, in the browser
+          kin test [FILE] [WORD]   runs the tests in a file, tells only failures
+          kin add NAME/PROJECT     a package from GitHub, or from a folder; `kin remove NAME`
+          kin explain E204         more about one error
+          kin do COMMAND           run any command of cmd, PowerShell or Kinetica: short output, the exit
+                                   code, never stuck; `kin bg`, `wait`, `out`, `stop` for long ones
+          kin hook                 check after an AI agent edits a file (see `kin learn agents`)
+        """
+
+to all_guides()->Guide
+ g=Guide()
+ g.topics=inside_files("topic").map(to(f) Topic(name:f.name,body:f.text))
+ g.library=inside_files("module").map(to(f) Topic(name:f.name,body:f.text))
+ g.errors=inside_file("errors").lines
+ g.names=named_builtins(kin.host("names",""))
+ g.texts=named_builtins(kin.host("texts",""))
+ give g
+
+# What a command gives that says only why it failed.
+to only_error(e:text)->int
+ if e!="":stop_with(e)
+ give 0
+
+to word_or_stop(a:[text],i:int,ask_:text)->text
+ if i>=a.len:stop_with(ask_)
+ give a[i]
+
+# The process of a job in the background.
+to job_process(n:int,version:text)->int
+ t=begin_job(n)
+ if not t.starts_with("ok"):give 1
+ code=talk(language_names(),t[2..].lines,version)
+ kin.host("flush","")
+ end_job(n,text(code))
+ give code
+
+to unknown_command(w:text)->int
+ m=closest(w,KIN_WORDS+["do","bg","jobs","wait","out","stop","hook","help"])
+ stop_with(m==""?"no command `{w}`":"no command `{w}`; did you mean `kin {m}`?")
+ give 2
+
+# A program for the engine, or an empty list when all is done.
+to kin_main(a:[text])->[text]
+ version=kin.host("version","")
+ w=a.first??""
+ rest=a.len>1?a[1..]:[]
+ no_file="which file? for example: kin {w} main.kin"
+ match w
+  "run":give run_program(language_names(),word_or_stop(rest,0,no_file),rest[1..])
+  "debug":give debug_program(language_names(),rest)
+  "code":give editor_program(language_names(),rest)
+  "doc-server":give doc_program(language_names(),rest.first??"0")
+  "doc":if env("KIN_WEB")!=none:give doc_program(language_names(),"0")
+  else:w=w
+ exit(run_kin_word(w,rest,version))
+ give []
+
+to run_kin_word(w:text,a:[text],version:text)->int
+ no_file="which file? for example: kin {w} main.kin"
+ match w
+  ""
+   if offer_install(version):only_error(install_kinetica(version,terminal_files()))
+   give talk(language_names(),none,version)
+  "check"
+   file=word_or_stop(a,0,no_file)
+   give a.contains("--editor")?editor_check(language_names(),file):check_word(language_names(),file)
+  "fix"
+   what=word_or_stop(a,0,"write `kin fix F1` or `kin fix all`")
+   # `kin fix FILE` means everything in that file.
+   give is_program_name(what)?fix_word(language_names(),"all",what):fix_word(language_names(),what,a.len>1?a[1]:"")
+  "live"
+   files=a.filter(not it.starts_with("--"))
+   file=word_or_stop(files,0,no_file)
+   give a.contains("--stream")?stream_file(language_names(),file):watch_file(language_names(),file,a.contains("--time"))
+  "test":give test_word(language_names(),a.first??"",a[1..].join(" "))
+  "build":give build_word(language_names(),a)
+  "open":give open_program(a)
+  "convert":give convert_word(a)
+  "short":give form_word(language_names(),true,a)
+  "nice":give form_word(language_names(),false,a)
+  "read":read_word(word_or_stop(a,0,no_file),a[1..])
+  "edit":give edit_word(language_names(),word_or_stop(a,0,no_file),a[1..])
+  "hook":give hook_word(language_names())
+  "parts":give parts_word(language_names(),a)
+  "add":give only_error(add_packages(a))
+  "remove":give only_error(remove_package(word_or_stop(a,0,"which package? for example: kin remove shapes")))
+  "into":give only_error(into_project(a.first??"",version,inside_file("agents")))
+  "install"
+   if a.empty:give only_error(install_kinetica(version,terminal_files()))
+   if a[0]=="off":give only_error(remove_kinetica(version))
+   stop_with("kin install   or   kin install off")
+  "update":give only_error(update_kinetica(a,version))
+  "new":stop_with("a project is made with `kin into NAME`")
+  "doubleclick":stop_with("`kin install` does this now: a double click runs .kinx")
+  "learn":kin.host("write",learn_text(all_guides(),a.join(" ")))
+  "explain"
+   code=word_or_stop(a,0,"which error? for example: kin explain E204")
+   t=explain_error(all_guides(),code)
+   if t==none:stop_with("no error is called {code}")
+   say t??""
+  # One of our short commands inside a line for `cmd`; they exist only in our shell.
+  "word"
+   if env("KIN_SHELL")==none:give unknown_command(w)
+   # `-in`: the text comes from the command before `|`.
+   input=(a.first??"")=="-in"
+   b=input?a[1..]:a
+   give run_our_word(word_or_stop(b,0,"which word?"),b[1..],input,version)
+  "do":give do_word(a)
+  "job":give job_process(parse_int(a.first??"")??0,version)
+  "doc":give doc_word(a.first??"")
+  "debug-server":give serve_editor()
+  "help":say HELP
+  "--help":say HELP
+  "-h":say HELP
+  "version":say "kin {version}"
+  "--version":say "kin {version}"
+  else
+   if ["bg","jobs","wait","out","stop"].contains(w):give run_jobs(w,a)
+   give unknown_command(w)
+ give 0
+
+to terminal_files()->{text:text}
+ m:{text:text}={}
+ each f in inside_files("terminal"):m[f.name]=f.text
+ give m

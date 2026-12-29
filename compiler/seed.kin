@@ -1,8 +1,5 @@
-# The compiler and the commands as a part of kin.exe, which asks them with a text and gets a text.
+# The compiler and the commands as a part of kin.exe: the whole of `kin` but its engine.
 # `kin parts seed` makes the file compiler/kin.seed from this.
-use desk
-use ../commands/run
+use ../commands/main
 
-start
- request=kin.host("request","")
- kin.host("answer",request.starts_with("command"+FIELD)?run_command(request):answer(request))
+start:kin.host("answer",kin_main(args()).join(SECTION))

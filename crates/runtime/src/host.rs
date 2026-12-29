@@ -1,21 +1,16 @@
-//! What the compiler written in Kinetica asks the program around it: `kin.host(what, text)`.
+//! What the compiler and the commands in Kinetica ask the program around it: `kin.host(what, text)`.
 
 use crate::{P, mk_str, st};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::mpsc::{Sender, channel};
 
-static REQUEST: Mutex<String> = Mutex::new(String::new());
 static ANSWER: Mutex<Option<String>> = Mutex::new(None);
 
-static BUSY: Mutex<()> = Mutex::new(());
 thread_local!(static MINE: RefCell<Option<Sender<String>>> = const { RefCell::new(None) });
 
-/// Runs the compiler, whose code starts at `code`, with a request. An error is a bug in the compiler.
-pub fn ask(request: String, code: usize) -> Result<String, String> {
-    let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-    *REQUEST.lock().unwrap() = request;
-    *ANSWER.lock().unwrap() = None;
+/// Runs the compiler and the commands, whose code starts at `code`. An error is a bug in them.
+pub fn ask(code: usize) -> Result<String, String> {
     let (tx, rx) = channel();
     let run = move || {
         // It ends with the thread, so that the other side stops waiting.
@@ -36,6 +31,12 @@ pub fn here() -> bool {
 /// An error in the thread of the compiler.
 pub fn broke(text: &str) -> bool {
     MINE.with_borrow(|m| m.as_ref().is_some_and(|tx| tx.send(text.into()).is_ok()))
+}
+
+/// Answers to questions that only kin.exe knows.
+static MORE: std::sync::OnceLock<fn(&str, &str) -> String> = std::sync::OnceLock::new();
+pub fn more(f: fn(&str, &str) -> String) {
+    let _ = MORE.set(f);
 }
 
 /// Grows with every ctrl+c.
@@ -65,7 +66,6 @@ fn fetch(t: &str) -> Result<u32, String> {
 /// The checks of texts that the runtime reads itself. "" means that all is well.
 fn look(what: &str, t: &str) -> String {
     match what {
-        "request" => std::mem::take(&mut *REQUEST.lock().unwrap()),
         "stops" => STOPS.load(std::sync::atomic::Ordering::Relaxed).to_string(),
         "keep" => std::mem::replace(&mut *KEPT.lock().unwrap(), t.into()),
         "kept" => KEPT.lock().unwrap().clone(),
@@ -95,7 +95,7 @@ fn look(what: &str, t: &str) -> String {
         "colors" => crate::draw::COLORS.iter().map(|c| c.0).collect::<Vec<_>>().join(" "),
         "path" => crate::draw::svg_path(t).1.map_or(String::new(), |(i, e)| format!("{i} {e}")),
         "pattern" => crate::pattern::Pattern::new(t).err().map_or(String::new(), |(i, e)| format!("{i} {e}")),
-        _ => String::new(),
+        _ => MORE.get().map_or(String::new(), |f| f(what, t)),
     }
 }
 pub extern "C" fn host(what: P, t: P) -> P {

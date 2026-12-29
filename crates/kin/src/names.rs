@@ -446,34 +446,3 @@ pub const STR_METHODS: &[(&str, &str, &str, &str)] = &[
     ("pad_left", "int", "text", "str_pad_left"),
     ("pad_right", "int", "text", "str_pad_right"),
 ];
-
-/// The closest known name, if it is close enough to be a typo.
-pub fn closest<'a>(name: &str, all: impl Iterator<Item = &'a str>) -> Option<String> {
-    /// Edit distance where swapping two neighbors counts as one mistake.
-    fn dist(a: &str, b: &str) -> usize {
-        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-        let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
-        for i in 0..=a.len() {
-            for j in 0..=b.len() {
-                d[i][j] = if i == 0 || j == 0 {
-                    i + j
-                } else {
-                    let mut m = (d[i - 1][j - 1] + (a[i - 1] != b[j - 1]) as usize).min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
-                    if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                        m = m.min(d[i - 2][j - 2] + 1);
-                    }
-                    m
-                }
-            }
-        }
-        d[a.len()][b.len()]
-    }
-    let limit = match name.chars().count() {
-        0..=2 => 0,
-        3..=5 => 1,
-        _ => 2,
-    };
-    let mut v: Vec<(usize, &str)> = all.map(|n| (dist(name, n), n)).filter(|x| x.0 <= limit && x.0 > 0).collect();
-    v.sort();
-    v.first().map(|x| x.1.to_string())
-}

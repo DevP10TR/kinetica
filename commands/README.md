@@ -10,11 +10,17 @@
 | `kin do`, `bg`, `jobs`, `wait`, `out`, `stop` | `jobs.kin` |
 | `kin into`, `kin install` | `setup.kin` |
 | `kin update` | `update.kin` |
+| `kin check`, `fix`, `short`, `nice`, `read`, `edit`, `convert` | `program.kin` |
+| `kin live`, `kin hook`, `kin check --editor` | `live.kin` |
+| `kin run`, `debug`, `test`, `build`, `open`, `code`, `doc` | `start.kin` |
+| the shell | `prompt.kin` |
+| what a line in the shell means | `meaning.kin` |
+| typing a line: history, tab, jobs below | `typing.kin` |
+| one PowerShell that stays | `session.kin` |
+| `kin debug-server`, for VS Code and others | `debugger.kin` |
 | what they ask Windows for | `windows.kin` |
 | paths and programs, for all of them | `places.kin` |
 
-`run.kin` gets the name of a command and its words from `kin.exe`. All of this is compiled into the same file as the compiler, `compiler/kin.seed`: after a change make it again, as [the compiler](../compiler/README.md) tells.
+`main.kin` gets the words after `kin`. When a program has to run it gives finished code to the engine in `kin.exe` (`crates/kin/src/engine.rs`), which makes machine code of it. All of this is compiled into the same file as the compiler, `compiler/kin.seed`: after a change make it again, as [the compiler](../compiler/README.md) tells.
 
 `kin test commands/tests.kin` runs their tests.
-
-The other commands are still in Rust, in `crates/kin/src`.

@@ -1,0 +1,309 @@
+# `kin debug-server`: the debugger for editors, in the protocol that VS Code and many others speak
+# (DAP: JSON with its length before it). The program itself is a process of its own; it tells
+# over a connection where it stands (see crates/runtime/src/debug.rs).
+use start
+use session
+
+to CreatePipe(read_:uint,write_:uint,security:uint,size:int)->flag from "kernel32.dll"
+to PeekNamedPipe(h:uint,m:uint,size:int,done:uint,there:uint,left_:uint)->flag from "kernel32.dll"
+to win_listen(s:uint,n:int)->int from "ws2_32.dll listen"
+to win_accept(s:uint,address:uint,size:uint)->uint from "ws2_32.dll accept"
+to win_receive(s:uint,m:uint,size:int,flags:int)->int from "ws2_32.dll recv"
+to win_send(s:uint,t:text,size:int,flags:int)->int from "ws2_32.dll send"
+
+# Bytes that come from somewhere, given out as whole lines.
+thing Incoming
+ h:uint
+ socket:flag=false
+ rest:[int]=[]
+ open:flag=true
+
+thing Stopped_call(file:text,line:int,name:text)
+thing Stopped_value(name:text,value:text)
+
+thing Debugger
+ seq:int=0
+ # Lines where the editor wants to stop, by file.
+ wanted:{text:[int]}={}
+ launch:text="\{}"
+ process_:uint=0
+ out:Incoming=Incoming(h:0,open:false)
+ errors:Incoming=Incoming(h:0,open:false)
+ door:uint=0
+ talk_:Incoming=Incoming(h:0,socket:true,open:false)
+ # What the program is telling, and its last stop.
+ calls_now:[Stopped_call]=[]
+ values_now:[Stopped_value]=[]
+ calls:[Stopped_call]=[]
+ values:[Stopped_value]=[]
+ # The first stop is for us: there it is told all lines, of all its files.
+ first:flag=true
+
+to send_message(mut d:Debugger,body:text)
+ d.seq+=1
+ t="\{\"seq\":{d.seq},{body}\}"
+ kin.host("write","Content-Length: {t.bytes.len}\r\n\r\n{t}")
+
+to send_event(mut d:Debugger,name:text,body:text):d.send_message("\"type\":\"event\",\"event\":\"{name}\",\"body\":{body}")
+
+# Lines that have come by now. The last one can be without an end when there will be no more.
+to new_lines(mut c:Incoming)->[text]
+ if not c.open:give []
+ out:[text]=[]
+ m=dll.memory(8200)
+ n=dll.memory(8)
+ count=1
+ while count>0
+  count=0
+  if c.socket
+   count=win_receive(c.h,m,8192,0)
+   # 10035: nothing there yet.
+   if count==0 or count<0 and dll.error()!=10035:c.open=false
+  else if not PeekNamedPipe(c.h,0,0,0,n,0):c.open=false
+  else if dll.read(n,4)>0
+   if ReadFile(c.h,m,8192,n,0):count=dll.read(n,4)
+   else:c.open=false
+  each i in 0..count
+   b=dll.read(m+uint(i),1)&255
+   c.rest.push(b)
+   if b==10
+    out.push(from_bytes(c.rest))
+    c.rest=[]
+ if not c.open and not c.rest.empty
+  out.push(from_bytes(c.rest))
+  c.rest=[]
+ dll.free(m)
+ dll.free(n)
+ give out
+
+# Text of a program that writes something else than UTF-8 is shown as far as possible.
+to from_bytes(b:[int])->text:give bytes_text(b)??b.map(it<128?chr(it):"\u{fffd}").join("")
+
+# The next message of the editor: "" when there is none yet, none at the end.
+to next_message(input:uint)->text?
+ n=dll.memory(8)
+ there=PeekNamedPipe(input,0,0,0,n,0)
+ size=dll.read(n,4)
+ if not there or size==0
+  dll.free(n)
+  if there:give ""
+  give none
+ # An editor sends a message in one go, so its rest is on the way.
+ size=0
+ head=""
+ one=dll.memory(2)
+ while true
+  if not ReadFile(input,one,1,n,0) or dll.read(n,4)==0
+   dll.free(n)
+   dll.free(one)
+   give none
+  c=chr(dll.read(one,1)&127)
+  if c!="\n"
+   head+=c
+   continue
+  l=head.trim
+  head=""
+  if l=="":break
+  if l.lower.starts_with("content-length:"):size=parse_int(l[15..])??0
+ dll.free(one)
+ if size<=0 or size>67108864
+  dll.free(n)
+  give none
+ m=dll.memory(size+4)
+ have=0
+ while have<size
+  if not ReadFile(input,m+uint(have),size-have,n,0) or dll.read(n,4)==0:break
+  have+=dll.read(n,4)
+ t=dll.read_text(m,false)
+ dll.free(m)
+ dll.free(n)
+ if have<size:give none
+ give t
+
+to say_to_program(d:Debugger,line:text):if d.talk_.open:win_send(d.talk_.h,line+"\n",line.bytes.len+1,0)
+
+# Undoes the signs for a new line, a tab and a backslash.
+to plain_field(s:text)->text
+ out:[text]=[]
+ cs=s.chars
+ i=0
+ while i<cs.len
+  if cs[i]=="\\" and i+1<cs.len
+   i+=1
+   out.push(cs[i]=="n"?"\n":cs[i]=="t"?"\t":cs[i])
+  else:out.push(cs[i])
+  i+=1
+ give out.join("")
+
+to slashes(p:text)->text:give p.replace("\\","/")
+
+# A pipe whose other end a program can have: ours, and its.
+to pipe_from_program()->(uint,uint)
+ m=dll.memory(16)
+ security=dll.memory(24)
+ dll.write(security,4,24)
+ dll.write(security+16,4,1)
+ CreatePipe(m,m+8,security,0)
+ ours=uint(dll.read(m,8))
+ its=uint(dll.read(m+8,8))
+ SetHandleInformation(ours,1,0)
+ dll.free(m)
+ dll.free(security)
+ give ours,its
+
+# A place on this computer where the program can reach us: the socket and its number.
+to open_door()->(uint,int)
+ start_net()
+ s=win_socket(2,1,6)
+ m=own_port(0)
+ win_bind(s,m,16)
+ win_listen(s,1)
+ size=dll.memory(4)
+ dll.write(size,4,16)
+ win_name_of(s,m,size)
+ port=(dll.read(m+2,1)&255)*256+(dll.read(m+3,1)&255)
+ dll.write(size,4,1)
+ win_set(s,0x8004667e,size)
+ dll.free(m)
+ dll.free(size)
+ # The program must not have it, or it stays open after us.
+ SetHandleInformation(s,1,0)
+ give s,port
+
+# Starts the program: "" or why not.
+to begin_program(mut d:Debugger)->text
+ file=full_path(json.get(d.launch,"program")??"")
+ door,port=open_door()
+ d.door=door
+ out_ours,out_its=pipe_from_program()
+ err_ours,err_its=pipe_from_program()
+ set_env("KIN_DEBUG_EDITOR",text(port))
+ set_env("NO_COLOR","1")
+ handles=[empty_input(),out_its,err_its]
+ kin.host("flush","")
+ d.process_=start_with(our_line(["debug",file,"--"]+json.items(d.launch,"args")),json.get(d.launch,"cwd")??"",handles)
+ close_all(handles)
+ if d.process_==0:give "cannot start the program"
+ d.out=Incoming(h:out_ours)
+ d.errors=Incoming(h:err_ours)
+ give ""
+
+to all_stops(d:Debugger)->[text]
+ v:[text]=[]
+ each f in d.wanted.keys:each l in d.wanted[f]:v.push("stop {slashes(f)}:{l}")
+ give v
+
+to hear_program(mut d:Debugger,line:text)
+ f=line.trim_end.split("\t").map(plain_field(it))
+ match f[0]
+  "stop"
+   d.calls_now=[]
+   d.values_now=[]
+  "call":if f.len==4:d.calls_now.push(Stopped_call(file:full_path(f[1]),line:parse_int(f[2])??0,name:f[3]))
+  "var":if f.len==3:d.values_now.push(Stopped_value(name:f[1],value:f[2]))
+  "ready"
+   d.calls=d.calls_now
+   d.values=d.values_now
+   waits=true
+   if d.first
+    d.first=false
+    stops=all_stops(d)
+    each s in stops:d.say_to_program(s)
+    here=d.calls.empty?"":"stop {slashes(d.calls[0].file)}:{d.calls[0].line}"
+    # Its first line is a stop only when somebody wants it.
+    waits=stops.contains(here) or json.get(d.launch,"stopOnEntry")=="true"
+    if not waits:d.say_to_program("go")
+   if waits:d.send_event("stopped","\{\"reason\":\"step\",\"threadId\":1,\"allThreadsStopped\":true\}")
+  else:d.first=d.first
+
+to end_program(d:Debugger):if d.process_!=0:TerminateProcess(d.process_,1)
+
+# Answers one question of the editor; false when it says goodbye.
+to answer_editor(mut d:Debugger,m:text)->flag
+ what=json.get(m,"command")??""
+ bad=""
+ body="null"
+ match what
+  "initialize":body="\{\"supportsConfigurationDoneRequest\":true,\"supportsTerminateRequest\":true,\"supportsEvaluateForHovers\":true\}"
+  "launch":d.launch=json.get(m,"arguments")??"\{}"
+  "setBreakpoints"
+   f=full_path(json.get(m,"arguments.source.path")??"")
+   lines_:[int]=json.items(m,"arguments.breakpoints").map(parse_int(json.get(it,"line")??"")??0)
+   body="\{\"breakpoints\":["+lines_.map("\{\"verified\":true,\"line\":{it}\}").join(",")+"]\}"
+   # While the program stands it can be told at once; one that runs learns it at its next stop.
+   each l in d.wanted.get(f)??[]:d.say_to_program("clear {slashes(f)}:{l}")
+   each l in lines_:d.say_to_program("stop {slashes(f)}:{l}")
+   d.wanted[f]=lines_
+  "configurationDone":bad=d.begin_program()
+  "threads":body="\{\"threads\":[\{\"id\":1,\"name\":\"program\"\}]\}"
+  "stackTrace"
+   v:[text]=[]
+   each i in 0..d.calls.len
+    c=d.calls[i]
+    v.push("\{\"id\":{i+1},\"name\":{json.write(c.name)},\"line\":{c.line},\"column\":1,\"source\":\{\"name\":{json.write(last_name(c.file))},\"path\":{json.write(c.file)}\}\}")
+   body="\{\"totalFrames\":{v.len},\"stackFrames\":[{v.join(",")}]\}"
+  # Only the innermost call has its variables.
+  "scopes":body=json.get(m,"arguments.frameId")=="1"?"\{\"scopes\":[\{\"name\":\"Variables\",\"variablesReference\":1,\"expensive\":false\}]\}":"\{\"scopes\":[]\}"
+  "variables":body="\{\"variables\":["+d.values.map("\{\"name\":{json.write(it.name)},\"value\":{json.write(it.value)},\"variablesReference\":0\}").join(",")+"]\}"
+  "evaluate"
+   name=(json.get(m,"arguments.expression")??"").trim
+   if let v=d.values.find(it.name==name):body="\{\"result\":{json.write(v.value)},\"variablesReference\":0\}"
+   else:bad="only the name of a variable can be shown"
+  "continue"
+   body="\{\"allThreadsContinued\":true\}"
+   d.say_to_program("go")
+  "next":d.say_to_program("next")
+  "stepIn":d.say_to_program("in")
+  "stepOut":d.say_to_program("out")
+  "terminate":end_program(d)
+  "disconnect":end_program(d)
+  else:bad="{what} is not known here"
+ d.send_message("\"type\":\"response\",\"request_seq\":{json.get(m,"seq")??"0"},\"command\":{json.write(what)},\"success\":{bad==""},"+(bad==""?"\"body\":"+body:"\"message\":"+json.write(bad)))
+ if what=="launch":d.send_event("initialized","null")
+ give what!="disconnect"
+
+# Everything that the program did since the last look. True when something happened.
+to look_at_program(mut d:Debugger)->flag
+ if d.process_==0:give false
+ ended=WaitForSingleObject(d.process_,0)==0
+ busy=false
+ if not d.talk_.open and d.first and not ended
+  s=win_accept(d.door,0,0)
+  if s!=NO_HANDLE
+   m=dll.memory(4)
+   dll.write(m,4,1)
+   win_set(s,0x8004667e,m)
+   dll.free(m)
+   d.talk_=Incoming(h:s,socket:true)
+ told=new_lines(mut d.talk_)
+ each l in told:d.hear_program(l)
+ out=new_lines(mut d.out)
+ each l in out:d.send_event("output","\{\"category\":\"stdout\",\"output\":{json.write(l)}\}")
+ errors=new_lines(mut d.errors)
+ each l in errors:d.send_event("output","\{\"category\":\"stderr\",\"output\":{json.write(l)}\}")
+ busy=not (told.empty and out.empty and errors.empty)
+ if ended and not busy
+  code=exit_code(d.process_)
+  if d.talk_.h!=0:win_close(d.talk_.h)
+  win_close(d.door)
+  close_all([d.process_,d.out.h,d.errors.h])
+  d.process_=0
+  d.send_event("exited","\{\"exitCode\":{code}\}")
+  d.send_event("terminated","null")
+ give busy
+
+to serve_editor()->int
+ d=Debugger()
+ input=GetStdHandle(-10)
+ quiet=0
+ while true
+  m=next_message(input)
+  if m==none:break
+  if m!="":if not d.answer_editor(m??""):break
+  if d.look_at_program() or m!="":quiet=0
+  else
+   quiet+=1
+   # Quick while somebody steps, and cheap while nobody does.
+   sleep(quiet<200?1:10)
+ end_program(d)
+ give 0

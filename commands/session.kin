@@ -1,0 +1,100 @@
+# One PowerShell that stays: its variables, functions and modules live as long as the shell. It
+# shares our console; lines and answers go through a pipe.
+use meaning
+
+to ReadFile(h:uint,m:uint,size:int,done:uint,later:uint)->flag from "kernel32.dll"
+
+thing Session
+ process_:uint=0
+ pipe_:uint=0
+ count:int=0
+
+# What another program left of the variables and the folder is ours from now on.
+to take_over(folder:text,variables:[text])
+ if folder!="" and folder!=current_dir():go_folder(folder)
+ new:{text:text}={}
+ each l in variables
+  if let i=l[1..].find("="):new[l[..i+1]]=l[i+2..]
+ if new.empty:give
+ have:{text:flag}={}
+ each n in new.keys:have[n.upper]=true
+ each l in all_variables()
+  n=l[..l.find("=")??0]
+  if not have.contains(n.upper):set_variable(n,"")
+ each n in new.keys
+  if n.upper!="PROMPT" and not n.starts_with("=") and env(n)!=new[n]:set_variable(n,new[n])
+
+# A file of Windows that swallows and gives nothing.
+to empty_input()->uint
+ security=dll.memory(24)
+ dll.write(security,4,24)
+ dll.write(security+16,4,1)
+ h=CreateFileW("NUL",0x80000000,3,security,3,0,0)
+ dll.free(security)
+ give h
+
+to begin_session(mut s:Session)->flag
+ s.count+=1
+ name="kin-{GetCurrentProcessId()}-{s.count}-{windows_now()}"
+ set_env("KIN_PS",inside_file("session").replace("@NAME@",name))
+ kin.host("flush","")
+ handles=[-10,-11,-12].map(lent_handle(it))
+ # The next lines in there are for us.
+ if not is_console(-10)
+  close_all(handles[..1])
+  handles[0]=empty_input()
+ s.process_=start_with("powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command \"Invoke-Expression $env:KIN_PS\"","",handles)
+ close_all(handles)
+ set_variable("KIN_PS","")
+ if s.process_==0:give false
+ from=clock()
+ while clock()-from<30000.0
+  h=CreateFileW("\\\\.\\pipe\\{name}",0xC0000000,0,0,3,0,0)
+  if h!=NO_HANDLE
+   s.pipe_=h
+   give true
+  if WaitForSingleObject(s.process_,10)==0:break
+ say "cannot talk to PowerShell"
+ end_session(mut s)
+ give false
+
+to end_session(mut s:Session)
+ if s.process_!=0:TerminateProcess(s.process_,1)
+ close_all([s.pipe_,s.process_])
+ s.pipe_=0
+ s.process_=0
+
+# One line from a pipe; "" when the other side is gone.
+to line_from(pipe_:uint)->text
+ m=dll.memory(4100)
+ n=dll.memory(4)
+ out:[text]=[]
+ done=false
+ while not done
+  dll.write(n,4,0)
+  if not ReadFile(pipe_,m,4096,n,0) or dll.read(n,4)==0:break
+  dll.write(m+uint(dll.read(n,4)),1,0)
+  t=dll.read_text(m,false)
+  out.push(t)
+  done=t.ends_with("\n")
+ dll.free(m)
+ dll.free(n)
+ give done?out.join(""):""
+
+# Runs a line and takes over the folder and the variables that it leaves. With `only_if`, runs it
+# when PowerShell knows a command of that name; none when it does not. Gives the exit code.
+to in_power_shell(mut s:Session,line:text,only_if:text)->int?
+ if s.pipe_==0 and not begin_session(mut s):give 1
+ sent=base64(([current_dir(),line.replace("\0",""),only_if]+all_variables()).join("\0").bytes)+"\n"
+ n=dll.memory(4)
+ ok=WriteFile(s.pipe_,sent,sent.len,n,0)
+ dll.free(n)
+ answer_=ok?line_from(s.pipe_):""
+ if answer_==""
+  # `exit` or ctrl+c ended it; the next line starts a new one.
+  end_session(mut s)
+  say "PowerShell has ended; its variables are gone"
+  give 1
+ f=(bytes_text(from_base64(answer_.trim)??[])??"").split("\0")
+ if f.len>1:take_over(f[1],f[2..])
+ give parse_int(f[0])

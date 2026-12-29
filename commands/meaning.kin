@@ -1,0 +1,217 @@
+# What a line in the shell means: code, one of our commands, a link, or something of Windows.
+use start
+use links
+
+# Commands of `kin` that need no `kin` in front.
+const KIN_WORDS=["run","debug","check","fix","build","live","learn","explain","into","install","update","version","doc","test","short","nice"]
+# Our own words: files, the background, the computer.
+const FIRST_WORDS=["go","up","show","add","copy","bin","bg","jobs","wait","out","stop"]
+const MORE_WORDS=["move","name","find","files","open","size","programs","end","net","get","now","info","set"]
+const SHELL_WORDS=["help","exit","clear","link","links","unlink"]
+const CODE_WORDS=["to","thing","kind","use","each","repeat","say","give","fn","struct","enum","match","const","import","if","else","while","for","return","break","continue","not","true","false","none","animate","print","let","def","class"]
+const OPERATORS=["=","+=","-=","*=","/=","%=","==","!=","<=",">=","+","*","/","%","and","or","??"]
+# What the program `go` of the Go language can do.
+const GO_LANGUAGE=["build","run","test","mod","get","fmt","vet","install","version","env","doc","generate","tool","work","clean","list","help"]
+# What `cmd` knows without a program.
+const CMD_WORDS=["assoc","call","chcp","copy","date","del","dir","echo","erase","ftype","md","mkdir","mklink","move","path","pause","popd","pushd","rd","rem","ren","rename","rmdir","set","start","time","title","type","ver","verify","vol"]
+# Short names of PowerShell, used when there is no program with that name.
+const POWER_WORDS=["ls","cat","rm","cp","mv","ps","kill","pwd","touch","man","history","gc","gci","ii","iwr","irm","iex","sls","gps","gsv","select","sort","measure","tee","wget","curl","echo","sleep"]
+const POWER_VERBS=["get","set","new","remove","start","stop","restart","write","read","select","out","import","export","invoke","test","add","clear","copy","move","rename","convertto","convertfrom","format","where","foreach","sort","measure","resolve","split","join","expand","compress","enable","disable","install","uninstall","find","update","save","show","wait","enter","exit","register","unregister","unblock","push","pop","compare","group","tee","suspend","resume"]
+# What somebody may type out of habit, and what it is called here.
+const HABITS={"dir":"show","ls":"show","tree":"files","cat":"show FILE","type":"show FILE","more":"show FILE","cd":"go FOLDER","chdir":"go FOLDER","pwd":"show","mkdir":"add FOLDER","md":"add FOLDER","del":"bin FILE","rm":"bin FILE","erase":"bin FILE","rmdir":"bin FOLDER","rd":"bin FOLDER","cp":"copy FILE PLACE","xcopy":"copy FILE PLACE","mv":"move FILE PLACE","ren":"name FILE NEW","rename":"name FILE NEW","grep":"find TEXT","findstr":"find TEXT","where":"links","which":"links","start":"open FILE","explorer":"open FOLDER","tasklist":"programs","ps":"programs","taskkill":"end PROGRAM","kill":"end PROGRAM","ping":"net ADDRESS","ipconfig":"net","curl":"get ADDRESS","wget":"get ADDRESS FILE","date":"now","time":"now","systeminfo":"info","ver":"info","env":"set","export":"set NAME = VALUE","echo":"say \"text\"","print":"say \"text\"","sleep":"wait 5s","timeout":"wait 5s","cls":"clear","alias":"link NAME = FILE","man":"learn TOPIC"}
+
+to is_our_word(w:text)->flag:give FIRST_WORDS.contains(w) or MORE_WORDS.contains(w)
+
+# The first word of a line and the rest. A quoted path is one word.
+to cut_word(line:text)->(text,text)
+ if line.starts_with("\"")
+  if let i=line[1..].find("\""):give line[1..i+1],line[i+2..]
+ w=first_word(line)
+ give w,line[w.len..]
+
+# The name at the start of a line, and what follows it.
+to cut_name(line:text)->(text,text)
+ n=0
+ cs=line.chars
+ while n<cs.len and (cs[n].is_letters or cs[n].is_digits or cs[n]=="_"):n+=1
+ give line[..n],line[n..]
+
+to words_in(s:text)->[text]:give s.replace("\t"," ").replace("\n"," ").split(" ").filter(it!="")
+
+to starts_any(s:text,all:[text])->flag:give all.any(s.starts_with(it))
+
+to is_code_line(line:text,names:{text:flag})->flag
+ name,after=cut_name(line)
+ next=words_in(after).first??""
+ if CODE_WORDS.contains(name) or names.contains(name) or after.starts_with(": "):give true
+ give name!="" and (starts_any(after,["(","[","=","+"]) or OPERATORS.contains(next))
+
+# Places of `| < > &` outside of quotation marks.
+to joints(line:text)->[int]
+ out:[int]=[]
+ inside_quotes=false
+ cs=line.chars
+ each i in 0..cs.len
+  if cs[i]=="\"":inside_quotes=not inside_quotes
+  if not inside_quotes and "|<>&".contains(cs[i]):out.push(i)
+ give out
+
+# A line in its parts: the sign before each one, and the part itself.
+thing Piped(sign:text,part:text)
+to piped(line:text)->[Piped]
+ out:[Piped]=[]
+ from=0
+ each till in joints(line)+[line.len]
+  p=line[from..till]
+  t=p
+  while t!="" and "|& \t".contains(t[..1]):t=t[1..]
+  out.push(Piped(sign:p[..p.len-t.len],part:t))
+  from=till
+ give out
+
+# Whether a line with one of our first words is for us and not for Windows.
+to is_for_us(line:text)->flag
+ w,rest=cut_word(line.trim)
+ a=line_words(rest)
+ if w=="go":give not (a.len>0 and GO_LANGUAGE.contains(a[0]) and find_program("go")!=none)
+ # The old `copy` with options, patterns and `a+b` stays.
+ if w=="copy":give not a.any(it.starts_with("/") or it.contains("*") or it.contains("?") or it.contains("+"))
+ give FIRST_WORDS.contains(w)
+
+# A line where our words work together with others: `show | findstr kin`; "" when it has only one part.
+to with_our_words(line:text)->text
+ v=piped(line)
+ if v.len<2:give ""
+ out=""
+ each p in v
+  w,_=cut_word(p.part)
+  out+=p.sign
+  if FIRST_WORDS.contains(w) and is_for_us(p.part) and not starts_any(p.part,["<",">"]):out+="\"{program_path()}\" word "
+  out+=p.part
+ give out
+
+# Things that only PowerShell says.
+to is_power_shell(line:text)->flag
+ w=""
+ cs=line.chars
+ while w.len<cs.len and (cs[w.len].is_letters or cs[w.len].is_digits):w+=cs[w.len]
+ brace=line.contains("\{")
+ if brace and ["function","foreach","switch","try","filter","param"].contains(w):give true
+ if brace and ["if","while","for","do"].contains(w) and starts_any(line[w.len..].trim_start,["(","\{"]):give true
+ give line.starts_with("[") and line.contains("]::") or line.starts_with("@(") or line.starts_with("@\{")
+
+# Whether brackets are still open, so that more lines follow.
+to has_open_brackets(line:text)->flag
+ n=0
+ mark=""
+ each c in line.chars
+  if mark!=""
+   if c==mark:mark=""
+  else if c=="\"" or c=="'":mark=c
+  else if c=="\{" or c=="(":n+=1
+  else if c=="\}" or c==")":n-=1
+ give n>0
+
+to is_drive_word(low:text)->flag:give low.len==2 and low.ends_with(":")
+
+to is_number(s:text)->flag:give parse_num(s)!=none
+to starts_with_digit(s:text)->flag:give s!="" and is_digit(s[..1])
+
+# code, own, go, word, cmd, power, pipe or unknown; for cmd also the program, if there is one.
+to meaning_of(raw:text,names:{text:flag})->(text,text)
+ line=raw.trim
+ name,after=cut_name(line)
+ next=words_in(after).first??""
+ if is_power_shell(line):give "power",""
+ if is_code_line(line,names):give "code",""
+ w,_=cut_word(line)
+ # With other commands around it, `cmd` puts them together.
+ if FIRST_WORDS.contains(w) and is_for_us(line):give joints(line).empty?"word":"cmd",""
+ low=w.lower
+ if ["cd","chdir","cd..","cd\\","cd/","..","~"].contains(low) or is_drive_word(low):give "go",""
+ if KIN_WORDS.contains(w) or w=="kin" or is_program_name(w) and is_file(w):give "own",""
+ if CMD_WORDS.contains(low):give "cmd",""
+ if not is_number(w)
+  if let p=find_program(w):give "cmd",p
+ dash=low.find("-")??-1
+ cmdlet=dash>=0 and POWER_VERBS.contains(low[..dash]) and dash+1<low.len and low[dash+1..].chars.all(it.is_letters or it.is_digits)
+ if cmdlet or POWER_WORDS.contains(low) or starts_any(line,["$","&"]):give "power",""
+ path=w.contains("\\") or starts_any(w,["./","../"])
+ is_word=name!="" and not starts_with_digit(name)
+ many=is_word and next!="" and starts_any(after,[" ","-","."]) and not after.starts_with(". ") and not starts_any(next,["<",">"])
+ # `x.len()` with an unknown `x` is still code.
+ if not starts_any(line,["\"","[","(","\{"]) and (path or many and next!="-"):give after.starts_with(".") and after.contains("(")?"code":"unknown",""
+ if after.trim=="" and is_word:give "unknown",""
+ # `1..5 | % \{ $_ * 2 }`: code has no `|`.
+ give joints(line).any(line[it..it+1]=="|")?"power":"code",""
+
+# The same for the shell that a person uses: it knows our own commands and links, and none of Windows.
+to own_meaning(raw:text,names:{text:flag})->(text,text)
+ line=raw.trim
+ if is_code_line(line,names) or line.starts_with("$ "):give "code",""
+ w,_=cut_word(line)
+ one=joints(line).empty
+ if is_our_word(w):give one?"word":"pipe",""
+ low=w.lower
+ if low==".." or low=="~" or is_drive_word(low):give "go",""
+ if KIN_WORDS.contains(w) or w=="kin" or is_program_name(w) and is_file(w):give one?"own":"pipe",""
+ # A program that is named with its folder.
+ if w.contains("\\") or w.contains("/")
+  if let p=find_program(w):give one?"cmd":"pipe",one?p:""
+ k,_=meaning_of(line,names)
+ give k=="code"?"code":"unknown",""
+
+to all_our_words()->[text]:give SHELL_WORDS+KIN_WORDS+FIRST_WORDS+MORE_WORDS
+
+# `touch` is no help for `nosuch`.
+to is_like(m:text,w:text)->flag:give m!="" and (m[..1]==w[..1] or m[1..2]==w[..1])
+
+# What to say about a command that nobody knows.
+to unknown_word(w:text,names:[text])->text
+ if let h=HABITS.get(w.lower):give "no command `{w}`; here it is `{h}`"
+ if not w.contains("\\") and not w.contains("/") and find_program(w)!=none:give "`{w}` is not added here; type: link {w}"
+ m=closest(w,names+all_our_words())
+ give is_like(m,w)?"no command `{w}`; did you mean `{m}`?":"no command `{w}`; `help` shows them all"
+
+# What a mistyped command could be where the commands of Windows work too, or "".
+to meant_word(w:text,names:[text])->text
+ # First what people type most.
+ m=closest(w,["help","exit","clear","git","cargo","python","node","npm"]+names+KIN_WORDS+FIRST_WORDS)
+ if m=="":m=closest(w,CMD_WORDS+POWER_WORDS)
+ give is_like(m,w)?m:""
+
+# Files, commands and names for the word at the end of a text, and where that word begins.
+to words_after_tab(before:text,names:[text])->(int,[text])
+ in_quotes=before.count("\"")%2==1
+ start_=0
+ if in_quotes:start_=before.find_last("\"")??0
+ else:each c in [" ","(","|","&",">","<","=",","]:start_=max(start_,(before.find_last(c)??-1)+1)
+ # In the text of a program `\` has a meaning of its own, so `/` stays there.
+ head=before[..start_].trim_end
+ in_code=in_quotes and ["(",",","=","["].any(head.ends_with(it))
+ word=before[start_..]
+ while word.starts_with("\""):word=word[1..]
+ cut=max(word.find_last("\\")??-1,word.find_last("/")??-1)+1
+ folder=word[..cut]
+ part=word[cut..].lower
+ low=before.trim_start.lower
+ only_folders=low.starts_with("cd ") or low.starts_with("go ")
+ v:[text]=[]
+ each e in folder_entries(folder==""?".":typed_path(folder))??[]
+  if not e.name.lower.starts_with(part) or only_folders and not e.is_dir or part=="" and e.name.starts_with("."):continue
+  whole=(in_code?folder.replace("\\","/"):tidy_path(folder))+e.name
+  v.push(in_quotes or whole.contains(" ")?"\"{whole}\"":whole)
+ v.sort(it.lower)
+ fit=names.filter(it.lower.starts_with(part))
+ if cut==0 and part!=""
+  if start_==0
+   own=fit+all_our_words().filter(it.starts_with(part))
+   own.sort()
+   v=own+v
+  else:v+=fit
+ give start_,v.unique
+
+# Whether the whole line is only the name of a folder with `/` in it: then we go there.
+to is_folder_line(line:text)->flag
+ l=line.trim
+ give (l.contains("/") or l.contains("\\")) and not starts_any(l,["/","\\"]) and not "*?|><".chars.any(l.contains(it)) and is_folder(typed_path(l))

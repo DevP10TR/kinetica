@@ -1,4 +1,4 @@
-# Writes tokens and trees as text, to compare them with those of the compiler in Rust.
+# Writes tokens and trees as text.
 use tokens
 use tree
 

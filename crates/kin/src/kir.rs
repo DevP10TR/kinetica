@@ -109,18 +109,12 @@ pub struct Fun {
     /// Stack slots, in words.
     pub slots: Vec<usize>,
     pub blocks: Vec<Vec<I>>,
-    /// Called from the runtime, so it uses the C convention.
-    pub outside: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub funs: Vec<Fun>,
     pub lits: Vec<String>,
-    /// Names of constants that are built at run time.
-    pub consts: Vec<String>,
-    pub types: Vec<u8>,
-    pub entry: String,
 }
 
 // ---- what the compiler writes ----
@@ -170,9 +164,9 @@ pub fn read(s: &str) -> Option<Program> {
             }
             "fun" => {
                 let mut v = rest.splitn(3, ' ');
-                let (ret, outside, name) = (v.next()?, v.next()?, v.next()?);
+                let (ret, _, name) = (v.next()?, v.next()?, v.next()?);
                 let ret = (ret != "-").then(|| kind(ret.chars().next().unwrap()));
-                p.funs.push(Fun { name: name.into(), params: vec![], ret, regs: vec![], slots: vec![], blocks: vec![], outside: outside == "1" });
+                p.funs.push(Fun { name: name.into(), params: vec![], ret, regs: vec![], slots: vec![], blocks: vec![] });
                 continue;
             }
             _ => {}

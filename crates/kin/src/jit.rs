@@ -11,9 +11,9 @@ fn ty(k: Kind) -> Type {
     if k == Kind::F { types::F64 } else { types::I64 }
 }
 
-/// Compiles the program and returns the address of its entry function.
+/// Compiles the program and returns where each of its functions begins.
 /// The code stays in memory for the life of the process.
-pub fn compile(p: &Program) -> usize {
+pub fn compile(p: &Program) -> HashMap<String, usize> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").unwrap();
     flags.set("use_colocated_libcalls", "false").unwrap();
@@ -66,7 +66,7 @@ pub fn compile(p: &Program) -> usize {
         m.clear_context(&mut ctx);
     }
     m.finalize_definitions().unwrap();
-    let a = m.get_finalized_function(ids[p.entry.as_str()].0) as usize;
+    let a = ids.iter().map(|(n, f)| (n.to_string(), m.get_finalized_function(f.0) as usize)).collect();
     std::mem::forget(m);
     a
 }

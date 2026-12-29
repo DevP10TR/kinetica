@@ -1,0 +1,313 @@
+# `kin run`, `debug`, `test`, `build`, `open`, `code` and `doc`. The engine in kin.exe only gets
+# finished code: it makes machine code of it and starts it.
+use live
+
+to DuplicateHandle(p:uint,h:uint,q:uint,out:uint,rights:int,inherit:int,how:int)->flag from "kernel32.dll"
+to GetExitCodeProcess(h:uint,m:uint)->flag from "kernel32.dll"
+
+const WAIT_FOR_EVER=-1
+
+# A handle of ours that another program can use too, or 0.
+to lent_handle(n:int)->uint
+ m=dll.memory(8)
+ me:uint=NO_HANDLE
+ DuplicateHandle(me,GetStdHandle(n),me,m,0,1,2)
+ h=uint(dll.read(m,8))
+ dll.free(m)
+ give h
+
+# Starts a program with a line as Windows takes it: its process, or 0. `handles`: its input, output
+# and errors; without them it has no window and none of ours.
+to start_with(line:text,folder:text,handles:[uint])->uint
+ l=wide_memory(line)
+ d=folder==""?uint(0):wide_memory(folder)
+ m=dll.memory(104)
+ out=dll.memory(24)
+ dll.write(m,4,104)
+ own=not handles.empty
+ if own
+  dll.write(m+60,4,0x100)
+  each i in 0..3:dll.write(m+80+uint(i*8),8,int(handles[i]))
+ ok=CreateProcessW(0,l,0,0,own?1:0,own?0:0x08000000,0,d,m,out)
+ code=dll.error()
+ process_=uint(dll.read(out,8))
+ if ok:CloseHandle(uint(dll.read(out+8,8)))
+ each x in [l,m,out]:dll.free(x)
+ if d!=0:dll.free(d)
+ if not ok:say "cannot start it: Windows error {code}"
+ give process_
+
+to close_all(handles:[uint]):each h in handles:if h!=0:CloseHandle(h)
+
+# The same with our own input and output.
+to start_here(line:text,folder:text)->uint
+ # What we have said so far stands above what it says.
+ kin.host("flush","")
+ handles=[-10,-11,-12].map(lent_handle(it))
+ p=start_with(line,folder,handles)
+ close_all(handles)
+ give p
+
+to start_hidden(line:text)->uint:give start_with(line,"",[])
+
+to exit_code(p:uint)->int
+ m=dll.memory(4)
+ code=GetExitCodeProcess(p,m)?dll.read(m,4):1
+ dll.free(m)
+ give code
+
+# Runs a line and waits for it: its exit code.
+to run_line(line:text,folder:text="")->int
+ p=start_here(line,folder)
+ if p==0:give 1
+ WaitForSingleObject(p,WAIT_FOR_EVER)
+ code=exit_code(p)
+ CloseHandle(p)
+ give code
+
+# One word of a line for a program, the way C programs read them.
+to line_word(w:text)->text
+ if w!="" and not w.chars.any(it==" " or it=="\t" or it=="\""):give w
+ out="\""
+ slashes=0
+ each c in w.chars
+  if c=="\\":slashes+=1
+  else
+   if c=="\"":out+="\\".repeat(slashes+1)
+   slashes=0
+  out+=c
+ give out+"\\".repeat(slashes)+"\""
+
+to our_line(words:[text])->text:give "\"{program_path()}\" "+words.map(line_word(it)).join(" ")
+
+# ---- code for the engine ----
+
+thing Ready
+ code:text
+ types:text
+ sources:Sources
+ tests:[text]
+
+to translate(p:Program,s:Sources,funs:[TFunc],debug:flag)->Ready
+ w=Whole_(debug:debug)
+ lower_all(mut w,funs)
+ lines_=type_lines(mut w.types,p.env.things,p.env.kinds).join("\n")
+ give Ready(code:code_text(w),types:lines_,sources:s,tests:p.funs.filter(it.name.starts_with("test ")).map(it.name[5..]))
+
+# Checks a program that is about to run and translates it.
+to ready_program(env_:Names,s:Sources,debug:flag)->Ready
+ p=checked(env_,s)
+ if not report(s,debug?no_start(p)+p.out:p.out+no_start(p),false):exit(1)
+ give translate(p,s,p.funs.filter(not it.name.starts_with("test ")),debug)
+
+to engine_part(name:text,values:[text])->text:give ([name]+values).join(FIELD)
+to engine_parts(r:Ready)->[text]:give [engine_part("code",[r.code]),engine_part("types",[r.types]),engine_part("names",[names_of(r.sources).join("\t")])]
+
+# What kin.exe does after us: it runs the program.
+to and_run(r:Ready,words:[text])->[text]:give engine_parts(r)+[engine_part("args",words)]
+
+to run_program(env_:Names,file:text,words:[text])->[text]
+ give and_run(ready_program(env_,load_program(file),false),words)
+
+# `kin debug main.kin 12 30 [-- words for the program]`: stops at these lines, or at the first one.
+to debug_program(env_:Names,a:[text])->[text]
+ if a.empty:stop_with("which file? for example: kin debug main.kin")
+ end=a.len
+ each i in 0..a.len:if a[i]=="--" and end==a.len:end=i
+ s=load_program(a[0])
+ most=s.files[0].text.lines.len
+ stops:[text]=[]
+ each x in a[1..end]
+  n=parse_int(x)??0
+  if n<1 or n>most:stop_with("`{x}` is no line of {a[0]}; words for the program come after --")
+  stops.push(text(n))
+ r=ready_program(env_,s,true)
+ give and_run(r,a[end+1..])+[engine_part("stops",stops)]+s.files.map(engine_part("file",[it.name,it.text]))
+
+# ---- tests ----
+
+# Runs every `test "name"` of a file, or of all files in this folder. Only failures are told.
+to test_word(env_:Names,file:text,word:text)->int
+ files=[file]
+ if file=="":files=(folder_entries(".")??[]).filter(not it.is_dir and is_program_name(it.name)).map(it.name)
+ good=0
+ bad=0
+ each f in files
+  s=load_program(f)
+  if file=="" and not s.files[0].text.lines.any(it.starts_with("test \"")):continue
+  p=checked(env_,s)
+  if not report(s,p.out,false):give 1
+  r=translate(p,s,p.funs,false)
+  each n in r.tests
+   if not n.contains(word):continue
+   e=kin.host("try",(engine_parts(r)+[engine_part("entry",["test "+n]),engine_part("seconds",["60"])]).join(SECTION))
+   if e=="":good+=1
+   else
+    bad+=1
+    say "FAILED {n}"
+    say "  {e}"
+ if bad>0:say "{bad} failed, {good} passed"
+ else if good==0:say "there are no tests; write one: `test \"adds\"` and below it `expect 1 + 1 == 2`"
+ else:say_done("OK {good} tests",good==1?"1 test passed":"All {good} tests passed")
+ give bad>0?1:0
+
+# ---- a file of its own ----
+
+to llvm_text(r:Ready)->text
+ give write_llvm(read_code(kin.host("symbols","").lines.map("symbol "+it).join("\n")+"\nentry main\n"+r.code))
+
+# Whether the program has a window and no text of its own, so that it starts without a console.
+to has_only_window(r:Ready)->flag
+ calls:{text:flag}={}
+ each l in r.code.lines
+  if l.starts_with("rt "):if let i=l.find(" : "):calls[l[i+3..]]=true
+ v=calls.keys
+ uses=to(n:text) v.any(it.starts_with(n))
+ give (uses("window_") or uses("app_") and not uses("app_terminal")) and not uses("screen_") and not uses("shell_") and not uses("input")
+
+to build_word(env_:Names,a:[text])->int
+ file=""
+ out=""
+ i=0
+ while i<a.len
+  if a[i]=="-o"
+   i+=1
+   if i<a.len:out=a[i]
+  # Built programs are always optimized.
+  else if a[i]!="--release":file=a[i]
+  i+=1
+ if file=="":stop_with("which file? for example: kin build main.kin")
+ r=ready_program(env_,load_program(file),false)
+ if out==""
+  name=last_name(file)
+  out=file[..file.len-name.len]+(name.find_last(".")==none?name:name[..name.find_last(".")??0])+".exe"
+ parts=[engine_part("llvm",[llvm_text(r)]),engine_part("types",[r.types]),engine_part("names",[names_of(r.sources).join("\t")]),engine_part("out",[out]),engine_part("window",has_only_window(r)?["1"]:[""])]
+ e=kin.host("build",parts.join(SECTION))
+ if e!="":stop_with(e)
+ kb=(file_size(out)??0)/1024
+ say_done("OK {out} ({kb} KB)","Built {out}, {kb} KB")
+ give 0
+
+# `kin parts`: what is inside, for those who work on Kinetica itself.
+to parts_word(env_:Names,a:[text])->int
+ if a.len<2:stop_with("which file? for example: kin parts llvm main.kin")
+ s=load_program(a[1])
+ o=""
+ match a[0]
+  "llvm":o=llvm_text(ready_program(env_,s,false))
+  "code":o=ready_program(env_,s,false).code
+  "errors":o=checked(env_,s).out.map(shown_problem(it,names_of(s),0)+"\n").join("")
+  "seed"
+   if a.len<3:stop_with("where to? for example: kin parts seed compiler/seed.kin compiler/kin.seed")
+   e=kin.host("seed",seed_parts(env_,s,a[2]).join(SECTION))
+   if e!="":stop_with(e)
+   say "OK {a[2]} ({(file_size(a[2])??0)/1024} KB)"
+   give 0
+  else:stop_with("a part is code, errors, llvm or seed")
+ if a.len<3:kin.host("write",o)
+ else if not write_file(a[2],o):stop_with("cannot write {error()}")
+ give 0
+
+# The code of the compiler and of these commands. Its types get numbers of their own.
+to seed_parts(env_:Names,s:Sources,out:text)->[text]
+ p=checked(env_,s)
+ if not p.out.empty:stop_with(shown_problem(p.out[0],names_of(s),0))
+ own=parse_int(kin.host("own",""))??0
+ w=Whole_(first_const:own)
+ w.types.first=own
+ lower_all(mut w,p.funs.filter(not it.name.starts_with("test ")))
+ types=type_lines(mut w.types,p.env.things,p.env.kinds).join("\n")
+ r=Ready(code:code_text(w),types:types,sources:s,tests:[])
+ give [engine_part("llvm",[llvm_text(r)]),engine_part("types",[types]),engine_part("out",[out])]
+
+# ---- programs that kin.exe has inside ----
+
+# Runs a program that was opened with a double click: its window must not vanish with the message.
+to open_program(a:[text])->int
+ if a.empty:stop_with("which file? for example: kin open start.kinx")
+ p=full_path(a[0])
+ folder=no_end(folder_of(p))
+ # Like a .bat file, the program works in its own folder.
+ code=run_line(our_line(["run",p]+a[1..]),is_folder(folder)?folder:"")
+ say ""
+ say "{code==0?"Done.":"Stopped by an error."} Enter closes this window."
+ kin.host("flush","")
+ kin.host("line","")
+ give code
+
+# The editor: in this terminal, or in a window of its own.
+to editor_program(env_:Names,words:[text])->[text]
+ a=words
+ if a.len>0 and a[0]=="--window" and env("KIN_WINDOW")==none and env("KIN_CODE")==none
+  # The window goes on without the console it was started from.
+  set_env("KIN_CODE","1")
+  p=start_hidden(our_line(["code"]+a))
+  if p==0:exit(2)
+  CloseHandle(p)
+  give []
+ at=-1
+ each i in 0..a.len:if not a[i].starts_with("--"):at=i
+ if at>=0
+  a[at]=full_path(a[at])
+  # The terminal panel begins in the folder that is open.
+  SetCurrentDirectoryW(is_folder(a[at])?a[at]:folder_of(a[at]))
+ give and_run(ready_program(env_,sources_of("editor.kin",inside_file("editor")),false),a)
+
+# ---- the documentation ----
+# It is a website in Kinetica (docs/site.kin). A process without a window serves it, and ends when
+# nobody has read for an hour.
+
+to win_bind(s:uint,address:uint,size:int)->int from "ws2_32.dll bind"
+
+# An address of this computer for the functions of Windows; whoever asks lets it go.
+to own_port(port:int)->uint
+ m=dll.memory(16)
+ dll.write(m,2,2)
+ dll.write(m+2,1,port>>8)
+ dll.write(m+3,1,port&255)
+ dll.write(m+4,1,127)
+ dll.write(m+7,1,1)
+ give m
+
+to is_free_port(port:int)->flag
+ s=win_socket(2,1,6)
+ m=own_port(port)
+ ok=win_bind(s,m,16)==0
+ win_close(s)
+ dll.free(m)
+ give ok
+
+# Our own server answers this request in a way that no other one does.
+to is_our_server(port:int)->flag
+ if is_free_port(port):give false
+ place_=temporary("doc.txt")
+ a=kin.host("fetch","http://127.0.0.1:{port}/_kin\n{place_}")
+ if file_exists(place_):delete_file(place_)
+ give a=="405"
+
+to doc_word(topic:text)->int
+ book=inside_file("book")
+ path="/"
+ each p in ["/ref/{topic}","/{topic}"]:if book.contains("=== {p}\n"):path=p
+ start_net()
+ # The number belongs to the version, so that a new `kin` does not show old pages.
+ h=7
+ each b in book.bytes:h=(h*31+b)&0xffff_ffff
+ first=5400+h%900
+ port=0
+ each p in first..first+20:if port==0 and (is_free_port(p) or is_our_server(p)):port=p
+ if port==0:stop_with("no free port")
+ if not is_our_server(port)
+  p=start_hidden(our_line(["doc-server",text(port)]))
+  close_all([p])
+  t=clock()
+  while p!=0 and not is_our_server(port) and clock()-t<10000.0:sleep(20)
+  if not is_our_server(port):stop_with("cannot start the documentation")
+ url="http://127.0.0.1:{port}{path}"
+ say url
+ if env("KIN_NO_BROWSER")==none:ShellExecuteW(0,"open",url,0,0,1)
+ give 0
+
+to doc_program(env_:Names,port:text)->[text]
+ r=ready_program(env_,sources_of("site.kin",inside_file("site")),false)
+ give and_run(r,["serve",inside_file("book"),port])+[engine_part("quiet",["1"])]

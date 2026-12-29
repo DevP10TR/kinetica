@@ -30,12 +30,11 @@ start
   say "kin run main.kin tokens|tree|check FILE"
   exit(2)
  src=read_file(a[1])??""
- if src=="" and a[0]!="answer"
+ if src==""
   say "cannot read {a[1]}"
   exit(2)
  out=""
  match a[0]
-  "answer":out=answer(src)
   "tokens":out=all_tokens(src)
   "tree":out=whole_tree(src)
   else

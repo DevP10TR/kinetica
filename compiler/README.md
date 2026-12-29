@@ -29,6 +29,6 @@ If the change alters the code that programs get, make the seed twice: the second
 ## What is still in Rust
 
 - Cranelift, which makes machine code for `kin run`, and the way to LLVM (which is C++) for `kin build`.
-- The linker, the commands of `kin`, and the library that programs run on.
+- The linker, and the library that programs run on.
 
 The first compiler was written in Rust. It made the first seed and was removed when the one here had taken over all of its work; both had made this compiler byte for byte the same.

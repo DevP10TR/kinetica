@@ -1,0 +1,378 @@
+# The interactive shell: our commands, links, programs, and code whose definitions and variables
+# stay between entries.
+use typing
+use session
+use computer
+use jobs
+
+const SHELL_SLOTS=65536
+const BLOCK_WORDS=["to","thing","kind","each","repeat","fn","struct","enum","match","if","while","for"]
+const SHELL_HELP=r"""
+    Files       show, show FILE         what is in the folder, the text of a file
+                go FOLDER, go back, up  change the folder
+                add FOLDER              make a folder
+                copy, move, name, bin   copy, move, rename, put into the recycle bin
+                find TEXT, files NAME   look inside of files, look for a file; `size`
+                open FILE               in its program; also a folder or an address
+    Terminal    clear                   an empty screen (also Ctrl+L); `exit` ends
+                link git python         add programs from Windows; link NAME = FILE for any file
+                links, unlink NAME      what is added, take one away
+    Background  bg COMMAND, bg          run it in the background, what runs
+                wait 1, out 1, stop 1   wait for it, its output, end it; `wait 5s` is a pause
+    Computer    programs, end NAME      what runs, end it
+                net, net ADDRESS        the network, does it answer
+                get ADDRESS [FILE]      fetch from the internet
+                now, info, set          time, the computer, variables
+    Kinetica    run, check, build, fix, live, new, test, learn, doc, short, nice
+                x = 5, 2 + 2, to ...    code; an empty line ends a block
+    Between     show | find kin, find error > a.txt
+    """
+
+thing Kept_value(name:text,slot:int,ty:Ty)
+
+thing Shell
+ env:Names
+ defs:[Defined]=[]
+ vars:[Kept_value]=[]
+ next:int=0
+ # The memory of the variables.
+ slots:uint
+ # The types so far, and their lines in the table of the engine.
+ types:[Ty]=[]
+ lines_:[text]=[]
+ # Lines of types whose things have changed since. Running code may still use them.
+ old:[text]=[]
+ typing:Typing=Typing()
+ power:Session=Session()
+ # Lines of a script instead of a person, and how far it is.
+ script:[text]?=none
+ at:int=0
+ person:flag=false
+ # Whether only our own commands and links work, and none of Windows.
+ own:flag=false
+ code:int=0
+ version:text=""
+
+to say_problems(d:[Problem])
+ each x in d[..3]
+  say shown_problem(x,["shell"],0)
+  if not x.fix.empty:say "  try: "+label_of(x)
+
+# Whether a type, as the compiler writes it, has the thing or kind `name` in it: `LSPoint;`.
+to has_type(code_:text,name:text)->flag:give ["S","K","A"].any(code_.contains(it+name+";"))
+
+# Runs one entry of code: whether it went well.
+to enter_code(mut sh:Shell,src:text)->flag
+ first,_=cut_name(src)
+ if ["to","thing","kind","use","fn","struct","enum","const","def","class","import"].contains(first):give sh.enter_definition(src)
+ give sh.enter_lines(src)
+
+# Defines everything that a file contains.
+to enter_file(mut sh:Shell,line:text)->flag
+ s=sources_of("shell",line+"\n")
+ if not s.missing.empty
+  say_problems(s.missing)
+  give false
+ p=checked(sh.env,s)
+ if not p.out.empty
+  each d in p.out[..3]:say shown_problem(d,names_of(s),0)
+  give false
+ all=""
+ each f in s.files[1..]:each c in chunks_of(f.text):if not is_start(c.text) and not c.text.starts_with("use "):all+=c.text+"\n"
+ give sh.enter_definition(all)
+
+to enter_definition(mut sh:Shell,src:text)->flag
+ e=define(sh.env,sh.defs.map(it.from),src)
+ if not e.out.empty
+  say_problems(e.out)
+  give false
+ if e.uses:give sh.enter_file(src.trim)
+ fresh=e.defs.filter(e.fresh.contains(it.name))
+ each d in fresh
+  # Old values of a changed thing have the wrong layout.
+  left:[Kept_value]=[]
+  each v in sh.vars
+   if has_type(v.ty.code_of,d.name) or v.name==d.name:say "note: `{v.name}` is gone, because `{d.name}` changed"
+   else:left.push(v)
+  sh.vars=left
+ if fresh.any(it.sort=="thing" or it.sort=="kind")
+  # From now on every type gets a new number; the old ones keep their meaning.
+  sh.old+=sh.lines_
+  sh.lines_=[]
+  sh.types=[]
+ sh.defs=e.defs
+ give true
+
+to enter_lines(mut sh:Shell,src:text)->flag
+ known_:{text:Shared}={}
+ each v in sh.vars:known_[v.name]=Shared(slot:v.slot,ty:v.ty)
+ e=run_entry(sh.env,sh.defs.map(it.from),known_,sh.next,src)
+ if not e.out.empty
+  say_problems(e.out)
+  give false
+ if sh.next+e.added.len>SHELL_SLOTS
+  say "the shell is out of variables; start a new one"
+  give false
+ env_=sh.env
+ collect(mut env_,e.defs.map(it.item))
+ w=Whole_(globals:int(sh.slots))
+ w.types.first=sh.old.len
+ each t in sh.types:w.types.id_of(t)
+ lower_all(mut w,e.funs)
+ sh.lines_=type_lines(mut w.types,env_.things,env_.kinds)
+ sh.types=w.types.list
+ bad=kin.host("try",[engine_part("code",[code_text(w)]),engine_part("types",[(sh.old+sh.lines_).join("\n")]),engine_part("names",["shell"]),engine_part("entry",["<shell>"])].join(SECTION))
+ if bad!=""
+  say bad
+  give false
+ # New variables count only once the entry has finished.
+ each a in e.added
+  sh.vars=sh.vars.filter(it.name!=a.name)
+  sh.vars.push(Kept_value(name:a.name,slot:a.slot,ty:a.ty))
+ sh.next+=e.added.len
+ give true
+
+to names_in_shell(sh:Shell)->[text]:give sh.vars.map(it.name)+sh.defs.map(it.name)
+
+to shell_names(sh:Shell)->{text:flag}
+ m:{text:flag}={}
+ each n in names_in_shell(sh):m[n]=true
+ give m
+
+# The next line from a person, a script or the input.
+to next_line(mut sh:Shell,prompt:text)->Typed
+ if sh.person
+  first=prompt=="~ "
+  sh.typing.names=sh.vars.map(it.name)+all_links().map(it.name)+sh.defs.map(it.name)
+  # Our own terminal has a list of the jobs at the top.
+  sh.typing.with_jobs=first and env("KIN_ICONS")==none
+  # Red after a command that failed.
+  give type_line(mut sh.typing,first?current_dir()+" ":"",prompt,sh.code==0?"\e[1;94m":"\e[1;91m")
+ if let v=sh.script
+  sh.at+=1
+  give sh.at<=v.len?Typed(how:"line",line:v[sh.at-1]):Typed(how:"end")
+ kin.host("flush","")
+ l=kin.host("line","")
+ give l==""?Typed(how:"end"):Typed(how:"line",line:l.trim_end)
+
+# `git log | find fix > a.txt`: every command in it is ours or a link. The exit code, or the word
+# that nobody knows.
+to run_pipe(line:text)->(int,text)
+ me="\"{program_path()}\""
+ out=""
+ each p in piped(line)
+  out+=p.sign
+  t=p.part
+  if starts_any(t,["<",">"]) or t.trim==""
+   out+=t
+   continue
+  w,rest=cut_word(t)
+  l=link_in(t)
+  if l.len==2:out+=l[1]
+  else if l.len==3:out+=l[1].ends_with(".kin")?"{me} run \"{l[1]}\"{l[2]}":"\"{l[1]}\"{l[2]}"
+  else if is_our_word(w):out+="{me} word {p.sign.trim=="|" and w=="find"?"-in ":""}{w}{rest}"
+  else if w=="kin":out+=me+rest
+  else if KIN_WORDS.contains(w):out+=me+" "+t
+  else if (w.contains("\\") or w.contains("/")) and find_program(w)!=none:out+="\"{tidy_path(w)}\"{rest}"
+  else:give 0,w
+ give in_our_shell(out,true),""
+
+# A line for `cmd`. `ours`: our own words work inside of it.
+to in_our_shell(line:text,ours:flag)->int
+ had=env("KIN_SHELL")??""
+ if ours:set_variable("KIN_SHELL","1")
+ code=run_line("\"{env("ComSpec")??"cmd.exe"}\" /D /S /C \"{line}\"")
+ if ours:set_variable("KIN_SHELL",had)
+ give code
+
+# Programs with a window do not hold up the shell.
+to opens_window(p:text)->flag
+ h=CreateFileW(for_windows(p),0x80000000,7,0,3,0,0)
+ if h==NO_HANDLE:give false
+ m=dll.memory(4096)
+ n=dll.memory(4)
+ ReadFile(h,m,4096,n,0)
+ at=dll.read(m+60,4)
+ is_one=dll.read(m,2)==0x5a4d and at>0 and at<4000 and dll.read(m+uint(at+92),2)==2
+ CloseHandle(h)
+ dll.free(m)
+ dll.free(n)
+ give is_one
+
+# A program or a command of `cmd`.
+to run_in_cmd(raw:text,program:text)->int
+ line=raw.trim
+ mixed=with_our_words(line)
+ w,rest=cut_word(mixed==""?line:mixed)
+ plain_=not "|<>&".chars.any(rest.contains(it))
+ low=program.lower
+ head=w
+ # A program from this folder is named fully: `cmd` may be told not to look here.
+ if program!="" and not program.contains(":") and not program.starts_with("\\") and not w.contains("/") and not w.contains("\\"):head="\".\\{program}\""
+ # `cmd` reads `/` in a path as the start of an option.
+ else if program!="" and (w.contains("/") or w.contains(" ")):head="\"{tidy_path(w)}\""
+ whole=head+rest
+ is_script=low.ends_with(".bat") or low.ends_with(".cmd")
+ # Also documents, which open in their program.
+ if program!="" and plain_ and not is_script and (not low.ends_with(".exe") or opens_window(program)):whole="start \"\" "+whole
+ name=w.lower
+ keeps=is_script or name=="popd" or ["set","path","pushd"].contains(name) and rest.trim!=""
+ place_=temporary("shell.txt")
+ # The variables and the folder that the command leaves behind come back to us.
+ if keeps:whole="{is_script and plain_?"call ":""}{whole} & cmd /U /D /C \"cd & set\" > \"{place_}\""
+ code=in_our_shell(whole,mixed!="")
+ if keeps
+  if let b=read_bytes(place_)
+   delete_file(place_)
+   v=from_wide(b,0).replace("\r","").split("\n")
+   take_over(v[0],v[1..])
+ give code
+
+# A `kin` command in a process of its own, so that it cannot end the shell.
+to run_kin_line(line:text)->int
+ w,rest=cut_word(line.trim)
+ head=is_program_name(w)?"run "+line_word(w):w=="kin"?"":w
+ give run_line("\"{program_path()}\" {head}{rest}")
+
+to go_line(line:text)->int
+ l=line.trim
+ low=l.lower
+ to_=low.starts_with("chdir")?l[5..]:low.starts_with("cd")?l[2..]:l
+ to_=to_.trim
+ if to_.lower.starts_with("/d "):to_=to_[3..].trim
+ to_=to_.replace("\"","")
+ if to_==""
+  say current_dir()
+  give 0
+ give run_word("go",[to_],false,"")?0:1
+
+to run_our_word(w:text,a:[text],input:flag,version:text)->int
+ if ["bg","jobs","wait","out","stop"].contains(w):give run_jobs(w,a)
+ give run_word(w,a,input,version)?0:1
+
+# One command: its exit code.
+to run_command_line(mut sh:Shell,line:text,kind_:text,program:text,own:flag)->int
+ w,rest=cut_word(line.trim)
+ names=names_in_shell(sh)
+ match kind_
+  "word"
+   if w=="bg" and rest.trim!=""
+    asked=rest.trim
+    what,_=own_meaning(asked,shell_names(sh))
+    if own and link_in(asked).empty and what=="unknown"
+     say unknown_word(first_word(asked),names+all_links().map(it.name))
+     give 127
+    n,bad=start_job(asked,own)
+    say bad==""?"bg {n}":bad
+    give bad==""?0:1
+   give run_our_word(w,line_words(rest),false,sh.version)
+  "pipe"
+   code,strange=run_pipe(line.trim)
+   if strange=="":give code
+   say unknown_word(strange,names+all_links().map(it.name))
+   give 127
+  "own":give run_kin_line(line)
+  "go":give go_line(line)
+  "cmd":give run_in_cmd(line,program)
+  "power":give in_power_shell(mut sh.power,line,"")??1
+  else
+   if own
+    say unknown_word(w,names+all_links().map(it.name))
+    give 127
+ # PowerShell may know it: a function, an alias, a command of a module.
+ m=meant_word(w,names)
+ # Starting PowerShell takes a while; a plain typing mistake is not worth it.
+ if w.chars.all(it.is_letters or it.is_digits or it=="-" or it=="_") and (sh.power.pipe_!=0 or m=="")
+  if let c=in_power_shell(mut sh.power,line,w):give c
+ say m==""?"no command `{w}`":"no command `{w}`; did you mean `{m}`?"
+ give 127
+
+to opened(s:text,signs:text)->int:give signs.chars.map(to(c) s.count(c)).sum()
+
+# Reads lines from a person, a program or a script, and runs them. The last exit code.
+to talk(env_:Names,script:[text]?,version:text)->int
+ # `kin do` runs everything for an AI agent; a person gets our own commands and links.
+ own=env("KIN_ALL")==none and (script==none or env("KIN_OWN")=="1")
+ set_variable("KIN_OWN","")
+ sh=Shell(env:env_,slots:dll.memory(SHELL_SLOTS*8),script:script,own:own,version:version)
+ sh.person=script==none and is_console(-10) and is_console(-11)
+ if sh.person:say "\e]0;Kinetica\u{7}\e[1;94m~\e[0m Kinetica {version}"
+ # Jobs that ended before the last command were already seen.
+ sh.typing.since=windows_now()
+ while true
+  l=next_line(mut sh,"~ ")
+  if l.how=="stop":continue
+  if l.how=="end":break
+  if sh.person:sh.typing.since=windows_now()
+  t=l.line.trim
+  if t=="exit" or t=="quit":break
+  if t.starts_with("exit ")
+   if let n=parse_int(t[5..])
+    sh.code=n
+    break
+  sh.answer_line(l.line)
+ give sh.code
+
+to answer_line(mut sh:Shell,asked:text)
+ line=asked
+ t=line.trim
+ if t=="":give
+ if t=="help" or t=="?"
+  say SHELL_HELP
+  give
+ if t=="clear" or t=="cls"
+  if sh.person:kin.host("write","\e[2J\e[3J\e[H")
+  give
+ # A link cannot have a name that the shell has already.
+ if let c=link_command(line,all_our_words()+["kin","cls","quit"])
+  sh.code=c
+  give
+ l=link_in(line)
+ own=sh.own
+ kind_=""
+ program=""
+ # `git log | find fix`: more than the link itself.
+ if not l.empty and own and not joints(line).empty:kind_="pipe"
+ else if l.len==2
+  # The user has set what stands in a link, so there everything is allowed.
+  line=l[1]
+  own=false
+ else if l.len==3
+  if is_folder(l[1])
+   sh.code=said(go_folder(l[1]))?0:1
+   give
+  line="\"{l[1]}\"{l[2]}"
+  low=l[1].lower
+  kind_=low.ends_with(".kin")?"own":low.ends_with(".ps1")?"power":"cmd"
+  if kind_=="power":line="& "+line
+  if kind_=="cmd":program=l[1]
+ if kind_=="" and is_folder_line(line)
+  sh.code=said(go_folder(typed_path(line.trim)))?0:1
+  give
+ if kind_==""
+  if own:kind_,program=own_meaning(line,shell_names(sh))
+  else:kind_,program=meaning_of(line,shell_names(sh))
+ if kind_!="code"
+  if kind_=="power"
+   while has_open_brackets(line)
+    more=next_line(mut sh,">> ")
+    if more.how!="line":break
+    line+="\n"+more.line
+  kin.host("ctrl","on")
+  sh.code=sh.run_command_line(line,kind_,program,own)
+  kin.host("ctrl","off")
+  if sh.person
+   # A program may have changed the title and left a color behind.
+   kin.host("write","\e[0m\e]0;Kinetica\u{7}")
+   sh.typing.told=0
+  give
+ src=line
+ is_block=BLOCK_WORDS.contains(words_in(line).first??"")
+ while is_block or opened(src,"([\{")>opened(src,")]\}")
+  more=next_line(mut sh,"... ")
+  if more.how=="stop":give
+  if more.how=="end" or is_block and more.line.trim=="":break
+  src+="\n"+more.line
+ kin.host("ctrl","on")
+ sh.code=sh.enter_code(src)?0:1
+ kin.host("ctrl","off")

@@ -1,0 +1,371 @@
+# Programs: all their files, their errors, and numbers for the fixes.
+use ../compiler/desk
+use computer
+
+# Tells why it cannot go on, and ends.
+to stop_with(why:text)
+ kin.host("error",why)
+ exit(2)
+
+# A sentence for a person; a program or an AI agent gets the short word.
+to say_done(short:text,sentence:text):say in_terminal()?sentence:short
+
+# Texts that are inside of kin.exe: `topic`, `module`, `terminal` and others, with their names.
+to inside_files(what:text)->[File]
+ out:[File]=[]
+ each s in kin.host("inside",what).split(SECTION)
+  f=s.split(FIELD)
+  if f.len==2:out.push(File(name:f[0],text:f[1]))
+ give out
+
+to inside_file(what:text)->text:give inside_files(what)[0].text
+
+# The names of the language, which every check begins with.
+to language_names()->Names
+ env_=first_names()
+ env_.builtins=named_builtins(kin.host("names",""))
+ env_.texts=named_builtins(kin.host("texts",""))
+ each m in inside_files("module")
+  each l in m.text.lines
+   if l.starts_with("to ")
+    if let i=l.find("(")
+     n=l[3..i]
+     if not env_.library.contains(n):env_.library[n]=m.name
+ give env_
+
+# ---- files ----
+
+# A program: the main file and everything it uses, directly or not.
+thing Sources
+ # The number of a file is its place here.
+ files:[File]=[]
+ # What could not be read.
+ missing:[Problem]=[]
+
+# Text without the mark that some editors put in front; none when it cannot be read.
+to program_text(p:text)->text?
+ t=read_file(p)?
+ if t.contains("\u{fffd}") and bytes_text(read_bytes(p)?)==none:give none
+ give t.starts_with("\u{feff}")?t[1..]:t
+
+# The same; without it nothing can go on.
+to must_read(p:text)->text
+ if let t=program_text(p):give t
+ if read_file(p)==none:stop_with("cannot read {error()}")
+ stop_with("{p} is not UTF-8 text")
+ give ""
+
+to is_plain_word(w:text)->flag:give w!="" and not is_digit(w[..1]) and w.chars.all(it.is_letters or it.is_digits or it=="_")
+
+# The path in `use lib/shapes`, and where its last name stands. Anything else is an error,
+# which the compiler tells.
+to used_name(c:Chunk)->(text,int)
+ l=c.text.split("\n")[0].split("#")[0]
+ parts=l[4..].split("/").map(it.trim)
+ up=0
+ while up<parts.len and parts[up]=="..":up+=1
+ if up==parts.len or not parts[up..].all(is_plain_word(it)):give "",0
+ give parts.join("/"),place(c.line,(l.find_last(parts[parts.len-1])??0)+1)
+
+to no_end(p:text)->text:give p.ends_with("\\") and not p.ends_with(":\\")?p[..p.len-1]:p
+
+# `lib/..` is this folder, so that one file has one name.
+to folder_above(d:text)->text
+ last=last_name(d)
+ if last!="" and last!=".." and last!=".":give no_end(folder_of(d))
+ give d==""?"..":join_path(d,"..")
+
+# What `use NAME` finds that is not next to the program: packages, and the library in kin.exe.
+to find_module(root:text,name:text)->File?
+ d=join_path(join_path(root,"packages"),name)
+ each f in [join_path(d,name+".kin"),join_path(d,"main.kin")]:if let t=read_file(f):give File(name:f,text:t)
+ if let m=inside_files("module").find(it.name==name):give File(name:"kinetica\\{name}.kin",text:m.text)
+ give none
+
+to take_file(mut s:Sources,folder:text,n:text,at:int)
+ d=folder
+ parts=n.split("/")
+ up=0
+ while parts[up]==".."
+  d=folder_above(d)
+  up+=1
+ rest=parts[up..].join("\\")+".kin"
+ p=d==""?rest:join_path(d,rest)
+ if s.files.any(it.name==p):give
+ if let t=program_text(p)
+  # The upper bits of a line number hold the number of the file.
+  if s.files.len<2048
+   s.files.push(File(name:p,text:t))
+   give
+ else if up==0
+  if let f=find_module(no_end(folder_of(s.files[0].name)),parts[parts.len-1])
+   if not s.files.any(it.name==f.name):s.files.push(f)
+   give
+ s.missing.push(Problem(code:"E124",at:at,msg:"cannot read {n}.kin",hint:"the path starts at the folder of this file: `use lib/shapes`"))
+
+to sources_of(main:text,src:text)->Sources
+ s=Sources(files:[File(name:main,text:src)])
+ i=0
+ while i<s.files.len
+  folder=no_end(folder_of(s.files[i].name))
+  each c in file_chunks(s.files[i],i)
+   if c.text.starts_with("use ")
+    n,at=used_name(c)
+    if n!="":s.take_file(folder,n,at)
+  i+=1
+ give s
+
+to load_program(file:text)->Sources:give sources_of(file,must_read(file))
+
+to names_of(s:Sources)->[text]:give s.files.map(it.name)
+
+to file_at(at:int)->int:give line_of(at)>>20
+to row_at(at:int)->int:give line_of(at)&0xf_ffff
+
+# Applies a fix; all its changes are in one file.
+to apply_fix(mut s:Sources,fix_:[Edit])
+ if fix_.empty:give
+ i=file_at(fix_[0].at)
+ s.files[i].text=with_edits(s.files[i].text,fix_.map(to(e) Edit(at:place(row_at(e.at),col_of(e.at)),end:place(row_at(e.end),col_of(e.end)),text:e.text)))
+
+# ---- errors ----
+
+to label_of(d:Problem)->text
+ if d.label!="" or d.fix.empty:give d.label
+ give d.fix[0].text==""?"remove it":d.fix[0].text.trim_end
+
+# `id`: the number of its fix, or 0.
+to shown_problem(d:Problem,files:[text],id:int)->text
+ i=file_at(d.at)
+ s="{d.code} {i<files.len?files[i]:""}:{row_at(d.at)}:{col_of(d.at)} {d.msg}"
+ if d.cause!="":s+="\n  cause: "+d.cause
+ if id>0 and not d.fix.empty:s+="\n  fix F{id}: {label_of(d)}"
+ else if d.hint!="":s+="\n  hint: "+d.hint
+ give s
+
+# With colors, for a person.
+to colored_problem(t:text)->text
+ if not in_terminal() or env("NO_COLOR")!=none:give t
+ v=t.lines
+ w=v[0].split(" ")
+ o="\e[1;91m{w[0]}\e[0m \e[90m{w[1..2].join("")}\e[0m \e[1m{w[2..].join(" ")}\e[0m"
+ each l in v[1..]
+  if let i=l.find(": "):o+="\n\e[94m{l[..i]}\e[0m: {l[i+2..]}"
+  else:o+="\n"+l
+ give o
+
+to all_chunks(s:Sources)->[Chunk]
+ v:[Chunk]=[]
+ each i in 0..s.files.len:v+=file_chunks(s.files[i],i)
+ give v
+
+# A checked program; its errors stand in the order of the files.
+to checked(env_:Names,s:Sources)->Program
+ p=check_all(env_,all_chunks(s))
+ p.out=in_file_order(p.out)
+ if not s.missing.empty
+  p.out+=s.missing
+  p.out.sort(it.at)
+ give p
+
+to no_start(p:Program)->[Problem]
+ if not p.out.empty or p.env.fns.contains("main"):give []
+ give [Problem(code:"E223",at:place(1,1),msg:"no `start`",hint:"the program starts there")]
+
+# All errors of a program. A file that others use needs no `start`.
+to problems_of(file:text,p:Program)->[Problem]
+ n=last_name(file)
+ if let i=n.find_last("."):n=n[..i]
+ give n=="main" or p.env.fns.len==0?p.out+no_start(p):p.out
+
+# ---- numbers for the fixes ----
+# `F2` still means the same thing after `F1` was applied.
+
+const FIXES=".kin/fixes"
+
+thing Numbered(id:int,key:text)
+thing Fixes
+ file:text
+ known_:[Numbered]=[]
+ next:int=1
+
+to saved_fixes()->Fixes?
+ v=(read_file(FIXES)?).lines
+ if v.len<2:give none
+ f=Fixes(file:v[0],next:parse_int(v[1])?)
+ each l in v[2..]
+  if let i=l.find("\t"):if let n=parse_int(l[..i]):f.known_.push(Numbered(id:n,key:l[i+1..]))
+ give f
+
+# The numbers of earlier errors in the same file carry over.
+to fixes_for(file:text)->Fixes
+ if let f=saved_fixes():if f.file==file:give f
+ give Fixes(file:file)
+
+# The number of every error with a fix, 0 for the others.
+to number_fixes(mut f:Fixes,s:Sources,d:[Problem])->[int]
+ seen:{text:int}={}
+ rows_:{int:[text]}={}
+ now:[Numbered]=[]
+ out:[int]=[]
+ each x in d
+  if x.fix.empty
+   out.push(0)
+   continue
+  i=file_at(x.at)
+  if not rows_.contains(i):rows_[i]=i<s.files.len?s.files[i].text.lines:[]
+  row=row_at(x.at)-1
+  line=row>=0 and row<rows_[i].len?rows_[i][row].trim:""
+  base="{x.code} {x.msg} {line}".replace("\t"," ").replace("\n"," ")
+  n=(seen.get(base)??0)+1
+  seen[base]=n
+  key="{base} #{n}"
+  id=0
+  each k in f.known_:if k.key==key and id==0:id=k.id
+  if id==0
+   id=f.next
+   f.next+=1
+  now.push(Numbered(id,key))
+  out.push(id)
+ f.known_=now
+ give out
+
+to save_fixes(f:Fixes)
+ if f.known_.empty
+  if file_exists(FIXES):delete_file(FIXES)
+  give
+ make_dir(".kin")
+ write_file(FIXES,"{f.file}\n{f.next}\n"+f.known_.map("{it.id}\t{it.key}\n").join(""))
+
+# At most three errors with their numbers.
+to first_problems(s:Sources,d:[Problem])->[text]
+ f=fixes_for(s.files[0].name)
+ ids=f.number_fixes(s,d)
+ save_fixes(f)
+ names=names_of(s)
+ v:[text]=[]
+ each i in 0..min(3,d.len):v.push(shown_problem(d[i],names,ids[i]))
+ give v
+
+# Tells the errors, or OK when that is asked for. True if there are none.
+to report(s:Sources,d:[Problem],ok:flag)->flag
+ each t in first_problems(s,d):say colored_problem(t)
+ if d.len>3:say "+{d.len-3} more"
+ if d.empty and ok:say_done("OK","No errors in {s.files[0].name}")
+ give d.empty
+
+# ---- check and fix ----
+
+to check_word(env_:Names,file:text)->int
+ s=load_program(file)
+ give report(s,problems_of(file,checked(env_,s)),true)?0:1
+
+# Fixes that pick a default value change what the program does, so they are applied only
+# when somebody asks for them by number.
+to is_safe_fix(e:[Edit])->flag:give not e.empty and not e.any(it.text.contains("??"))
+
+# Applies safe fixes until none is left. Gives the errors that remain.
+to fix_everything(env_:Names,mut s:Sources)->[Problem]
+ file=s.files[0].name
+ d=problems_of(file,checked(env_,s))
+ seen:[Sources]=[]
+ while seen.len<200 and not seen.any(it==s)
+  seen.push(s)
+  e=d.find(is_safe_fix(it.fix))
+  if let x=e
+   s.apply_fix(x.fix)
+   d=problems_of(file,checked(env_,s))
+  else:break
+ give d
+
+# `which`: all, or the number of a fix like F1.
+to fix_word(env_:Names,which:text,wanted:text)->int
+ file=wanted
+ if file==""
+  if let f=saved_fixes():file=f.file
+  else:stop_with("nothing to fix; run `kin check FILE` first")
+ s=load_program(file)
+ old=s
+ d:[Problem]=[]
+ if which=="all":d=fix_everything(env_,mut s)
+ else
+  id=parse_int(which[..1].lower=="f"?which[1..]:which)??-1
+  if id<0:stop_with("write `kin fix F1` or `kin fix all`")
+  all=problems_of(file,checked(env_,s))
+  f=fixes_for(file)
+  ids=f.number_fixes(s,all)
+  at=-1
+  each i in 0..ids.len:if ids[i]==id and id>0:at=i
+  if at<0:stop_with("F{id} does not exist (any more); run `kin check {file}`")
+  save_fixes(f)
+  s.apply_fix(all[at].fix)
+  d=problems_of(file,checked(env_,s))
+ each i in 0..s.files.len
+  if s.files[i]!=old.files[i] and not write_file(s.files[i].name,s.files[i].text):stop_with("cannot write {error()}")
+ give report(s,d,true)?0:1
+
+# ---- the text of a program ----
+
+# Writes a file whole or not at all, with the line ends it had.
+to put_text(file:text,old:text,new:text)
+ t=old.contains("\r\n")?new.replace("\r","").replace("\n","\r\n"):new
+ if t==old:give
+ if not write_file(file+".part",t):stop_with("cannot write {error()}")
+ if not MoveFileExW(for_windows(file+".part"),for_windows(file),1)
+  code=dll.error()
+  delete_file(file+".part")
+  stop_with("cannot write {file}: Windows error {code}")
+
+# `kin short` and `kin nice`.
+to form_word(env_:Names,short:flag,a:[text])->int
+ files=a.filter(it!="-w")
+ if files.empty:stop_with("which file? for example: kin short main.kin")
+ bad=0
+ each f in files
+  old=must_read(f)
+  new=other_form(old,short,short)
+  # `()` is left out only if the program still means the same to the checker.
+  if short and new.bad==none and checked(env_,sources_of(f,new.out)).out.len!=checked(env_,sources_of(f,old)).out.len:new=other_form(old,true,false)
+  if let d=new.bad
+   report(Sources(files:[File(name:f,text:old)]),[d],false)
+   bad=1
+  else if a.contains("-w"):put_text(f,old,new.out)
+  else:kin.host("write",new.out)
+ give bad
+
+to from_pieces(p:Pieces)->text
+ if let d=p.wrong:stop_with(shown_problem(d,["input"],0))
+ if p.bad!="":stop_with(p.bad)
+ give p.head
+
+to read_word(file:text,names:[text]):kin.host("write",from_pieces(read_pieces(must_read(file),names)))
+
+# `kin edit FILE` puts functions from the input in the place of the old ones.
+to edit_word(env_:Names,file:text,a:[text])->int
+ old=file_exists(file)?must_read(file):""
+ plain_=old.replace("\r","")
+ new=""
+ if a.len>0 and a[0]=="drop":new=from_pieces(cut_pieces(plain_,a[1..]))
+ else
+  t=kin.host("input","")
+  if t=="":stop_with("the input is not UTF-8 text")
+  p=edit_pieces(plain_,t[2..])
+  if let d=p.wrong
+   # Nothing is written; the place is in what came in.
+   say shown_problem(d,["input"],0)
+   say "not written"
+   give 1
+  new=from_pieces(p)
+ put_text(file,old,new)
+ give check_word(env_,file)
+
+# Writes files of the first version of the language in the present one.
+to convert_word(files:[text])->int
+ if files.empty:stop_with("which files? for example: kin convert main.kin")
+ each f in files
+  old=must_read(f)
+  new=f.ends_with(".md")?convert_page(old):converted(old)
+  if new==old:say "{f}: nothing to change"
+  else if not write_file(f,new):stop_with("cannot write {error()}")
+  else:say_done("OK {f}","Converted {f}")
+ give 0

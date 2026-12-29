@@ -1,0 +1,149 @@
+# Kinetica Live: checks code while it is being written; and the checks for editors and agents.
+use program
+
+# What changes when somebody saves one of the files.
+to stamps_of(s:Sources)->[[int]]:give s.files.map(file_times(it.name)??[])
+
+# Checks a file now and after every change, until stopped.
+to watch_file(env_:Names,file:text,with_time:flag)->int
+ last:Sources?=none
+ stamps:[[int]]=[]
+ round_=0
+ while true
+  round_+=1
+  changed=true
+  # A file that is missing can come at any time.
+  if let l=last:changed=stamps_of(l)!=stamps or not l.missing.empty and round_%20==0
+  if changed
+   # An editor may have the file open for a moment; then the next round reads it.
+   if let t=program_text(file)
+    s=sources_of(file,t)
+    stamps=stamps_of(s)
+    if last==none or (last??s)!=s
+     from=clock()
+     d=problems_of(file,checked(env_,s))
+     ms=clock()-from
+     report(s,d,true)
+     if with_time:say "  {ms:.2} ms"
+     last=s
+     kin.host("flush","")
+  sleep(15)
+ give 0
+
+thing Stream
+ file:text
+ all_text:text=""
+ # What was told already, with the numbers of the fixes.
+ told:[Problem]=[]
+ fixes:Fixes
+
+to only_new(mut st:Stream,d:[Problem])->[Problem]
+ new=d.filter(not st.told.contains(it))
+ st.told+=new
+ give new
+
+# Takes complete lines and gives errors that were not told before.
+to more_text(mut st:Stream,env_:Names,lines_:text)->[Problem]
+ st.all_text+=lines_
+ v=chunks_of(st.all_text)
+ if v.empty:give []
+ open_=v[v.len-1]
+ rows_=st.all_text.split("\n")
+ before=rows_[..open_.line-1].map(it+"\n").join("")
+ s=sources_of(st.file,before)
+ p=checked(env_,s)
+ d=p.out
+ # The last item is still open. An error on a finished line stays an error; one at the very
+ # end only means that more text is coming.
+ c=parse_chunk(open_)
+ if let x=c.bad
+  if line_of(x.at)<=rows_.len-1:d.push(x)
+ else
+  match c.item
+   IsFunction(f)
+    env2=p.env
+    more=collect(mut env2,[c.item])
+    more+=check_function(mut env2,f).out
+    d+=more.filter(it.code!="E206")
+   else:d=d
+ # Something not defined yet may still be defined further down. A typo is only certain at
+ # the end too.
+ give st.only_new(d.filter(not it.pending and it.code!="E201" and it.code!="E219"))
+
+to tell_new(mut st:Stream,s:Sources,new:[Problem])
+ ids=st.fixes.number_fixes(s,st.told)
+ names=names_of(s)
+ n=0
+ each i in 0..st.told.len
+  if n<3 and new.contains(st.told[i])
+   say shown_problem(st.told[i],names,ids[i])
+   n+=1
+ if new.len>3:say "+{new.len-3} more"
+ kin.host("flush","")
+
+# `kin live --stream FILE`: the program comes from the input, and is written at the end.
+to stream_file(env_:Names,file:text)->int
+ st=Stream(file:file,fixes:fixes_for(file))
+ while true
+  t=kin.host("lines","")
+  if t=="":break
+  new=st.more_text(env_,t.replace("\r",""))
+  st.tell_new(sources_of(file,st.all_text),new)
+ if st.all_text.trim=="":stop_with("nothing was written; the file stays as it was")
+ if not write_file(file,st.all_text):stop_with("cannot write {error()}")
+ s=sources_of(file,st.all_text)
+ end=problems_of(file,checked(env_,s))
+ st.tell_new(s,st.only_new(end))
+ st.fixes.number_fixes(s,end)
+ save_fixes(st.fixes)
+ if end.empty:say "OK"
+ give end.empty?0:1
+
+# The first value of a name in JSON, wherever it stands.
+to json_word(s:text,name:text)->text?
+ i=s.find("\"{name}\"")?
+ rest=s[i+name.len+2..].trim_start
+ if not rest.starts_with(":"):give none
+ rest=rest[1..].trim_start
+ if not rest.starts_with("\""):give none
+ cs=rest.chars
+ k=1
+ while k<cs.len and cs[k]!="\"":k+=cs[k]=="\\"?2:1
+ give json.get(cs[..k+1].join(""),"")
+
+to is_program_name(n:text)->flag:give n.ends_with(".kin") or n.ends_with(".kinx")
+
+# For agents that run a command after each edit and pass a JSON description of it. Silent
+# when the code is fine; exit code 2 hands the errors to the model.
+to hook_word(env_:Names)->int
+ t=kin.host("input","")
+ if t=="":give 0
+ file=json_word(t[2..],"file_path")??""
+ if not is_program_name(file):give 0
+ src=program_text(file)??""
+ if src=="" and not file_exists(file):give 0
+ s=sources_of(file,src)
+ d=problems_of(file,checked(env_,s))
+ each l in first_problems(s,d):kin.host("error",l)
+ if d.len>3:kin.host("error","+{d.len-3} more")
+ give d.empty?0:2
+
+# `kin check FILE --editor`: the text comes from the input. Every error is a line with tabs:
+# code, file, line, column, message, hint, name of the fix, and for each change its two places
+# and its text.
+to editor_check(env_:Names,file:text)->int
+ t=kin.host("input","")
+ if t=="":stop_with("the input is not UTF-8 text")
+ s=sources_of(file,t[2..])
+ names=names_of(s)
+ one=to(x:text) x.replace("\\","\\\\").replace("\n","\\n").replace("\t","\\t")
+ each d in problems_of(file,checked(env_,s))
+  i=file_at(d.at)
+  v=[d.code,one(i<names.len?names[i]:""),text(row_at(d.at)),text(col_of(d.at)),one(d.msg),one(d.hint==""?d.cause:d.hint)]
+  if not d.fix.empty
+   v.push(one(label_of(d)))
+   each e in d.fix
+    v+=[e.at,e.end].map("{row_at(it)}\t{col_of(it)}")
+    v.push(one(e.text))
+  say v.join("\t")
+ give 0

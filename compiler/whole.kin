@@ -1,4 +1,4 @@
-# Checks a whole program: all of its files together. The same as crates/kin/src/project.rs.
+# Checks a whole program: all of its files together.
 use tokens
 use tree
 use parser

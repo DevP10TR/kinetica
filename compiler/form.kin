@@ -484,7 +484,8 @@ to with_edits(src:text,edits:[Edit])->text
  starts=[0]
  each i in 0..c.len:if c[i]=="\n":starts.push(i+1)
  v:[Patch]=[]
- each e in edits:v.push(Patch(from:starts[line_of(e.at)-1]+col_of(e.at)-1,till:starts[line_of(e.end)-1]+col_of(e.end)-1,s:e.text))
+ at_letter=to(p:int) line_of(p)>starts.len?c.len:min(c.len,starts[line_of(p)-1]+col_of(p)-1)
+ each e in edits:v.push(Patch(from:at_letter(e.at),till:at_letter(e.end),s:e.text))
  v.sort(it.from*0x1_0000_0000+it.till)
  out:[text]=[]
  at=0
