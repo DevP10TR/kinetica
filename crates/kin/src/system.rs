@@ -472,12 +472,7 @@ pub fn names(text: &str, known: &[String]) -> (usize, Vec<String>) {
     (text[..start].chars().count(), v)
 }
 
-static INTERRUPTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Changes with every ctrl+c.
-pub fn interrupted() -> u32 {
-    INTERRUPTS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
+use kinrt::host::STOPS;
 /// What a mistyped command could be.
 pub fn meant(word: &str, known: impl Iterator<Item = String>) -> Option<String> {
     let near = |v: Vec<String>| crate::names::closest(word, v.iter().map(|s| s.as_str()));
@@ -495,7 +490,7 @@ pub fn meant(word: &str, known: impl Iterator<Item = String>) -> Option<String> 
 pub fn survive_ctrl_c(on: bool) {
     unsafe extern "system" fn keep(kind: u32) -> i32 {
         if kind <= 1 {
-            INTERRUPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            STOPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             kinrt::interrupt();
         }
         (kind <= 1) as i32

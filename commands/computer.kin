@@ -1,0 +1,250 @@
+# The words of the shell for the computer: programs end net get now info set.
+use files
+
+to WSAStartup(version:int,m:uint)->int from "ws2_32.dll"
+to win_socket(family:int,kind_:int,protocol:int)->uint from "ws2_32.dll socket"
+to win_connect(s:uint,address:uint,size:int)->int from "ws2_32.dll connect"
+to win_name_of(s:uint,address:uint,size:uint)->int from "ws2_32.dll getsockname"
+to win_set(s:uint,what:uint,value:uint)->int from "ws2_32.dll ioctlsocket"
+to win_select(n:int,read_:uint,write_:uint,bad:uint,time_:uint)->int from "ws2_32.dll select"
+to win_close(s:uint)->int from "ws2_32.dll closesocket"
+to GetAddrInfoW(name:text,port:text,hints:uint,result:uint)->int from "ws2_32.dll"
+to FreeAddrInfoW(at:uint) from "ws2_32.dll"
+
+thing Group
+ name:text
+ memory:int=0
+ ids:[int]=[]
+
+to programs_word(word:text)->text
+ # One line for all that have the same name.
+ v:[Group]=[]
+ place:{text:int}={}
+ each p in running_programs()
+  if p.id!=0 and p.name.lower.contains(word.lower)
+   if not place.contains(p.name)
+    place[p.name]=v.len
+    v.push(Group(name:p.name))
+   i=place[p.name]
+   v[i].memory+=p.memory
+   v[i].ids.push(p.id)
+ if v.empty:give "no program `{word}` is running"
+ v.sort(0-it.memory)
+ few=word==""?min(25,v.len):v.len
+ each g in v[..few]
+  who=g.ids.len==1 or word!=""?g.ids.map(text(it)).join(" "):"{g.ids.len} of them"
+  say "{short_size(g.memory).pad_left(8)}  {g.name}  {who}"
+ if v.len>few:say "... and {v.len-few} smaller ones; programs WORD finds one"
+ give ""
+
+to end_word(who:text)->text
+ if who=="":give "end PROGRAM, by its name or number from `programs`"
+ name=who.ends_with(".exe")?who[..who.len-4]:who
+ id=parse_int(who)??-1
+ me=GetCurrentProcessId()
+ v=running_programs().filter(it.id>4 and it.id!=me and (id>=0?it.id==id:it.name.lower==name.lower))
+ if v.empty:give "no program `{who}` is running"
+ ended=0
+ each p in v
+  h=OpenProcess(1,0,p.id)
+  if h!=0
+   if TerminateProcess(h,1):ended+=1
+   CloseHandle(h)
+ give ended==v.len?"":"{v.len-ended} of {v.len} could not be ended; Windows does not allow it"
+
+to ip_at(at:uint)->text:give [4,5,6,7].map(text(dll.read(at+uint(it),1)&255)).join(".")
+
+to start_net():dll.free(started_net())
+to started_net()->uint
+ m=dll.memory(512)
+ WSAStartup(0x202,m)
+ give m
+
+# The address that this computer uses. Nothing is sent: it only asks which one it would be.
+to own_address()->text
+ s=win_socket(2,2,17)
+ m=dll.memory(32)
+ dll.write(m,2,2)
+ dll.write(m+3,1,53)
+ each i in 4..8:dll.write(m+uint(i),1,1)
+ out=""
+ if win_connect(s,m,16)==0
+  dll.write(m+16,4,16)
+  if win_name_of(s,m,m+16)==0:out=ip_at(m)
+ win_close(s)
+ dll.free(m)
+ give out
+
+# Whether a connection comes about in two seconds.
+to answers(address:uint)->flag
+ s=win_socket(2,1,6)
+ m=dll.memory(1100)
+ dll.write(m,4,1)
+ win_set(s,0x8004667e,m)
+ win_connect(s,address,16)
+ # Two lists with this one connection, and the time.
+ yes=m+16
+ no=m+552
+ each l in [yes,no]
+  dll.write(l,4,1)
+  dll.write(l+8,8,int(s))
+ dll.write(m+8,4,2)
+ ok=win_select(0,0,yes,no,m+8)>0 and dll.read(yes,4)==1
+ win_close(s)
+ dll.free(m)
+ give ok
+
+to net_word(host:text)->text
+ start_net()
+ if host==""
+  say "name     {env("COMPUTERNAME")??""}"
+  a=own_address()
+  if a=="":give "no network"
+  say "address  {a}"
+  give ""
+ name=host
+ each p in ["https://","http://"]:while name.starts_with(p):name=name[p.len..]
+ name=name.split("/")[0]
+ port=443
+ if let i=name.find_last(":")
+  n=parse_int(name[i+1..])??-1
+  if n>=0 and n<65536
+   port=n
+   name=name[..i]
+ result=dll.memory(8)
+ hints=dll.memory(48)
+ dll.write(hints+4,4,2)
+ ok=GetAddrInfoW(name,text(port),hints,result)
+ info=uint(dll.read(result,8))
+ dll.free(result)
+ dll.free(hints)
+ if ok!=0 or info==0:give "nobody has the address `{name}`"
+ address=uint(dll.read(info+32,8))
+ ip=ip_at(address)
+ good=0
+ each i in 0..4
+  t=clock()
+  if answers(address)
+   good+=1
+   say "{ip} answers after {max(1,int(clock()-t))} ms"
+  else:say "{ip} port {port}: no answer"
+  if i<3:sleep(200)
+ FreeAddrInfoW(info)
+ give good>0?"":"{name} does not answer"
+
+# Brings a file: "" or the reason why not. Nothing is left behind when it fails.
+to fetch_file(url:text,place:text)->text
+ part=place+".part"
+ answer_=kin.host("fetch",url+"\n"+part)
+ code=parse_int(answer_)??0
+ bad=code==0?answer_:code>=400?"{url} answered {code}":""
+ if bad=="" and not rename_file(part,place):bad="cannot write {error()}"
+ if bad!="" and is_there(part):delete_file(part)
+ give bad
+
+to temporary(name:text)->text:give join_path(env("TEMP")??".","kin-{GetCurrentProcessId()}-{name}")
+
+to get_word(a:[text])->text
+ if a.empty or a.len>2:give "get ADDRESS [FILE]"
+ url=a[0].contains("://")?a[0]:"https://"+a[0]
+ if not url.starts_with("https://") and not url.starts_with("http://"):give "an address begins with https:// or http://"
+ if a.len==1
+  p=temporary("page")
+  bad=fetch_file(url,p)
+  if bad!="":give bad
+  n=file_size(p)??0
+  t=read_file(p)??""
+  delete_file(p)
+  if t[..4000].contains("\u{0}"):give "it is not text ({short_size(n)}); write: get ADDRESS FILE"
+  say t
+  give ""
+ place=typed_path(a[1])
+ if is_folder(place)
+  # The name comes from somebody else: it may not lead into another folder.
+  name=last_name(url.split("?")[0].split("#")[0]).replace(":","_")
+  place=join_path(place,name is "" or "." or ".."?"page.html":name)
+ if folder_of(place)!="" and not is_folder(folder_of(place)):give "no folder `{folder_of(place)}`"
+ if is_there(place):give "`{tidy_path(place)}` already exists"
+ bad=fetch_file(url,place)
+ if bad=="":say "{tidy_path(place)} {short_size(file_size(place)??0)}"
+ give bad
+
+to two_digits(n:int)->text:give n<10?"0{n}":text(n)
+
+to now_text()->text
+ m=dll.memory(16)
+ GetLocalTime(m)
+ v=[0,1,2,3,4,5,6].map(dll.read(m+uint(it*2),2))
+ dll.free(m)
+ day=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][v[2]]
+ give "{v[0]}-{two_digits(v[1])}-{two_digits(v[3])} {two_digits(v[4])}:{two_digits(v[5])}:{two_digits(v[6])} {day}"
+
+to info_word(version:text)->text
+ m=dll.memory(64)
+ dll.write(m,4,64)
+ GlobalMemoryStatusEx(m)
+ say "kinetica {version}"
+ say "cores    {env("NUMBER_OF_PROCESSORS")??"1"}"
+ say "memory   {short_size(dll.read(m+16,8))} free of {short_size(dll.read(m+8,8))}"
+ if GetDiskFreeSpaceExW(current_dir(),m,m+8,m+16):say "disk     {short_size(dll.read(m,8))} free of {short_size(dll.read(m+8,8))}"
+ dll.free(m)
+ up=int(GetTickCount64()/60000)
+ say "on for   {up/60} h {up%60} min"
+ give ""
+
+to set_word(t:text)->text
+ if t==""
+  v=all_variables()
+  v.sort(it.split("=")[0].lower)
+  each l in v
+   i=l.find("=")??l.len
+   say "{l[..i]} = {l[i+1..]}"
+  give ""
+ if let i=t.find("=")
+  name=t[..i].trim
+  if name=="":give "set NAME = VALUE"
+  value=t[i+1..].trim
+  while value.starts_with("\""):value=value[1..]
+  while value.ends_with("\""):value=value[..value.len-1]
+  set_variable(name,value)
+  give ""
+ if let v=env(t)
+  say v
+  give ""
+ give "there is no `{t}`"
+
+# One of the words; `input`: the text comes from the command before `|`.
+to run_word(word:text,a:[text],input:flag,version:text)->flag
+ all_words=a.join(" ")
+ match word
+  "go":give said(go_word(all_words))
+  "up":give said(go_up(all_words))
+  "show":give show_word(a)
+  "add"
+   if a.empty:give said("add what? for example: add games")
+   ok=true
+   each p in a:ok=said(add_folder(p)) and ok
+   give ok
+  "copy":give said(copy_word(a))
+  "bin"
+   if a.empty:give said("bin what? for example: bin old.txt")
+   if a.len>1 and is_there(typed_path(all_words)):give said(bin_word(all_words))
+   ok=true
+   each p in a:ok=said(bin_word(p)) and ok
+   give ok
+  "move":give said(move_word(a))
+  "name":give said(name_word(a))
+  "find":give said(find_word(a,input))
+  "files":give said(files_word(all_words))
+  "open":give said(open_word(all_words))
+  "size":give said(size_word(all_words))
+  "programs":give said(programs_word(all_words))
+  "end":give said(end_word(all_words))
+  "net":give said(net_word(all_words))
+  "get":give said(get_word(a))
+  "now"
+   say now_text()
+   give true
+  "info":give said(info_word(version))
+  "set":give said(set_word(all_words))
+  else:give false

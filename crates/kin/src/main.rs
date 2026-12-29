@@ -19,7 +19,6 @@ mod setup;
 mod system;
 mod tools;
 mod words;
-mod update;
 
 use diag::Diag;
 use project::fixes::{State, automatic};
@@ -557,7 +556,7 @@ fn main() {
             Some(_) => Err("kin install   or   kin install off".into()),
         }
         .unwrap_or_else(|e| die(&e)),
-        Some("update") => update::update(&args[1..]).unwrap_or_else(|e| die(&e)),
+        Some("update") => setup::update(&args[1..]).unwrap_or_else(|e| die(&e)),
         Some("new") => die("a project is made with `kin into NAME`"),
         Some("doubleclick") => die("`kin install` does this now: a double click runs .kinx"),
         Some("learn") => print!("{}", guide::learn(&args[1..].join(" "))),
@@ -573,7 +572,7 @@ fn main() {
         }
         Some("do") => exit(jobs::run_do(&args[1..])),
         Some(w @ ("bg" | "jobs" | "wait" | "out" | "stop")) => exit(jobs::run(w, &args[1..])),
-        Some("job") => exit(jobs::job(file().parse().unwrap_or(0))),
+        Some("job") => exit(jobs::job(file())),
         Some("doc") => doc(args.get(1).map_or("", |s| s)),
         Some("doc-server") => serve_doc(file().parse().unwrap_or(0)),
         Some("hook") => exit(live::hook()),

@@ -1,0 +1,356 @@
+# Commands that run in the background, and `kin do`, which gives an AI agent a whole
+# shell in one call: never stuck, and with output that is short enough to read.
+#
+# A job is a few files in the temporary folder: `N.txt` the command, `N.log` what it
+# prints, `N.run` held open while it runs, `N.end` its exit code, `N.seen` how much was shown.
+use computer
+
+# Agents usually give up on a command after two minutes.
+const PATIENCE=100
+const MOST_LINES=60
+const LINE_WIDTH=400
+
+to job_folder()->text:give join_path(env("TEMP")??(env("TMP")??"."),"kin-jobs")
+to job_file(n:int,end:text)->text:give job_folder()+"\\{n}.{end}"
+
+to all_jobs()->[int]
+ out:[int]=[]
+ each e in folder_entries(job_folder())??[]
+  if e.name.ends_with(".log"):if let n=parse_int(e.name[..e.name.len-4]):out.push(n)
+ out.sort()
+ give out
+
+# The job holds this file so that nobody else can write to it.
+to job_runs(n:int)->flag
+ p=job_file(n,"run")
+ if not is_there(p):give false
+ h=CreateFileW(p,0x40000000,7,0,3,0,0)
+ if h==NO_HANDLE:give true
+ CloseHandle(h)
+ give false
+
+to job_code(n:int)->int?:give parse_int(read_file(job_file(n,"end"))??"")
+to job_line(n:int)->text:give (read_file(job_file(n,"txt"))??"").lines.first??""
+
+to write_over(p:text,t:text)->flag:give write_file(p,t)
+
+to forget_job(n:int)
+ each e in ["txt","run","end","seen","log"]:delete_file(job_file(n,e))
+
+# Starts a command that goes on without us: its number and "", or why not.
+# `own`: a person started it in our shell, where only our commands and links exist.
+to start_job(line:text,own:flag)->(int,text)
+ if not make_dir(job_folder()):give 0,"cannot start it: {error()}"
+ n=1
+ day_ago=windows_now()-86400*SECOND
+ each old in all_jobs()
+  n=old+1
+  t=file_times(job_file(old,"log"))??[]
+  if t.len==2 and t[1]<day_ago and not job_runs(old):forget_job(old)
+ # Whoever starts us can wait for the end of his output, so the job may not have it.
+ each h in [-10,-11,-12]:SetHandleInformation(GetStdHandle(h),1,0)
+ security=dll.memory(24)
+ dll.write(security,4,24)
+ dll.write(security+16,4,1)
+ log=uint(0)
+ # Two agents may start something at the same moment.
+ while log==0
+  log=CreateFileW(job_file(n,"log"),0x120114,7,security,1,0x80,0)
+  if log==NO_HANDLE
+   log=0
+   if dll.error()!=80
+    dll.free(security)
+    give 0,"cannot start it: Windows error {dll.error()}"
+   n+=1
+ dll.free(security)
+ if not write_over(job_file(n,"txt"),line):give 0,"cannot start it: {error()}"
+ in_shell=env("KIN_SHELL")??""
+ set_variable("KIN_SHELL","")
+ set_variable("KIN_OWN",own?"1":"0")
+ process=start_self("job {n}",log)
+ code=dll.error()
+ set_variable("KIN_SHELL",in_shell)
+ set_variable("KIN_OWN","")
+ CloseHandle(log)
+ if process==0:give 0,"cannot start it: Windows error {code}"
+ t=clock()
+ while not is_there(job_file(n,"run")) and clock()-t<10000.0 and WaitForSingleObject(process,3)==0x102:t=t
+ CloseHandle(process)
+ give n,""
+
+# ---- the process of a job ----
+
+to begin_job(n:int)->text
+ h=CreateFileW(job_file(n,"run"),0x40000000,1,0,2,0x80,0)
+ if h==NO_HANDLE:give ""
+ # It stays open as long as this process.
+ id=text(GetCurrentProcessId())
+ m=dll.memory(4)
+ WriteFile(h,id,id.len,m,0)
+ dll.free(m)
+ give "ok"+(read_file(job_file(n,"txt"))??"")
+
+to end_job(n:int,code:text):write_over(job_file(n,"end"),code)
+
+# ---- what a job prints ----
+
+# One line without colors; a progress bar writes over its own line, and the last state counts.
+to clean_line(raw:text)->text
+ l=raw
+ while l.ends_with("\r"):l=l[..l.len-1]
+ l=l.split("\r").last??""
+ out:[text]=[]
+ v=l.chars
+ i=0
+ while i<v.len
+  c=v[i]
+  i+=1
+  if c!="\e"
+   if c=="\t" or c>=" ":out.push(c)
+  else if i<v.len
+   sort_=v[i]
+   i+=1
+   if sort_=="["
+    while i<v.len and not (v[i]>="@" and v[i]<="~"):i+=1
+    i+=1
+   else if sort_=="]"
+    while i<v.len and v[i]!="\u{7}" and v[i]!="\e":i+=1
+    i+=1
+ s=out.join("").trim_end
+ give s.len>LINE_WIDTH?s[..LINE_WIDTH]+" ...":s
+
+# Text without colors, without overwritten lines and without long repetitions.
+to plain_lines(t:text)->[text]
+ v:[text]=[]
+ many:[int]=[]
+ each raw in t.split("\n")
+  s=clean_line(raw)
+  if v.len>0 and v[v.len-1]==s:many[v.len-1]+=1
+  else
+   v.push(s)
+   many.push(1)
+ while v.len>0 and v[v.len-1]=="":v.pop()
+ out:[text]=[]
+ each i in 0..v.len
+  if v[i]=="" or many[i]==1:out.push(v[i])
+  else if many[i]==2:out+=[v[i],v[i]]
+  else:out.push("{v[i]}  (x{many[i]})")
+ give out
+
+# The start and the end of a long output; most of what matters is at the end.
+to say_brief(v:[text],n:int)
+ top=MOST_LINES/4
+ if v.len<=MOST_LINES+10
+  each l in v:say l
+  give
+ each l in v[..top]:say l
+ say "... {v.len-MOST_LINES} lines left out; `out {n} WORD` finds lines, `out {n} all` shows them"
+ each l in v[v.len-(MOST_LINES-top)..]:say l
+
+# A file from one of its bytes on, and where it ends.
+to file_part(p:text,from:int)->(text,int)
+ a=kin.host("tail","{from}\n{p}")
+ i=a.find("\n")??0
+ give a[i+1..],parse_int(a[..i])??from
+
+# What a job printed since the last look.
+to job_news(n:int)->[text]
+ t,end=file_part(job_file(n,"log"),parse_int(read_file(job_file(n,"seen"))??"")??0)
+ write_over(job_file(n,"seen"),text(end))
+ give plain_lines(t)
+
+# Waits for a job, then prints what is new. The exit code, or none if it still runs.
+to wait_for_job(n:int,ms:num)->int?
+ t=clock()
+ stops=stops_now()
+ nap=2
+ while job_runs(n) and clock()-t<ms and stops==stops_now()
+  sleep(nap)
+  nap=min(nap*2,100)
+ on=job_runs(n)
+ say_brief(job_news(n),n)
+ if on:give none
+ if let c=job_code(n)
+  if c!=0:say "exit {c}"
+  give c
+ say "stopped"
+ give 1
+
+to rest_of_input()->text
+ out:[text]=[]
+ l=kin.host("line","")
+ while l!=""
+  out.push(l)
+  l=kin.host("line","")
+ give out.join("")
+
+# `kin do [-t SECONDS] COMMAND`: a line, or several from the input with `-`.
+to do_word(words:[text])->int
+ a=words
+ secs=PATIENCE
+ if a.len>1 and a[0]=="-t"
+  secs=parse_int(a[1])??PATIENCE
+  a=a[2..]
+ if a.empty
+  say "do what? for example: kin do \"git status\""
+  give 2
+ line=a.len>1?a.map(it.contains(" ")?"\"{it}\"":it).join(" "):a[0]=="-"?rest_of_input():a[0]
+ n,bad=start_job(line,false)
+ if bad!=""
+  say bad
+  give 1
+ if let c=wait_for_job(n,num(secs)*1000.0)
+  # A long output stays, so that the rest can be read.
+  if plain_lines(read_file(job_file(n,"log"))??"").len<=MOST_LINES+10:forget_job(n)
+  give c
+ say "still running as bg {n}: `kin wait {n}`, `kin out {n}`, `kin stop {n}`"
+ give 0
+
+thing Job
+ n:int
+ name:text
+ # -2 while it runs, -1 after `stop`.
+ code:int
+ time:text
+ last:text
+
+to short_time(s:int)->text
+ if s<60:give "{s} s"
+ give s<3600?"{s/60} min":"{s/3600} h {s/60%60} min"
+
+# What runs, and what has ended since a time, with the last line that each has written.
+to jobs_since(since:int)->[Job]
+ out:[Job]=[]
+ each n in all_jobs()
+  t=file_times(job_file(n,"log"))??[]
+  on=job_runs(n)
+  end=on?windows_now():(file_times(job_file(n,"end"))??t).last??0
+  if t.len==2 and (on or end>since)
+   tail,_=file_part(job_file(n,"log"),max(0,(file_size(job_file(n,"log"))??0)-3000))
+   last=""
+   each l in plain_lines(tail):if l.trim!="":last=l.trim
+   out.push(Job(n,name:job_line(n),code:on?-2:job_code(n)??-1,time:short_time(max(0,end-t[0])/SECOND),last))
+ give out
+
+to cut_text(s:text,n:int)->text:give s.len>n?s[..max(0,n-1)]+"…":s
+
+# Lines under the prompt, after the number of those that run.
+to jobs_below(since:int,wide:int)->[text]
+ v=jobs_since(since)
+ out=[text(v.count(it.code==-2))]
+ each j in v[..4]
+  mark="\e[91m✗"
+  how="exit {j.code}, {j.time}"
+  if j.code==-2
+   mark="\e[94m●"
+   how=j.time
+  if j.code==0
+   mark="\e[92m✓"
+   how="done, {j.time}"
+  if j.code==-1
+   mark="\e[90m■"
+   how="stopped"
+  name=cut_text(j.name,34)
+  out.push("{mark} \e[0mbg {j.n} {name}  \e[90m{cut_text("{how}  {j.last}",max(0,wide-name.len-12))}\e[0m")
+ if v.len>4:out.push("\e[90m  and {v.len-4} more: bg\e[0m")
+ give out
+
+to in_json(s:text)->text:give "\""+s.chars.filter(it>=" ").join("").replace("\\","\\\\").replace("\"","\\\"")+"\""
+
+# `kin bg --watch FILE`: keeps the list in a file as JSON, for a program that shows it.
+to watch_jobs(place:text)->int
+ began=windows_now()
+ old=""
+ while true
+  now="["+jobs_since(began).map(to(j) "\{\"n\":{j.n},\"name\":{in_json(j.name)},\"running\":{j.code==-2},\"code\":{j.code==-2?0:j.code},\"time\":{in_json(j.time)},\"last\":{in_json(j.last)}\}").join(",")+"]"
+  # Written aside first: a reader never sees half of it.
+  if now!=old and write_over(place+".new",now) and MoveFileExW(place+".new",place,1):old=now
+  sleep(400)
+ give 0
+
+# The job that somebody names, or the last one: its number, or why not.
+to which_job(a:[text])->(int,text)
+ if a.empty
+  if let n=all_jobs().last:give n,""
+  give 0,"nothing runs in the background"
+ if let n=parse_int(a[0]):if is_there(job_file(n,"log")):give n,""
+ give 0,"there is no bg {a[0]}"
+
+to list_jobs()->int
+ each n in all_jobs()
+  how="running"
+  if not job_runs(n)
+   how="stopped"
+   if let c=job_code(n):how=c==0?"done":"exit {c}"
+  say "{n} {how}  {job_line(n)}"
+ give 0
+
+to wait_word(a:[text])->int
+ # `wait 5s` is just a pause.
+ if a.len>0 and a[0].ends_with("s")
+  if let s=parse_num(a[0][..a[0].len-1])
+   t=clock()
+   stops=stops_now()
+   while clock()-t<s*1000.0 and stops==stops_now():sleep(max(1,min(50,int(s*1000.0-(clock()-t)))))
+   give 0
+ ms=num(a.len>1?parse_int(a[1])??PATIENCE:PATIENCE)*1000.0
+ v=all_jobs().filter(job_runs(it))
+ if a.len>0
+  n,bad=which_job(a)
+  if bad!=""
+   say bad
+   give 1
+  v=[n]
+ t=clock()
+ worst=0
+ each n in v
+  if v.len>1:say "bg {n}  {job_line(n)}"
+  if let c=wait_for_job(n,max(0.0,ms-(clock()-t))):worst=max(worst,c)
+  else:say "bg {n} is still running"
+ give worst
+
+to out_word(n:int,words:[text])->int
+ if words.empty
+  say_brief(job_news(n),n)
+  give 0
+ asked=words.join(" ")
+ v=plain_lines(read_file(job_file(n,"log"))??"")
+ if words==["all"]
+  each l in v:say l
+  give 0
+ found:[text]=[]
+ each i in 0..v.len:if v[i].lower.contains(asked.lower):found.push("{i+1}: {v[i]}")
+ if found.empty
+  say "no line with `{asked}`"
+  give 1
+ say_brief(found,n)
+ give 0
+
+to stop_word(n:int)->int
+ id=parse_int(read_file(job_file(n,"run"))??"")??0
+ if not job_runs(n) or id==0
+  say "bg {n} has ended already"
+  give 1
+ # With everything that it started. It also complains when a part ended on its own
+ # meanwhile; what counts is whether it still runs.
+ process.run("taskkill /T /F /PID {id}")
+ each i in 0..40
+  if not job_runs(n):give 0
+  sleep(50)
+ say "cannot stop bg {n}"
+ give 1
+
+# `bg COMMAND`, `bg` (what runs), `wait [N] [SECONDS]`, `out N [WORD]`, `stop N`: the exit code.
+to run_jobs(word:text,a:[text])->int
+ if word=="jobs" or word=="bg" and a.empty:give list_jobs()
+ if word=="bg"
+  if a.len==2 and a[0]=="--watch":give watch_jobs(a[1])
+  n,bad=start_job(a.join(" "),false)
+  say bad==""?"bg {n}":bad
+  give bad==""?0:1
+ if word=="wait":give wait_word(a)
+ n,bad=which_job(a)
+ if bad!=""
+  say bad
+  give 1
+ give word=="out"?out_word(n,a[1..]):stop_word(n)

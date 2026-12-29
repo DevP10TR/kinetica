@@ -3,6 +3,9 @@
 use learn
 use links
 use packages
+use computer
+use jobs
+use update
 
 to read_guide(sections:[text])->Guide
  g=Guide()
@@ -30,6 +33,30 @@ to run_command(request:text)->text
    give ""
   "links":give all_links().map(it.name).join("\n")
   "linked":give link_in(asked[0]).join(FIELD)
+  "word":give run_word(asked[2],asked[3..],asked[1]=="-in",asked[0])?"0":"1"
+  "go":give said(go_folder(asked[0]))?"0":"1"
+  "jobs":give text(run_jobs(asked[0],asked[1..]))
+  "do":give text(do_word(asked))
+  "bg_start"
+   n,bad=start_job(asked[1],asked[0]=="own")
+   say bad==""?"bg {n}":bad
+   give bad==""?"0":"1"
+  "job":give begin_job(parse_int(asked[0])??0)
+  "job_end"
+   end_job(parse_int(asked[0])??0,asked[1])
+   give ""
+  "time":give text(windows_now())
+  "below":give jobs_below(parse_int(asked[0])??0,parse_int(asked[1])??80).join(FIELD)
+  "into":give into_project(asked[1],asked[0],asked[2])
+  "offer":give offer_install(asked[0])?"1":""
+  "install"
+   files:{text:text}={}
+   each s in sections[1..]
+    f=s.split(FIELD)
+    files[f[1]]=f[2]
+   give install_kinetica(asked[0],files)
+  "install_off":give remove_kinetica(asked[0])
+  "update":give update_kinetica(asked[1..],asked[0])
   "add":give add_packages(asked)
   "remove":give remove_package(asked[0])
   else:give ""

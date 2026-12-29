@@ -221,7 +221,8 @@ pub fn interrupt() {
     }
 }
 fn stopping() -> bool {
-    MY_RUN.get() <= STOPPED.load(Relaxed)
+    // The compiler and the commands inside of kin.exe look at ctrl+c themselves.
+    MY_RUN.get() <= STOPPED.load(Relaxed) && !host::here()
 }
 pub extern "C" fn check_stop() {
     if stopping() {

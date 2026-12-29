@@ -1,0 +1,93 @@
+# `kin update`: the newest release from GitHub in the place of this program. `kin update back`
+# returns to the one before. Nothing asks the internet before a person writes this command.
+use setup
+
+const RELEASES="https://api.github.com/repos/DevP10TR/Kinetica/releases?per_page=20"
+const RELEASE_FILES="https://github.com/DevP10TR/Kinetica/releases/download"
+
+# 0.10.2 is newer than 0.9.0. Names of other forms are no versions: -1.
+to version_number(v:text)->int
+ p=v.split(".")
+ if p.len!=3 or not p.all(it.is_digits and it!="" and it.len<7):give -1
+ out=0
+ each n in p:out=out*1000000+(parse_int(n)??0)
+ give out
+
+# The newest version among the names `"tag_name":"v0.2.0"` of the list, or "".
+to newest_version(list:text)->text
+ best=""
+ each part in list.split("\"tag_name\"")[1..]
+  s=part.trim_start
+  if s.starts_with(":")
+   s=s[1..].trim_start
+   if s.starts_with("\"v")
+    v=s[2..].split("\"")[0]
+    if version_number(v)>=0 and (best=="" or version_number(v)>version_number(best)):best=v
+ give best
+
+# A text from the internet, or why not.
+to page_text(url:text)->(text,text)
+ p=temporary("page")
+ delete_file(p)
+ bad=fetch_file(url,p)
+ t=bad==""?read_file(p)??"":""
+ delete_file(p)
+ give t,bad
+
+to version_of(exe:text)->text
+ out=process.run("\"{exe}\" version").trim
+ give process.code()==0 and out.starts_with("kin ")?out[4..]:""
+
+to update_kinetica(words:[text],version:text)->text
+ if words==["back"]:give update_back()
+ if not words.empty:give "kin update   or   kin update back"
+ list_url=RELEASES
+ files=RELEASE_FILES
+ # The tests have a server of their own, on this computer.
+ if let u=env("KIN_UPDATE_TEST")
+  if u.starts_with("http://127.0.0.1:")
+   list_url=u+"/list"
+   files=u
+ list,bad=page_text(list_url)
+ if bad!="":give bad
+ fresh=newest_version(list)
+ if fresh=="":give "there is no release yet"
+ if version_number(fresh)<=version_number(version)
+  say "Kinetica {version} is the newest"
+  give ""
+ say "Downloading Kinetica {fresh}..."
+ sums,why=page_text("{files}/v{fresh}/SHA256SUMS.txt")
+ if why!="":give why
+ should=""
+ each l in sums.lines:if should=="" and l.ends_with("kin.exe") and l.split(" ")[0].len==64:should=l.split(" ")[0]
+ if should=="":give "the release has no sum for kin.exe"
+ exe=program_path()
+ part=join_path(parent_dir(exe),"kin-{GetCurrentProcessId()}.exe")
+ delete_file(part)
+ bad=fetch_file("{files}/v{fresh}/kin.exe",part)
+ if bad=="" and (hash.file(part,"sha256")??"")!=should.lower:bad="the file is damaged: its SHA-256 is not the one of the release. Nothing was changed"
+ if bad=="" and version_of(part)!=fresh:bad="the new program does not start here. Nothing was changed"
+ if bad==""
+  before=other_end(exe,"before")
+  delete_file(before)
+  bad=copy_file(exe,before)?replace_program(part,exe):"cannot keep the present version: {error()}"
+ delete_file(part)
+ if bad=="":bad=renew_installed(exe)
+ if bad=="":say "Updated Kinetica {version} to {fresh}\nUndo: kin update back"
+ give bad
+
+to update_back()->text
+ exe=program_path()
+ old=other_end(exe,"before")
+ if not is_there(old):give "there is no version from before"
+ part=join_path(parent_dir(exe),"kin-{GetCurrentProcessId()}.exe")
+ if not rename_file(old,part):give "cannot read {error()}"
+ v=version_of(part)
+ bad=v==""?"the version from before does not start":replace_program(part,exe)
+ if bad!=""
+  rename_file(part,old)
+  give bad
+ delete_file(part)
+ bad=renew_installed(exe)
+ if bad=="":say "Kinetica {v} is back"
+ give bad

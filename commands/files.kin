@@ -1,0 +1,366 @@
+# The words of the shell for files: go up show add copy bin move name find files open size.
+# Each gives the reason why it did not work, or "".
+use places
+
+const MANY=200
+# Folders that hold what programs made, not what people wrote.
+const MADE_BY_PROGRAMS=["node_modules","target","__pycache__","dist","build","venv"]
+
+to said(bad:text)->flag
+ if bad!="":say bad
+ give bad==""
+
+# Goes into a folder; `go back` returns to the one before.
+to go_folder(place:text)->text
+ old=current_dir()
+ if not is_folder(place) or not SetCurrentDirectoryW(place):give "no folder `{tidy_path(place)}`"
+ kin.host("keep",old)
+ give ""
+
+to go_word(all_words:text)->text
+ if all_words=="":give go_folder(typed_path("~"))
+ if all_words=="back" and not is_folder("back")
+  last=kin.host("kept","")
+  give go_folder(last==""?current_dir():last)
+ give go_folder(typed_path(all_words))
+
+to go_up(count:text)->text:give go_folder("..\\".repeat(max(1,min(50,parse_int(count)??1))))
+
+# `*` and `?` in names.
+to fits_pattern(name:[text],pattern:[text])->flag
+ i=0
+ k=0
+ # Where the last `*` was, and what it has eaten so far.
+ star=-1
+ eaten=0
+ while i<name.len
+  if k<pattern.len and pattern[k]=="*"
+   star=k
+   eaten=i
+   k+=1
+  else if k<pattern.len and (pattern[k]=="?" or pattern[k]==name[i])
+   i+=1
+   k+=1
+  else if star>=0
+   eaten+=1
+   i=eaten
+   k=star+1
+  else:give false
+ while k<pattern.len and pattern[k]=="*":k+=1
+ give k==pattern.len
+
+to has_pattern(s:text)->flag:give s.contains("*") or s.contains("?")
+
+# Folders first, then files. With a pattern only what fits it.
+to sorted_entries(place:text,pattern:text,hidden:flag)->[Entry_of_folder]?
+ v=folder_entries(place)?
+ p=pattern.lower.chars
+ v=v.filter((hidden or not (it.hidden or it.name.starts_with("."))) and (p.empty or fits_pattern(it.name.lower.chars,p)))
+ v.sort(it.name.lower)
+ give v.filter(it.is_dir)+v.filter(not it.is_dir)
+
+const PAPER="M7 3h7l5 5v12a1 1 0 0 1 -1 1h-11a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1z|M14 3v5h5"
+
+# Color and shape (SVG paths in a square of 24) of the icon for a file.
+to file_picture(is_dir:flag,name:text)->(text,text)
+ if is_dir:give "96;165;250","M3 18v-12a1 1 0 0 1 1 -1h5l2 3h9a1 1 0 0 1 1 1v9a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z"
+ i=name.find_last(".")??-1
+ match i<0?"":name[i+1..].lower
+  # The logo: cosine is blue, sine in front of it is white.
+  "kin":give "59;130;246","M3 4.5c4 0 5 15 9 15s5 -15 9 -15|#ffffff M3 12c3 -10 6 -10 9 0s6 10 9 0"
+  "kinx":give "74;222;128","M3 4.5c4 0 5 15 9 15s5 -15 9 -15|#ffffff M3 12c3 -10 6 -10 9 0s6 10 9 0"
+  "rs","py","js","ts","tsx","c","cpp","h","cs","java","go","html","css","ps1","bat","cmd","sh":give "196;160;255","M8 7l-5 5l5 5|M16 7l5 5l-5 5|M14 4l-4 16"
+  "png","jpg","jpeg","gif","webp","bmp","ico","svg":give "134;239;172","M4 5h16v14h-16z|M4 16l5 -5l4 4l3 -3l4 4|M15 9l0 .01"
+  "db","sqlite","csv","sql":give "251;191;36","M4 6c0 -4 16 -4 16 0c0 4 -16 4 -16 0|M4 6v12c0 4 16 4 16 0v-12|M4 12c0 4 16 4 16 0"
+  "json","toml","yaml","yml","ini","lock","cfg":give "148;163;184","M4 7h10|M18 7h2|M16 5v4|M4 17h2|M10 17h10|M8 15v4"
+  "exe","msi","dll":give "74;222;128","M5 5h14v14h-14z|M10 9l5 3l-5 3z"
+  "zip","7z","rar","gz","tar":give "251;146;60","M4 8h16v12h-16z|M4 8l2 -4h12l2 4|M10 12h4"
+  "mp3","wav","ogg","flac","mp4","mkv","mov":give "244;114;182","M9 18v-12l10 -2v12|M6.5 15.5a2.5 2.5 0 1 0 .01 0z|M16.5 13.5a2.5 2.5 0 1 0 .01 0z"
+  "txt","md","pdf","docx","log":give "212;212;216",PAPER+"|M9 13h6|M9 17h6"
+  else:give "212;212;216",PAPER
+
+to list_folder(place:text,pattern:text,hidden:flag)->text
+ v:[Entry_of_folder]=[]
+ if let w=sorted_entries(place==""?".":place,pattern,hidden):v=w
+ else:give "cannot read `{tidy_path(place)}`"
+ if v.empty:give pattern==""?"empty":"nothing fits"
+ screen=in_terminal()
+ wide=screen?min(60,v.map(it.name.columns()).max()??0):0
+ # A terminal without pictures gets an empty icon.
+ pictures=screen and icon(["M0 0h1"],"",1).trim!=""
+ out=""
+ each e in v
+  if pictures
+   color,paths=file_picture(e.is_dir,e.name.lower)
+   out+="\e[38;2;{color}m{icon(paths.split("|"),"",1)}\e[0m "
+  if e.is_dir:out+=screen?"\e[94m{e.name}\\\e[0m\n":e.name+"\\\n"
+  else:out+=e.name+" ".repeat(max(0,wide-e.name.columns()))+" "+short_size(e.size)+"\n"
+ say out[..out.len-1]
+ give ""
+
+# A text of any kind, or none when it is no text.
+to file_text(p:text)->text?
+ t=read_file(p)?
+ if t.starts_with("\u{feff}"):give t[1..]
+ # Two bytes for a letter, as Notepad once wrote.
+ if t.starts_with("\u{fffd}\u{fffd}")
+  b=read_bytes(p)?
+  if b[0]==255 and b[1]==254:give from_wide(b,2)
+ if t[..4000].contains("\u{0}"):give none
+ give t
+
+to from_wide(b:[int],begin_:int)->text
+ out:[text]=[]
+ i=begin_
+ while i+1<b.len
+  n=b[i]+b[i+1]*256
+  i+=2
+  if n>=0xd800 and n<0xdc00 and i+1<b.len
+   n=0x10000+((n-0xd800)<<10)+(b[i]+b[i+1]*256-0xdc00)
+   i+=2
+  out.push(chr(n))
+ give out.join("")
+
+to show_place(p:text,hidden:flag)->text
+ if is_folder(p):give list_folder(p,"",hidden)
+ name=last_name(p)
+ if has_pattern(name):give list_folder(folder_of(p),name,hidden)
+ if not is_there(p):give "there is no file or folder `{tidy_path(p)}`"
+ if let t=file_text(p)
+  if t!="":say t.ends_with("\n")?t[..t.len-1]:t
+  give ""
+ if let n=file_size(p):give "`{tidy_path(p)}` is not text ({n} bytes)"
+ give "cannot read {error()}"
+
+to show_word(words:[text])->flag
+ hidden=words.contains("-a")
+ a=words.filter(it!="-a")
+ if a.empty:give said(list_folder(".","",hidden))
+ # A name with spaces works without quotation marks too.
+ whole_=typed_path(words.join(" "))
+ if a.len>1 and is_there(whole_):give said(show_place(whole_,hidden))
+ ok=true
+ each p in a:ok=said(show_place(typed_path(p),hidden)) and ok
+ give ok
+
+to add_folder(t:text)->text
+ p=typed_path(t)
+ if is_there(p):give "`{tidy_path(p)}` already exists"
+ give make_dir(p)?"":"cannot make {error()}"
+
+to copy_all(from:text,place:text)->flag
+ if not is_folder(from):give copy_file(from,place)
+ if not make_dir(place):give false
+ if let v=folder_entries(from)
+  each e in v:if not copy_all(join_path(from,e.name),join_path(place,e.name)):give false
+  give true
+ give false
+
+# `notes 2.txt` for `notes.txt`.
+to second_name(from:text)->text
+ name=last_name(from)
+ end=""
+ if is_file(from)
+  i=name.find_last(".")??0
+  if i>0
+   end=name[i..]
+   name=name[..i]
+ n=2
+ while is_there("{folder_of(from)}{name} {n}{end}"):n+=1
+ give "{folder_of(from)}{name} {n}{end}"
+
+to copy_word(a:[text])->text
+ if a.empty or a.len>2:give "copy FILE makes a second one; copy FILE PLACE puts it there"
+ from=typed_path(a[0])
+ if not is_there(from):give "there is no file or folder `{tidy_path(from)}`"
+ place=a.len==1?second_name(from):typed_path(a[1])
+ if a.len>1 and is_folder(place):place=join_path(place,last_name(full_path(from)))
+ if is_there(place):give "`{tidy_path(place)}` already exists"
+ if folder_of(place)!="" and not is_folder(folder_of(place)):give "no folder `{folder_of(place)}`"
+ if is_folder(from) and (full_path(place).lower+"\\").starts_with(full_path(from).lower+"\\"):give "a folder cannot be copied into itself"
+ if not copy_all(from,place):give "cannot copy to `{tidy_path(place)}`: {error()}"
+ say tidy_path(place)
+ give ""
+
+# Puts a file or a folder into the recycle bin of Windows, from where it can come back.
+to to_the_bin(p:text)->flag
+ names=wide_memory(full_path(p)+"\u{0}")
+ m=dll.memory(56)
+ dll.write(m+8,4,3)
+ dll.write(m+16,8,int(names))
+ # Undo allowed, no questions, no windows; but do ask when a drive has no bin.
+ dll.write(m+32,2,0x40|0x10|0x4|0x400|0x4000)
+ ok=SHFileOperationW(m)==0 and dll.read(m+36,4)==0
+ dll.free(m)
+ dll.free(names)
+ give ok and not is_there(p)
+
+to bin_word(t:text)->text
+ p=typed_path(t)
+ name=last_name(p)
+ if name is "" or "." or "..":give "name a file or a folder in here"
+ v=[p]
+ if has_pattern(name)
+  v=[]
+  each e in sorted_entries(folder_of(p)==""?".":folder_of(p),name,false)??[]:v.push(folder_of(p)+e.name)
+ if v.empty or not is_there(v[0]):give "there is no file or folder `{tidy_path(p)}`"
+ each f in v:if not to_the_bin(f):give "cannot remove `{full_path(f)}`: something may still use it"
+ give ""
+
+to there_or(t:text)->(text,text)
+ p=typed_path(t)
+ give p,is_there(p)?"":"there is no file or folder `{tidy_path(p)}`"
+
+to put_file(from:text,place:text)->text
+ a=full_path(from)
+ b=full_path(place)
+ # Another way of writing the same name, `a.txt` and `A.txt`, is allowed.
+ if a.lower==b.lower:if not MoveFileExW(a,b,0):give "cannot move to `{tidy_path(place)}`: Windows error {dll.error()}"
+ if a.lower!=b.lower
+  if is_there(b):give "`{tidy_path(place)}` already exists"
+  if not rename_file(a,b)
+   why=error()
+   give a[..2].lower!=b[..2].lower?"that is another drive; use `copy` and then `bin`":"cannot move to `{tidy_path(place)}`: {why}"
+ say tidy_path(place)
+ give ""
+
+to move_word(a:[text])->text
+ if a.len<2:give "move FILE PLACE"
+ place=typed_path(a[a.len-1])
+ into=is_folder(place)
+ if a.len>2 and not into:give "no folder `{tidy_path(place)}`"
+ each t in a[..a.len-1]
+  f,bad=there_or(t)
+  if bad=="":bad=put_file(f,into?join_path(place,last_name(full_path(f))):place)
+  if bad!="":give bad
+ give ""
+
+to name_word(a:[text])->text
+ if a.len!=2:give "name FILE NEW; a name with spaces needs quotation marks"
+ if a[1].contains("\\") or a[1].contains("/"):give "a new name has no folder in it; use `move FILE PLACE`"
+ f,bad=there_or(a[0])
+ give bad==""?put_file(f,folder_of(f)+a[1]):bad
+
+thing Step
+ path:text
+ is_dir:flag
+ size:int=0
+
+# Goes through all files below a place; ctrl+c ends it.
+thing Walk
+ todo:[Step]
+ stops:text
+
+to walk_from(p:text)->Walk:give Walk(todo:[Step(path:p,is_dir:is_folder(p),size:is_folder(p)?0:file_size(p)??0)],stops:stops_now())
+
+to next_file(mut w:Walk)->Step?
+ while let s=w.todo.pop()
+  if not s.is_dir:give s
+  if stops_now()!=w.stops:give none
+  v=sorted_entries(s.path,"",false)??[]
+  v.reverse()
+  # Links to folders are not followed.
+  each e in v:if not e.is_dir or not (e.is_link or MADE_BY_PROGRAMS.contains(e.name)):w.todo.push(Step(path:s.path=="."?e.name:join_path(s.path,e.name),is_dir:e.is_dir,size:e.size))
+ give none
+
+to find_in_input(word:text)->text
+ low=word.lower
+ n=0
+ l=kin.host("line","")
+ while l!=""
+  if l.lower.contains(low)
+   n+=1
+   say l.ends_with("\r\n")?l[..l.len-2]:l.ends_with("\n")?l[..l.len-1]:l
+  l=kin.host("line","")
+ give n>0?"":"nothing has `{word}`"
+
+to find_word(a:[text],input:flag)->text
+ if a.empty or a[0]=="":give "find TEXT [FILE OR FOLDER]"
+ if input and a.len==1:give find_in_input(a[0])
+ low=a[0].lower
+ places:[text]=[]
+ each t in a[1..]
+  p,bad=there_or(t)
+  if bad!="":give bad
+  places.push(p)
+ if places.empty:places.push(".")
+ n=0
+ each p in places
+  w=walk_from(p)
+  while let f=w.next_file()
+   # Big files are data, and a zero byte means that it is not text.
+   if f.size<=20000000 and n<=MANY
+    t=read_file(f.path)??""
+    if t.lower.contains(low) and not t[..4000].contains("\u{0}")
+     i=0
+     each l in t.lines
+      i+=1
+      if n<=MANY and l.lower.contains(low)
+       n+=1
+       if n<=MANY:say "{tidy_path(f.path)}:{i}: {l.trim[..300]}"
+   if n>MANY:break
+ if n>MANY:say "... and more; name a folder or a longer text"
+ give n>0?"":"nothing has `{a[0]}`"
+
+to files_word(name:text)->text
+ pattern=(name=="" or has_pattern(name)?name:"*{name}*").lower.chars
+ n=0
+ w=walk_from(".")
+ while let f=w.next_file()
+  if pattern.empty or fits_pattern(last_name(f.path).lower.chars,pattern)
+   n+=1
+   if n>MANY
+    say "... and more"
+    break
+   say tidy_path(f.path)
+ give n>0?"":"nothing fits"
+
+# Bytes and number of all files.
+to whole_size(p:text)->(int,int)
+ bytes=0
+ count=0
+ each e in folder_entries(p)??[]
+  if e.is_dir and not e.is_link
+   b,k=whole_size(join_path(p,e.name))
+   bytes+=b
+   count+=k
+  else
+   bytes+=e.size
+   count+=1
+ give bytes,count
+
+thing Sized
+ name:text
+ size:int
+
+to size_word(t:text)->text
+ p,bad=there_or(t==""?".":t)
+ if bad!="":give bad
+ bytes=0
+ count=0
+ if is_folder(p)
+  v:[Sized]=[]
+  each e in folder_entries(p)??[]
+   b=e.size
+   k=1
+   if e.is_dir and not e.is_link:b,k=whole_size(join_path(p,e.name))
+   v.push(Sized(name:e.name,size:b))
+   bytes+=b
+   count+=k
+  v.sort(0-it.size)
+  each s in v[..10]:say "{short_size(s.size).pad_left(8)}  {s.name}"
+ else
+  bytes=file_size(p)??0
+  count=1
+ say "{short_size(bytes).pad_left(8)}  {count} files"
+ give ""
+
+to open_word(what:text)->text
+ runs=what
+ if what.contains("://") or what.starts_with("mailto:")
+  if not ["https://","http://","mailto:"].any(what.starts_with(it)):give "only https, http and mailto addresses open"
+ else
+  p,bad=there_or(what==""?".":what)
+  if bad!="":give bad
+  runs=full_path(p)
+ give ShellExecuteW(0,"open",runs,0,0,1)>32?"":"nothing in Windows opens `{what}`"

@@ -1142,6 +1142,13 @@ fn the_library_gives_right_answers() {
     }
 }
 
+/// The commands in Kinetica have tests of their own.
+#[test]
+fn commands_are_tested_in_kinetica() {
+    let (out, ok) = kin_at(&root(), &["test", "commands/tests.kin"]);
+    assert!(ok && out.starts_with("OK "), "{out}");
+}
+
 #[test]
 fn packages_come_and_go() {
     let d = scratch("packages");

@@ -1,0 +1,30 @@
+# `kin test commands/tests.kin`: the small parts of the commands.
+use run
+
+to has_match(name:text,pattern:text)->flag:give fits_pattern(name.lower.chars,pattern.lower.chars)
+
+test "words and patterns"
+ expect line_words(" a \"b c\" d")==["a","b c","d"]
+ expect line_words("\"\"")==[""]
+ expect has_match("Game.kin","*.kin") and has_match("a.b.c","a*c") and has_match("ab","a?") and has_match("x","*")
+ expect not has_match("game.kin","*.txt") and not has_match("a","a?")
+ expect has_match("aXbXc","*x*c") and not has_match("","?") and has_match("","*")
+
+test "sizes and paths"
+ expect [999,2434,5000000].map(short_size(it))==["999","2.4k","5.0M"]
+ expect full_path("C:\\a\\.\\b\\..\\c")=="C:\\a\\c"
+ expect typed_path("c/Windows")=="C:\\Windows" and typed_path("src/x")=="src\\x"
+ expect folder_of("a\\b.txt")=="a\\" and folder_of("b.txt")=="" and last_name("a/b.txt")=="b.txt"
+
+test "the output of a job becomes short"
+ expect plain_lines("a\r\n\e[31mred\e[0m\r\n 1%\r 50%\r100%\n\n\n\nx\nx\nx\nx\n\n")==["a","red","100%","","x  (x4)"]
+
+test "versions"
+ list="[\{\"tag_name\":\"v0.9.0\"\},\{\"tag_name\": \"v0.10.1\"\},\{\"tag_name\":\"nightly\"\},\{\"tag_name\":\"v0.10.0\"\}]"
+ expect newest_version(list)=="0.10.1"
+ expect newest_version("[]")==""
+
+test "names of packages"
+ expect package_name("https://github.com/a/kin_shapes.git")=="shapes"
+ expect read_source("a/b@1.2.0").source=="https://github.com/a/b" and read_source("a/b@1.2.0").commit=="1.2.0"
+ expect read_source("git@github.com:a/b").source=="git@github.com:a/b"

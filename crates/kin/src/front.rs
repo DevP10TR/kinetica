@@ -269,14 +269,17 @@ pub fn command(name: &str, words: &[&str], data: &str) -> String {
     kinrt::flush();
     a.unwrap_or_else(|e| crate::die(&format!("`{name}` stopped: {e}\nthis is a mistake in Kinetica")))
 }
+/// Texts with names, for `command`.
+pub fn sections(what: &str, all: &[(&str, &str)]) -> String {
+    all.iter().map(|(n, t)| format!("{SECTION}{what}{FIELD}{n}{FIELD}{}", t.replace('\r', ""))).collect()
+}
 /// What the help is made of: the guide, the errors, the library and the names of the language.
 pub fn guide() -> &'static str {
     static GUIDE: OnceLock<String> = OnceLock::new();
     GUIDE.get_or_init(|| {
         let mut o = tables();
-        for (what, all) in [("topic", crate::guide::TOPICS), ("module", crate::packages::LIBRARY)] {
-            all.iter().for_each(|(n, t)| write!(o, "{SECTION}{what}{FIELD}{n}{FIELD}{}", t.replace('\r', "")).unwrap());
-        }
+        o += &sections("topic", crate::guide::TOPICS);
+        o += &sections("module", crate::packages::LIBRARY);
         write!(o, "{SECTION}errors{FIELD}{}", crate::guide::ERRORS.replace('\r', "")).unwrap();
         o
     })

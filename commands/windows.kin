@@ -1,0 +1,207 @@
+# What the commands ask Windows for.
+
+to GetFileAttributesW(p:text)->int from "kernel32.dll"
+to SetCurrentDirectoryW(p:text)->flag from "kernel32.dll"
+to FindFirstFileW(p:text,m:uint)->uint from "kernel32.dll"
+to FindNextFileW(h:uint,m:uint)->flag from "kernel32.dll"
+to FindClose(h:uint)->flag from "kernel32.dll"
+to MoveFileExW(a:text,b:text,how:int)->flag from "kernel32.dll"
+to SHFileOperationW(op:uint)->int from "shell32.dll"
+to ShellExecuteW(window:uint,verb:text,file:text,args_:uint,folder:uint,show_:int)->uint from "shell32.dll"
+to GetStdHandle(n:int)->uint from "kernel32.dll"
+to GetConsoleMode(h:uint,mode:uint)->flag from "kernel32.dll"
+to GetEnvironmentStringsW()->uint from "kernel32.dll"
+to FreeEnvironmentStringsW(at:uint)->flag from "kernel32.dll"
+to SetEnvironmentVariableW(name:text,value:uint)->flag from "kernel32.dll"
+to GetCurrentProcessId()->int from "kernel32.dll"
+to GetLocalTime(m:uint) from "kernel32.dll"
+to GetTickCount64()->uint from "kernel32.dll"
+to GlobalMemoryStatusEx(m:uint)->flag from "kernel32.dll"
+to GetDiskFreeSpaceExW(folder:text,free_:uint,all_:uint,any_:uint)->flag from "kernel32.dll"
+to CreateToolhelp32Snapshot(what:int,id:int)->uint from "kernel32.dll"
+to Process32FirstW(h:uint,m:uint)->flag from "kernel32.dll"
+to Process32NextW(h:uint,m:uint)->flag from "kernel32.dll"
+to OpenProcess(rights:int,inherit:int,id:int)->uint from "kernel32.dll"
+to TerminateProcess(h:uint,code:int)->flag from "kernel32.dll"
+to CloseHandle(h:uint)->flag from "kernel32.dll"
+to K32GetProcessMemoryInfo(h:uint,m:uint,size:int)->flag from "kernel32.dll"
+
+const NO_HANDLE=0xffffffffffffffff
+
+# The number of ctrl+c so far.
+to stops_now()->text:give kin.host("stops","")
+
+to in_terminal()->flag
+ m=dll.memory(4)
+ is_one=GetConsoleMode(GetStdHandle(-11),m)
+ dll.free(m)
+ give is_one
+
+# Windows takes paths of more than 260 letters only when they are whole and marked.
+to for_windows(p:text)->text:give p.len>240 and not p.starts_with("\\\\")?"\\\\?\\"+full_path(p):p
+
+# -1 when there is nothing. A link that leads nowhere is still there.
+to attributes_of(p:text)->int:give GetFileAttributesW(for_windows(p))
+to is_there(p:text)->flag:give attributes_of(p)!=-1
+to is_folder(p:text)->flag
+ a=attributes_of(p)
+ give a!=-1 and a&16!=0
+
+thing Entry_of_folder
+ name:text
+ is_dir:flag
+ hidden:flag
+ # Another name of a folder that is somewhere else.
+ is_link:flag
+ size:int
+
+# What is in a folder, as Windows lists it; none when it cannot be read.
+to folder_entries(p:text)->[Entry_of_folder]?
+ m=dll.memory(600)
+ h=FindFirstFileW(join_path(for_windows(p),"*"),m)
+ if h==NO_HANDLE
+  dll.free(m)
+  give none
+ out:[Entry_of_folder]=[]
+ more=true
+ while more
+  name=dll.read_text(m+44,true)
+  if name!="." and name!=".."
+   a=dll.read(m,4)
+   tag=a&0x400==0?0:dll.read(m+36,4)&0xffffffff
+   size=((dll.read(m+28,4)&0xffffffff)<<32)|(dll.read(m+32,4)&0xffffffff)
+   out.push(Entry_of_folder(name,is_dir:a&16!=0,hidden:a&2!=0,is_link:tag==0xa000000c or tag==0xa0000003,size))
+  more=FindNextFileW(h,m)
+ FindClose(h)
+ dll.free(m)
+ give out
+
+# A text as Windows keeps it, with a zero after it; whoever asks lets it go.
+to wide_memory(t:text)->uint
+ units:[int]=[]
+ each c in t.chars
+  n=ord(c)
+  if n>0xffff
+   units.push(0xd800+((n-0x10000)>>10))
+   units.push(0xdc00+((n-0x10000)&0x3ff))
+  else:units.push(n)
+ at=dll.memory(units.len*2+4)
+ each i in 0..units.len:dll.write(at+uint(i*2),2,units[i])
+ give at
+
+to all_variables()->[text]
+ out:[text]=[]
+ start_=GetEnvironmentStringsW()
+ at=start_
+ while true
+  t=dll.read_text(at,true)
+  if t=="":break
+  # The first ones, `=C:=C:\work`, are the folders of the drives.
+  if not t.starts_with("="):out.push(t)
+  units=1
+  each c in t.chars:units+=ord(c)>0xffff?2:1
+  at+=uint(units*2)
+ FreeEnvironmentStringsW(start_)
+ give out
+
+to set_variable(name:text,value:text)
+ if value=="":SetEnvironmentVariableW(name,0)
+ else:set_env(name,value)
+
+thing Running
+ id:int
+ name:text
+ memory:int
+
+# What runs: its number, its name without `.exe` and its memory.
+to running_programs()->[Running]
+ out:[Running]=[]
+ list=CreateToolhelp32Snapshot(2,0)
+ if list==NO_HANDLE:give out
+ m=dll.memory(568)
+ use_=dll.memory(72)
+ dll.write(m,4,568)
+ more=Process32FirstW(list,m)
+ while more
+  id=dll.read(m+8,4)
+  name=dll.read_text(m+44,true)
+  dll.write(use_+16,8,0)
+  h=OpenProcess(0x1000,0,id)
+  if h!=0
+   K32GetProcessMemoryInfo(h,use_,72)
+   CloseHandle(h)
+  out.push(Running(id,name:name.ends_with(".exe")?name[..name.len-4]:name,memory:dll.read(use_+16,8)))
+  more=Process32NextW(list,m)
+ CloseHandle(list)
+ dll.free(m)
+ dll.free(use_)
+ give out
+
+# ---- open files, other processes ----
+
+to CreateFileW(p:text,access:uint,share:int,security:uint,how:int,flags:int,template:uint)->uint from "kernel32.dll"
+to WriteFile(h:uint,t:text,size:int,written:uint,later:uint)->flag from "kernel32.dll"
+to GetFileAttributesExW(p:text,level:int,m:uint)->flag from "kernel32.dll"
+to GetSystemTimeAsFileTime(m:uint) from "kernel32.dll"
+to GetFinalPathNameByHandleW(h:uint,m:uint,size:int,flags:int)->int from "kernel32.dll"
+to SetHandleInformation(h:uint,mask:int,flags:int)->flag from "kernel32.dll"
+to CreateProcessW(app:uint,line:uint,a:uint,b:uint,inherit:int,flags:int,env_:uint,folder:uint,start_:uint,out:uint)->flag from "kernel32.dll"
+to WaitForSingleObject(h:uint,ms:int)->int from "kernel32.dll"
+to SetFileAttributesW(p:text,a:int)->flag from "kernel32.dll"
+
+# A time of Windows: steps of 100 ns.
+const SECOND=10000000
+
+to windows_now()->int
+ m=dll.memory(8)
+ GetSystemTimeAsFileTime(m)
+ t=dll.read(m,8)
+ dll.free(m)
+ give t
+
+to time_at(m:uint)->int:give (dll.read(m,4)&0xffffffff)|((dll.read(m+4,4)&0xffffffff)<<32)
+
+# When a file was made and when it was written; none when it is not there.
+to file_times(p:text)->[int]?
+ m=dll.memory(40)
+ ok=GetFileAttributesExW(for_windows(p),0,m)
+ v=[time_at(m+4),time_at(m+20)]
+ dll.free(m)
+ if not ok:give none
+ give v
+
+# Two folders or files can have several names; this is the one that Windows itself uses.
+to real_path(p:text)->text?
+ h=CreateFileW(for_windows(p),0,7,0,3,0x02000000,0)
+ if h==NO_HANDLE:give none
+ m=dll.memory(2000)
+ n=GetFinalPathNameByHandleW(h,m,1000,0)
+ CloseHandle(h)
+ t=dll.read_text(m,true)
+ dll.free(m)
+ if n<=0 or n>=1000:give none
+ give t
+
+to same_place(a:text,b:text)->flag
+ x=real_path(a)??""
+ give x!="" and x==(real_path(b)??"")
+
+# Starts this program again without a window: its process, or 0. What it writes goes to `log`.
+to start_self(words:text,log:uint)->uint
+ line=wide_memory("\"{program_path()}\" {words}")
+ m=dll.memory(104)
+ out=dll.memory(24)
+ dll.write(m,4,104)
+ dll.write(m+60,4,0x100)
+ dll.write(m+88,8,int(log))
+ dll.write(m+96,8,int(log))
+ process=0
+ # Out of the group of whoever started us, if that is allowed.
+ each flags in [0x09000000,0x08000000]
+  if process==0 and CreateProcessW(0,line,0,0,1,flags,0,0,m,out)
+   CloseHandle(uint(dll.read(out+8,8)))
+   process=dll.read(out,8)
+ dll.free(m)
+ dll.free(out)
+ dll.free(line)
+ give uint(process)

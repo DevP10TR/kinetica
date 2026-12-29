@@ -223,12 +223,12 @@ pub fn repl(script: Option<Vec<String>>) -> i32 {
     let mut ps = crate::session::Session::default();
     let mut code = 0;
     // Tasks that ended before the last command were already seen.
-    let mut seen = std::time::SystemTime::now();
+    let mut seen = crate::jobs::now();
     // How many tasks the title of the tab tells about.
     let told = std::cell::Cell::new(0);
     loop {
         let here = format!("{} ", crate::words::tidy(system::here().as_ref()));
-        let before = seen;
+        let before = seen.clone();
         // Without a person there is no prompt; the lines come from a file or a program.
         let mut read = |p: &str, sh: &Shell| -> Entry {
             if tty {
@@ -238,7 +238,7 @@ pub fn repl(script: Option<Vec<String>>) -> i32 {
                 let show = p == "~ " && std::env::var_os("KIN_ICONS").is_none();
                 let title = |w| {
                     // The tab at the top tells what runs, with the moving ring of Windows Terminal.
-                    let (lines, on) = crate::jobs::below(before, w);
+                    let (lines, on) = crate::jobs::below(&before, w);
                     if told.replace(on) != on {
                         if on == 0 {
                             print!("\x1b]0;Kinetica\x07\x1b]9;4;0;0\x07");
@@ -265,7 +265,9 @@ pub fn repl(script: Option<Vec<String>>) -> i32 {
             Entry::Stop => continue,
             Entry::End => break,
         };
-        seen = std::time::SystemTime::now();
+        if tty {
+            seen = crate::jobs::now();
+        }
         match line.trim() {
             "" => continue,
             "exit" | "quit" => break,
@@ -347,16 +349,7 @@ pub fn repl(script: Option<Vec<String>>) -> i32 {
                     if own && crate::links::find(line).is_none() && system::own_kind(line, &|n| sh.is_name(n)) == Kind::Unknown {
                         strange(system::first(line).0)
                     } else {
-                        match crate::jobs::start_as(line, own) {
-                            Ok(n) => {
-                                println!("bg {n}");
-                                0
-                            }
-                            Err(e) => {
-                                println!("{e}");
-                                1
-                            }
-                        }
+                        crate::jobs::start(line, own)
                     }
                 }
                 Kind::Pipe => system::pipe(line.trim()).unwrap_or_else(|w| strange(&w)),

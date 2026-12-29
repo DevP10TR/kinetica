@@ -1,0 +1,269 @@
+# `kin into`: puts the language into a project. `kin install`: makes Windows know it.
+# Everything here gives the reason why it did not work, or "".
+use computer
+
+to RegGetValueW(key:uint,sub:text,name:text,how:int,kind_:uint,data:uint,size:uint)->int from "advapi32.dll"
+to RegSetKeyValueW(key:uint,sub:text,name:text,kind_:int,data:uint,size:int)->int from "advapi32.dll"
+to RegDeleteTreeW(key:uint,sub:text)->int from "advapi32.dll"
+to SHChangeNotify(event:int,flags:int,a:uint,b:uint) from "shell32.dll"
+to SendMessageTimeoutW(window:uint,message:int,w:uint,l:text,flags:int,ms:int,out:uint)->uint from "user32.dll"
+to GetConsoleProcessList(ids:uint,n:int)->int from "kernel32.dll"
+
+const PART_BEGIN="<!-- kinetica: written by `kin into`; run it again to renew this part -->\n"
+const PART_END="<!-- /kinetica -->\n"
+const THIS_USER=0xffffffff80000001
+
+to write_new(p:text,t:text)->text:give write_file(p,t)?"":"cannot write {error()}"
+to make_place(p:text)->text:give make_dir(p)?"":"cannot create {error()}"
+
+to other_end(p:text,end:text)->text
+ name=last_name(p)
+ give folder_of(p)+name[..name.find_last(".")??name.len]+"."+end
+
+# A program that runs cannot be written, but it can get another name.
+to replace_program(from:text,place:text)->text
+ if same_place(from,place):give ""
+ fresh=other_end(place,"new")
+ old=other_end(place,"old")
+ delete_file(fresh)
+ if not copy_file(from,fresh):give "cannot write {place}: {error()}"
+ delete_file(old)
+ had=is_there(place)
+ if had and not rename_file(place,old):give "cannot write {place}: {error()}"
+ if not rename_file(fresh,place)
+  why=error()
+  if had:rename_file(old,place)
+  give "cannot write {place}: {why}"
+ delete_file(old)
+ give ""
+
+# ---- a project ----
+
+# The text of AGENTS.md: what a person wrote there stays.
+to agents_text(guide:text,old:text)->text
+ i=guide.find("\n")??guide.len
+ part="{PART_BEGIN}{guide[..i]}\n\nThe language lies in this folder: `.kin/kin.exe` is the command `kin` of this text.\n{guide[i+1..]}{PART_END}"
+ if old.trim=="":give part
+ a=old.find(PART_BEGIN)??-1
+ b=old.find(PART_END)??-1
+ if a>=0 and a<b:give old[..a]+part+old[b+PART_END.len..]
+ give old.trim_end+"\n\n"+part
+
+# Folders that belong to Windows or hold everything of a person are no projects.
+to is_no_project(folder:text)->flag
+ if let p=real_path(folder)
+  if p.ends_with(":\\") or same_place(folder,env("USERPROFILE")??""):give true
+  each v in ["SystemRoot","ProgramFiles","ProgramFiles(x86)"]
+   if let d=real_path(env(v)??"?"):if (p+"\\").starts_with(d+"\\"):give true
+ give false
+
+to nearest_folder(folder:text)->text
+ p=folder
+ while not is_folder(p) and p.len>3:p=parent_dir(p)
+ give p
+
+to into_project(folder:text,version:text,guide:text)->text
+ d=full_path(folder==""?".":folder)
+ near=nearest_folder(d)
+ if is_no_project(d) or near!=d and near.len>3 and is_no_project(near) and not same_place(near,env("USERPROFILE")??""):give "{d} is not a folder for a project; name one: kin into my_app"
+ own=join_path(d,".kin")
+ bad=make_place(own)
+ if bad=="":bad=replace_program(program_path(),own+"\\kin.exe")
+ if bad=="":bad=write_new(own+"\\version.txt",version+"\n")
+ # Git leaves this folder out; a project needs no file of its own for that.
+ if bad=="":bad=write_new(own+"\\.gitignore","*\n")
+ if bad!="":give bad
+ plain_folder(own)
+ agents=join_path(d,"AGENTS.md")
+ old=read_file(agents)??""
+ if old.contains("\u{fffd}") and bytes_text(read_bytes(agents)??[])==none:give "{agents} is not UTF-8 text; it stays as it is"
+ bad=write_new(agents,agents_text(guide,old.replace("\r","")))
+ if bad!="":give bad
+ name=last_name(d)
+ say "Added AGENTS.md and .kin to {name==""?d:name}\nNext: kin code"
+ give ""
+
+# The first versions put the logo on the folder. It is an ordinary folder now.
+to plain_folder(d:text)
+ ini=join_path(d,"desktop.ini")
+ if (read_file(ini)??"").contains("IconResource=kin.exe,0")
+  SetFileAttributesW(ini,0x80)
+  delete_file(ini)
+  SetFileAttributesW(d,0x80)
+
+# ---- the registry ----
+
+thing Value
+ text_:text
+ # %NAMES% in it stand for other values.
+ expand:flag
+
+# A text of this user, as it was written.
+to registry_value(key:text,name:text)->Value?
+ how=0x2|0x4|0x10000000
+ size=dll.memory(8)
+ sort_=size+4
+ ok=RegGetValueW(THIS_USER,key,name,how,sort_,0,size)==0
+ v=Value(text_:"",expand:false)
+ if ok
+  n=dll.read(size,4)+4
+  m=dll.memory(n)
+  dll.write(size,4,n)
+  ok=RegGetValueW(THIS_USER,key,name,how,sort_,m,size)==0
+  v=Value(text_:dll.read_text(m,true),expand:dll.read(sort_,4)==2)
+  dll.free(m)
+ dll.free(size)
+ if not ok:give none
+ give v
+
+to set_registry(key:text,name:text,value:text,expand:flag)->text
+ m=wide_memory(value)
+ units=1
+ each c in value.chars:units+=ord(c)>0xffff?2:1
+ r=RegSetKeyValueW(THIS_USER,key,name,expand?2:1,m,units*2)
+ dll.free(m)
+ give r==0?"":"Windows refused to change {key}: error {r}"
+
+to delete_registry(key:text):RegDeleteTreeW(THIS_USER,key)
+
+# Icons and PATH are read again by programs that already run.
+to tell_windows()
+ m=dll.memory(8)
+ SHChangeNotify(0x08000000,0,0,0)
+ SendMessageTimeoutW(0xffff,0x1a,0,"Environment",2,2000,m)
+ dll.free(m)
+
+# ---- Windows ----
+
+const FILE_KIND="Kinetica.File"
+const SCRIPT_KIND="Kinetica.Script"
+
+thing Home
+ # Where the programs lie.
+ dir:text
+ # Already on PATH, by hand: nothing is copied and nothing is taken away.
+ fixed:flag=false
+ # Before `Software\Classes` and `Environment`.
+ base:text=""
+ link:text
+ test:flag=false
+
+to setup_place()->Home
+ # The tests install into a folder and a key of their own.
+ if let t=env("KIN_INSTALL_TEST"):give Home(dir:join_path(t,"Kinetica"),base:"Software\\KineticaTest\\{last_name(t)}\\",link:join_path(t,"Kinetica Terminal.lnk"),test:true)
+ dir=(env("LOCALAPPDATA")??"")+"\\Programs\\Kinetica"
+ here=parent_dir(program_path())
+ fixed=false
+ if let v=registry_value("Environment","Path"):fixed=not same_place(here,dir) and v.text_.split(";").any(it!="" and same_place(it,here))
+ give Home(dir:fixed?here:dir,fixed,link:(env("APPDATA")??"")+"\\Microsoft\\Windows\\Start Menu\\Programs\\Kinetica Terminal.lnk")
+
+to is_installed()->flag:give registry_value("Software\\Classes\\{SCRIPT_KIND}\\DefaultIcon","")!=none
+
+to same_folder_text(a:text,b:text)->flag
+ x=a
+ while x.ends_with("\\"):x=x[..x.len-1]
+ give x.lower==b.lower
+
+# Windows writes shortcuts only through an object of its own, so PowerShell does it. The paths go
+# there as variables, so that no letter in them can mean something else.
+to write_shortcut(link:text,exe:text)->flag
+ set_variable("KIN_LINK_FILE",link)
+ set_variable("KIN_LINK_EXE",exe)
+ process.run("powershell -NoProfile -NonInteractive -Command \"$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:KIN_LINK_FILE); $s.TargetPath = $env:KIN_LINK_EXE; $s.WorkingDirectory = $env:USERPROFILE; $s.Description = 'Kinetica Terminal'; $s.Save()\"")
+ ok=process.code()==0
+ set_variable("KIN_LINK_FILE","")
+ set_variable("KIN_LINK_EXE","")
+ give ok and is_there(link)
+
+# The terminal is written in Kinetica, so this program can make it: its place, or why not.
+to make_terminal(p:Home,files:{text:text})->(text,text)
+ # In a folder with the source of Kinetica it is there already.
+ own=join_path(parent_dir(p.dir),"terminal\\terminal.exe")
+ if p.fixed and is_there(own):give own,""
+ name="kin-terminal-{GetCurrentProcessId()}"
+ d=join_path(env("TEMP")??".",name)
+ bad=make_place(d)
+ each n,t in files:if bad=="":bad=write_new(join_path(d,n),t)
+ place=join_path(p.dir,"terminal.exe")
+ if bad==""
+  say "Building the terminal..."
+  out=process.run("\"{program_path()}\" build \"{d}\\main.kin\" -o \"{d}\\terminal.exe\"")
+  bad=process.code()==0?replace_program(d+"\\terminal.exe",place):"the terminal cannot be made: "+out
+ each n,_ in files:delete_file(join_path(d,n))
+ delete_file(d+"\\terminal.exe")
+ delete_file(d)
+ give place,bad
+
+to install_kinetica(version:text,files:{text:text})->text
+ p=setup_place()
+ bad=make_place(p.dir)
+ exe=join_path(p.dir,"kin.exe")
+ if bad=="":bad=replace_program(program_path(),exe)
+ if bad!="":give bad
+ terminal,why=make_terminal(p,files)
+ if why!="":give why
+ classes=p.base+"Software\\Classes\\"
+ # Icon 1 is the logo, icon 2 is green, for scripts. Code opens in the program that a person
+ # chooses in Windows; the editor of Kinetica is the command `kin code`.
+ each k in [FILE_KIND,SCRIPT_KIND]:delete_registry("{classes}{k}\\shell")
+ keys=[FILE_KIND,FILE_KIND+"\\DefaultIcon",SCRIPT_KIND,SCRIPT_KIND+"\\DefaultIcon",SCRIPT_KIND+"\\shell",SCRIPT_KIND+"\\shell\\open\\command",".kin",".kinx"]
+ values=["Kinetica code","\"{exe}\",0","Kinetica script","\"{exe}\",1","open","\"{exe}\" open \"%1\" %*",FILE_KIND,SCRIPT_KIND]
+ each i in 0..keys.len
+  bad=set_registry(classes+keys[i],"",values[i],false)
+  if bad!="":give bad
+ if not p.fixed
+  key=p.base+"Environment"
+  # The kind of the value stays: most have %NAMES% in them.
+  v=Value(text_:"",expand:true)
+  if let had=registry_value(key,"Path"):v=had
+  if not v.text_.split(";").any(same_folder_text(it,p.dir))
+   old=v.text_
+   while old.ends_with(";"):old=old[..old.len-1]
+   bad=set_registry(key,"Path",old==""?p.dir:"{old};{p.dir}",v.expand)
+   if bad!="":give bad
+ linked=write_shortcut(p.link,terminal)
+ if not p.test:tell_windows()
+ say "Installed Kinetica {version}\nAdded kin, Kinetica Terminal and file icons"
+ if not linked:say "The Start menu could not be changed; open {terminal}"
+ say "Undo: kin install off"
+ give ""
+
+to remove_kinetica(version:text)->text
+ p=setup_place()
+ classes=p.base+"Software\\Classes\\"
+ each k in [FILE_KIND,SCRIPT_KIND]
+  end=k==FILE_KIND?".kin":".kinx"
+  delete_registry(classes+k)
+  # Another program may have the files by now.
+  if let v=registry_value(classes+end,""):if v.text_==k:delete_registry(classes+end)
+ delete_file(p.link)
+ if not p.fixed
+  if let v=registry_value(p.base+"Environment","Path")
+   parts=v.text_.split(";")
+   left=parts.filter(not same_folder_text(it,p.dir))
+   if left.len!=parts.len
+    bad=set_registry(p.base+"Environment","Path",left.join(";"),v.expand)
+    if bad!="":give bad
+  each f in ["terminal.exe","terminal.old","kin.old","kin.before","kin.exe"]:delete_file(join_path(p.dir,f))
+  delete_file(p.dir)
+ if not p.test:tell_windows()
+ say "Removed Kinetica {version}"
+ if not p.fixed and is_there(p.dir):say "A program there still runs. Delete this folder later: {p.dir}"
+ give ""
+
+# After an update the installed terminal is made again by the new program.
+to renew_installed(exe:text)->text
+ p=setup_place()
+ if (is_installed() or p.test) and same_place(parent_dir(exe),p.dir)
+  out=process.run("\"{exe}\" install")
+  if process.code()!=0:give "the program is new, but `kin install` failed: {out.trim}"
+ give ""
+
+# `kin.exe` was opened with a double click by somebody who does not have it yet.
+to offer_install(version:text)->flag
+ m=dll.memory(16)
+ # Alone in its console, so it was not started from a terminal.
+ alone=GetConsoleMode(GetStdHandle(-10),m) and GetConsoleProcessList(m,4)==1
+ dll.free(m)
+ if not alone or is_installed():give false
+ give ask("Install Kinetica {version}? [y/n] ").trim.lower is "y" or "yes" or "t" or "tak"

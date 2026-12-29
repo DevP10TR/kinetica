@@ -1,4 +1,5 @@
 # Paths, programs and words of a line, for all commands.
+use windows
 
 # Words of a command; quoted text is one word.
 to line_words(t:text)->[text]
@@ -33,8 +34,6 @@ to first_word(t:text)->text
 # A path the way Explorer writes it.
 to tidy_path(p:text)->text:give p.replace("/","\\")
 
-to is_folder(p:text)->flag:give file_exists(p) and list_dir(p)!=none
-
 to is_drive_letter(s:text)->flag:give s.len==1 and "abcdefghijklmnopqrstuvwxyz".contains(s.lower)
 
 # The path that somebody typed: `~/x`, `E/work` and `E:/work` all work.
@@ -66,17 +65,14 @@ to full_path(t:text)->text
   else if part!="" and part!=".":out.push(part)
  give p[..2]+"\\"+out.join("\\")
 
-# Whether Windows can start this file. It hides what its own store has put there, but lists it.
-to is_program_file(p:text)->flag
- if file_exists(p):give not is_folder(p)
- if not p.contains("\\WindowsApps\\"):give false
- name=p.split("\\").last??""
- give (list_dir(parent_dir(p))??[]).any(it.name.lower==name.lower)
+to is_file(p:text)->flag
+ a=attributes_of(p)
+ give a!=-1 and a&16==0
 
 to program_at(p:text)->text?
- if (p.split("\\").last??"")[1..].contains(".") and is_program_file(p):give p
+ if (p.split("\\").last??"")[1..].contains(".") and is_file(p):give p
  each e in (env("PATHEXT")??".COM;.EXE;.BAT;.CMD").split(";")
-  if e!="" and is_program_file(p+e.lower):give p+e.lower
+  if e!="" and is_file(p+e.lower):give p+e.lower
  give none
 
 # A program in the folders of PATH, and not one that lies in this folder.
@@ -95,3 +91,16 @@ to find_program(word:text)->text?
  if let here=program_at(p):give here
  if p.contains("\\"):give none
  give installed_program(word)
+
+to last_name(p:text)->text:give tidy_path(p).split("\\").last??""
+
+# The place of a file: "" for one in this folder.
+to folder_of(p:text)->text
+ if let i=tidy_path(p).find_last("\\"):give p[..i+1]
+ give ""
+
+to short_size(n:int)->text
+ if n<1000:give text(n)
+ if n<1000000:give "{num(n)/1000.0:.1}k"
+ if n<1000000000:give "{num(n)/1000000.0:.1}M"
+ give "{num(n)/1000000000.0:.1}G"
