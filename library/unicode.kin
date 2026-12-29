@@ -1,0 +1,148 @@
+# What Unicode says about letters. The tables are in `letters.kin`, as texts; at their first use
+# they become numbers.
+use base
+use letters
+
+# Each table: how many ranges, then the first and the last letter of each, 4 bytes.
+const U_ALPHABETIC=0
+const U_NUMERIC=8
+const U_NONE=16
+const U_WIDE=24
+const U_CASE=32
+const U_LOWER=40
+const U_UPPER=48
+
+to digit36(c:int)->int:give c<58?c-48:c-87
+
+# Reads the next number at `i`, which goes behind the space after it.
+to next36(s:text,mut i:int)->int
+ n=0
+ minus=byte_of(s,i)==45
+ if minus:i+=1
+ while i<size_of(s) and byte_of(s,i)!=32
+  n=n*36+digit36(byte_of(s,i))
+  i+=1
+ i+=1
+ give minus?0-n:n
+
+to read_ranges(s:text)->uint
+ o=mem.make(size_of(s)*4+8)
+ at:uint=8
+ i=0
+ c=0
+ n=0
+ while i<size_of(s)
+  c+=next36(s,mut i)
+  mem.put4(o+at,0,c)
+  c+=next36(s,mut i)
+  mem.put4(o+at,4,c-1)
+  at+=8
+  n+=1
+ mem.put(o,0,n)
+ give o
+
+# Runs of letters whose other case is equally far away: the first, how many, the step, how far.
+to read_cases(s:text)->uint
+ o=mem.make(size_of(s)*4+16)
+ at:uint=8
+ i=0
+ c=0
+ n=0
+ while i<size_of(s)
+  c+=next36(s,mut i)
+  mem.put4(o+at,0,c)
+  mem.put4(o+at,4,next36(s,mut i))
+  mem.put4(o+at,8,next36(s,mut i))
+  mem.put4(o+at,12,next36(s,mut i))
+  at+=16
+  n+=1
+ mem.put(o,0,n)
+ give o
+
+to table_of(k:int)->uint
+ p=uint(shared_at(S_UNICODE))
+ if p!=0:give uint(mem.get(p+uint(k),0))
+ lock(S_UNICODE_LOCK)
+ if shared_at(S_UNICODE)==0
+  o=mem.make(64)
+  mem.put(o,U_ALPHABETIC,int(read_ranges(ALPHABETIC)))
+  mem.put(o,U_NUMERIC,int(read_ranges(NUMERIC)))
+  mem.put(o,U_NONE,int(read_ranges(NO_WIDTH)))
+  mem.put(o,U_WIDE,int(read_ranges(WIDE)))
+  mem.put(o,U_CASE,int(read_ranges(HAS_CASE)))
+  mem.put(o,U_LOWER,int(read_cases(TO_LOWER)))
+  mem.put(o,U_UPPER,int(read_cases(TO_UPPER)))
+  share(S_UNICODE,int(o))
+ unlock(S_UNICODE_LOCK)
+ give uint(mem.get(uint(shared_at(S_UNICODE))+uint(k),0))
+
+to in_table(k:int,c:int)->flag
+ p=table_of(k)
+ a=0
+ z=mem.get(p,0)
+ while a<z
+  m=(a+z)/2
+  if c>mem.get4(p+uint(m)*8,12):a=m+1
+  else:z=m
+ give a<mem.get(p,0) and c>=mem.get4(p+uint(a)*8,8)
+
+to is_alphabetic(c:int)->flag
+ if c<128:give c>=97 and c<=122 or c>=65 and c<=90
+ give in_table(U_ALPHABETIC,c)
+
+to is_alphanumeric(c:int)->flag
+ if c<128:give c>=48 and c<=57 or c>=97 and c<=122 or c>=65 and c<=90
+ give in_table(U_ALPHABETIC,c) or in_table(U_NUMERIC,c)
+
+to is_space(c:int)->flag
+ if c<128:give c==32 or c>=9 and c<=13
+ give c==0x85 or c==0xa0 or c==0x1680 or c>=0x2000 and c<=0x200a or c==0x2028 or c==0x2029 or c==0x202f or c==0x205f or c==0x3000
+
+to other_case(k:int,c:int)->int
+ p=table_of(k)
+ a=0
+ z=mem.get(p,0)
+ while a<z
+  m=(a+z)/2
+  if c>=mem.get4(p+uint(m)*16,8):a=m+1
+  else:z=m
+ if a==0:give c
+ e=p+uint(a-1)*16
+ d=c-mem.get4(e,8)
+ step=mem.get4(e,16)
+ if d%step!=0 or d/step>=mem.get4(e,12):give c
+ far_=mem.get4(e,20)
+ give c+(far_>=0x80000000?far_-0x100000000:far_)
+
+# The letters that stand for `c` when it is more than one, as numbers with dots; or "".
+to several_for(more_:text,c:int)->text
+ each w in more_.split(" ")
+  i=0
+  n=0
+  while byte_of(w,i)!=58
+   n=n*36+digit36(byte_of(w,i))
+   i+=1
+  if n==c:give w[i+1..]
+ give ""
+
+to add_several(mut b:Buffer,s:text)
+ each w in s.split(".")
+  i=0
+  b.add_letter(next36(w,mut i))
+
+to first_of(s:text)->int
+ i=0
+ give next36(s.split(".")[0],mut i)
+
+# The first letter of the lower or upper case.
+to lower_letter(c:int)->int
+ if c<128:give c>=65 and c<=90?c+32:c
+ if c==0x130:give 0x69
+ give other_case(U_LOWER,c)
+
+to upper_letter(c:int)->int
+ if c<128:give c>=97 and c<=122?c-32:c
+ d=other_case(U_UPPER,c)
+ if d!=c or c!=0xdf and c<0x149:give d
+ s=several_for(TO_UPPER_MORE,c)
+ give s==""?c:first_of(s)

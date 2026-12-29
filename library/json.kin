@@ -1,0 +1,724 @@
+# JSON. A text is first read into a flat table, then the table is compared with the wanted type,
+# and only then the value is made: a text that does not fit leaves nothing behind.
+use base
+use maps
+
+# What a type is, as `mem.kind` describes it: one byte, then numbers of 4 bytes and names.
+const IS_INT=0
+const IS_UINT=1
+const IS_NUM=2
+const IS_FLAG=3
+const IS_TEXT=4
+const IS_LIST=5
+const IS_OPT=6
+const IS_THING=7
+const IS_MAP=8
+const IS_KIND=9
+
+to kind_of(t:int)->int:give mem.get1(mem.kind(t),0)
+to type_in(t:int)->int:give mem.get4(mem.kind(t),1)
+
+# Whether `T?` is a box around its value.
+to in_box(t:int)->flag
+ k=kind_of(t)
+ give k<=IS_FLAG or k==IS_OPT or k==11
+
+to skip_name(p:uint)->uint:give p+4+uint(mem.get4(p,0))
+
+# ---- reading ----
+
+# One row of the table: what it is and how many values it holds, where its letters start and end,
+# the row after all that is in it. A name in {...} is a row before its value.
+const J_NULL=0
+const J_TRUE=1
+const J_FALSE=2
+const J_NUM=3
+const J_TEXT=4
+# A text with `\` in it.
+const J_HARD=5
+const J_LIST=6
+const J_MAP=7
+const ROW=32
+
+thing Json(src:uint,n:int,i:int=0,rows:uint,count:int=0,most:int=64,deep:int=0,bad:text="",path:text="")
+
+to json_of(s:text)->Json
+ p=mem.at(s)+16
+ n=size_of(s)
+ while n>=3 and mem.get2(p,0)==0xbbef and mem.get1(p,2)==0xbf
+  p+=3
+  n-=3
+ j=Json(src:p,n:n,rows:mem.make(64*ROW))
+ if j.read_value
+  j.skip_space()
+  if j.i<j.n:j.refuse("more text after the end")
+ give j
+
+to refuse(mut j:Json,t:text)->flag
+ line_=1
+ z=min(j.i,j.n)
+ each i in 0..z:if mem.get1(j.src+uint(i),0)==10:line_+=1
+ j.bad="JSON line {line_}: {t}"
+ give false
+
+to byte_here(j:Json)->int:give j.i<j.n?mem.get1(j.src+uint(j.i),0):-1
+
+to skip_space(mut j:Json)
+ i=j.i
+ while i<j.n
+  c=mem.get1(j.src+uint(i),0)
+  if c!=32 and c!=10 and c!=13 and c!=9:break
+  i+=1
+ j.i=i
+
+to eats_byte(mut j:Json,c:int)->flag
+ j.skip_space()
+ if j.byte_here!=c:give false
+ j.i+=1
+ give true
+
+to add_row(mut j:Json,what:int,a:int,z:int)->int
+ if j.count==j.most
+  p=mem.make(j.most*2*ROW)
+  copy_bytes(p,j.rows,j.count*ROW)
+  mem.free(j.rows)
+  j.rows=p
+  j.most*=2
+ at=j.rows+uint(j.count)*ROW
+ mem.put(at,0,what)
+ mem.put(at,8,a)
+ mem.put(at,16,z)
+ j.count+=1
+ mem.put(at,24,j.count)
+ give j.count-1
+
+to hex4(j:Json,i:int)->int
+ if i+4>j.n:give -1
+ n=0
+ each k in 0..4
+  v=hex_digit(mem.get1(j.src+uint(i+k),0))
+  if v<0:give -1
+  n=n*16+v
+ give n
+
+to hex_digit(c:int)->int
+ if c>=48 and c<=57:give c-48
+ if c>=65 and c<=70:give c-55
+ if c>=97 and c<=102:give c-87
+ give -1
+
+# After the first quotation mark.
+to read_letters(mut j:Json)->flag
+ a=j.i
+ i=a
+ hard=false
+ while true
+  if i>=j.n
+   j.i=i
+   give j.refuse("a text is not closed")
+  c=mem.get1(j.src+uint(i),0)
+  i+=1
+  if c==34:break
+  if c!=92:continue
+  hard=true
+  e=i<j.n?mem.get1(j.src+uint(i),0):0
+  i+=1
+  match e
+   110,116,114,98,102,34,92,47:continue
+   117
+    v=hex4(j,i)
+    i+=4
+    if v<0
+     j.i=i
+     give j.refuse("bad \\u")
+   else
+    j.i=i
+    give j.refuse("unknown `\\` in a text")
+ j.i=i
+ j.add_row(hard?J_HARD:J_TEXT,a,i-1)
+ give true
+
+to digits_from(j:Json,i:int)->int
+ k=i
+ while k<j.n and mem.get1(j.src+uint(k),0)>=48 and mem.get1(j.src+uint(k),0)<=57:k+=1
+ give k
+
+# The end of a number that starts at `a` and has nothing wrong in it, or -1.
+to good_number(j:Json,a:int,z:int)->flag
+ i=a
+ c=mem.get1(j.src+uint(i),0)
+ if c==45:i+=1
+ k=digits_from(j,i)
+ n=k-i
+ i=k
+ if i<z and mem.get1(j.src+uint(i),0)==46
+  k=digits_from(j,i+1)
+  n+=k-i-1
+  i=k
+ if n==0:give false
+ if i<z and mem.get1(j.src+uint(i),0)|32==101
+  i+=1
+  if i<z:if mem.get1(j.src+uint(i),0)==43 or mem.get1(j.src+uint(i),0)==45:i+=1
+  k=digits_from(j,i)
+  if k==i:give false
+  i=k
+ give i==z
+
+to starts(j:Json,w:text)->flag
+ n=size_of(w)
+ if j.i+n>j.n:give false
+ each k in 0..n:if byte_of(w,k)!=mem.get1(j.src+uint(j.i+k),0):give false
+ give true
+
+to read_value(mut j:Json)->flag
+ j.skip_space()
+ j.deep+=1
+ if j.deep>500:give j.refuse("nested too deeply")
+ c=j.byte_here
+ if c<0:give j.refuse("the text ends too early")
+ if c==34
+  j.i+=1
+  if not j.read_letters:give false
+ else if c==91 or c==123
+  j.i+=1
+  at=j.add_row(c==91?J_LIST:J_MAP,j.i,0)
+  n=0
+  while not j.eats_byte(c+2)
+   if n>0 and not j.eats_byte(44):give j.refuse(c==91?"expected `,` or `]`":"expected `,` or `\}`")
+   if c==123
+    if not j.eats_byte(34):give j.refuse("expected a name in quotes")
+    name=j.count
+    if not j.read_letters:give false
+    if not j.eats_byte(58):give j.refuse("expected `:` after \"{j.row_text(name)}\"")
+   if not j.read_value:give false
+   n+=1
+  mem.put(j.rows+uint(at)*ROW,0,(c==91?J_LIST:J_MAP)|n<<8)
+  mem.put(j.rows+uint(at)*ROW,24,j.count)
+ else if c==45 or c>=48 and c<=57
+  a=j.i
+  i=a
+  while i<j.n
+   d=mem.get1(j.src+uint(i),0)
+   if not (d>=48 and d<=57 or d==43 or d==45 or d==46 or d|32==101):break
+   i+=1
+  j.i=i
+  if not good_number(j,a,i):give j.refuse("`{piece(j.src+uint(a),i-a)}` is not a number")
+  j.add_row(J_NUM,a,i)
+ else if j.starts("null")
+  j.i+=4
+  j.add_row(J_NULL,0,0)
+ else if j.starts("true")
+  j.i+=4
+  j.add_row(J_TRUE,0,0)
+ else if j.starts("false")
+  j.i+=5
+  j.add_row(J_FALSE,0,0)
+ else:give j.refuse("expected a value")
+ j.deep-=1
+ give true
+
+to row(j:Json,i:int)->uint:give j.rows+uint(i)*ROW
+to row_kind(j:Json,i:int)->int:give i<0?J_NULL:mem.get(j.row(i),0)&255
+to row_size(j:Json,i:int)->int:give i<0?0:mem.get(j.row(i),0)>>8
+to row_end(j:Json,i:int)->int:give mem.get(j.row(i),24)
+to is_letters(j:Json,i:int)->flag
+ k=j.row_kind(i)
+ give k==J_TEXT or k==J_HARD
+
+# The letters of a text or a name, without its `\`.
+to row_text(j:Json,i:int)->text
+ a=mem.get(j.row(i),8)
+ z=mem.get(j.row(i),16)
+ if j.row_kind(i)!=J_HARD:give piece(j.src+uint(a),z-a)
+ b=buffer()
+ j.soft(a,z,mut b)
+ give b.finish
+
+to soft(j:Json,from_:int,z:int,mut b:Buffer)
+ a=from_
+ while a<z
+  c=mem.get1(j.src+uint(a),0)
+  a+=1
+  if c!=92
+   b.add_byte(c)
+   continue
+  e=mem.get1(j.src+uint(a),0)
+  a+=1
+  match e
+   110:b.add_byte(10)
+   116:b.add_byte(9)
+   114:b.add_byte(13)
+   98:b.add_byte(8)
+   102:b.add_byte(12)
+   117
+    v=hex4(j,a)
+    a+=4
+    if v>=0xd800 and v<0xdc00 and a+1<z and mem.get2(j.src+uint(a),0)==0x755c
+     w=hex4(j,a+2)
+     if w>=0xdc00 and w<0xe000
+      a+=6
+      b.add_letter(0x10000+(v-0xd800)*1024+w-0xdc00)
+      continue
+    b.add_letter(v>=0xd800 and v<0xe000?0xfffd:v)
+   else:b.add_byte(e)
+
+# ---- writing ----
+
+const HEX_LETTERS="0123456789abcdef"
+
+to add_quoted(mut b:Buffer,p:uint,n:int)
+ b.room(n+2)
+ b.add_byte(34)
+ done_=0
+ i=0
+ while i<n
+  c=mem.get1(p+uint(i),0)
+  i+=1
+  if c>=32 and c!=34 and c!=92:continue
+  b.add_bytes(p+uint(done_),i-1-done_)
+  done_=i
+  b.add_byte(92)
+  match c
+   34,92:b.add_byte(c)
+   10:b.add_byte(110)
+   13:b.add_byte(114)
+   9:b.add_byte(116)
+   else
+    b.put_text("u00")
+    b.add_byte(byte_of(HEX_LETTERS,c>>4))
+    b.add_byte(byte_of(HEX_LETTERS,c&15))
+ b.add_bytes(p+uint(done_),n-done_)
+ b.add_byte(34)
+
+to add_quoted_text(mut b:Buffer,t:text):b.add_quoted(mem.at(t)+16,size_of(t))
+
+to add_number(mut b:Buffer,v:int)
+ if v>=0 and v<10
+  b.add_byte(48+v)
+  give
+ b.put_text("{v}")
+
+to add_value(mut b:Buffer,v:int,t:int)
+ d=mem.kind(t)
+ p=uint(v)
+ match mem.get1(d,0)
+  IS_INT:b.add_number(v)
+  IS_UINT:b.put_text("{uint(v)}")
+  IS_NUM
+   x=bits_num(uint(v))
+   if v>>52&2047==2047:b.put_text("null")
+   else:b.put_text("{x}")
+  IS_FLAG:b.put_text(v!=0?"true":"false")
+  IS_TEXT:b.add_quoted(p+16,mem.get(p,8))
+  IS_LIST
+   e=mem.get4(d,1)
+   b.add_byte(91)
+   all=uint(mem.get(p,24))
+   small=mem.get(p,32)==1
+   each i in 0..mem.get(p,8)
+    if i>0:b.add_byte(44)
+    b.add_value(small?mem.get1(all+uint(i),0):mem.get(all+uint(i)*8,0),e)
+   b.add_byte(93)
+  IS_THING
+   at=skip_name(d+1)
+   n=mem.get4(at,0)
+   b.add_fields(at+4,n,p+8)
+  # A plain case is its name, others are {"Sent": {"day": "Monday"}}.
+  IS_KIND
+   at=skip_name(d+1)+4
+   each i in 0..mem.get(p,8):at=skip_case(at)
+   n=mem.get4(skip_name(at),0)
+   if n>0:b.add_byte(123)
+   b.add_quoted(at+4,mem.get4(at,0))
+   if n>0
+    b.add_byte(58)
+    b.add_fields(skip_name(at)+4,n,p+16)
+    b.add_byte(125)
+  IS_MAP
+   k=mem.get4(d,1)
+   e=mem.get4(d,5)
+   b.add_byte(123)
+   some=false
+   each i in 0..mem.get(p,USED)
+    q=entry_at(p,i)
+    if mem.get(q,0)==0:continue
+    if some:b.add_byte(44)
+    some=true
+    key=mem.get(q,8)
+    match kind_of(k)
+     IS_TEXT:b.add_quoted(uint(key)+16,mem.get(uint(key),8))
+     IS_FLAG:b.put_text(key!=0?"\"true\"":"\"false\"")
+     IS_UINT:b.put_text("\"{uint(key)}\"")
+     IS_NUM:b.put_text("\"{bits_num(uint(key))}\"")
+     else:b.put_text("\"{key}\"")
+    b.add_byte(58)
+    b.add_value(mem.get(q,16),e)
+   b.add_byte(125)
+  IS_OPT
+   e=mem.get4(d,1)
+   if v==0:b.put_text("null")
+   else:b.add_value(in_box(e)?mem.get(p,8):v,e)
+  else:b.put_text("null")
+
+to skip_case(p:uint)->uint
+ at=skip_name(p)
+ n=mem.get4(at,0)
+ at+=4
+ repeat n:at=skip_name(at)+4
+ give at
+
+to add_fields(mut b:Buffer,names:uint,n:int,values_:uint)
+ b.add_byte(123)
+ at=names
+ each i in 0..n
+  if i>0:b.add_byte(44)
+  b.add_quoted(at+4,mem.get4(at,0))
+  b.add_byte(58)
+  at=skip_name(at)
+  b.add_value(mem.get(values_+uint(i)*8,0),mem.get4(at,0))
+  at+=4
+ b.add_byte(125)
+
+# A row as text again, without spaces.
+to add_row_text(mut b:Buffer,j:Json,i:int)
+ match j.row_kind(i)
+  J_NULL:b.put_text("null")
+  J_TRUE:b.put_text("true")
+  J_FALSE:b.put_text("false")
+  J_NUM:b.add_bytes(j.src+uint(mem.get(j.row(i),8)),mem.get(j.row(i),16)-mem.get(j.row(i),8))
+  J_LIST,J_MAP
+   pairs=j.row_kind(i)==J_MAP
+   b.add_byte(pairs?123:91)
+   at=i+1
+   each k in 0..j.row_size(i)
+    if k>0:b.add_byte(44)
+    if pairs
+     b.add_quoted_text(j.row_text(at))
+     b.add_byte(58)
+     at+=1
+    b.add_row_text(j,at)
+    at=j.row_end(at)
+   b.add_byte(pairs?125:93)
+  else:b.add_quoted_text(j.row_text(i))
+
+to rt_json_write(v:int,t:int)->text
+ b=buffer()
+ b.add_value(v,t)
+ give b.finish
+
+# ---- comparing with a type ----
+
+# The row of a name in {...}, or -1. The last one counts.
+to row_named(j:Json,of:int,p:uint,n:int)->int
+ found=-1
+ if of<0:give -1
+ at=of+1
+ each k in 0..j.row_size(of)
+  if j.row_kind(at)==J_TEXT
+   a=mem.get(j.row(at),8)
+   if mem.get(j.row(at),16)-a==n and same_bytes(j.src+uint(a),p,n):found=at+1
+  else if j.row_text(at)==piece(p,n):found=at+1
+  at=j.row_end(at+1)
+ give found
+
+to same_bytes(a:uint,b:uint,n:int)->flag
+ i=0
+ while i<n
+  if mem.get1(a+uint(i),0)!=mem.get1(b+uint(i),0):give false
+  i+=1
+ give true
+
+# A whole number: digits, or a fraction without anything after the point. `ok` is false when it
+# does not fit.
+to whole_number(j:Json,i:int,signed:flag,mut ok:flag)->int
+ a=mem.get(j.row(i),8)
+ z=mem.get(j.row(i),16)
+ minus=mem.get1(j.src+uint(a),0)==45
+ k=minus?a+1:a
+ n:uint=0
+ ok=true
+ while k<z
+  c=mem.get1(j.src+uint(k),0)
+  if c<48 or c>57:break
+  if n>1844674407370955161 or n==1844674407370955161 and c>53:ok=false
+  n=n*10+uint(c-48)
+  k+=1
+ if k<z
+  ok=false
+  x=parse_num(piece(j.src+uint(a),z-a))??0.5
+  if x!=floor(x) or x>=9e15 or x<=-9e15:give 0
+  v=int(x)
+  ok=signed or v>=0
+  give v
+ if minus
+  if signed:ok=ok and n<=0x8000000000000000
+  else:ok=ok and n==0
+  give 0-int(n)
+ if signed:ok=ok and n<0x8000000000000000
+ give int(n)
+
+to no_match(mut j:Json,i:int,want:text)->flag
+ b=buffer()
+ b.add_row_text(j,i)
+ j.bad="expected {want}, got {b.finish[..30]}"
+ give false
+
+# Puts the name of the place in front of those inside of it.
+to inside(mut j:Json,ok:flag,name:text,top:flag)->flag
+ if ok:give true
+ if top and not name.starts_with("["):j.path=name+j.path
+ else:j.path=(name.starts_with("[")?"":".")+name+j.path
+ give false
+
+# Whether row `i` can become a value of the type; -1 is a field that is not there.
+to check_row(mut j:Json,i:int,t:int,top:flag)->flag
+ d=mem.kind(t)
+ k=j.row_kind(i)
+ kind_=mem.get1(d,0)
+ if i<0
+  if kind_==IS_OPT:give true
+  if kind_==IS_THING:give j.check_fields(-1,skip_name(d+1),top)
+  if kind_<=IS_LIST or kind_==IS_MAP:give true
+ match kind_
+  IS_OPT:give k==J_NULL or j.check_row(i,mem.get4(d,1),top)
+  IS_INT,IS_UINT
+   if k==J_NUM
+    ok=false
+    j.whole_number(i,kind_==IS_INT,mut ok)
+    if ok:give true
+   give j.no_match(i,"a whole number")
+  IS_NUM:give k==J_NUM or j.no_match(i,"a number")
+  IS_FLAG:give k==J_TRUE or k==J_FALSE or j.no_match(i,"true or false")
+  IS_TEXT:give j.is_letters(i) or j.no_match(i,"a text")
+  IS_LIST
+   if k!=J_LIST:give j.no_match(i,"a list")
+   e=mem.get4(d,1)
+   at=i+1
+   each n in 0..j.row_size(i)
+    if not j.check_row(at,e,false):give j.inside(false,"[{n}]",top)
+    at=j.row_end(at)
+   give true
+  IS_THING
+   if k!=J_MAP:give j.no_match(i,"\{...\}")
+   give j.check_fields(i,skip_name(d+1),top)
+  IS_MAP
+   if k!=J_MAP:give j.no_match(i,"\{...\}")
+   e=mem.get4(d,5)
+   at=i+1
+   each n in 0..j.row_size(i)
+    ok=true
+    j.key_of(at,mem.get4(d,1),mut ok)
+    if not ok
+     j.bad="!this name does not fit the keys of the map"
+     give j.inside(false,j.row_text(at),top)
+    if not j.check_row(at+1,e,false):give j.inside(false,j.row_text(at),top)
+    at=j.row_end(at+1)
+   give true
+  IS_KIND
+   name=piece(d+5,mem.get4(d,1))
+   in_=j.row_of_case(i)
+   if in_<-1:give j.no_match(i,name)
+   at=j.find_case(i,d)
+   if at==0:give j.no_match(i,"a case of {name}")
+   give j.check_fields(in_,skip_name(at),false)
+  else:give j.no_match(i,"a value that a file can hold")
+
+# For `"Name"` -1, for `{"Name": {...}}` the row of the fields, and -2 for anything else.
+to row_of_case(j:Json,i:int)->int
+ if i>=0 and j.is_letters(i):give -1
+ if j.row_kind(i)==J_MAP and j.row_size(i)==1 and j.row_kind(i+2)==J_MAP:give i+2
+ give -2
+
+# Where the case with that name is described, or 0.
+to find_case(j:Json,i:int,d:uint)->uint
+ name=j.row_text(j.is_letters(i)?i:i+1)
+ at=skip_name(d+1)
+ n=mem.get4(at,0)
+ at+=4
+ repeat n
+  if mem.get4(at,0)==size_of(name) and same_bytes(at+4,mem.at(name)+16,size_of(name)):give at
+  at=skip_case(at)
+ give 0
+
+# `at`: how many fields, then their names and types.
+to check_fields(mut j:Json,of:int,fields:uint,top:flag)->flag
+ at=fields+4
+ repeat mem.get4(fields,0)
+  n=mem.get4(at,0)
+  t=mem.get4(skip_name(at),0)
+  if not j.check_row(j.row_named(of,at+4,n),t,false):give j.inside(false,piece(at+4,n),top)
+  at=skip_name(at)+4
+ give true
+
+to key_of(j:Json,i:int,t:int,mut ok:flag)->int
+ s=j.row_text(i)
+ ok=true
+ match kind_of(t)
+  IS_TEXT:give 0
+  IS_INT
+   if let n=parse_int(s):if s.trim==s and not s.contains("_"):give n
+  IS_UINT
+   n:uint=0
+   good=size_of(s)>0
+   each k in 0..size_of(s)
+    c=byte_of(s,k)
+    if c==43 and k==0 and size_of(s)>1:continue
+    if c<48 or c>57 or n>1844674407370955161 or n==1844674407370955161 and c>53:good=false
+    n=n*10+uint(c-48)
+   if good:give int(n)
+  IS_FLAG
+   if s=="true":give 1
+   if s=="false":give 0
+  else:ok=false
+ ok=false
+ give 0
+
+# ---- making the value ----
+
+to make_row(j:Json,i:int,t:int)->int
+ d=mem.kind(t)
+ kind_=mem.get1(d,0)
+ match kind_
+  IS_OPT
+   if j.row_kind(i)==J_NULL:give 0
+   v=j.make_row(i,mem.get4(d,1))
+   if not in_box(mem.get4(d,1)):give v
+   give int(boxed_(v))
+  IS_INT,IS_UINT
+   ok=true
+   give i<0?0:j.whole_number(i,kind_==IS_INT,mut ok)
+  IS_NUM
+   if i<0:give 0
+   a=mem.get(j.row(i),8)
+   # Larger than any number.
+   big=mem.get1(j.src+uint(a),0)==45?-1e308*10.0:1e308*10.0
+   give int(num_bits(parse_num(piece(j.src+uint(a),mem.get(j.row(i),16)-a))??big))
+  IS_FLAG:give int(j.row_kind(i)==J_TRUE)
+  IS_TEXT:give int(mem.give(i<0?"":j.row_text(i)))
+  IS_LIST
+   n=j.row_size(i)
+   e=mem.get4(d,1)
+   small=kind_of(e)==IS_FLAG
+   l=mem.list(n,small?1:8)
+   all=uint(mem.get(l,24))
+   at=i+1
+   each k in 0..n
+    v=j.make_row(at,e)
+    if small:mem.put1(all+uint(k),0,v)
+    else:mem.put(all+uint(k)*8,0,v)
+    at=j.row_end(at)
+   mem.put(l,8,n)
+   give int(l)
+  IS_THING:give int(j.make_fields(i,skip_name(d+1),0,0))
+  IS_MAP
+   m=rt_map_new()
+   k=mem.get4(d,1)
+   e=mem.get4(d,5)
+   at=i+1
+   repeat j.row_size(i)
+    v=j.make_row(at+1,e)
+    ok=true
+    words=kind_of(k)==IS_TEXT
+    key=words?int(mem.give(j.row_text(at))):j.key_of(at,k,mut ok)
+    slot=words?rt_map_put_str(m,key):rt_map_put(m,key)
+    old=mem.get(slot,0)
+    mem.put(slot,0,v)
+    if old!=0 and kind_of(e)>=IS_TEXT:mem.release(uint(old),e)
+    if words:drop_text(uint(key))
+    at=j.row_end(at+1)
+   give int(m)
+  IS_KIND
+   at=j.find_case(i,d)
+   # The number of the case, and the most fields that one has.
+   p=skip_name(d+1)
+   n=mem.get4(p,0)
+   p+=4
+   most=0
+   tag=0
+   each k in 0..n
+    if p==at:tag=k
+    most=max(most,mem.get4(skip_name(p),0))
+    p=skip_case(p)
+   o=j.make_fields(j.row_of_case(i),skip_name(at),1,most)
+   mem.put(o,8,tag)
+   give int(o)
+  else:give 0
+
+to boxed_(v:int)->uint
+ o=mem.object(1)
+ mem.put(o,8,v)
+ give o
+
+# An object with `before` free places in front, and room for at least `most` fields.
+to make_fields(j:Json,of:int,fields:uint,before:int,most:int)->uint
+ n=mem.get4(fields,0)
+ o=mem.object(before+max(n,most))
+ at=fields+4
+ each k in 0..max(n,most)
+  v=0
+  if k<n
+   v=j.make_row(j.row_named(of,at+4,mem.get4(at,0)),mem.get4(skip_name(at),0))
+   at=skip_name(at)+4
+  mem.put(o+uint(before+k)*8,8,v)
+ give o
+
+# `T?`, where `t` is `T`; 0 when the text does not fit.
+to rt_json_read(s:text,t:int)->uint
+ j=json_of(s)
+ v:uint=0
+ if j.bad!="":why(j.bad)
+ else if not j.check_row(0,t,true)
+  if j.bad.starts_with("!"):why("JSON {j.path}: {j.bad[1..]}")
+  else:why("JSON{j.path==""?"":" "}{j.path}: {j.bad}")
+ else
+  x=j.make_row(0,t)
+  v=in_box(t)?boxed_(x):uint(x)
+ mem.free(j.rows)
+ give v
+
+# The row at a path like `user.names.0`, or -1.
+to walk(j:Json,path:text)->int
+ if j.bad!=""
+  why(j.bad)
+  give -1
+ at=0
+ each w in path.split(".")
+  if w=="":continue
+  next=-1
+  if j.row_kind(at)==J_MAP:next=j.row_named(at,mem.at(w)+16,size_of(w))
+  else if j.row_kind(at)==J_LIST
+   n=parse_int(w)??-1
+   if n>=0 and n<j.row_size(at) and w.is_digits
+    next=at+1
+    repeat n:next=j.row_end(next)
+  if next<0
+   why("JSON: there is no `{w}` in `{path}`")
+   give -1
+  at=next
+ give at
+
+to plain_text(j:Json,i:int)->text
+ if j.is_letters(i):give j.row_text(i)
+ b=buffer()
+ b.add_row_text(j,i)
+ give b.finish
+
+to rt_json_get(s:text,path:text)->text?
+ j=json_of(s)
+ at=walk(j,path)
+ r:text?=none
+ if at>=0 and j.row_kind(at)!=J_NULL:r=plain_text(j,at)
+ mem.free(j.rows)
+ give r
+
+to rt_json_items(s:text,path:text)->[text]
+ j=json_of(s)
+ at=walk(j,path)
+ v:[text]=[]
+ if at>=0 and j.row_kind(at)==J_LIST
+  k=at+1
+  repeat j.row_size(at)
+   v.push(plain_text(j,k))
+   k=j.row_end(k)
+ mem.free(j.rows)
+ give v

@@ -1,0 +1,199 @@
+# Dates: seconds since 1970, shown as the clock on the wall shows them.
+use base
+
+to GetSystemTimeAsFileTime(p:uint) from "kernel32.dll"
+to SystemTimeToTzSpecificLocalTime(zone:uint,a:uint,b:uint)->int from "kernel32.dll"
+to TzSpecificLocalTimeToSystemTime(zone:uint,a:uint,b:uint)->int from "kernel32.dll"
+
+const DAY=86400
+# Times far away from us have no date.
+const FAR=900000000000
+const MONTHS=["January","February","March","April","May","June","July","August","September","October","November","December"]
+const DAYS=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]
+const MARKS=["YYYY","Month","MM","Day","DD","hh","mm","ss"]
+
+thing Date(y:int,m:int,d:int)
+
+# Days since 1970 of a date, and back.
+to days_of(year:int,m:int,d:int)->int
+ y=m<=2?year-1:year
+ era=floor_div(y,400)
+ yoe=y-era*400
+ doy=(153*(m+(m>2?-3:9))+2)/5+d-1
+ give era*146097+yoe*365+yoe/4-yoe/100+doy-719468
+
+to date_of(days_:int)->Date
+ z=days_+719468
+ era=floor_div(z,146097)
+ doe=z-era*146097
+ yoe=(doe-doe/1460+doe/36524-doe/146096)/365
+ doy=doe-(365*yoe+yoe/4-yoe/100)
+ mp=(5*doy+2)/153
+ m=mp<10?mp+3:mp-9
+ give Date(y:yoe+era*400+int(m<=2),m:m,d:doy-(153*mp+2)/5+1)
+
+to month_days(y:int,m:int)->int:give days_of(y+m/12,m%12+1,1)-days_of(y,m,1)
+
+to change_zone(t:int,local:flag)->int
+ d=floor_div(t,DAY)
+ s=t-d*DAY
+ a=date_of(d)
+ if a.y<1602 or a.y>=30000:give t
+ p=mem.make(40)
+ q=p+16
+ mem.put2(p,0,a.y)
+ mem.put2(p,2,a.m)
+ mem.put2(p,4,0)
+ mem.put2(p,6,a.d)
+ mem.put2(p,8,s/3600)
+ mem.put2(p,10,s/60%60)
+ mem.put2(p,12,s%60)
+ mem.put2(p,14,0)
+ ok=local?SystemTimeToTzSpecificLocalTime(0,p,q):TzSpecificLocalTimeToSystemTime(0,p,q)
+ r=t
+ if ok!=0:r=days_of(mem.get2(q,0),mem.get2(q,2),mem.get2(q,6))*DAY+mem.get2(q,8)*3600+mem.get2(q,10)*60+mem.get2(q,12)
+ mem.free(p)
+ give r
+
+to rt_time_now()->int
+ p=mem.make(8)
+ GetSystemTimeAsFileTime(p)
+ t=mem.get(p,0)/10000000-11644473600
+ mem.free(p)
+ give t
+
+to two(n:int)->text:give n<10?"0{n}":"{n}"
+
+to year_text(y:int)->text
+ t="{abs(y)}"
+ most=y<0?3:4
+ while t.len<most:t="0"+t
+ give y<0?"-"+t:t
+
+# The mark that stands at byte `i`, or -1.
+to mark_at(f:text,i:int)->int
+ each k in 0..MARKS.len
+  w=MARKS[k]
+  n=size_of(w)
+  if i+n<=size_of(f)
+   j=0
+   while j<n and byte_of(f,i+j)==byte_of(w,j):j+=1
+   if j==n:give k
+ give -1
+
+to near_time(t:int)->int:give max(0-FAR/10,min(t,FAR))
+
+to rt_time_text(t:int,format:text)->text
+ l=change_zone(near_time(t),true)
+ d=floor_div(l,DAY)
+ s=l-d*DAY
+ a=date_of(d)
+ b=buffer()
+ i=0
+ while i<size_of(format)
+  k=mark_at(format,i)
+  if k<0
+   b.add_byte(byte_of(format,i))
+   i+=1
+   continue
+  i+=size_of(MARKS[k])
+  match k
+   0:b.put_text(year_text(a.y))
+   1:b.put_text(MONTHS[a.m-1])
+   2:b.put_text(two(a.m))
+   3:b.put_text(DAYS[(d+3)-floor_div(d+3,7)*7])
+   4:b.put_text(two(a.d))
+   5:b.put_text(two(s/3600))
+   6:b.put_text(two(s/60%60))
+   else:b.put_text(two(s%60))
+ give b.finish
+
+to same_word(t:text,i:int,w:text)->flag
+ if i+size_of(w)>size_of(t):give false
+ each k in 0..size_of(w):if byte_of(t,i+k)|32!=byte_of(w,k)|32:give false
+ give true
+
+to rt_time_read(t_:text,format:text)->int?
+ t=t_.trim
+ f=format.trim
+ v=[1970,1,1,0,0,0]
+ i=0
+ at=0
+ ok=true
+ while i<size_of(f) and ok
+  k=mark_at(f,i)
+  if k<0
+   ok=at<size_of(t) and byte_of(t,at)==byte_of(f,i)
+   i+=1
+   at+=1
+   continue
+  i+=size_of(MARKS[k])
+  if k==1 or k==3
+   names=k==1?MONTHS:DAYS
+   n=0
+   while n<names.len and not same_word(t,at,names[n]):n+=1
+   ok=n<names.len
+   if ok
+    at+=size_of(names[n])
+    if k==1:v[1]=n+1
+   continue
+  most=k==0?4:2
+  n=0
+  x=0
+  while n<most and at<size_of(t) and byte_of(t,at)>=48 and byte_of(t,at)<=57
+   x=x*10+byte_of(t,at)-48
+   at+=1
+   n+=1
+  ok=n>0
+  v[k==0?0:(k==2?1:k-2)]=x
+ ok=ok and at==size_of(t) and v[1]>=1 and v[1]<=12 and v[2]>=1 and v[3]<24 and v[4]<60 and v[5]<60
+ if ok:ok=v[2]<=month_days(v[0],v[1])
+ if not ok
+  why("`{t}` is not a date like {f}")
+  give none
+ give change_zone(days_of(v[0],v[1],v[2])*DAY+v[3]*3600+v[4]*60+v[5],false)
+
+to add_near(a:int,b:int)->int
+ r=a+b
+ if b>=0 and r<a:give 0x7fffffffffffffff
+ if b<0 and r>a:give -9223372036854775807-1
+ give r
+
+# Months and days follow the calendar, so the hour stays when the clocks change.
+to rt_time_add(t:int,count:int,unit:text,pos:int)->int
+ n=max(0-FAR,min(count,FAR))
+ l=change_zone(t,true)
+ d=floor_div(l,DAY)
+ s=l-d*DAY
+ u=unit
+ while u.ends_with("s"):u=u[..u.len-1]
+ match u
+  "second":give add_near(t,n)
+  "minute":give add_near(t,n*60)
+  "hour":give add_near(t,n*3600)
+  "day","week":give change_zone(max(0-FAR/DAY,min(d+n*(u=="day"?1:7),FAR/DAY))*DAY+s,false)
+  "month","year"
+   a=date_of(d)
+   m=max(0,min(a.y*12+a.m-1+n*(u=="year"?12:1),12*29000))
+   y=m/12
+   k=m%12+1
+   give change_zone(days_of(y,k,min(a.d,month_days(y,k)))*DAY+s,false)
+  else:mem.fail("R09",pos,"unknown unit `{unit}`; known: seconds minutes hours days weeks months years")
+ give 0
+
+to rt_time_part(t:int,what:text,pos:int)->int
+ l=change_zone(near_time(t),true)
+ d=floor_div(l,DAY)
+ s=l-d*DAY
+ a=date_of(d)
+ match what
+  "year":give a.y
+  "month":give a.m
+  "day":give a.d
+  "hour":give s/3600
+  "minute":give s/60%60
+  "second":give s%60
+  "weekday":give (d+3)-floor_div(d+3,7)*7+1
+  "yearday":give d-days_of(a.y,1,1)+1
+  else:mem.fail("R09",pos,"unknown part `{what}`; known: year month day hour minute second weekday yearday")
+ give 0

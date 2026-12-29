@@ -1,0 +1,195 @@
+# More for texts: codes, checksums. And databases.
+use base
+
+to rt_str_is_digits(s:text)->int
+ n=size_of(s)
+ each i in 0..n
+  c=byte_of(s,i)
+  if c<48 or c>57:give 0
+ give int(n>0)
+
+# The place of `p` in `s` from byte `from_` on, or -1.
+to find_bytes(s:text,p:text,from_:int)->int
+ a=mem.at(s)+16
+ b=mem.at(p)+16
+ n=size_of(s)
+ k=size_of(p)
+ if k==0:give from_<=n?from_:-1
+ first_=mem.get1(b,0)
+ i=from_
+ while i+k<=n
+  if mem.get1(a+uint(i),0)==first_
+   j=1
+   while j<k and mem.get1(a+uint(i+j),0)==mem.get1(b+uint(j),0):j+=1
+   if j==k:give i
+  i+=1
+ give -1
+
+to rt_str_count(s:text,p:text)->int
+ if p=="":give 0
+ n=0
+ i=find_bytes(s,p,0)
+ while i>=0
+  n+=1
+  i=find_bytes(s,p,i+size_of(p))
+ give n
+
+const LETTERS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+to rt_to_base64(l:[int])->text
+ n=l.len
+ o=raw_text((n+2)/3*4)
+ q=o+16
+ w=mem.at(LETTERS)+16
+ i=0
+ while i+2<n
+  v=(l[i]&255)<<16|(l[i+1]&255)<<8|l[i+2]&255
+  mem.put1(q,0,mem.get1(w+uint(v>>18),0))
+  mem.put1(q,1,mem.get1(w+uint(v>>12&63),0))
+  mem.put1(q,2,mem.get1(w+uint(v>>6&63),0))
+  mem.put1(q,3,mem.get1(w+uint(v&63),0))
+  q+=4
+  i+=3
+ if i<n
+  v=(l[i]&255)<<16
+  if i+1<n:v|=(l[i+1]&255)<<8
+  mem.put1(q,0,mem.get1(w+uint(v>>18),0))
+  mem.put1(q,1,mem.get1(w+uint(v>>12&63),0))
+  mem.put1(q,2,i+1<n?mem.get1(w+uint(v>>6&63),0):61)
+  mem.put1(q,3,61)
+ give mem.take(o)
+
+to code_of(c:int)->int
+ if c>=65 and c<=90:give c-65
+ if c>=97 and c<=122:give c-71
+ if c>=48 and c<=57:give c+4
+ if c==43 or c==45:give 62
+ if c==47 or c==95:give 63
+ give -1
+
+to rt_from_base64(s_:text)->[int]?
+ s=s_.trim
+ z=size_of(s)
+ while z>0 and byte_of(s,z-1)==61:z-=1
+ o:[int]=[]
+ n=0
+ bits=0
+ each i in 0..z
+  c=byte_of(s,i)
+  if c==32 or c>=9 and c<=13 and c!=11:continue
+  v=code_of(c)
+  if v<0
+   why("`{chr(c)}` is not a letter of base64")
+   give none
+  n=n<<6|v
+  bits+=6
+  if bits>=8
+   bits-=8
+   o.push(n>>bits&255)
+   n&=(1<<bits)-1
+ give o
+
+to hex_value(c:int)->int
+ if c>=48 and c<=57:give c-48
+ if c>=65 and c<=70:give c-55
+ if c>=97 and c<=102:give c-87
+ give -1
+
+to rt_from_url(s:text)->text
+ b=buffer()
+ n=size_of(s)
+ i=0
+ while i<n
+  c=byte_of(s,i)
+  if c==37 and i+2<n
+   x=hex_value(byte_of(s,i+1))
+   y=hex_value(byte_of(s,i+2))
+   if x>=0 and y>=0
+    b.add_byte(x*16+y)
+    i+=3
+    continue
+  b.add_byte(c==43?32:c)
+  i+=1
+ give b.checked
+
+# The same as `finish`, for bytes that may be no UTF-8.
+to checked(mut b:Buffer)->text
+ t=text_at(b.p,b.n)
+ mem.free(b.p)
+ give t
+
+# ---- checksums, from the part of Windows that is made for it ----
+
+to BCryptHash(id:uint,key:uint,keys:int,data:uint,n:int,out_:uint,m:int)->int from "bcrypt.dll"
+to BCryptGenRandom(id:uint,out_:uint,n:int,how:int)->int from "bcrypt.dll"
+
+const DIGITS="0123456789abcdef"
+
+to hex_text(p:uint,n:int)->text
+ b=buffer()
+ d=mem.at(DIGITS)+16
+ each i in 0..n
+  c=mem.get1(p+uint(i),0)
+  b.add_byte(mem.get1(d+uint(c>>4),0))
+  b.add_byte(mem.get1(d+uint(c&15),0))
+ give b.finish
+
+to crc32(p:uint,n:int)->text
+ c=0xffffffff
+ each i in 0..n
+  c^=mem.get1(p+uint(i),0)
+  repeat 8:c=c>>1^((c&1)==1?0xEDB88320:0)
+ c^=0xffffffff
+ b=buffer()
+ d=mem.at(DIGITS)+16
+ each i in 0..8:b.add_byte(mem.get1(d+uint(c>>(28-4*i)&15),0))
+ give b.finish
+
+# "" for an unknown kind.
+to checksum(kind_:text,key:text,p:uint,n:int)->text
+ id=0
+ m=0
+ match kind_
+  "md5"
+   id=0x21
+   m=16
+  "sha1"
+   id=0x31
+   m=20
+  "sha256"
+   id=0x41
+   m=32
+  "sha512"
+   id=0x61
+   m=64
+  "hmac"
+   id=0xb1
+   m=32
+  "crc32":give crc32(p,n)
+  else:give ""
+ out_=mem.make(64)
+ # Windows refuses a key, even an empty one, where none belongs.
+ r=BCryptHash(uint(id),id==0xb1?mem.at(key)+16:0,size_of(key),p,n,out_,m)
+ t=r==0?hex_text(out_,m):""
+ mem.free(out_)
+ give t
+
+const SUMS="the kinds are sha256, sha512, sha1, md5 and crc32"
+
+to rt_hash_text(s:text,kind_:text,pos:int)->text:give rt_sum_of(mem.at(s)+16,size_of(s),kind_,pos)
+
+to rt_sum_of(p:uint,n:int,kind_:text,pos:int)->text
+ r=checksum(kind_,"",p,n)
+ if r=="":mem.fail("R09",pos,SUMS)
+ give r
+
+to rt_hash_sign(s:text,key:text)->text:give checksum("hmac",key,mem.at(s)+16,size_of(s))
+
+to rt_hash_secret(n:int)->text
+ k=max(1,min(n,65536))
+ p=mem.make(k)
+ # 2: the generator that Windows itself prefers.
+ if BCryptGenRandom(0,p,k,2)!=0:mem.fail("R09",0,"Windows gives no random numbers")
+ t=hex_text(p,k)
+ mem.free(p)
+ give t

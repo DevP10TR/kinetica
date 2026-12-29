@@ -1,6 +1,6 @@
 //! Asking other servers, with `https`: WinHTTP is a part of Windows.
 
-use crate::data::why;
+use crate::memory::why;
 use crate::*;
 
 const MOST: usize = 256 << 20;
@@ -147,7 +147,7 @@ pub extern "C" fn web_save(url: P, to: P) -> i64 {
     if !may_change(to) {
         return 0;
     }
-    get(url).map_or(0, |b| crate::data::done(path(to), std::fs::write(path(to), b)))
+    get(url).map_or(0, |b| lib!(write_all(to => P, b.as_ptr() => *const u8, b.len() => usize) -> i64))
 }
 /// `WebReply?`: also answers like 404 are an answer.
 pub extern "C" fn web_ask(method: P, url: P, headers: P, body: P) -> P {

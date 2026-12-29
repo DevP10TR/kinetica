@@ -2,3 +2,10 @@
 # `rt_NAME` is what the compiler calls NAME. It works with addresses: see README.md.
 use maps
 use areas
+use base
+use more
+use unicode
+use pattern
+use json
+use dates
+use files

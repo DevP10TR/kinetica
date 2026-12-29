@@ -1,0 +1,518 @@
+# Files and folders.
+use base
+use more
+
+to CreateFileW(name:uint,access:uint,shared:uint,a:uint,how:uint,flags:uint,b:uint)->uint from "kernel32.dll"
+to ReadFile(h:uint,p:uint,n:uint,got:uint,o:uint)->int from "kernel32.dll"
+to WriteFile(h:uint,p:uint,n:uint,got:uint,o:uint)->int from "kernel32.dll"
+to CloseHandle(h:uint)->int from "kernel32.dll"
+to GetFileSizeEx(h:uint,n:uint)->int from "kernel32.dll"
+to SetEndOfFile(h:uint)->int from "kernel32.dll"
+to GetFileAttributesExW(name:uint,level:uint,p:uint)->int from "kernel32.dll"
+to GetFileInformationByHandle(h:uint,p:uint)->int from "kernel32.dll"
+to CopyFileExW(a:uint,b:uint,c:uint,d:uint,e:uint,flags:uint)->int from "kernel32.dll"
+to MoveFileExW(a:uint,b:uint,flags:uint)->int from "kernel32.dll"
+to DeleteFileW(name:uint)->int from "kernel32.dll"
+to SetFileAttributesW(name:uint,a:uint)->int from "kernel32.dll"
+to RemoveDirectoryW(name:uint)->int from "kernel32.dll"
+to CreateDirectoryW(name:uint,a:uint)->int from "kernel32.dll"
+to FindFirstFileW(name:uint,p:uint)->uint from "kernel32.dll"
+to FindNextFileW(h:uint,p:uint)->int from "kernel32.dll"
+to FindClose(h:uint)->int from "kernel32.dll"
+to GetFullPathNameW(name:uint,n:uint,p:uint,part:uint)->int from "kernel32.dll"
+to GetCurrentDirectoryW(n:uint,p:uint)->int from "kernel32.dll"
+to GetModuleFileNameW(m:uint,p:uint,n:uint)->int from "kernel32.dll"
+to GetEnvironmentVariableW(name:uint,p:uint,n:uint)->int from "kernel32.dll"
+to FormatMessageW(how:uint,from_:uint,code:uint,lang:uint,p:uint,n:uint,more_:uint)->int from "kernel32.dll"
+to SHFileOperationW(p:uint)->int from "shell32.dll"
+
+to no_handle(h:uint)->flag:give int(h)==-1
+
+# ---- what went wrong ----
+
+to windows_text(code:int)->text
+ p=mem.make(4096)
+ n=FormatMessageW(0x1200,0,uint(code),0,p,2048,0)
+ t=from_wide(p,n).trim_end
+ mem.free(p)
+ give t==""?"os error {code}":"{t} (os error {code})"
+
+to blame_file(name:text,code:int)
+ t=""
+ match code
+  2,3,15,53,67:t="there is no such file or folder"
+  5:t="no permission, or another program uses it"
+  80,183:t="it already exists"
+  145:t="the folder is not empty"
+  else:t=windows_text(code)
+ why("{name}: {t}")
+
+# 1, or 0 after saying why not.
+to done_or_why(name:text,ok:flag)->int
+ if not ok:blame_file(name,GetLastError())
+ give int(ok)
+
+# A path for Windows, which takes long ones only when they are whole and marked.
+to wide_path(t:text)->uint
+ p=wide(t)
+ if t.starts_with("\\\\?\\") or size_of(t)<240 and front_size(t)==2:give p
+ if GetFullPathNameW(p,0,0,0)<240:give p
+ q=mem.make(65600)
+ n=GetFullPathNameW(p,32700,q,0)
+ mem.free(p)
+ full=from_wide(q,n)
+ mem.free(q)
+ give wide(full.starts_with("\\\\")?"\\\\?\\UNC"+full[1..]:"\\\\?\\"+full)
+
+to variable(name:text)->text?
+ p=wide(name)
+ q=mem.make(65536)
+ mem.put2(q,0,0)
+ n=GetEnvironmentVariableW(p,q,32767)
+ r:text?=none
+ if n>0 or GetLastError()!=203:r=from_wide(q,n)
+ mem.free(p)
+ mem.free(q)
+ give r
+
+# Programs that are only tried out have KIN_TRIAL=1. They may then change files only inside the
+# directory they run in.
+to may_change(p:text)->flag
+ if variable("KIN_TRIAL")==none:give true
+ here_=current_folder().replace("/","\\")
+ full=rt_join_path(here_,p).replace("/","\\")
+ if ("\\"+p.replace("/","\\")+"\\").contains("\\..\\"):give false
+ give full==here_ or full.starts_with(here_.ends_with("\\")?here_:here_+"\\")
+
+to rt_may_change(p:text)->int:give int(may_change(p))
+
+# ---- whole files ----
+
+thing Data(p:uint,n:int)
+
+# The bytes of a file; `mem.free` them. An address of 0 is an error, which `why` knows.
+to read_all(name:text)->Data
+ w=wide_path(name)
+ h=CreateFileW(w,0x80000000,7,0,3,0x80,0)
+ code=GetLastError()
+ mem.free(w)
+ if no_handle(h)
+  blame_file(name,code)
+  give Data(p:0,n:0)
+ got=mem.make(8)
+ GetFileSizeEx(h,got)
+ most=mem.get(got,0)+16
+ p=mem.make(most)
+ n=0
+ while true
+  if n+16>most
+   q=mem.make(most*2)
+   copy_bytes(q,p,n)
+   mem.free(p)
+   p=q
+   most*=2
+  if ReadFile(h,p+uint(n),uint(min(most-n,1<<30)),got,0)==0
+   code=GetLastError()
+   # The other end of a pipe is closed.
+   if code==109:break
+   CloseHandle(h)
+   mem.free(got)
+   mem.free(p)
+   blame_file(name,code)
+   give Data(p:0,n:0)
+  if mem.get4(got,0)==0:break
+  n+=mem.get4(got,0)
+ CloseHandle(h)
+ mem.free(got)
+ give Data(p:p,n:n)
+
+to write_to(h:uint,p:uint,n:int)->flag
+ got=mem.make(8)
+ at=0
+ ok=true
+ while at<n and ok
+  ok=WriteFile(h,p+uint(at),uint(min(n-at,1<<30)),got,0)!=0
+  at+=mem.get4(got,0)
+ if ok:mem.free(got)
+ give ok
+
+to write_all(name:text,p:uint,n:int,more_:flag)->int
+ w=wide_path(name)
+ h=CreateFileW(w,more_?0x120114:0x40000000,7,0,4,0x80,0)
+ code=GetLastError()
+ mem.free(w)
+ if no_handle(h)
+  blame_file(name,code)
+  give 0
+ ok=more_ or SetEndOfFile(h)!=0
+ if ok:ok=write_to(h,p,n)
+ r=done_or_why(name,ok)
+ CloseHandle(h)
+ give r
+
+to rt_write_all(name:text,p:uint,n:int)->int:give write_all(name,p,n,false)
+
+to rt_read_file(name:text)->text?
+ d=read_all(name)
+ if d.p==0:give none
+ t=text_at(d.p,d.n)
+ mem.free(d.p)
+ give t
+
+to rt_write_file(name:text,t:text)->int:give may_change(name)?write_all(name,mem.at(t)+16,size_of(t),false):0
+to rt_append_file(name:text,t:text)->int:give may_change(name)?write_all(name,mem.at(t)+16,size_of(t),true):0
+
+to rt_read_bytes(name:text)->[int]?
+ d=read_all(name)
+ if d.p==0:give none
+ v=[0;d.n]
+ each i in 0..d.n:v[i]=mem.get1(d.p+uint(i),0)
+ mem.free(d.p)
+ give v
+
+to rt_write_bytes(name:text,v:[int])->int
+ each x in v
+  if x<0 or x>255
+   why("{x} is not a byte; bytes are 0 to 255")
+   give 0
+ if not may_change(name):give 0
+ p=mem.make(v.len+8)
+ each i in 0..v.len:mem.put1(p+uint(i),0,v[i])
+ r=write_all(name,p,v.len,false)
+ mem.free(p)
+ give r
+
+to rt_hash_file(name:text,kind_:text,pos:int)->text?
+ d=read_all(name)
+ if d.p==0:give none
+ t=checksum(kind_,"",d.p,d.n)
+ mem.free(d.p)
+ if t=="":mem.fail("R09",pos,SUMS)
+ give t
+
+# ---- about files ----
+
+const A_FOLDER=16
+const A_LINK=0x400
+
+# What a file is: its attributes or -1, size and time, 100 ns since 1601.
+thing Facts(what:int,size:int,time:int)
+
+to facts(name:text)->Facts
+ w=wide_path(name)
+ p=mem.make(64)
+ r=Facts(what:-1,size:0,time:0)
+ if GetFileAttributesExW(w,0,p)!=0
+  r=Facts(what:mem.get4(p,0),size:mem.get4(p,28)<<32|mem.get4(p,32),time:mem.get(p,20))
+  if r.what&A_LINK!=0
+   # What the link leads to.
+   h=CreateFileW(w,0,7,0,3,0x2000000,0)
+   if no_handle(h):r.what=-1
+   else
+    if GetFileInformationByHandle(h,p)!=0:r=Facts(what:mem.get4(p,0),size:mem.get4(p,32)<<32|mem.get4(p,36),time:mem.get(p,20))
+    CloseHandle(h)
+ mem.free(p)
+ mem.free(w)
+ give r
+
+to is_folder(name:text)->flag
+ f=facts(name)
+ give f.what>=0 and f.what&A_FOLDER!=0
+
+to rt_file_exists(name:text)->int:give int(facts(name).what>=0)
+
+to rt_file_size(name:text)->int?
+ f=facts(name)
+ if f.what<0
+  done_or_why(name,false)
+  give none
+ give f.size
+
+to rt_file_time(name:text)->int?
+ f=facts(name)
+ if f.what<0
+  done_or_why(name,false)
+  give none
+ give max(0,f.time/10000000-11644473600)
+
+# ---- changing ----
+
+to already(name:text)->flag
+ if facts(name).what<0:give false
+ why("{name}: it already exists")
+ give true
+
+to rt_copy_file(a:text,b:text)->int
+ if not may_change(b) or already(b):give 0
+ x=wide_path(a)
+ y=wide_path(b)
+ r=done_or_why(a,CopyFileExW(x,y,0,0,0,0)!=0)
+ mem.free(x)
+ mem.free(y)
+ give r
+
+# Never overwrites: the caller deletes the old file first if that is wanted.
+to rt_rename_file(a:text,b:text)->int
+ if not may_change(a) or not may_change(b) or already(b):give 0
+ x=wide_path(a)
+ y=wide_path(b)
+ r=done_or_why(a,MoveFileExW(x,y,1)!=0)
+ mem.free(x)
+ mem.free(y)
+ give r
+
+# Deletes a file or an empty directory.
+to rt_delete_file(name:text)->int
+ if not may_change(name):give 0
+ f=facts(name)
+ w=wide_path(name)
+ ok=false
+ if f.what>=0 and f.what&A_FOLDER!=0:ok=RemoveDirectoryW(w)!=0
+ else
+  # Also one that may only be read.
+  if f.what>=0 and f.what&1!=0:SetFileAttributesW(w,uint(f.what&~1))
+  ok=DeleteFileW(w)!=0
+ r=done_or_why(name,ok)
+ mem.free(w)
+ give r
+
+to make_folders(name:text)->flag
+ if name=="":give true
+ w=wide_path(name)
+ ok=CreateDirectoryW(w,0)!=0
+ code=GetLastError()
+ if not ok and (code==2 or code==3)
+  up=parent_of(name)
+  if up!=name
+   if not make_folders(up)
+    mem.free(w)
+    give false
+   ok=CreateDirectoryW(w,0)!=0
+   code=GetLastError()
+ mem.free(w)
+ if ok or is_folder(name):give true
+ blame_file("",code)
+ give false
+
+to rt_make_dir(name:text)->int
+ if not may_change(name):give 0
+ if make_folders(name):give 1
+ why(name+rt_error())
+ give 0
+
+# Into the recycle bin, so that a mistake can be undone.
+to rt_delete_folder(name:text)->int
+ if not may_change(name) or name=="":give 0
+ w=wide(name)
+ q=mem.make(65600)
+ n=GetFullPathNameW(w,32700,q,0)
+ full=from_wide(q,n)
+ mem.free(w)
+ mem.free(q)
+ if not is_folder(full)
+  why("{name}: there is no such folder")
+  give 0
+ while full.len>3 and full.ends_with("\\"):full=full[..full.len-1]
+ at=current_folder()
+ if parent_of(full)==full or at==full or at.starts_with(full+"\\")
+  why("{name}: the program works in this folder")
+  give 0
+ # Two zeros end the list of files.
+ from_=wide(full+"\0")
+ p=empty_memory(56)
+ mem.put4(p,8,3)
+ mem.put(p,16,int(from_))
+ # Delete, with undo and without questions; it asks when the bin cannot take it.
+ mem.put2(p,32,0x4454)
+ ok=SHFileOperationW(p)==0 and mem.get4(p,36)==0
+ mem.free(from_)
+ mem.free(p)
+ give int(ok)
+
+# ---- folders ----
+
+# The same as the thing `Entry` of a program.
+thing Listed(name:text,dir:flag,size:int)
+thing Sorted(key:text,e:Listed)
+
+# Directories first, then by name without regard to case.
+to rt_list_dir(name:text)->[Listed]?
+ w=wide_path(name==""?"":rt_join_path(name,"*"))
+ p=mem.make(600)
+ h=name==""?uint(-1):FindFirstFileW(w,p)
+ code=name==""?3:GetLastError()
+ mem.free(w)
+ if no_handle(h)
+  mem.free(p)
+  if code==2:give []
+  blame_file(name,code)
+  give none
+ v:[Sorted]=[]
+ while true
+  n=from_wide(p+44,wide_length(p+44))
+  if n!="." and n!=".."
+   what=mem.get4(p,0)
+   dir=what&A_FOLDER!=0
+   if what&A_LINK!=0:dir=is_folder(rt_join_path(name,n))
+   v.push(Sorted(key:(dir?"0":"1")+n.lower,e:Listed(name:n,dir:dir,size:dir?0:mem.get4(p,28)<<32|mem.get4(p,32))))
+  if FindNextFileW(h,p)==0:break
+ FindClose(h)
+ mem.free(p)
+ v.sort(to(x) x.key)
+ give v.map(it.e)
+
+to current_folder()->text
+ p=mem.make(65600)
+ n=GetCurrentDirectoryW(32700,p)
+ t=from_wide(p,n)
+ mem.free(p)
+ give t
+
+to rt_current_dir()->text:give current_folder()
+
+# The file of the running program.
+to rt_program_path()->text
+ p=mem.make(65600)
+ n=GetModuleFileNameW(0,p,32700)
+ t=from_wide(p,n)
+ mem.free(p)
+ give t
+
+# ---- paths ----
+
+to is_bar(c:int)->flag:give c==47 or c==92
+
+to bar_from(t:text,i:int)->int
+ k=i
+ while k<size_of(t) and not is_bar(byte_of(t,k)):k+=1
+ give k
+
+# How many bytes `C:` or `\\server\share` in front of a path have.
+to front_size(t:text)->int
+ n=size_of(t)
+ if n>=2 and byte_of(t,1)==58 and byte_of(t,0)<128 and is_alphabetic(byte_of(t,0)):give 2
+ if n<3 or not is_bar(byte_of(t,0)) or not is_bar(byte_of(t,1)) or is_bar(byte_of(t,2)):give 0
+ a=bar_from(t,2)
+ # `\\?\C:` and `\\.\COM1`
+ if a==3 and (byte_of(t,2)==63 or byte_of(t,2)==46):give bar_from(t,a+1)
+ give a>=n?0:bar_from(t,a+1)
+
+to part_of(t:text,a:int,z:int)->text:give z<=a?"":piece(mem.at(t)+16+uint(a),z-a)
+
+to rt_join_path(a:text,b:text)->text
+ if front_size(b)>0 or a=="":give b
+ k=front_size(a)
+ # Windows takes such a path as it is, so it must not have `/` and `..`.
+ if a.starts_with("\\\\?\\") and b!=""
+  r=is_bar(byte_of(b,0))?part_of(a,0,k)+"\\":a
+  each w in b.replace("/","\\").split("\\")
+   if w=="..":r=parent_of(r)
+   else if w!="" and w!=".":r+=(is_bar(byte_of(r,size_of(r)-1))?"":"\\")+w
+  give r
+ if b!="":if is_bar(byte_of(b,0)):give part_of(a,0,k)+b
+ # `C:` alone means the folder that one was in on that disk.
+ if is_bar(byte_of(a,size_of(a)-1)) or k==2 and size_of(a)==2:give a+b
+ give a+"\\"+b
+
+# The end of a path without bars and `.` at its end; `floor_` belongs to its beginning.
+to trimmed_end(t:text,from_:int,floor_:int)->int
+ z=from_
+ while z>floor_
+  if is_bar(byte_of(t,z-1)):z-=1
+  else if byte_of(t,z-1)==46 and z-1>floor_ and is_bar(byte_of(t,z-2)):z-=1
+  else if byte_of(t,z-1)==46 and z-1==floor_ and floor_>0 and is_bar(byte_of(t,z-2)):z-=1
+  else:break
+ give z
+
+# The path itself when nothing is above it.
+to parent_of(t:text)->text
+ n=size_of(t)
+ floor_=front_size(t)
+ if floor_<n and is_bar(byte_of(t,floor_)):floor_+=1
+ z=trimmed_end(t,n,floor_)
+ if z<=floor_:give t
+ while z>floor_ and not is_bar(byte_of(t,z-1)):z-=1
+ give part_of(t,0,trimmed_end(t,z,floor_))
+
+to rt_parent_dir(t:text)->text:give parent_of(t)
+
+# ---- the difference of two texts ----
+
+# Lines of both texts, with `  `, `- ` or `+ ` in front.
+to rt_diff(x:text,y:text)->[text]
+ a=x.lines
+ b=y.lines
+ same_=0
+ while same_<a.len and same_<b.len and a[same_]==b[same_]:same_+=1
+ end_=0
+ while end_<a.len-same_ and end_<b.len-same_ and a[a.len-1-end_]==b[b.len-1-end_]:end_+=1
+ out:[text]=[]
+ each i in 0..same_:out.push("  "+a[i])
+ changes(a[same_..a.len-end_],b[same_..b.len-end_],mut out)
+ each i in a.len-end_..a.len:out.push("  "+a[i])
+ give out
+
+to numbered(v:[text],mut known:{text:int})->[int]
+ o:[int]=[]
+ each l in v
+  if let n=known.get(l):o.push(n)
+  else
+   o.push(known.len)
+   known[l]=known.len
+ give o
+
+# The shortest way from the old lines to the new ones (Myers).
+to changes(old:[text],new_:[text],mut out:[text])
+ # Equal lines get equal numbers, which are faster to compare.
+ known:{text:int}={}
+ a=numbered(old,mut known)
+ b=numbered(new_,mut known)
+ n=a.len
+ m=b.len
+ most=n+m
+ v=[0;2*most+3]
+ steps:[[int]]=[]
+ # Texts with nothing in common would take very long, and nobody reads such a list line by line.
+ limit=min(most,3000)
+ found=false
+ d=0
+ while d<=limit and not found
+  steps.push(v[most-d..most+d+3])
+  k=0-d
+  while k<=d
+   i=k+most+1
+   z=k==0-d or k!=d and v[i-1]<v[i+1]?v[i+1]:v[i-1]+1
+   while z<n and z-k<m and a[z]==b[z-k]:z+=1
+   v[i]=z
+   if z>=n and z-k>=m
+    found=true
+    break
+   k+=2
+  d+=1
+ if not found
+  each l in old:out.push("- "+l)
+  each l in new_:out.push("+ "+l)
+  give
+ back:[text]=[]
+ x=n
+ y=m
+ d=steps.len-1
+ while d>=0
+  w=steps[d]
+  k=x-y
+  px=0
+  py=0
+  if d>0
+   from_=k==0-d or k!=d and w[k+d]<w[k+d+2]?k+1:k-1
+   px=w[from_+d+1]
+   py=px-from_
+  while x>px and y>py
+   x-=1
+   y-=1
+   back.push("  "+old[x])
+  if d>0:back.push(x==px?"+ "+new_[py]:"- "+old[px])
+  x=px
+  y=py
+  d-=1
+ back.reverse()
+ out+=back

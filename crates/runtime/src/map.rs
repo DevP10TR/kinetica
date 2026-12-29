@@ -8,21 +8,10 @@ pub fn parts(t: i64) -> (usize, usize) {
         _ => unreachable!("not a map"),
     }
 }
-pub fn map_new() -> P {
-    lib!(map_new() -> P)
-}
-/// Address of the value of `k`, added as zero if it is missing.
-pub fn map_slot(p: P, k: i64, t: i64) -> P {
-    lib!(map_slot(p => P, k => i64, t => i64) -> P)
-}
 /// Its entries, in their order: a hash that is 0 when the entry is removed, the key, the value.
 unsafe fn live<'a>(p: P) -> impl Iterator<Item = &'a mut [i64; 3]> {
     let (all, n) = unsafe { (*p.add(2) as *mut [i64; 3], *p.add(3) as usize) };
     (0..n).map(move |i| unsafe { &mut *all.add(i) }).filter(|e| e[0] != 0)
-}
-/// Keys and values in their order.
-pub unsafe fn pairs(p: P) -> Vec<(i64, i64)> {
-    unsafe { live(p) }.map(|e| (e[1], e[2])).collect()
 }
 pub unsafe fn children(p: P, t: i64) -> Vec<(P, usize)> {
     let (kt, vt) = parts(t);

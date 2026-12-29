@@ -18,12 +18,10 @@ pub mod app;
 mod bg;
 mod cli;
 pub mod draw;
-mod data;
 pub mod debug;
 mod dll;
 pub mod http;
 mod map;
-pub mod pattern;
 mod tui;
 mod page;
 pub use page::visited;
@@ -51,13 +49,10 @@ use draw::{
 use app::*;
 use bg::*;
 use cli::*;
-use data::*;
 use dll::*;
 use debug::{debug_enter, debug_leave, debug_line, debug_round, debug_var, debug_wait};
 use http::*;
-use map::*;
 use memory::*;
-use pattern::*;
 use page::*;
 use lines::*;
 use process::*;
@@ -115,12 +110,16 @@ static OWN_TYPES: AtomicPtr<Vec<Desc>> = AtomicPtr::new(std::ptr::null_mut());
 
 pub fn set_types(b: &[u8]) {
     forget_consts();
-    TYPES.store(Box::into_raw(Box::new(read_types(b))), Relaxed);
+    TYPES.store(Box::into_raw(Box::new(read_types(b, 0))), Relaxed);
 }
 pub fn set_own_types(b: &[u8]) {
-    OWN_TYPES.store(Box::into_raw(Box::new(read_types(b))), Relaxed);
+    OWN_TYPES.store(Box::into_raw(Box::new(read_types(b, 1))), Relaxed);
 }
-fn read_types(b: &[u8]) -> Vec<Desc> {
+/// Where the description of every type starts, for the library.
+static PLACES: [AtomicPtr<Vec<usize>>; 3] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 3];
+fn read_types(b: &[u8], which: usize) -> Vec<Desc> {
+    let b: &'static [u8] = Box::leak(b.to_vec().into_boxed_slice());
+    let mut places = vec![];
     let mut i = 0;
     let mut u = |b: &[u8]| {
         i += 4;
@@ -139,6 +138,7 @@ fn read_types(b: &[u8]) -> Vec<Desc> {
     };
     let mut v = Vec::with_capacity(n);
     for _ in 0..n {
+        places.push(b.as_ptr() as usize + at);
         at += 1;
         v.push(match b[at - 1] {
             0 => Desc::I64,
@@ -173,6 +173,7 @@ fn read_types(b: &[u8]) -> Vec<Desc> {
             }
         });
     }
+    PLACES[which].store(Box::into_raw(Box::new(places)), Relaxed);
     // The previous table may still be in use by an abandoned shell thread, so it stays.
     v
 }
@@ -180,7 +181,7 @@ fn read_types(b: &[u8]) -> Vec<Desc> {
 static LIBRARY_TYPES: AtomicPtr<Vec<Desc>> = AtomicPtr::new(std::ptr::null_mut());
 /// The library has its own numbers too, from twice `OWN` on.
 pub fn set_library_types(b: &[u8]) {
-    LIBRARY_TYPES.store(Box::into_raw(Box::new(read_types(b))), Relaxed);
+    LIBRARY_TYPES.store(Box::into_raw(Box::new(read_types(b, 2))), Relaxed);
 }
 
 fn desc(t: i64) -> &'static Desc {
@@ -371,6 +372,7 @@ fn start(f: usize) {
     prepare_thread();
     let f: extern "C" fn(i64) = unsafe { std::mem::transmute(f) };
     f(modern());
+    lib!(thread_ends() -> ());
 }
 
 /// Runs compiled code on its own thread, so that its stack size is known.
@@ -1200,6 +1202,16 @@ extern "C" fn str_next(s: P, sep: P, mode: i64, at: P, prev: P) -> P {
         mk_bytes(&[part])
     }
 }
+/// Gives back a list of texts that the library has made.
+fn release_texts(p: P) {
+    unsafe {
+        items(p).iter().for_each(|t| release_str(*t as P));
+        if *p.add(2) > 0 {
+            dealloc(*p.add(3) as *mut u8, data_layout(*p.add(2) as usize, 8));
+        }
+        free_obj(p, 5);
+    }
+}
 unsafe fn release_str(p: P) {
     unsafe {
         if !p.is_null() && *p > 0 {
@@ -1491,113 +1503,6 @@ extern "C" fn exit(code: i64) {
     flush();
     std::process::exit(code as i32)
 }
-fn path<'a>(p: P) -> &'a str {
-    unsafe { st(p) }
-}
-extern "C" fn read_file(p: P) -> P {
-    match std::fs::read(path(p)) {
-        Ok(b) => mk_str(&String::from_utf8_lossy(&b)),
-        Err(e) => {
-            why_io(path(p), &e);
-            std::ptr::null_mut()
-        }
-    }
-}
-/// `kin agent` tries out programs with KIN_TRIAL=1. They may then change files
-/// only inside the directory they run in.
-fn may_change(p: P) -> bool {
-    if std::env::var_os("KIN_TRIAL").is_none() {
-        return true;
-    }
-    let p = std::path::Path::new(path(p));
-    let here = std::env::current_dir().unwrap_or_default();
-    here.join(p).starts_with(&here) && !p.components().any(|c| c == std::path::Component::ParentDir)
-}
-extern "C" fn write_file(p: P, s: P) -> i64 {
-    if !may_change(p) {
-        return 0;
-    }
-    done(path(p), std::fs::write(path(p), path(s)))
-}
-extern "C" fn append_file(p: P, s: P) -> i64 {
-    if !may_change(p) {
-        return 0;
-    }
-    let f = std::fs::OpenOptions::new().append(true).create(true).open(path(p));
-    done(path(p), f.and_then(|mut f| f.write_all(path(s).as_bytes())))
-}
-/// Directories first, then by name without regard to case.
-extern "C" fn list_dir(p: P) -> P {
-    let rd = match std::fs::read_dir(path(p)) {
-        Ok(rd) => rd,
-        Err(e) => {
-            why_io(path(p), &e);
-            return std::ptr::null_mut();
-        }
-    };
-    let mut v: Vec<(bool, String, u64)> = rd
-        .flatten()
-        .map(|e| {
-            let is_dir = std::fs::metadata(e.path()).map(|m| m.is_dir()).unwrap_or(false);
-            (is_dir, e.file_name().to_string_lossy().into_owned(), e.metadata().map(|m| m.len()).unwrap_or(0))
-        })
-        .collect();
-    v.sort_by_cached_key(|e| (!e.0, e.1.to_lowercase()));
-    let objs: Vec<i64> = v
-        .iter()
-        .map(|(d, n, s)| unsafe {
-            let o = new_obj(4);
-            *o.add(1) = mk_str(n) as i64;
-            *o.add(2) = *d as i64;
-            *o.add(3) = if *d { 0 } else { *s as i64 };
-            o as i64
-        })
-        .collect();
-    mk_list(&objs)
-}
-extern "C" fn make_dir(p: P) -> i64 {
-    if !may_change(p) {
-        return 0;
-    }
-    done(path(p), std::fs::create_dir_all(path(p)))
-}
-extern "C" fn rename_file(a: P, b: P) -> i64 {
-    if !may_change(a) || !may_change(b) {
-        return 0;
-    }
-    // Never overwrites: the caller deletes the old file first if that is wanted.
-    if std::path::Path::new(path(b)).exists() {
-        why(format!("{}: it already exists", path(b)));
-        return 0;
-    }
-    done(path(a), std::fs::rename(path(a), path(b)))
-}
-/// Deletes a file or an empty directory.
-extern "C" fn delete_file(p: P) -> i64 {
-    if !may_change(p) {
-        return 0;
-    }
-    let p = path(p);
-    let dir = std::path::Path::new(p).is_dir();
-    done(p, if dir { std::fs::remove_dir(p) } else { std::fs::remove_file(p) })
-}
-extern "C" fn file_exists(p: P) -> i64 {
-    std::path::Path::new(path(p)).exists() as i64
-}
-/// The file of the running program.
-extern "C" fn program_path() -> P {
-    mk_str(&std::env::current_exe().unwrap_or_default().to_string_lossy())
-}
-extern "C" fn current_dir() -> P {
-    mk_str(&std::env::current_dir().unwrap_or_default().to_string_lossy())
-}
-extern "C" fn join_path(a: P, b: P) -> P {
-    mk_str(&std::path::Path::new(path(a)).join(path(b)).to_string_lossy())
-}
-extern "C" fn parent_dir(a: P) -> P {
-    let p = std::path::Path::new(path(a));
-    mk_str(&p.parent().unwrap_or(p).to_string_lossy())
-}
 extern "C" fn pow(a: f64, b: f64) -> f64 {
     a.powf(b)
 }
@@ -1626,18 +1531,18 @@ pub fn own_symbols() -> Vec<Symbol> {
         str_trim "i>i" str_upper "i>i" str_lower "i>i" str_contains "ii>i" str_starts "ii>i" str_ends "ii>i"
         str_find "ii>i" str_replace "iii>i" str_split "ii>i" str_lines "i>i" str_chars "i>i" str_slice "iii>i"
         str_repeat "iii>i" str_pad_left "ii>i" str_pad_right "ii>i" print "i>" input "ii>i" parse_i64 "i>i"
-        parse_f64 "i>i" random "iii>i" clock ">f" sleep "i>" args ">i" exit "i>" read_file "i>i"
-        write_file "ii>i" append_file "ii>i" list_dir "i>i" make_dir "i>i" rename_file "ii>i" delete_file "i>i"
-        file_exists "i>i" program_path ">i" current_dir ">i" join_path "ii>i" parent_dir "i>i" pow "ff>f" fmod "ff>f"
+        parse_f64 "i>i" random "iii>i" clock ">f" sleep "i>" args ">i" exit "i>" 
+        
+        pow "ff>f" fmod "ff>f"
         screen_open "i>" screen_close ">" screen_show ">" screen_width ">i" screen_height ">i" screen_key ">i"
         screen_text "iiii>" screen_fill "iiiii>" screen_window "iiiiii>" screen_table "iiiiiiii>"
         screen_progress "iiif>" screen_edit "ii>i" screen_ease "ifi>f" screen_spinner ">i" screen_clicked ">i"
         screen_move "ffi>f" screen_picture "iiii>" screen_icon "iiiiii>"
-        chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" str_trim_start "i>i" str_trim_end "i>i" str_is_letters "i>i" str_is_digits "i>i" str_count "ii>i" str_find_last "ii>i"
+        chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" str_trim_start "i>i" str_trim_end "i>i" str_is_letters "i>i" str_find_last "ii>i"
         db_open "i>i" db_close "i>" db_run "iii>i" db_rows "iii>i" db_value "iii>i" db_json "iii>i" db_columns "ii>i" db_last_id "i>i" db_changes "i>i"
- mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
+ mem_shared ">i" mem_thread ">i" mem_kind "i>i" mem_fail "iii>" mem_flush ">" mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
         host "ii>i" dll_wide "i>i" dll_plain "i>i" dll_whole "i>i" dll_uint "iiii>i" dll_int "iiii>i" dll_flag "iiii>i" dll_nothing "iiii>" dll_num "iiii>f" dll_text "iiii>i" dll_error ">i" dll_memory "ii>i" dll_free "i>" dll_read "iii>i" dll_write "iiii>" dll_read_text "iii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
-        hash_text "iii>i" hash_file "iii>i" hash_sign "ii>i" hash_secret "i>i" to_base64 "i>i" from_base64 "i>i" from_url "i>i"
+        
         net_open "ii>i" net_listen "i>i" net_accept "i>i" net_send "ii>i" net_line "i>i" net_close "i>" bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" str_columns "i>i"
         window_open_bare "iff>" window_drag_area "ffff>" window_minimize ">" window_maximize ">" window_maximized ">i"
         window_right_clicked ">i" window_pointer "i>" window_open "iff>" window_show ">i" window_close ">" window_title "i>" window_width ">f" window_height ">f"
@@ -1662,7 +1567,7 @@ pub fn own_symbols() -> Vec<Symbol> {
         scene_solid_follow "iif>" scene_solid_join "ii>" scene_solid_size "if>" scene_solid_color "ii>" scene_solid_remove "i>" scene_solid_over "i>i"
         scene_solid_clicked "i>i" scene_solid_hits "ii>i" scene_solid_x "i>f" scene_solid_y "i>f" scene_solid_z "i>f"
         bg_run "i>i" bg_ask "iiii>i" bg_find "ii>i" bg_read "i>i" bg_running "i>i" bg_code "i>i" bg_stop "i>"
-        cli_about "i>" cli_option "iii>i" cli_on "ii>i" cli_rest ">i" diff "ii>i" delete_folder "i>i"
+        cli_about "i>" cli_option "iii>i" cli_on "ii>i" cli_rest ">i" 
         process_run "i>i" process_code ">i" process_start "iii>i" process_read "i>i" process_write "ii>"
         process_resize "iii>" process_running "i>i" process_stop "i>"
         const_get "i>i" const_set "iii>i" 
@@ -1673,10 +1578,10 @@ pub fn own_symbols() -> Vec<Symbol> {
         web_html "i>" web_text "i>" web_json "i>" web_file "i>i" web_redirect "i>" web_status "i>"
         web_set_cookie "ii>" web_escape "i>i" web_url "i>i" web_page "ii>i" web_live ">i" web_close ">" web_get "i>i" web_save "ii>i" web_ask "iiii>i"
         app_window "iff>" app_columns "iii>" app_stack "iii>" app_pane "ii>" app_menu "iii>i" app_context "iii>i" app_commands "ii>i" app_tip "ii>" app_key "ii>i" app_focus "ii>" app_pop "ii>" app_palette "iiii>i" app_results "iiii>i" app_typed "ii>i" app_confirm "iiii>i" app_question "iiii>i" app_files "iii>i" app_closed "i>i" app_quit "i>i" app_code "iiifi>i" app_mark "iiii>" app_suggest "iii>" app_word "ii>i" app_picked "ii>i" app_insert "iii>" app_line_at "ii>i" app_gutter "ii>i" app_column_at "ii>i" app_go "iiii>" app_changes "iiiifi>" app_shell "iifi>i" app_send "iii>" app_stop "ii>" app_ready "ii>i"
-        app_terminal "i>" app_style "iii>" app_box "ii>" app_bubble "ii>" app_markdown "i>" app_steps "iiii>i" app_prompt "ii>i" app_sent ">i" app_status "ii>" app_picture "if>i" app_chart "if>" app_tree "iiif>i" icon "iii>i" command "ii>" env "i>i" set_env "ii>" error ">i" json_write "ii>i" json_read "ii>i" json_get "ii>i" json_items "ii>i" expect_failed "ii>" none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
-        time_now ">i" time_text "ii>i" time_read "ii>i" time_add "iiii>i" time_part "iii>i"
-        read_bytes "i>i" write_bytes "ii>i" copy_file "ii>i" file_size "i>i" file_time "i>i"
-        str_fits "iii>i" str_groups "iii>i" str_find_all "iii>i" str_replace_all "iiii>i"
+        app_terminal "i>" app_style "iii>" app_box "ii>" app_bubble "ii>" app_markdown "i>" app_steps "iiii>i" app_prompt "ii>i" app_sent ">i" app_status "ii>" app_picture "if>i" app_chart "if>" app_tree "iiif>i" icon "iii>i" command "ii>" env "i>i" set_env "ii>" none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
+        
+        
+        
         page_run "iii>i" page_run_all "iii>i" page_write "iii>i" page_show ">i" page_path ">i" page_go "i>" page_refresh "f>" page_message "i>" page_name "i>" page_save "ii>" page_saved "i>i" page_theme "i>" page_accent "i>" page_back "i>" page_wide ">" page_bar ">" page_contents ">" page_tile "i>" page_title "i>" page_heading "i>" page_text "i>" page_note "i>" page_code "ii>" page_line ">" page_space "f>" page_list "i>" page_table "ii>" page_progress "f>" page_link "ii>" page_image "if>" page_file "ii>" page_icon "fii>" page_html "i>" page_button "i>i" page_input "ii>i" page_password "ii>i" page_area "iii>i" page_check "ii>i" page_toggle "ii>i" page_slider "ifff>f" page_choose "iii>i" page_tabs "ii>i" page_search "i>" page_row ">" page_card ">" page_columns "i>" page_side ">" page_end ">" page_motion "ii>" page_box "ii>" page_style "iii>" page_drawing "f>"
         shell_color "ii>i" shell_clear ">" shell_table "ii>" shell_progress "if>" shell_choose "ii>i" shared_file "i>i" shared_get "i>i" shared_set "ii>" shared_add "ii>i" shared_push "ii>" shared_list "i>i" shared_remove "ii>i"
     }

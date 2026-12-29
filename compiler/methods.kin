@@ -34,6 +34,13 @@ to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)
  if m=="json" and (n=="write" or n=="read"):give c.json_value(n,given,at,expect)
  full="{m}.{n}"
  if full=="dll.entry":give c.entry_address(given,at)
+ if m=="mem" and given.len==1
+  # Any value, as the address of its object, and back. `look` leaves its count alone.
+  if n=="give":give te(Inline("=give",[c.value(given[0].e)]),Uint,at)
+  if n=="take" or n=="look"
+   ty=Text
+   if let t=expect:if not t.has_bad and t!=Nothing:ty=t
+   give te(Inline("="+n,[c.want(given[0].e,Uint)]),ty,at)
  if let b=c.env.builtins.get(full)
   if full=="kui.move" and given.len==3
    t=c.value(given[0].e)

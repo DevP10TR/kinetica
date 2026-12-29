@@ -84,6 +84,7 @@ to math(mut l:Low,op:text,a:int,b:int,ty:Ty,at:int,eb:TE)->int
 to lower_do(mut l:Low,e:TE)
  match e.k
   Rt(n,v)
+   if l.p.bare and n.starts_with("dll_"):if let x=l.straight(n,v):give
    x=l.compute_all(v)
    l.rt_do(n,regs_of(x))
    l.let_all_go(x,v)
@@ -499,6 +500,7 @@ to compute(mut l:Low,e:TE)->Val
    l.call_named(n,v,r)
    give val(r,heap)
   Rt(n,v)
+   if l.p.bare and n.starts_with("dll_"):if let x=l.straight(n,v):give x
    x=l.compute_all(v)
    r=l.new_reg(k)
    regs=regs_of(x)
@@ -675,6 +677,7 @@ to direct(mut l:Low,n:text,v:[TE],e:TE)->Val
  # The text goes to the one who asks: nobody else counts it any more.
  if n=="give":give borrowed(l.own(v[0]))
  if n=="take":give val(l.compute(v[0]).r,true)
+ if n=="look":give borrowed(l.compute(v[0]).r)
  if n=="at"
   t=l.compute(v[0])
   if t.own:l.hold(t.r,v[0].ty)
@@ -690,6 +693,42 @@ to direct(mut l:Low,n:text,v:[TE],e:TE)->Val
  m=MEMORY[n.replace("put_num","num").replace("put","get")]
  l.emit(IStore(m,a,off,l.compute(v[2]).r))
  give borrowed(a)
+
+# In the library a function of Windows is called directly, as `FILE!NAME`. Texts go as addresses.
+to straight(mut l:Low,n:text,v:[TE])->Val?
+ if v.len!=4:give none
+ given:[TE]=[]
+ match v[2].k
+  KList(x):given=x
+  else:give none
+ name="{written_in(v[0])}!{written_in(v[1])}"
+ regs:[int]=[]
+ each x in given:regs.push(l.compute(bare_value(x)).r)
+ if n=="dll_nothing"
+  l.rt_do(name,regs)
+  give borrowed(0)
+ r=l.new_reg(n=="dll_num"?"f":"i")
+ l.emit(IRt(r,name,regs))
+ if n=="dll_int"
+  k=l.whole(32)
+  r=l.bin("AShr",l.bin("Shl",r,k),k)
+ else if n=="dll_flag"
+  k=l.whole(255)
+  o=l.whole(0)
+  r=l.bin("Ne",l.bin("And",r,k),o)
+ give borrowed(r)
+
+to written_in(e:TE)->text
+ match e.k
+  KText(s):give s
+  else:give ""
+
+# A fraction stays one, instead of its bits in a whole number.
+to bare_value(e:TE)->TE
+ match e.k
+  Rt(n,v):give n=="dll_whole" or n=="num_bits"?bare_value(v[0]):e
+  Inline(n,v):give n=="=num_bits" or n=="num_bits"?bare_value(v[0]):e
+  else:give e
 
 # The function `n` as others call it: with the rules of C.
 to entry_of(mut l:Low,n:text,ty:Ty)->int

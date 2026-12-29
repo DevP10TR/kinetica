@@ -1,0 +1,584 @@
+# Text patterns (regular expressions). Every place of the text is tried at most once for every
+# step of the pattern, so no pattern can take forever.
+use base
+use unicode
+
+kind Node
+ One(c:int)
+ Any_
+ # Pairs of the first and the last letter.
+ OneOf(v:[int],no:flag)
+ Begin
+ End_
+ Edge(inside:flag)
+ # -1 is a group that is not kept.
+ Group(e:Node,n:int)
+ Row(v:[Node])
+ Either(v:[Node])
+ Again(e:Node,lo:int,hi:int,lazy:flag)
+
+const MANY=4611686018427387904
+
+thing Reading(c:[int],i:int=0,groups:int=0,deep:int=0,bad:text="",bad_at:int=0)
+
+to here(r:Reading)->int:give r.i<r.c.len?r.c[r.i]:-1
+
+to eats(mut r:Reading,c:int)->flag
+ if r.here!=c:give false
+ r.i+=1
+ give true
+
+to wrong(mut r:Reading,at:int,t:text)->Node
+ if r.bad==""
+  r.bad=t
+  r.bad_at=at
+ give Any_
+
+to class_of(c:int)->[int]
+ match c|32
+  100:give [48,57]
+  119:give [97,122,65,90,48,57,95,95,0xaa,0x2af,0x370,0x1fff,0x3040,0xd7ff]
+  115:give [32,32,9,13,0xa0,0xa0]
+  else:give []
+
+to all_ways(mut r:Reading)->Node
+ r.deep+=1
+ if r.deep>100:give r.wrong(r.i,"the pattern is nested too deeply")
+ ways:[Node]=[]
+ while true
+  v:[Node]=[]
+  while r.here>=0 and r.here!=124 and r.here!=41
+   v.push(r.one_piece)
+   if r.bad!="":give Any_
+  ways.push(Row(v))
+  if not r.eats(124):break
+ r.deep-=1
+ give ways.len==1?ways[0]:Either(ways)
+
+# -1 without digits, or when it is far too large.
+to read_count(mut r:Reading)->int
+ a=r.i
+ n=0
+ while r.here>=48 and r.here<=57
+  if n<1000000000000:n=n*10+r.here-48
+  r.i+=1
+ give a==r.i?-1:n
+
+to one_piece(mut r:Reading)->Node
+ start_=r.i
+ n=r.one_atom
+ if r.bad!="":give n
+ lo=0
+ hi=MANY
+ match r.here
+  42:lo=0
+  43:lo=1
+  63:hi=1
+  123
+   if r.i+1>=r.c.len or r.c[r.i+1]<48 or r.c[r.i+1]>57:give n
+   r.i+=1
+   lo=r.read_count
+   if r.eats(44)
+    if r.here!=125:hi=max(0,r.read_count)
+   else:hi=lo
+   if r.here!=125:give r.wrong(r.i,"`\{` needs numbers and `\}`, like \{2\} or \{1,3\}")
+   if lo>1000 or hi!=MANY and (hi>1000 or hi<lo):give r.wrong(r.i,"a repeat goes from the smaller to the larger number, at most 1000")
+  else:give n
+ r.i+=1
+ match n
+  Begin,End_:give r.wrong(start_,"this cannot be repeated")
+  Edge(y):give r.wrong(start_,"this cannot be repeated")
+  else:lo+=0
+ lazy=r.eats(63)
+ if r.here==42 or r.here==43:give r.wrong(r.i,"two repeats in a row; put the first into ( )")
+ give Again(n,lo,hi,lazy)
+
+to escaped(mut r:Reading)->Node
+ c=r.here
+ if c<0:give r.wrong(r.i,"`\\` at the end")
+ r.i+=1
+ match c
+  110:give One(10)
+  116:give One(9)
+  114:give One(13)
+  98:give Edge(true)
+  66:give Edge(false)
+  else:lo=0
+ if c<128
+  k=class_of(c)
+  if k.len>0 and is_alphabetic(c):give OneOf(k,c<97)
+  if is_alphanumeric(c)
+   r.i-=1
+   give r.wrong(r.i,"unknown `\\{chr(c)}`; known: \\d \\w \\s \\b \\n \\t")
+ give One(c)
+
+to one_atom(mut r:Reading)->Node
+ c=r.here
+ r.i+=1
+ match c
+  46:give Any_
+  94:give Begin
+  36:give End_
+  42,43,63
+   r.i-=1
+   give r.wrong(r.i,"nothing to repeat before `{chr(c)}`; the letter itself is `\\{chr(c)}`")
+  92:give r.escaped
+  40
+   open_=r.i-1
+   n=-1
+   if r.eats(63)
+    if not r.eats(58):give r.wrong(r.i,"only (?: ) is known")
+   else
+    r.groups+=1
+    n=r.groups
+   a=r.all_ways
+   if r.bad!="":give a
+   if not r.eats(41):give r.wrong(open_,"`(` is not closed")
+   give Group(a,n)
+  91:give r.one_set(r.i-1)
+  else:give One(c)
+
+# One letter of a set, or -1 for a class, whose letters go into `v`.
+to one_in_set(mut r:Reading,c:int,mut v:[int])->int
+ if c!=92:give c
+ match r.escaped
+  One(x):give x
+  OneOf(x,no)
+   if not no
+    v+=x
+    give -1
+  else:v+=[]
+ r.wrong(r.i,"this does not work inside [ ]")
+ give -1
+
+to one_set(mut r:Reading,open_:int)->Node
+ no=r.eats(94)
+ v:[int]=[]
+ first_=true
+ while true
+  c=r.here
+  if c<0:give r.wrong(open_,"`[` is not closed")
+  r.i+=1
+  if c==93 and not first_:break
+  first_=false
+  a=r.one_in_set(c,mut v)
+  if r.bad!="":give Any_
+  if a<0:continue
+  z=a
+  if r.here==45 and r.i+1<r.c.len and r.c[r.i+1]!=93
+   d=r.c[r.i+1]
+   r.i+=2
+   z=r.one_in_set(d,mut v)
+   if r.bad!="":give Any_
+   if z<0:give r.wrong(r.i,"a range needs two letters, like a-z")
+   if z<a:give r.wrong(r.i,"a range goes from the smaller to the larger letter")
+  v.push(a)
+  v.push(z)
+ give OneOf(v,no)
+
+# ---- the steps ----
+
+# Each step has 4 numbers: what it does and what it needs.
+const DO_ONE=0
+const DO_ANY=1
+const DO_SET=2
+const DO_BEGIN=3
+const DO_END=4
+const DO_EDGE=5
+const DO_SAVE=6
+# Two places; the first is tried first.
+const DO_SPLIT=7
+const DO_GO=8
+const DO_DONE=9
+const TOO_MANY=60000
+
+thing Steps(p:uint,n:int,most:int)
+
+to step(mut s:Steps,what:int,a:int,b:int,c:int)
+ if s.n==s.most
+  p=mem.make(s.most*64)
+  copy_bytes(p,s.p,s.n*32)
+  mem.free(s.p)
+  s.p=p
+  s.most*=2
+ at=s.p+uint(s.n)*32
+ mem.put(at,0,what)
+ mem.put(at,8,a)
+ mem.put(at,16,b)
+ mem.put(at,24,c)
+ s.n+=1
+
+to set_split(s:Steps,at:int,a:int,b:int)
+ p=s.p+uint(at)*32
+ mem.put(p,0,DO_SPLIT)
+ mem.put(p,8,a)
+ mem.put(p,16,b)
+
+to make_steps(mut s:Steps,n:Node)
+ if s.n>TOO_MANY:give
+ match n
+  One(c):s.step(DO_ONE,c,0,0)
+  Any_:s.step(DO_ANY,0,0,0)
+  OneOf(v,no)
+   p=mem.make(4*v.len+4)
+   each i in 0..v.len:mem.put4(p+uint(i)*4,0,v[i])
+   s.step(DO_SET,int(p),v.len/2,int(no))
+  Begin:s.step(DO_BEGIN,0,0,0)
+  End_:s.step(DO_END,0,0,0)
+  Edge(y):s.step(DO_EDGE,int(y),0,0)
+  Group(e,k)
+   if k<0:s.make_steps(e)
+   else
+    s.step(DO_SAVE,2*k,0,0)
+    s.make_steps(e)
+    s.step(DO_SAVE,2*k+1,0,0)
+  Row(v):each x in v:s.make_steps(x)
+  Either(v)
+   ends:[int]=[]
+   each i in 0..v.len
+    if i+1==v.len
+     s.make_steps(v[i])
+     break
+    at=s.n
+    s.step(DO_DONE,0,0,0)
+    s.make_steps(v[i])
+    ends.push(s.n)
+    s.step(DO_DONE,0,0,0)
+    s.set_split(at,at+1,s.n)
+   each e in ends
+    mem.put(s.p+uint(e)*32,0,DO_GO)
+    mem.put(s.p+uint(e)*32,8,s.n)
+  Again(e,lo,hi,lazy)
+   repeat lo:s.make_steps(e)
+   if hi==MANY
+    at=s.n
+    s.step(DO_DONE,0,0,0)
+    s.make_steps(e)
+    s.step(DO_GO,at,0,0)
+    if lazy:s.set_split(at,s.n,at+1)
+    else:s.set_split(at,at+1,s.n)
+   else
+    open_:[int]=[]
+    each i in lo..hi
+     open_.push(s.n)
+     s.step(DO_DONE,0,0,0)
+     s.make_steps(e)
+    each o in open_
+     if lazy:s.set_split(o,s.n,o+1)
+     else:s.set_split(o,o+1,s.n)
+
+# A ready pattern: its text, the steps, how many, groups with the whole one, whether small and
+# large letters are the same, the next one.
+const P_TEXT=0
+const P_STEPS=8
+const P_COUNT=16
+const P_GROUPS=24
+const P_SMALL=32
+const P_NEXT=40
+
+# 0 when the pattern is wrong; `bad` says why.
+to make_pattern(t:text,mut r:Reading)->uint
+ r=Reading(c:t.chars.map(ord(it)))
+ small=t.starts_with("(?i)")
+ if small:r.i=4
+ n=r.all_ways
+ if r.bad=="" and r.i<r.c.len:r.wrong(r.i,"`)` without `(`; the letter itself is `\\)`")
+ if r.bad!="":give 0
+ s=Steps(p:mem.make(32*32),n:0,most:32)
+ s.make_steps(n)
+ if s.n>TOO_MANY
+  r.wrong(0,"the pattern is too large")
+  free_steps(s.p,s.n)
+  give 0
+ s.step(DO_DONE,0,0,0)
+ p=mem.make(48)
+ mem.put(p,P_TEXT,int(mem.give(t)))
+ mem.put(p,P_STEPS,int(s.p))
+ mem.put(p,P_COUNT,s.n)
+ mem.put(p,P_GROUPS,r.groups+1)
+ mem.put(p,P_SMALL,int(small))
+ mem.put(p,P_NEXT,0)
+ give p
+
+to free_steps(p:uint,n:int)
+ each i in 0..n
+  at=p+uint(i)*32
+  if mem.get(at,0)==DO_SET:mem.free(uint(mem.get(at,8)))
+ mem.free(p)
+
+to free_pattern(p:uint)
+ drop_text(uint(mem.get(p,P_TEXT)))
+ free_steps(uint(mem.get(p,P_STEPS)),mem.get(p,P_COUNT))
+ mem.free(p)
+
+# Each thread keeps the last 16 patterns.
+to pattern_of(t:text,pos:int)->uint
+ all=mem.thread()+T_PATTERNS
+ p=uint(mem.get(all,0))
+ n=0
+ before=all
+ while p!=0
+  own:text=mem.look(uint(mem.get(p,P_TEXT)))
+  if own==t:give p
+  n+=1
+  if n>15
+   mem.put(before,0,0)
+   free_pattern(p)
+   break
+  before=p+P_NEXT
+  p=uint(mem.get(p,P_NEXT))
+ r=Reading(c:[])
+ q=make_pattern(t,mut r)
+ if q==0:mem.fail("R09",pos,"bad pattern at letter {r.bad_at+1}: {r.bad}")
+ mem.put(q,P_NEXT,mem.get(all,0))
+ mem.put(all,0,int(q))
+ give q
+
+# "" for a good pattern, else the place of the mistake and what is wrong.
+to rt_pattern_error(t:text)->text
+ r=Reading(c:[])
+ p=make_pattern(t,mut r)
+ if p==0:give "{r.bad_at} {r.bad}"
+ free_pattern(p)
+ give ""
+
+to free_patterns()
+ p=uint(mem.get(mem.thread()+T_PATTERNS,0))
+ mem.put(mem.thread()+T_PATTERNS,0,0)
+ while p!=0
+  q=uint(mem.get(p,P_NEXT))
+  free_pattern(p)
+  p=q
+
+# ---- the search ----
+
+# The text, and what the search keeps between two finds.
+thing Hunt
+ t:uint
+ n:int
+ # One bit for every step at every place, and the words of it that are not 0.
+ bits:uint
+ used:uint
+ used_n:int=0
+ used_most:int
+ # Steps to try, or values to put back when a way did not work: 16 bytes each.
+ jobs:uint
+ jobs_most:int
+ # Where the whole and the groups start and end; -1 is nowhere.
+ save:uint
+
+to hunt(p:uint,t:text)->Hunt
+ n=0
+ at=letters(t,mut n)
+ g=mem.get(p,P_GROUPS)
+ give Hunt(t:at,n:n,bits:empty_memory((mem.get(p,P_COUNT)*(n+1)+63)/64*8),used:mem.make(512),used_most:64,jobs:mem.make(1024),jobs_most:64,save:mem.make(16*g))
+
+to end_hunt(h:Hunt)
+ mem.free(h.t)
+ mem.free(h.bits)
+ mem.free(h.used)
+ mem.free(h.jobs)
+ mem.free(h.save)
+
+to in_set(p:uint,n:int,c:int)->flag
+ i=0
+ while i<n
+  if c>=mem.get4(p+uint(i)*8,0) and c<=mem.get4(p+uint(i)*8,4):give true
+  i+=1
+ give false
+
+to fits_one(at:uint,c:int)->flag
+ what=mem.get(at,0)
+ if what==DO_ONE:give c==mem.get(at,8)
+ if what==DO_SET:give in_set(uint(mem.get(at,8)),mem.get(at,16),c)!=(mem.get(at,24)!=0)
+ give c!=10
+
+to fits_step(at:uint,c:int,small:flag)->flag
+ if not small:give fits_one(at,c)
+ a=fits_one(at,lower_letter(c))
+ b=fits_one(at,upper_letter(c))
+ give mem.get(at,0)==DO_SET and mem.get(at,24)!=0?a and b:a or b
+
+to is_word(t:uint,n:int,i:int)->flag
+ if i<0 or i>=n:give false
+ c=mem.get4(t+uint(i)*4,0)
+ give c==95 or is_alphanumeric(c)
+
+# The first match at or after `from_`; `save` has its places.
+to seek(mut h:Hunt,p:uint,from_:int,whole:flag)->flag
+ steps=uint(mem.get(p,P_STEPS))
+ small=mem.get(p,P_SMALL)!=0
+ t=h.t
+ n=h.n
+ save=h.save
+ bits=h.bits
+ wide_=n+1
+ i=0
+ while i<2*mem.get(p,P_GROUPS)
+  mem.put(save+uint(i)*8,0,-1)
+  i+=1
+ # Most places are left out at once when the first step does not fit.
+ first_=steps
+ while mem.get(first_,0)==DO_SAVE:first_+=32
+ quick=mem.get(first_,0)<=DO_SET
+ found=false
+ begin_=from_
+ while begin_<=n and not found
+  if quick
+   while begin_<n and not fits_step(first_,mem.get4(t+uint(begin_)*4,0),small)
+    if whole:break
+    begin_+=1
+  jobs=1
+  mem.put(h.jobs,0,0)
+  mem.put(h.jobs,8,begin_)
+  while jobs>0 and not found
+   jobs-=1
+   at=mem.get(h.jobs+uint(jobs)*16,0)
+   i=mem.get(h.jobs+uint(jobs)*16,8)
+   if at<0
+    mem.put(save+uint(-1-at)*8,0,i)
+    continue
+   while true
+    b=at*wide_+i
+    w=bits+uint(b>>6)*8
+    old=mem.get(w,0)
+    if old>>(b&63)&1!=0:break
+    if old==0
+     if h.used_n==h.used_most
+      q=mem.make(h.used_most*16)
+      copy_bytes(q,h.used,h.used_n*8)
+      mem.free(h.used)
+      h.used=q
+      h.used_most*=2
+     mem.put(h.used+uint(h.used_n)*8,0,int(w))
+     h.used_n+=1
+    mem.put(w,0,old|1<<(b&63))
+    s=steps+uint(at)*32
+    what=mem.get(s,0)
+    if what<=DO_SET
+     if i>=n or not fits_step(s,mem.get4(t+uint(i)*4,0),small):break
+     i+=1
+     at+=1
+     continue
+    if what==DO_SPLIT or what==DO_SAVE
+     if jobs==h.jobs_most
+      q=mem.make(jobs*32)
+      copy_bytes(q,h.jobs,jobs*16)
+      mem.free(h.jobs)
+      h.jobs=q
+      h.jobs_most*=2
+     j=h.jobs+uint(jobs)*16
+     jobs+=1
+     a=mem.get(s,8)
+     if what==DO_SPLIT
+      mem.put(j,0,mem.get(s,16))
+      mem.put(j,8,i)
+      at=a
+     else
+      mem.put(j,0,-1-a)
+      mem.put(j,8,mem.get(save+uint(a)*8,0))
+      mem.put(save+uint(a)*8,0,i)
+      at+=1
+     continue
+    if what==DO_GO
+     at=mem.get(s,8)
+     continue
+    if what==DO_DONE
+     if whole and i<n:break
+     mem.put(save,0,begin_)
+     mem.put(save,8,i)
+     found=true
+     break
+    if what==DO_BEGIN:if i!=0:break
+    if what==DO_END:if i!=n:break
+    if what==DO_EDGE:if (is_word(t,n,i-1)!=is_word(t,n,i))!=(mem.get(s,8)!=0):break
+    at+=1
+  if whole:break
+  begin_+=1
+ i=0
+ while i<h.used_n
+  mem.put(uint(mem.get(h.used+uint(i)*8,0)),0,0)
+  i+=1
+ h.used_n=0
+ give found
+
+to add_letters_of(mut b:Buffer,t:uint,a:int,z:int):each i in a..z:b.add_letter(mem.get4(t+uint(i)*4,0))
+
+to add_group(mut b:Buffer,h:Hunt,g:int)
+ a=mem.get(h.save+uint(g)*16,0)
+ z=mem.get(h.save+uint(g)*16,8)
+ if a>=0 and z>=0:b.add_letters_of(h.t,a,z)
+
+to group_text(h:Hunt,g:int)->text
+ b=buffer()
+ b.add_group(h,g)
+ give b.finish
+
+to rt_str_fits(t:text,pat:text,pos:int)->int
+ p=pattern_of(pat,pos)
+ h=hunt(p,t)
+ y=h.seek(p,0,true)
+ end_hunt(h)
+ give int(y)
+
+to rt_str_groups(t:text,pat:text,pos:int)->[text]?
+ p=pattern_of(pat,pos)
+ h=hunt(p,t)
+ if not h.seek(p,0,false)
+  end_hunt(h)
+  give none
+ v:[text]=[]
+ each g in 0..mem.get(p,P_GROUPS):v.push(group_text(h,g))
+ end_hunt(h)
+ give v
+
+# Where the search goes on after a match; an empty one must not be found again.
+to after(h:Hunt)->int
+ z=mem.get(h.save,8)
+ give z==mem.get(h.save,0)?z+1:z
+
+to rt_str_find_all(t:text,pat:text,pos:int)->[text]
+ p=pattern_of(pat,pos)
+ h=hunt(p,t)
+ v:[text]=[]
+ at=0
+ while at<=h.n and h.seek(p,at,false)
+  v.push(group_text(h,0))
+  at=after(h)
+ end_hunt(h)
+ give v
+
+# `$1` in the new text is the first group.
+to rt_str_replace_all(t:text,pat:text,new_:text,pos:int)->text
+ p=pattern_of(pat,pos)
+ h=hunt(p,t)
+ b=buffer()
+ groups=mem.get(p,P_GROUPS)
+ at=0
+ done_=0
+ while at<=h.n and h.seek(p,at,false)
+  b.add_letters_of(h.t,done_,mem.get(h.save,0))
+  done_=mem.get(h.save,8)
+  at=after(h)
+  i=0
+  n=size_of(new_)
+  while i<n
+   c=byte_of(new_,i)
+   g=i+1<n?byte_of(new_,i+1)-48:-1
+   if c==36 and g>=0 and g<=9 and g<groups
+    b.add_group(h,g)
+    i+=2
+   else
+    b.add_byte(c)
+    i+=1
+ b.add_letters_of(h.t,done_,h.n)
+ end_hunt(h)
+ give b.finish
+
+# What a thread kept for itself.
+to rt_thread_ends()
+ free_patterns()
+ at=mem.thread()+T_WHY
+ p=uint(mem.get(at,0))
+ mem.put(at,0,0)
+ if p!=0:drop_text(p)

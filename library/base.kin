@@ -1,0 +1,262 @@
+# What the other files of the library share.
+
+# ---- places of the variables, see `mem.shared` and `mem.thread` ----
+
+# For each thread: why the last function gave none or false.
+const T_WHY=0
+const T_PATTERNS=8
+
+# ---- memory for Windows ----
+
+to GetLastError()->int from "kernel32.dll"
+to MultiByteToWideChar(page:uint,how:uint,from_:uint,n:int,to_:uint,most:int)->int from "kernel32.dll"
+to WideCharToMultiByte(page:uint,how:uint,from_:uint,n:int,to_:uint,most:int,a:uint,b:uint)->int from "kernel32.dll"
+
+to empty_memory(n:int)->uint
+ p=mem.make(n+8)
+ i:uint=0
+ while i<uint(n)
+  mem.put(p+i,0,0)
+  i+=8
+ give p
+
+# UTF-16 with a zero at the end; `mem.free` it.
+to wide(t:text)->uint
+ a=mem.at(t)
+ n=mem.get(a,8)
+ p=mem.make(2*n+2)
+ k=n==0?0:MultiByteToWideChar(65001,0,a+16,n,p,n)
+ mem.put2(p+uint(2*k),0,0)
+ give p
+
+to wide_length(p:uint)->int
+ n=0
+ while mem.get2(p+uint(2*n),0)!=0:n+=1
+ give n
+
+to from_wide(p:uint,n:int)->text
+ if n<=0:give ""
+ k=WideCharToMultiByte(65001,0,p,n,0,0,0,0)
+ o=raw_text(k)
+ WideCharToMultiByte(65001,0,p,n,o+16,k,0,0)
+ give mem.take(o)
+
+# A new text of `n` bytes, whose letters still have to be written.
+to raw_text(n:int)->uint
+ words=2+(n+7)/8
+ p=mem.object(text_words(words)-1)
+ mem.put(p,8,n)
+ # Whoever compares texts looks at whole words.
+ if n>0:mem.put(p+uint(words)*8,-8,0)
+ give p
+
+# Long texts are rounded up, so that adding to them rarely moves them.
+to text_words(n:int)->int
+ if n<=32:give n
+ k=64
+ while k<n:k*=2
+ give k
+
+to copy_bytes(to_:uint,from_:uint,n:int)
+ i:uint=0
+ z=uint(n)
+ while i+8<=z
+  mem.put(to_+i,0,mem.get(from_+i,0))
+  i+=8
+ while i<z
+  mem.put1(to_+i,0,mem.get1(from_+i,0))
+  i+=1
+
+# The bytes at an address as a text; what is not UTF-8 becomes U+FFFD.
+to text_at(p:uint,n:int)->text
+ o=raw_text(n)
+ copy_bytes(o+16,p,n)
+ t:text=mem.take(o)
+ give good_bytes(p,n)?t:mended(p,n)
+
+to c_text(p:uint)->text
+ if p==0:give ""
+ n=0
+ while mem.get1(p+uint(n),0)!=0:n+=1
+ give text_at(p,n)
+
+to size_of(t:text)->int:give mem.get(mem.at(t),8)
+to byte_of(t:text,i:int)->int:give mem.get1(mem.at(t)+uint(i),16)
+
+# How many bytes the letter at `p` has, of at most `n`; 0 when it is not UTF-8, and then
+# `bad_length` tells how many bytes belong together.
+to letter_size(p:uint,n:int)->int
+ a=mem.get1(p,0)
+ if a<128:give 1
+ k=a<0xc2?0:(a<0xe0?2:(a<0xf0?3:(a<0xf5?4:0)))
+ if k==0 or k>n:give 0
+ give good_part(p,k)==k?k:0
+
+# How many of the first `k` bytes are right.
+to good_part(p:uint,k:int)->int
+ a=mem.get1(p,0)
+ b=mem.get1(p,1)
+ low=a==0xe0?0xa0:(a==0xf0?0x90:0x80)
+ high_=a==0xed?0x9f:(a==0xf4?0x8f:0xbf)
+ if b<low or b>high_:give 1
+ i=2
+ while i<k
+  if mem.get1(p+uint(i),0)&0xc0!=0x80:give i
+  i+=1
+ give k
+
+const HIGH_BITS=-9187201950435737472
+
+to good_bytes(p:uint,n:int)->flag
+ i=0
+ while i<n
+  while i+8<=n and mem.get(p+uint(i),0)&HIGH_BITS==0:i+=8
+  if i>=n:give true
+  k=letter_size(p+uint(i),n-i)
+  if k==0:give false
+  i+=k
+ give true
+
+to mended(p:uint,n:int)->text
+ o=buffer()
+ i=0
+ while i<n
+  at=p+uint(i)
+  k=letter_size(at,n-i)
+  if k>0
+   o.add_bytes(at,k)
+   i+=k
+  else
+   o.put_text("\u{fffd}")
+   a=mem.get1(at,0)
+   want=a<0xc2?1:(a<0xe0?2:(a<0xf0?3:(a<0xf5?4:1)))
+   if want>n-i:want=n-i
+   i+=want<2?1:good_part(at,want)
+ give o.finish
+
+# ---- a text that grows ----
+
+thing Buffer(p:uint,n:int,most:int)
+
+to buffer()->Buffer:give Buffer(p:mem.make(64),n:0,most:64)
+
+to room(mut b:Buffer,n:int)
+ if b.n+n<=b.most:give
+ most=b.most*2
+ while most<b.n+n:most*=2
+ p=mem.make(most)
+ copy_bytes(p,b.p,b.n)
+ mem.free(b.p)
+ b.p=p
+ b.most=most
+
+to add_bytes(mut b:Buffer,p:uint,n:int)
+ b.room(n)
+ copy_bytes(b.p+uint(b.n),p,n)
+ b.n+=n
+
+to put_text(mut b:Buffer,t:text):b.add_bytes(mem.at(t)+16,size_of(t))
+
+to add_byte(mut b:Buffer,c:int)
+ b.room(1)
+ mem.put1(b.p+uint(b.n),0,c)
+ b.n+=1
+
+# Gives the text and frees the memory.
+to finish(mut b:Buffer)->text
+ t=raw_text(b.n)
+ copy_bytes(t+16,b.p,b.n)
+ mem.free(b.p)
+ give mem.take(t)
+
+# ---- letters ----
+
+# The number of the letter at a place of a text, and its size in `letter_wide`.
+to letter_at(p:uint)->int
+ a=mem.get1(p,0)
+ if a<128:give a
+ b=mem.get1(p,1)&63
+ if a<0xe0:give (a&31)<<6|b
+ c=mem.get1(p,2)&63
+ if a<0xf0:give (a&15)<<12|b<<6|c
+ give (a&7)<<18|b<<12|c<<6|mem.get1(p,3)&63
+
+to letter_wide(c:int)->int:give c<128?1:(c<2048?2:(c<65536?3:4))
+
+# All letters as numbers, 4 bytes each; `mem.free` them. `n` gets how many there are.
+to letters(t:text,mut n:int)->uint
+ p=mem.at(t)+16
+ z=p+uint(size_of(t))
+ o=mem.make(4*size_of(t)+4)
+ k:uint=0
+ while p<z
+  c=letter_at(p)
+  mem.put4(o+k*4,0,c)
+  k+=1
+  p+=uint(letter_wide(c))
+ n=int(k)
+ give o
+
+to add_letter(mut b:Buffer,c:int)
+ if c<128:b.add_byte(c)
+ else if c<2048
+  b.add_byte(0xc0|c>>6)
+  b.add_byte(0x80|c&63)
+ else if c<65536
+  b.add_byte(0xe0|c>>12)
+  b.add_byte(0x80|c>>6&63)
+  b.add_byte(0x80|c&63)
+ else
+  b.add_byte(0xf0|c>>18)
+  b.add_byte(0x80|c>>12&63)
+  b.add_byte(0x80|c>>6&63)
+  b.add_byte(0x80|c&63)
+
+# ---- why something did not work ----
+
+to why(t:text)
+ at=mem.thread()+T_WHY
+ old=uint(mem.get(at,0))
+ mem.put(at,0,int(mem.give(t)))
+ if old!=0:drop_text(old)
+
+to drop_text(p:uint)
+ t:text=mem.take(p)
+ if t=="":give
+
+to rt_error()->text
+ p=uint(mem.get(mem.thread()+T_WHY,0))
+ if p==0:give ""
+ t:text=mem.look(p)
+ give t
+
+# From other parts of kin.exe.
+to rt_set_why(t:text):why(t)
+
+# ---- one thread at a time ----
+
+to AcquireSRWLockExclusive(p:uint) from "kernel32.dll"
+to ReleaseSRWLockExclusive(p:uint) from "kernel32.dll"
+
+# Places in `mem.shared`, 8 bytes each.
+const S_UNICODE=0
+const S_UNICODE_LOCK=8
+
+to lock(n:int):AcquireSRWLockExclusive(mem.shared()+uint(n))
+to unlock(n:int):ReleaseSRWLockExclusive(mem.shared()+uint(n))
+
+to shared_at(n:int)->int:give mem.get(mem.shared()+uint(n),0)
+to share(n:int,v:int):mem.put(mem.shared()+uint(n),0,v)
+
+# Bytes that are known to be UTF-8, as a text.
+to piece(p:uint,n:int)->text
+ o=raw_text(n)
+ copy_bytes(o+16,p,n)
+ give mem.take(o)
+
+to floor_div(a:int,b:int)->int
+ q=a/b
+ give a%b<0?q-1:q
+
+# `expect a == b` in a test that is not so.
+to rt_expect_failed(t:text,pos:int):mem.fail("T01",pos,t)

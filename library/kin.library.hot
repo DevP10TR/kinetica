@@ -2016,3 +2016,120 @@ store Raw4 21 0 77
 jmp 17
 block
 jmp 21
+fun i 0 *size_of
+regs iiii
+params 0
+slots
+block
+int 3 0
+mov 1 3
+jmp 2
+block
+ret 1
+block
+load Raw 2 0 8
+mov 1 2
+jmp 1
+block
+jmp 1
+fun i 0 *byte_of
+regs iiiiiiii
+params 0 1
+slots
+block
+int 7 0
+mov 2 7
+jmp 2
+block
+ret 2
+block
+int 3 13511159659364407
+int 4 0
+bin Add 5 0 1
+load Raw1 6 5 16
+mov 2 6
+jmp 1
+block
+jmp 1
+fun i 0 *rt_str_is_digits
+regs iiiiiiiiiiiiiiiiiiiiiiiii
+params 0
+slots
+block
+int 21 0
+mov 1 21
+int 22 0
+mov 2 22
+int 23 0
+mov 3 23
+int 24 0
+mov 4 24
+jmp 2
+block
+ret 4
+block
+call 5 0 : *size_of
+mov 1 5
+int 6 0
+mov 7 6
+mov 8 1
+jmp 3
+block
+bin SLt 9 7 8
+br 9 4 6 0
+block
+mov 2 7
+call 10 0 2 : *byte_of
+mov 3 10
+int 12 48
+bin SLt 13 3 12
+mov 11 13
+br 13 8 7 0
+block
+int 17 1
+bin Add 18 7 17
+mov 7 18
+jmp 3
+block
+int 19 0
+bin SLt 20 19 1
+mov 4 20
+jmp 1
+block
+int 14 57
+bin SLt 15 14 3
+mov 11 15
+jmp 8
+block
+br 11 9 10 0
+block
+int 16 0
+mov 4 16
+jmp 1
+block
+jmp 11
+block
+jmp 5
+block
+jmp 11
+block
+jmp 1
+fun i 0 *rt_hash_text
+regs iiiiiiiii
+params 0 1 2
+slots
+block
+int 8 0
+mov 3 8
+jmp 2
+block
+ret 3
+block
+int 5 16
+bin Add 6 0 5
+call 7 0 : *size_of
+rt 4 6 7 1 2 : sum_of
+mov 3 4
+jmp 1
+block
+jmp 1

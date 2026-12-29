@@ -179,7 +179,16 @@ to library_parts(env_:Names,s:Sources,out:text)->[text]
  hot=hot_code(w.funs)
  if not write_file(out+".hot",hot):stop_with("cannot write {error()}")
  code=code_text(w)
- give [engine_part("llvm",[write_llvm(read_code(symbol_lines()+"\n"+exports.join("\n")+"\n"+code))]),engine_part("types",[types]),engine_part("names",[names.join("\t")]),engine_part("out",[out])]
+ give [engine_part("llvm",[write_llvm(read_code(symbol_lines()+"\n"+windows_lines(w.funs)+"\n"+exports.join("\n")+"\n"+code))]),engine_part("types",[types]),engine_part("names",[names.join("\t")]),engine_part("out",[out])]
+
+# The functions of Windows that are called, with the kinds of their values.
+to windows_lines(funs:[Body_])->text
+ all:{text:text}={}
+ each f in funs:each b in f.blocks:each x in b
+  match x
+   IRt(d,n,v):if n.contains("!"):all[n]="symbol {n} {v.map(f.regs[it]).join("")}>{d<0?"":f.regs[d]}"
+   else:continue
+ give all.values.join("\n")
 
 # Small functions of the library go into every built program that calls them, so that LLVM can
 # put them in the place of the call. Their names get a `*`, which no name of a program has.
@@ -202,6 +211,7 @@ to hot_code(funs:[Body_])->text
      # Another function that others call too stands alone.
      ICall(d,n,v):if not n.starts_with("rt_") and not all.contains(n):all.push(n)
      ILit,IAddr:fine=false
+     IRt(d,n,v):if n.contains("!"):fine=false
      else:continue
    i+=1
   if fine and size<=HOT_SIZE:each n in all:good[n]=true

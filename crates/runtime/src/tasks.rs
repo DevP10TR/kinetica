@@ -120,6 +120,7 @@ pub extern "C" fn task_wait(p: P) -> i64 {
 }
 /// `f()?` outside of a function that can give `none`.
 pub extern "C" fn none_failed(pos: i64) {
-    let why = unsafe { st(crate::data::error()) }.to_string();
+    let why = lib!(error() -> P);
+    let why = unsafe { st(why) }.to_string();
     fail("R13", pos, &if why.is_empty() { "there is no value".to_string() } else { format!("there is no value: {why}") })
 }

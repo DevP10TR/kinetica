@@ -1,6 +1,6 @@
 //! Databases (the SQLite that is a part of Windows), checksums, codes, and plain network connections.
 
-use crate::data::{why, why_io};
+use crate::memory::{why, why_io};
 use crate::{P, items, mk_list, mk_str, some, st};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::io::{Read, Write};
@@ -242,125 +242,6 @@ pub extern "C" fn db_changes(id: i64) -> i64 {
     base(id).map_or(0, |h| unsafe { sqlite3_total_changes()(h) } as i64)
 }
 
-// ---- checksums, from the part of Windows that is made for it ----
-
-lib! { "bcrypt.dll":
-    BCryptHash(usize, *const u8, u32, *const u8, u32, *mut u8, u32) -> i32;
-    BCryptGenRandom(usize, *mut u8, u32, u32) -> i32;
-}
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|b| format!("{b:02x}")).collect()
-}
-/// `sha256`, `sha1`, `sha512` or `md5`; with a key also `hmac`.
-fn sum(kind: &str, key: &[u8], data: &[u8]) -> Option<String> {
-    let (id, n) = match kind {
-        "md5" => (0x21, 16),
-        "sha1" => (0x31, 20),
-        "sha256" => (0x41, 32),
-        "sha512" => (0x61, 64),
-        "hmac" => (0xB1, 32),
-        "crc32" => {
-            let mut c = !0u32;
-            for b in data {
-                c ^= *b as u32;
-                for _ in 0..8 {
-                    c = (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg());
-                }
-            }
-            return Some(hex(&(!c).to_be_bytes()));
-        }
-        _ => return None,
-    };
-    let mut out = [0u8; 64];
-    // Windows refuses a key, even an empty one, where none belongs.
-    let k = if id == 0xB1 { key.as_ptr() } else { std::ptr::null() };
-    let r = unsafe { BCryptHash()(id, k, key.len() as u32, data.as_ptr(), data.len() as u32, out.as_mut_ptr(), n) };
-    (r == 0).then(|| hex(&out[..n as usize]))
-}
-const KINDS: &str = "the kinds are sha256, sha512, sha1, md5 and crc32";
-pub extern "C" fn hash_text(s: P, kind: P, pos: i64) -> P {
-    match sum(unsafe { st(kind) }, &[], unsafe { st(s) }.as_bytes()) {
-        Some(h) => mk_str(&h),
-        None => crate::fail("R09", pos, KINDS),
-    }
-}
-pub extern "C" fn hash_file(path: P, kind: P, pos: i64) -> P {
-    let path = unsafe { st(path) };
-    match std::fs::read(path) {
-        Ok(b) => match sum(unsafe { st(kind) }, &[], &b) {
-            Some(h) => mk_str(&h),
-            None => crate::fail("R09", pos, KINDS),
-        },
-        Err(e) => {
-            why_io(path, &e);
-            std::ptr::null_mut()
-        }
-    }
-}
-pub extern "C" fn hash_sign(s: P, key: P) -> P {
-    mk_str(&sum("hmac", unsafe { st(key) }.as_bytes(), unsafe { st(s) }.as_bytes()).unwrap_or_default())
-}
-pub extern "C" fn hash_secret(n: i64) -> P {
-    let mut b = vec![0u8; n.clamp(1, 1 << 16) as usize];
-    // 2: the generator that Windows itself prefers.
-    let r = unsafe { BCryptGenRandom()(0, b.as_mut_ptr(), b.len() as u32, 2) };
-    assert!(r == 0, "Windows gives no random numbers");
-    mk_str(&hex(&b))
-}
-
-const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-fn bytes_of(l: P) -> Vec<u8> {
-    unsafe { items(l) }.iter().map(|x| *x as u8).collect()
-}
-pub extern "C" fn to_base64(l: P) -> P {
-    let mut o = String::new();
-    for c in bytes_of(l).chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            o.push(if i <= c.len() { LETTERS[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
-        }
-    }
-    mk_str(&o)
-}
-pub extern "C" fn from_base64(s: P) -> P {
-    let (mut o, mut n, mut bits) = (vec![], 0u32, 0);
-    for b in unsafe { st(s) }.trim().trim_end_matches('=').bytes().filter(|b| !b.is_ascii_whitespace()) {
-        let b = match b {
-            b'-' => b'+',
-            b'_' => b'/',
-            b => b,
-        };
-        let Some(v) = LETTERS.iter().position(|l| *l == b) else {
-            why(format!("`{}` is not a letter of base64", b as char));
-            return std::ptr::null_mut();
-        };
-        n = n << 6 | v as u32;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            o.push((n >> bits) as u8 as i64);
-            n &= (1 << bits) - 1;
-        }
-    }
-    mk_list(&o)
-}
-pub extern "C" fn from_url(s: P) -> P {
-    let s = unsafe { st(s) }.replace('+', " ");
-    let (b, mut o, mut i) = (s.as_bytes(), vec![], 0);
-    while i < b.len() {
-        let two = b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
-        match (b[i], two) {
-            (b'%', Some(v)) => {
-                o.push(v);
-                i += 2;
-            }
-            (c, _) => o.push(c),
-        }
-        i += 1;
-    }
-    mk_str(&String::from_utf8_lossy(&o))
-}
-
 // ---- network ----
 
 enum Link {
@@ -464,14 +345,6 @@ pub extern "C" fn net_close(id: i64) {
 pub extern "C" fn str_is_letters(s: P) -> i64 {
     let s = unsafe { st(s) };
     (!s.is_empty() && s.chars().all(|c| c.is_alphabetic())) as i64
-}
-pub extern "C" fn str_is_digits(s: P) -> i64 {
-    let s = unsafe { st(s) };
-    (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())) as i64
-}
-pub extern "C" fn str_count(s: P, p: P) -> i64 {
-    let (s, p) = unsafe { (st(s), st(p)) };
-    if p.is_empty() { 0 } else { s.matches(p).count() as i64 }
 }
 pub extern "C" fn str_find_last(s: P, p: P) -> P {
     let (s, p) = unsafe { (st(s), st(p)) };

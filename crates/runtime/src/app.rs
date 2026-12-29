@@ -2295,7 +2295,9 @@ pub extern "C" fn app_go(name: P, line: i64, column: i64, pos: i64) {
 }
 pub extern "C" fn app_changes(name: P, old: P, new: P, lang: P, h: f64, pos: i64) {
     need("changes", pos);
-    let d = crate::data::diff_lines(t(old), t(new));
+    let lines = lib!(diff(old => P, new => P) -> P);
+    let d: Vec<String> = unsafe { crate::items(lines) }.iter().map(|l| t(*l as P).to_string()).collect();
+    crate::release_texts(lines);
     tui::changes(t(name), &d, t(lang), h);
 }
 pub extern "C" fn app_shell(name: P, cmd: P, h: f64, pos: i64) -> i64 {

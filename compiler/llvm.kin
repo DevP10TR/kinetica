@@ -117,7 +117,7 @@ to write_llvm(c:Code)->text
   takes=sig[0].chars.map(to(k) kind_name(k)).join(", ")
   how="nounwind"
   if v[0].starts_with("panic"):how="cold noreturn nounwind"
-  o.push("declare dllimport {kind_name(sig[1])} @rt_{v[0]}({takes}) {how}\n")
+  o.push("declare dllimport {kind_name(sig[1])} {runtime_name(v[0])}({takes}) {how}\n")
  i=0
  each s in c.texts
   w=literal(s).map(to(n)"i64 {n}")
@@ -316,8 +316,11 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    given=w.load_all(v[2..colon])
    name=v[colon+1..v.len].join(" ")
    if v[0]=="call":w.finish_call(v[1],"fastcc {c.results[name]} {real_name(name, level)}({given})")
-   else if v[1]=="-":w.finish_call(v[1],"void @rt_{name}({given})")
-   else:w.finish_call(v[1],"{w.reg(v[1])} @rt_{name}({given})")
+   else
+    # One function of the library calls another one without going around.
+    inner="<entry rt_{name}>"
+    of=c.results.contains(inner)?real_name(inner,level):runtime_name(name)
+    w.finish_call(v[1],"{v[1]=="-"?"void":w.reg(v[1])} {of}({given})")
   "callptr"
    given=w.load_all(v[3..v.len])
    q=w.load(v[2])
@@ -346,6 +349,8 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    w.line(v[0])
    give true
  give false
+
+to runtime_name(n:text)->text:give n.contains("!")?"@\"rt_{n}\"":"@rt_"+n
 
 to finish_call(mut w:Writer,result:text,call:text)
  if result=="-":w.line("call "+call)

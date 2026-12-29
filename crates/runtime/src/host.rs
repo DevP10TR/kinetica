@@ -94,7 +94,7 @@ fn look(what: &str, t: &str) -> String {
         "color" => crate::draw::bad_word(t).unwrap_or("").into(),
         "colors" => crate::draw::COLORS.iter().map(|c| c.0).collect::<Vec<_>>().join(" "),
         "path" => crate::draw::svg_path(t).1.map_or(String::new(), |(i, e)| format!("{i} {e}")),
-        "pattern" => crate::pattern::Pattern::new(t).err().map_or(String::new(), |(i, e)| format!("{i} {e}")),
+        "pattern" => crate::by_library(t, |p| crate::lib!(pattern_error(p => P) -> P)),
         _ => MORE.get().map_or(String::new(), |f| f(what, t)),
     }
 }
