@@ -1,0 +1,13 @@
+start
+ secret=random(1,100)
+ tries=0
+ say "Guess a number from 1 to 100."
+ while true
+  if let guess=parse_int(ask("> "))
+   tries+=1
+   if guess<secret:say "higher"
+   else if guess>secret:say "lower"
+   else
+    say "Yes! {tries} tries."
+    give
+  else:say "that is not a number"

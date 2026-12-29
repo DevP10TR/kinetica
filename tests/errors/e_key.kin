@@ -1,0 +1,4 @@
+# expect: E225 FILE:3:9 num cannot be a map key
+start
+    m: {num: text} = {}
+    say m

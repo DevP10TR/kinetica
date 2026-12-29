@@ -1,0 +1,9 @@
+# expect: E230 FILE:7:5 `match` has no case for B
+kind E
+    A
+    B(x: int)
+
+start
+    match E.A
+        A
+            say 1

@@ -1,0 +1,17 @@
+start
+    n = 500
+    a = [0.0; n * n]
+    b = [0.0; n * n]
+    c = [0.0; n * n]
+    each i in 0..n * n
+        a[i] = num(i % 7)
+        b[i] = num(i % 5)
+    t = clock()
+    each r in 0..5
+        each i in 0..n
+            each k in 0..n
+                x = a[i * n + k]
+                each j in 0..n
+                    c[i * n + j] += x * b[k * n + j]
+    ms = clock() - t
+    say "{c[12345]:.0}", "{ms:.0}"

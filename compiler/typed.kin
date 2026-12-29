@@ -1,0 +1,172 @@
+# A checked program: every value has its type. The same as the first part of crates/kin/src/check.rs.
+use tokens
+use tree
+use types
+
+thing TE(k:TK,ty:Ty,at:int)
+
+kind TK
+ KInt(n:int)
+ KNum(x:num)
+ KFlag(v:flag)
+ KText(s:text)
+ KNone
+ KSome(e:TE)
+ Local(i:int)
+ # A constant that is built at its first use.
+ Const(name:text,e:TE)
+ Global(i:int)
+ KList(v:[TE])
+ KFill(e:TE,count:TE)
+ KThing(v:[TE])
+ # The number of the case, its values, and the most values that a case of the kind has.
+ KCase(tag:int,v:[TE],size:int)
+ FnRef(name:text)
+ # A function without a name, with the values it needs from around it.
+ Closure(name:text,v:[TE])
+ # One of these values, in the function; -1 is the function itself.
+ Captured(i:int)
+ # `x?`, until `lift` replaces it.
+ Try(e:TE)
+ CallPtr(f:TE,v:[TE])
+ # `sort`, `map` or `filter`: the list, the variable that gets each element, what is computed from it.
+ Each(how:text,xs:TE,i:int,e:TE)
+ # Keys and values in turn.
+ KMap(v:[TE])
+ # A function and its arguments; the first is the list it runs over.
+ Parallel(name:text,v:[TE])
+ Bin(op:text,a:TE,b:TE)
+ Pick(c:TE,a:TE,b:TE)
+ Neg(e:TE)
+ Not(e:TE)
+ Call(name:text,v:[TE])
+ # An argument that the function may change.
+ MutArg(e:TE)
+ # A function of the runtime, by its symbol.
+ Rt(name:text,v:[TE])
+ # What the code generator writes itself.
+ Inline(name:text,v:[TE])
+ # What changes its first argument in place.
+ ListOp(name:text,v:[TE])
+ # `id` is different for every index in a function.
+ Index(e:TE,i:TE,id:int)
+ Field(e:TE,i:int)
+ ToStr(e:TE,digits:int,quote:flag)
+ Concat(v:[TE])
+
+kind TS
+ Set(to:TE,op:text,e:TE)
+ If(c:TE,a:[TS],b:[TS])
+ IfLet(i:int,e:TE,a:[TS],b:[TS])
+ While(c:TE,b:[TS])
+ ForRange(i:int,a:TE,z:TE,all:flag,b:[TS])
+ ForList(i:int,e:TE,b:[TS])
+ # `v` is -1 without a name for the values.
+ ForMap(k:int,v:int,e:TE,b:[TS])
+ Return(e:TE?)
+ Break
+ Continue
+ Do(e:TE)
+ # Variables of a block that end here.
+ Drop(v:[int])
+
+thing Var(name:text,ty:Ty,mut_param:flag=false,param:flag=false)
+
+thing TFunc(name:text,vars:[Var],params:int,gives:Ty,body:[TS],inner:[TFunc]=[],needs:[Need]=[])
+
+# A function for any type, for certain types, as in `first<int>`.
+thing Need(name:text,of:text,types:{text:Ty},at:int)
+
+thing Sig(params:[Slot],gives:Ty)
+
+to te(k:TK,ty:Ty,at:int)->TE:give TE(k,ty,at)
+
+to bad(at:int)->TE:give te(KInt(0),Bad,at)
+
+to parts(e:TE)->[TE]
+ match e.k
+  KInt,KNum,KFlag,KText,KNone,Local,Global,FnRef,Captured:give []
+  Const(name,x):give [x]
+  KSome(x):give [x]
+  Neg(x):give [x]
+  Not(x):give [x]
+  MutArg(x):give [x]
+  Field(x,i):give [x]
+  ToStr(x,digits,quote):give [x]
+  Try(x):give [x]
+  CallPtr(f,v):give [f]+v
+  Pick(c,a,b):give [c,a,b]
+  KFill(a,b):give [a,b]
+  Bin(op,a,b):give [a,b]
+  Index(a,b,id):give [a,b]
+  Each(how,a,i,b):give [a,b]
+  KList(v):give v
+  KMap(v):give v
+  KThing(v):give v
+  KCase(tag,v,size):give v
+  Parallel(name,v):give v
+  Call(name,v):give v
+  Rt(name,v):give v
+  Inline(name,v):give v
+  ListOp(name,v):give v
+  Concat(v):give v
+  Closure(name,v):give v
+
+# A value and all that is in it, from left to right.
+to flat(e:TE,mut o:[TE])
+ o.push(e)
+ match e.k
+  KInt,KNum,KFlag,KText,KNone,Local,Global,FnRef,Captured:give
+  else:each x in e.parts:flat(x,mut o)
+
+to flat_lines(b:[TS],mut o:[TE])
+ each s in b
+  match s
+   Set(a,op,e)
+    flat(a,mut o)
+    flat(e,mut o)
+   If(c,a,z)
+    flat(c,mut o)
+    flat_lines(a,mut o)
+    flat_lines(z,mut o)
+   IfLet(i,c,a,z)
+    flat(c,mut o)
+    flat_lines(a,mut o)
+    flat_lines(z,mut o)
+   While(c,a)
+    flat(c,mut o)
+    flat_lines(a,mut o)
+   ForList(i,c,a)
+    flat(c,mut o)
+    flat_lines(a,mut o)
+   ForMap(k,v,c,a)
+    flat(c,mut o)
+    flat_lines(a,mut o)
+   ForRange(i,a,z,all,x)
+    flat(a,mut o)
+    flat(z,mut o)
+    flat_lines(x,mut o)
+   Return(e):if let x=e:flat(x,mut o)
+   Do(e):flat(e,mut o)
+   Break,Continue,Drop:continue
+
+# Whether computing it can change a variable in place.
+to mutates(e:TE)->flag
+ match e.k
+  KInt,KNum,KFlag,KText,KNone,Local,Global,FnRef,Captured:give false
+  MutArg,ListOp:give true
+  Each(how,xs,i,x):give how=="sort" or xs.mutates or x.mutates
+  Field(x,i):give x.mutates
+  Index(a,b,id):give a.mutates or b.mutates
+  Bin(op,a,b):give a.mutates or b.mutates
+  else
+   each x in e.parts:if x.mutates:give true
+   give false
+
+# The variable of `a.b[i].c`.
+to root_of(e:TE)->TE?
+ match e.k
+  Local,Global:give e
+  Field(x,i):give x.root_of
+  Index(x,i,id):give x.root_of
+  else:give none

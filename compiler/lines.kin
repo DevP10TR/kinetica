@@ -1,0 +1,470 @@
+# Checks statements.
+use tokens
+use tree
+use show
+use types
+use typed
+use names
+use scope
+use lift
+use values
+use calls
+use methods
+
+to lines_of(mut c:Check,b:[Stmt])->[TS]
+ first=c.vars.len
+ v:[TS]=[]
+ c.scopes.push({})
+ each s in b:c.check_line(s,mut v)
+ c.scopes.pop()
+ gone:[int]=[]
+ each i in first..c.vars.len:if c.vars[i].ty.is_heap and not c.used.any(it.i==i):gone.push(i)
+ if gone.len>0:v.push(Drop(gone))
+ give v
+
+# Whether control can never fall out of the end of these statements.
+to ends(b:[Stmt])->flag:give b.any(it.k.never_falls)
+
+to never_falls(k:St)->flag
+ match k
+  Give:give true
+  If(c,a,b):give a.ends and b.ends
+  # Every value has a case, or it is an error.
+  Match(e,cases):give cases.len>0 and cases.all(it.body.ends)
+  While(c,b)
+   match c.k
+    FlagLit(v):give v and not b.has_break
+    else:give false
+  Do(e)
+   match e.k
+    Call(n,given):give n=="exit"
+    else:give false
+  else:give false
+
+to has_break(b:[Stmt])->flag:give b.any(it.k.is_break)
+
+to is_break(k:St)->flag
+ match k
+  Break:give true
+  If(c,a,b):give a.has_break or b.has_break
+  Match(e,cases):give cases.any(it.body.has_break)
+  else:give false
+
+to check_line(mut c:Check,s:Stmt,mut v:[TS])
+ match s.k
+  Set(target,of,op,e):c.assign(target,of,op,e,mut v)
+  Do(e)
+   t=c.value(e)
+   call=t.ty==Bad
+   match e.k
+    Call,Method,Try,Apply:call=true
+    Field:call=call or t.ty==Nothing
+    else:call=call
+   if not call:c.err("E207",e.at,"this value is not used","assign it, print it or remove it")
+   v.push(Do(t))
+  Give(e):c.give_line(e,s.at,mut v)
+  Break,Continue
+   b=s.k==Break
+   if c.loops==0:c.err("E208",s.at,"`{b?"break":"continue"}` outside a loop")
+   v.push(b?TS.Break:TS.Continue)
+  While(e,b)
+   x=c.want(e,Flag)
+   c.loops+=1
+   y=c.lines_of(b)
+   c.loops-=1
+   v.push(While(x,y))
+  If(e,a,b)
+   if e.name!="":c.if_let(e,a,b,mut v)
+   else
+    x=c.want(e.e,Flag)
+    yes=c.lines_of(a)
+    v.push(If(x,yes,c.lines_of(b)))
+  Match(e,cases):c.match_line(e,cases,s.at,mut v)
+  Unpack(names,e):c.unpack(names,e,mut v)
+  Expect(e):c.expect_line(e,s.at,mut v)
+  Inside(f):c.local_function(f,mut v)
+  Each(names,over,b):c.each_line_of(names,over,b,mut v)
+
+to give_line(mut c:Check,e:Expr?,at:int,mut v:[TS])
+ gives=c.gives
+ if let x=e
+  if gives!=Nothing
+   v.push(Return(c.want(x,gives)))
+   give
+  t=c.value(x)
+  if t.ty!=Bad:c.err("E204",x.at,"`{c.name}` returns nothing, got {t.ty.show}","add `-> {t.ty.show}` to the function")
+ else if gives!=Nothing and gives!=Bad:c.err("E204",at,"expected {gives.show} after `give`")
+ v.push(Return(none))
+
+to if_let(mut c:Check,k:Cond,a:[Stmt],b:[Stmt],mut v:[TS])
+ t=c.value(k.e)
+ inner=Bad
+ if t.ty.is_opt:inner=t.ty.inside
+ else if t.ty!=Bad:c.err("E204",k.e.at,"`if let` needs an optional, got {t.ty.show}","the value is always there; use a plain assignment")
+ c.check_name(k.name,k.at)
+ c.scopes.push({})
+ id=c.new_var(k.name,inner)
+ c.fixed[id]="an `if let` name"
+ yes=c.lines_of(a)
+ c.scopes.pop()
+ if inner.is_heap:yes.push(Drop([id]))
+ v.push(IfLet(id,t,yes,c.lines_of(b)))
+
+# The body of a loop, whose variables end with it.
+to loop_body(mut c:Check,ids:[int],b:[Stmt])->[TS]
+ c.loops+=1
+ y=c.lines_of(b)
+ c.loops-=1
+ c.scopes.pop()
+ gone:[int]=[]
+ each i in ids:if c.vars[i].ty.is_heap:gone.push(i)
+ if gone.len>0:y.push(Drop(gone))
+ give y
+
+to each_line_of(mut c:Check,names:[Naming],over:Span,b:[Stmt],mut v:[TS])
+ n=names[0]
+ each x in names:c.check_name(x.name,x.at)
+ t=bad(n.at)
+ # A map gives keys, or keys and values.
+ if over.till==none
+  errors=c.out.len
+  mark=c.vars.len
+  t=c.value(over.from)
+  match t.ty
+   Map(kt,vt)
+    c.scopes.push({})
+    ids=[c.new_var(n.name,kt)]
+    if names.len>1:ids.push(c.new_var(names[1].name,vt))
+    each i in ids:c.fixed[i]="a loop variable"
+    y=c.loop_body(ids,b)
+    v.push(ForMap(ids[0],names.len>1?ids[1]:-1,t,y))
+    give
+   else:mark=mark
+  if names.len>1
+   # The error about the names comes before those of the list.
+   c.out=c.out[..errors]
+   c.vars=c.vars[..mark]
+   c.used=c.used.filter(it.i<mark)
+   each i in c.fixed.keys:if i>=mark:c.fixed.remove(i)
+ if names.len>1
+  x=names[1]
+  c.err("E226",x.at,"only a map gives two values","each {n.name} in 0..xs.len()  and then {x.name} = xs[{n.name}]")
+  if over.till==none:t=c.value(over.from)
+ if let till=over.till
+  a,z=c.pair(over.from,till,none)
+  if a.ty!=Bad and z.ty!=Bad and (not a.ty.is_int or a.ty!=z.ty):c.err("E204",a.at,"a range needs two integers of one type, got {a.ty.show} and {z.ty.show}")
+  c.scopes.push({})
+  id=c.new_var(n.name,a.ty)
+  c.fixed[id]="a loop variable"
+  v.push(ForRange(id,a,z,over.all,c.loop_body([id],b)))
+  give
+ ty=Bad
+ e=over.from
+ if t.ty.is_list:ty=t.ty.inside
+ else if t.ty!=Bad
+  d=Problem(code:"E204",at:e.at,msg:"cannot loop over {t.ty.show}",hint:"loop over a list or a range like `0..10`")
+  if t.ty==Text:d=Problem(code:d.code,at:d.at,msg:d.msg).repaired(e.end,e.end,".chars()")
+  else if t.ty.is_int:d=Problem(code:d.code,at:d.at,msg:d.msg).repaired(e.at,e.at,"0..")
+  c.out.push(d)
+ c.scopes.push({})
+ id=c.new_var(n.name,ty)
+ c.fixed[id]="a loop variable"
+ v.push(ForList(id,t,c.loop_body([id],b)))
+
+# `a, b = f()` and `a, b = b, a`. Everything is computed before anything changes.
+to unpack(mut c:Check,names:[Naming],e:Expr,mut v:[TS])
+ found:[Expr]=[]
+ xs:[Expr]=[]
+ several=false
+ match e.k
+  Tuple(items)
+   xs=items
+   several=true
+  else:xs=[]
+ if several
+  each x in xs
+   t=c.value(x)
+   if t.ty==Nothing:c.err("E204",x.at,"this call returns nothing")
+   ty=t.ty==Nothing?Bad:t.ty
+   n="<{c.vars.len}>"
+   v.push(Set(te(Local(c.new_var(n,ty)),ty,t.at),"",t))
+   found.push(Expr(k:Name(n),at:e.at,end:e.end))
+ else
+  t=c.value(e)
+  count=0
+  match t.ty
+   Thing(s):if s.starts_with("("):count=c.env.things[s].len
+   else:count=0
+  if count>0
+   n="<{c.vars.len}>"
+   v.push(Set(te(Local(c.new_var(n,t.ty)),t.ty,t.at),"",t))
+   each i in 1..=count:found.push(Expr(k:Field(e:Expr(k:Name(n),at:e.at,end:e.end),name:text(i),name_at:e.at),at:e.at,end:e.end))
+  else if t.ty!=Bad:c.err("E204",e.at,"this gives one value, {t.ty.show}","a function with several results is `to f() -> (int, text)`")
+ if found.len!=names.len and found.len>0
+  c.err("E212",names[0].at,"{names.len} names for {found.len} values","`_` leaves a value out")
+  give
+ each i in 0..names.len
+  n=names[i]
+  if n.name=="_":continue
+  if i<found.len:c.assign(Expr(k:Name(n.name),at:n.at,end:n.at+n.name.len),none,"",found[i],mut v)
+  # After an error the name still exists.
+  else if not c.has_name(n.name):c.new_var(n.name,Bad)
+
+to is_compare(op:text)->flag:give op is "==" or "!=" or "<" or "<=" or ">" or ">="
+
+# `expect a == b` tells both values when it fails.
+to expect_line(mut c:Check,e:Expr,at:int,mut v:[TS])
+ t=c.want(e,Flag)
+ say_it=te(KText("this is not true"),Text,at)
+ compared=false
+ match e.k
+  Bin(op,a,b):compared=is_compare(op)
+  else:compared=false
+ if compared
+  match t.k
+   Bin(op,l,r)
+    both:[TE]=[]
+    each x in [l,r]
+     y=te(Local(c.new_var("<{c.vars.len}>",x.ty)),x.ty,at)
+     v.push(Set(y,"",x))
+     both.push(y)
+    a=te(ToStr(both[0],-1,true),Text,at)
+    b=te(ToStr(both[1],-1,true),Text,at)
+    msg:[TE]=[]
+    match op
+     # `expect got == wanted`: the message names the wanted value first.
+     "==":msg=[te(KText("expected "),Text,at),b,te(KText(", got "),Text,at),a]
+     "!=":msg=[te(KText("expected another value than "),Text,at),a]
+     else:msg=[te(KText("expected "),Text,at),a,te(KText(" {op} "),Text,at),b]
+    say_it=te(Concat(msg),Text,at)
+    t=te(Bin(op,both[0],both[1]),Flag,at)
+   else:give
+ fail=te(Rt("expect_failed",[say_it,te(KInt(at),Int,at)]),Nothing,at)
+ v.push(If(t,[],[Do(fail)]))
+
+# `to add(x: int) -> int` inside of a function: a variable that holds a function.
+to local_function(mut c:Check,f:Function,mut v:[TS])
+ c.check_name(f.name,f.at)
+ each p in f.params
+  if p.changes or p.start!=none
+   what=p.changes?"change its parameters":"have default values"
+   c.err("E215",p.at,"a function inside of another one cannot {what}","write it at the left edge of the file")
+   give
+ ps:[Ty]=[]
+ each p in f.params:ps.push(c.env.resolve(p.of,mut c.out))
+ gives=Nothing
+ if let t=f.gives:gives=c.env.resolve(t,mut c.out)
+ vague=gives.has_any or ps.any(it.has_any)
+ match gives
+  Thing(n):vague=vague or not c.env.things.contains(n)
+  else:vague=vague
+ if vague
+  c.err("E235",f.at,"a function inside of another one needs exact types and one result","write it at the left edge of the file")
+  give
+ ty=Fn(ps,gives)
+ name="<fn {spot(f.at)} {c.name}>"
+ d=c.within(name,f.params.map(to(p) Naming(name:p.name,at:p.at)),ps)
+ d.name="{f.name} in {c.name}"
+ d.gives=gives
+ # Its own name, so that it can call itself.
+ me=d.vars.len
+ d.vars.push(Var(name:f.name,ty:ty))
+ d.fixed[me]="a function"
+ d.scopes[0][f.name]=me
+ body:[TS]=[Set(te(Local(me),ty,f.at),"",te(Captured(-1),ty,f.at))]
+ body+=d.lines_of(f.body)
+ if gives!=Nothing and not f.body.ends:d.err("E206",f.at,"`{f.name}` can end without returning {gives.show}","add a `give` at the end")
+ e=c.closure(mut d,name,ps,gives,body,f.at)
+ id=c.new_var(f.name,ty)
+ c.fixed[id]="a function"
+ v.push(Set(te(Local(id),ty,f.at),"",e))
+
+# A name in a case, the field that it stands for, and its type.
+thing Bound(name:text,at:int,i:int,ty:Ty)
+
+to match_line(mut c:Check,e:Expr,cases:[Case],at:int,mut v:[TS])
+ subject=c.value(e)
+ ty=subject.ty
+ kind_name=""
+ match ty
+  Kind(n):kind_name=n
+  Int,Uint,Text,Flag,Bad:kind_name=""
+  else:c.err("E204",e.at,"`match` does not work on {ty.show}",ty.is_opt?"use `if let x = ...`":"it takes a kind, an integer, a text or a flag")
+ me=c.new_var("<match>",ty)
+ v.push(Set(te(Local(me),ty,at),"",subject))
+ seen:{text:flag}={}
+ conds:[TE?]=[]
+ bodies:[[TS]]=[]
+ each x in cases
+  cond:TE?=none
+  bound:[Bound]=[]
+  each s in x.spans
+   if let t=c.case_test(te(Local(me),ty,x.at),kind_name,s,x.spans.len>1,mut seen,mut bound)
+    cond=cond==none?t:te(Bin("or",cond??t,t),Flag,t.at)
+  c.scopes.push({})
+  code:[TS]=[]
+  gone:[int]=[]
+  each b in bound
+   c.check_name(b.name,b.at)
+   id=c.new_var(b.name,b.ty)
+   c.fixed[id]="a `match` name"
+   if b.ty.is_heap:gone.push(id)
+   code.push(Set(te(Local(id),b.ty,b.at),"",te(Field(te(Local(me),ty,b.at),1+b.i),b.ty,b.at)))
+  code+=c.lines_of(x.body)
+  c.scopes.pop()
+  if gone.len>0:code.push(Drop(gone))
+  conds.push(cond)
+  bodies.push(code)
+ rest=false
+ if let x=cases.last:rest=x.spans.empty
+ left:[text]=[]
+ if kind_name!="":left=c.env.kinds[kind_name].map(it.name).filter(not seen.contains(it))
+ else if ty==Flag:left=["true","false"].filter(not seen.contains(it))
+ else:left=["else"]
+ if not rest and left.len>0 and ty!=Bad:c.err("E230",at,"`match` has no case for {left.join(", ")}","add it, or `else` for the rest")
+ # From the last case to the first; the last one of a complete `match` needs no test.
+ all:[TS]=[]
+ i=conds.len-1
+ while i>=0
+  code=bodies[i]
+  if let t=conds[i]
+   if i+1<conds.len:all=[If(t,code,all)]
+   else:all=code
+  else:all=code
+  i-=1
+ v+=all
+
+# The test for one value, case or range of a `match`.
+to case_test(mut c:Check,me:TE,kind_name:text,s:Span,many:flag,mut seen:{text:flag},mut bound:[Bound])->TE?
+ p=s.from
+ key=""
+ t=me
+ if let till=s.till
+  if not me.ty.is_int and me.ty!=Bad:c.err("E230",p.at,"a range does not fit {me.ty.show}")
+  a=c.want(p,me.ty)
+  b=c.want(till,me.ty)
+  low=te(Bin("<=",a,me),Flag,p.at)
+  give te(Bin("and",low,te(Bin(s.all?"<=":"<",me,b),Flag,p.at)),Flag,p.at)
+ if kind_name!=""
+  n=""
+  n_at=p.at
+  given:[Arg]=[]
+  match p.k
+   Name(x):n=x
+   Call(x,v)
+    n=x
+    given=v
+   Field(b,x,x_at)
+    if b.name_in==kind_name
+     n=x
+     n_at=x_at
+   Method(b,x,x_at,v)
+    if b.name_in==kind_name
+     n=x
+     n_at=x_at
+     given=v
+   else:n=""
+  if n==""
+   c.err("E230",p.at,"a case of {kind_name} is needed here")
+   give none
+  w=c.which_case(n,n_at,kind_name,none)?
+  c.case_names(n,given,c.env.kinds[kind_name][w.tag].slots,p,many,mut bound)
+  key=n
+  t=te(Bin("==",te(Field(me,0),Int,p.at),te(KInt(w.tag),Int,p.at)),Flag,p.at)
+ else
+  x=c.want(p,me.ty)
+  match x.k
+   KInt(n):key=text(n)
+   KText(q):key=quoted(q)
+   KFlag(b):key=text(b)
+   else:key=""
+  t=te(Bin("==",me,x),Flag,p.at)
+ if key!=""
+  if seen.contains(key):c.err("E230",p.at,"{key} has a case already")
+  seen[key]=true
+ give t
+
+# `Circle(r)`: names for the values of a case.
+to case_names(mut c:Check,n:text,given:[Arg],fs:[Slot],p:Expr,many:flag,mut bound:[Bound])
+ if given.empty:give
+ if given.len!=fs.len
+  how=fs.empty?n:"{n}({fs.map(it.name).join(", ")})"
+  c.err("E212",p.at,"`{n}` has {fs.len} values, got {given.len}",how)
+ each i in 0..min(given.len,fs.len)
+  a=given[i]
+  x=a.e.name_in
+  if x!="" and a.name==""
+   if x!="_":bound.push(Bound(name:x,at:a.e.at,i:i,ty:fs[i].ty))
+  else:c.err("E230",a.e.at,"a new name is needed here","name the value: `{n}({fs[i].name})`, then compare it with `if`")
+ if many and bound.len>0:c.err("E230",p.at,"several cases together cannot name their values")
+
+to is_empty_literal(e:Expr)->flag
+ match e.k
+  NoneLit:give true
+  ListLit(v):give v.empty
+  MapLit(v):give v.empty
+  else:give false
+
+to assign(mut c:Check,target:Expr,of:Type?,op:text,e:Expr,mut v:[TS])
+ top=c.shell and c.scopes.len==1
+ n=target.name_in
+ if n!=""
+  found=c.find_name(n,target.at)
+  if let t=of
+   ty=c.env.resolve(t,mut c.out)
+   if found!=none and not top
+    c.out.push(twice("`{n}`",target.at,"assign without a type"))
+    give
+   if op!=""
+    c.value(target)
+    give
+   c.check_name(n,target.at)
+   c.set_new(n,c.want(e,ty),ty,found,top,target.at,mut v)
+   give
+  if found==none and op!=""
+   c.value(target)
+   give
+  # The shell may give a name a new type.
+  if found==none or top and op==""
+   c.check_name(n,target.at)
+   old:Ty?=none
+   if let f=found:old=f.ty
+   t=c.value(e,old)
+   if t.ty.has_bad and is_empty_literal(e)
+    how="{n}: int? = none"
+    match e.k
+     ListLit:how="{n}: [int] = []"
+     MapLit:how="{n}: \{text: int\} = \{\}"
+     else:how=how
+    c.err("E209",e.at,"the type of `{n}` is not clear",how)
+   if t.ty==Nothing:c.err("E204",e.at,"this call returns nothing")
+   c.set_new(n,t,t.ty,found,top,target.at,mut v)
+   give
+ else if of!=none
+  c.err("E210",target.at,"only a new variable takes a type")
+  give
+ t=c.value(target)
+ if t.ty==Bad
+  c.value(e)
+  give
+ if not c.changeable(t,target):give
+ if op==""
+  v.push(Set(t,"",c.want(e,t.ty)))
+  give
+ r=c.value(e,t.ty)
+ c.arith(op,t,r,target,e)
+ v.push(Set(t,op,r))
+
+to set_new(mut c:Check,n:text,t:TE,of:Ty,found:TE?,top:flag,at:int,mut v:[TS])
+ if let old=found
+  if top and old.ty==of
+   v.push(Set(te(old.k,of,at),"",t))
+   give
+ ty=of==Nothing?Bad:of
+ k=Local(0)
+ if top
+  k=Global(c.slot)
+  c.added.push(Added(name:n,slot:c.slot,ty:ty))
+  c.slot+=1
+ else:k=Local(c.new_var(n,ty))
+ v.push(Set(te(k,ty,at),"",t))

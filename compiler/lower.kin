@@ -1,0 +1,969 @@
+# From the checked program to register code, including reference counting. The same as crates/kin/src/lower.rs.
+#
+# Every value yields a register and says whether the caller now owns a reference. Values read
+# from variables are borrowed; results of calls are owned.
+use tokens
+use show
+use types
+use typed
+use names
+use code
+use uses
+
+# Where a variable lives. A `mut` parameter has the address in a register.
+kind Loc(InReg(r:int),InSlot(i:int),AtReg(r:int))
+
+# Something that can be read and assigned.
+kind Place(PReg(r:int),PMem(mem:text,r:int,off:int))
+
+thing Spot(loc:Loc,ty:Ty)
+
+thing Val(r:int,own:flag=false)
+
+# Where `break` and `continue` go.
+thing Loop(out:int,next:int)
+
+# A list whose header cannot change in the current loop. `only`: nobody else holds the
+# list, so it can change in place.
+thing Pin(v:int,len:int,data:int,only:flag)
+
+# An index expression that can be checked before the loop. The index is `var`, `plus` or `minus`
+# a value `x`, or `fixed`. `object`: the element is a thing whose address can be kept.
+thing Cand(e:TE,id:int,i:TE,list:int,pin:Pin,how:text,x:TE,object:flag)
+
+thing Kept(r:int,i:int,q:int)
+
+# What all functions of a program share.
+thing Whole_
+ funs:[Body_]=[]
+ names:{text:flag}={}
+ texts:[text]=[]
+ text_ids:{text:int}={}
+ consts:[text]=[]
+ types:Types=Types()
+ # The number of the first constant.
+ first_const:int=0
+ # The address of the shell's variables, or 0.
+ globals:int=0
+
+thing Low
+ p:Whole_
+ f:Body_
+ cur:int=0
+ # How each block ends: 0 it goes on, 1 with a jump, 2 with something else that leaves it.
+ ended:[int]=[0,0,0]
+ vars:[Spot]=[]
+ # Heap registers released when the function returns.
+ held:[Spot]=[]
+ loops:[Loop]=[]
+ ret:int=-1
+ pins:[Pin]=[]
+ # Index expressions proved to be in range by a check before the loop, by their number. If the
+ # element is a thing, its address may already be in a register; -1 if not.
+ safe:{int:int}={}
+ # Fields kept in registers during a loop.
+ kept:[Kept]=[]
+
+to sort_of(t:Ty)->text:give t==Num?"f":"i"
+
+# Memory class and size of the elements of a list.
+to mem_of(t:Ty)->text:give t==Flag?"Byte":"Elem"
+
+to size_of(t:Ty)->int:give t==Flag?1:8
+
+# Whether an optional of this type needs a box: a number has no spare value for `none`.
+to boxed(t:Ty)->flag
+ match t
+  Text,List,Thing,Kind,Map,Fn,Task:give false
+  else:give true
+
+to lower_all(mut p:Whole_,funs:[TFunc])
+ each f in funs
+  b=lower_one(mut p,f)
+  p.names[b.name]=true
+  p.funs.push(unrolled(b))
+
+to lower_one(mut p:Whole_,f:TFunc)->Body_
+ all:[TE]=[]
+ flat_lines(f.body,mut all)
+ # Variables whose address is taken live in memory.
+ taken:{int:flag}={}
+ each e in all
+  match e.k
+   MutArg(a)
+    v=local_of(a)
+    if v>=0:taken[v]=true
+   else:continue
+ # Block 0 is the set-up, 1 the exit, 2 the first real one.
+ b=Body_(name:f.name,gives:f.gives==Nothing?"-":sort_of(f.gives),blocks:[[],[],[]])
+ l=Low(p:p,f:b)
+ p=Whole_()
+ each i in 0..f.vars.len
+  v=f.vars[i]
+  r=l.new_reg(v.mut_param?"i":sort_of(v.ty))
+  if i<f.params
+   l.f.params.push(r)
+   l.vars.push(Spot(loc:v.mut_param?AtReg(r):InReg(r),ty:v.ty))
+   continue
+  loc=InReg(r)
+  if taken.contains(i):loc=InSlot(l.new_slot(1))
+  l.vars.push(Spot(loc:loc,ty:v.ty))
+  if v.ty.is_heap:l.held.push(Spot(loc:loc,ty:v.ty))
+ if f.gives!=Nothing:l.ret=l.new_reg(sort_of(f.gives))
+ l.cur=2
+ l.lower_lines(f.body)
+ l.jump(1)
+ l.cur=1
+ each s in l.held
+  at=l.place_at(s.loc)
+  r=l.fetch(at,s.ty)
+  l.release(r,s.ty)
+ l.emit(IRet(l.ret))
+ # Every register that is not a parameter starts at zero.
+ l.cur=0
+ each s in l.vars[f.params..]+l.held
+  z=l.zero(sort_of(s.ty))
+  at=l.place_at(s.loc)
+  l.save_to(at,z)
+ if l.ret>=0
+  z=l.zero(l.f.regs[l.ret])
+  l.emit(IMov(l.ret,z))
+ l.jump(2)
+ p=l.p
+ give l.f
+
+# ---- instructions ----
+
+to new_reg(mut l:Low,k:text)->int
+ l.f.regs.push(k)
+ give l.f.regs.len-1
+
+to new_slot(mut l:Low,words:int)->int
+ l.f.slots.push(words)
+ give l.f.slots.len-1
+
+to open_block(mut l:Low)->int
+ l.f.blocks.push([])
+ l.ended.push(0)
+ give l.f.blocks.len-1
+
+# Adds an instruction; code after the end of a block goes to a fresh, dead one.
+to emit(mut l:Low,i:Ins)
+ if l.ended[l.cur]>0:l.cur=l.open_block
+ match i
+  IJmp:l.ended[l.cur]=1
+  IBr,IRet,IDead:l.ended[l.cur]=2
+  else:l.ended[l.cur]=0
+ l.f.blocks[l.cur].push(i)
+
+to jump(mut l:Low,b:int):l.emit(IJmp(b))
+
+to branch(mut l:Low,c:int,yes:int,no:int):l.emit(IBr(c,yes,no,false))
+
+to whole(mut l:Low,n:int)->int
+ r=l.new_reg("i")
+ l.emit(IInt(r,n))
+ give r
+
+to real(mut l:Low,x:num)->int
+ r=l.new_reg("f")
+ l.emit(INum(r,x))
+ give r
+
+to zero(mut l:Low,k:text)->int:give k=="i"?l.whole(0):l.real(0.0)
+
+to bin(mut l:Low,op:text,a:int,b:int)->int
+ r=l.new_reg(op is "FAdd" or "FSub" or "FMul" or "FDiv"?"f":"i")
+ l.emit(IBin(op,r,a,b))
+ give r
+
+to un(mut l:Low,op:text,a:int)->int
+ r=l.new_reg(op is "F2I" or "F2U" or "FBits"?"i":"f")
+ l.emit(IUn(op,r,a))
+ give r
+
+to fetch_from(mut l:Low,mem:text,k:text,a:int,off:int)->int
+ r=l.new_reg(k)
+ l.emit(ILoad(mem,r,a,off))
+ give r
+
+to head_of(mut l:Low,a:int,off:int)->int:give l.fetch_from("Head","i",a,off)
+
+to elem_at(mut l:Low,data:int,i:int,size:int)->int
+ r=l.new_reg("i")
+ l.emit(IElem(r,data,i,size))
+ give r
+
+# A call of the runtime, with a result and without one.
+to rt(mut l:Low,n:text,v:[int])->int
+ r=l.new_reg("i")
+ l.emit(IRt(r,n,v))
+ give r
+
+to rt_do(mut l:Low,n:text,v:[int]):l.emit(IRt(-1,n,v))
+
+# Loops typed in the shell can be stopped with ctrl+c.
+to watch(mut l:Low):if l.p.globals!=0:l.rt_do("check_stop",[])
+
+to type_id(mut l:Low,t:Ty)->int
+ n=id_of(mut l.p.types,t)
+ give l.whole(n)
+
+# The value as an untyped slot.
+to as_bits(mut l:Low,r:int)->int:give l.f.regs[r]=="f"?l.un("FBits",r):r
+
+# `if c`, up to `done` with the number that this gives. `cold`: it is unlikely.
+to when(mut l:Low,c:int,cold:flag)->int
+ yes=l.open_block
+ no=l.open_block
+ l.emit(IBr(c,yes,no,cold))
+ l.cur=yes
+ give no
+
+to done(mut l:Low,after_it:int)
+ l.jump(after_it)
+ l.cur=after_it
+
+to stop_if(mut l:Low,c:int,code:int,at:int)
+ z=l.when(c,true)
+ a=l.whole(code)
+ b=l.whole(at)
+ l.rt_do("panic",[a,b])
+ l.emit(IDead)
+ l.done(z)
+
+# ---- reference counts ----
+
+to retain(mut l:Low,r:int,ty:Ty)
+ if not ty.is_heap:give
+ z=-1
+ if ty.is_opt:z=l.when(r,false)
+ rc=l.head_of(r,0)
+ k=l.whole(1)
+ # Literals and objects shared between threads have a negative count, which stays untouched.
+ o=l.whole(0)
+ c=l.bin("SLt",o,rc)
+ y=l.when(c,false)
+ n=l.bin("Add",rc,k)
+ l.emit(IStore("Head",r,0,n))
+ l.done(y)
+ if z>=0:l.done(z)
+
+to release(mut l:Low,r:int,ty:Ty)
+ if not ty.is_heap:give
+ z=l.when(r,false)
+ rc=l.head_of(r,0)
+ k=l.whole(1)
+ c=l.bin("SLt",k,rc)
+ dec=l.open_block
+ gone=l.open_block
+ end=l.open_block
+ l.branch(c,dec,gone)
+ l.cur=dec
+ n=l.bin("Sub",rc,k)
+ l.emit(IStore("Head",r,0,n))
+ l.jump(end)
+ l.cur=gone
+ t=l.type_id(ty)
+ l.rt_do("release",[r,t])
+ l.done(end)
+ l.done(z)
+
+to let_go(mut l:Low,v:Val,ty:Ty):if v.own:l.release(v.r,ty)
+
+to let_all_go(mut l:Low,v:[Val],from:[TE]):each i in 0..v.len:l.let_go(v[i],from[i].ty)
+
+# Computes a value into a register that owns its reference.
+to own(mut l:Low,e:TE)->int
+ v=l.compute(e)
+ if not v.own:l.retain(v.r,e.ty)
+ give v.r
+
+to own_all(mut l:Low,v:[TE])->[int]
+ o:[int]=[]
+ each x in v:o.push(l.own(x))
+ give o
+
+# Computes in order. A borrowed value is kept alive if a later one may change the variable
+# it came from.
+to compute_all(mut l:Low,v:[TE])->[Val]
+ o:[Val]=[]
+ each i in 0..v.len
+  e=v[i]
+  x=l.compute(e)
+  if e.ty.is_heap and not x.own
+   risky=false
+   each k in i+1..v.len:if v[k].mutates:risky=true
+   if risky
+    l.retain(x.r,e.ty)
+    x.own=true
+  o.push(x)
+ give o
+
+to regs_of(v:[Val])->[int]:give v.map(it.r)
+
+# ---- places ----
+
+to place_at(mut l:Low,at:Loc)->Place
+ match at
+  InReg(r):give PReg(r)
+  AtReg(r):give PMem("Var",r,0)
+  InSlot(s)
+   r=l.new_reg("i")
+   l.emit(ISlot(r,s))
+   give PMem("Var",r,0)
+
+to var_place(mut l:Low,i:int)->Place:give l.place_at(l.vars[i].loc)
+
+to fetch(mut l:Low,p:Place,ty:Ty)->int
+ match p
+  PReg(r):give r
+  PMem(m,b,o):give l.fetch_from(m,sort_of(ty),b,o)
+
+to save_to(mut l:Low,p:Place,v:int)
+ match p
+  PReg(r):l.emit(IMov(r,v))
+  PMem(m,b,o):l.emit(IStore(m,b,o,v))
+
+# The object in a place, copied first if it is shared.
+to alone(mut l:Low,p:Place,ty:Ty)->int
+ v=l.fetch(p,ty)
+ r=l.new_reg("i")
+ l.emit(IMov(r,v))
+ rc=l.head_of(r,0)
+ k=l.whole(1)
+ c=l.bin("Ne",rc,k)
+ z=l.when(c,true)
+ t=l.type_id(ty)
+ n=l.rt("unshare",[r,t])
+ l.save_to(p,n)
+ l.emit(IMov(r,n))
+ l.done(z)
+ give r
+
+# The register with the address of a thing that was looked up before the loop, or -1.
+to safe_address(l:Low,e:TE)->int
+ match e.k
+  Index(b,i,id):give l.safe.get(id)??-1
+  else:give -1
+
+to kept_field(l:Low,r:int,i:int)->int
+ each k in l.kept:if k.r==r and k.i==i:give k.q
+ give -1
+
+# Something that can be assigned; objects on the way are unshared.
+to place_of(mut l:Low,e:TE)->Place
+ match e.k
+  Local(i):give l.var_place(i)
+  Global(s)
+   r=l.whole(l.p.globals+s*8)
+   give PMem("Var",r,0)
+  Field(b,i)
+   r=l.safe_address(b)
+   if r>=0
+    q=l.kept_field(r,i)
+    if q>=0:give PReg(q)
+    give PMem("Field",r,8+8*i)
+   p=l.place_of(b)
+   give PMem("Field",l.alone(p,b.ty),8+8*i)
+  Index(b,i,id)
+   if b.ty.is_map:give l.map_place(b,i,e.at,false)
+   m=mem_of(e.ty)
+   if let p=l.pin_of(b):if p.only:give PMem(m,l.pinned_elem(p,e,i,id),0)
+   x=l.compute(i)
+   p=l.place_of(b)
+   list=l.alone(p,b.ty)
+   give PMem(m,l.checked_elem(list,x.r,e.at,e.ty),0)
+  else:give PReg(0)
+
+# The value of a map entry, ready to be changed; `add` creates a missing one.
+to map_place(mut l:Low,b:TE,i:TE,at:int,add:flag)->Place
+ key=l.compute(i)
+ p=l.place_of(b)
+ m=l.alone(p,b.ty)
+ t=l.type_id(b.ty)
+ a=0
+ if add and i.ty!=Text:a=l.rt("map_put",[m,key.r])
+ else if add:a=l.rt("map_slot",[m,key.r,t])
+ else
+  x=l.whole(at)
+  a=l.rt("map_at",[m,key.r,t,x])
+ l.let_go(key,i.ty)
+ give PMem("Elem",a,0)
+
+# ---- lists in loops ----
+
+to pin_of(l:Low,b:TE)->Pin?
+ v=local_of(b)
+ if v<0:give none
+ i=l.pins.len-1
+ while i>=0
+  if l.pins[i].v==v:give l.pins[i]
+  i-=1
+ give none
+
+to pinned_elem(mut l:Low,p:Pin,e:TE,i:TE,id:int)->int
+ r=l.new_reg("i")
+ x=0
+ if l.safe.contains(id):x=l.unchecked(i)
+ else
+  x=l.compute(i).r
+  l.bounds(x,p.len,e.at)
+ l.emit(IElem(r,p.data,x,size_of(e.ty)))
+ give r
+
+to plain_op(op:text)->text:give op=="+"?"Add":(op=="-"?"Sub":"Mul")
+
+# Integer arithmetic that is known not to overflow.
+to unchecked(mut l:Low,e:TE)->int
+ match e.k
+  Bin(op,a,b)
+   x=l.unchecked(a)
+   y=l.unchecked(b)
+   give l.bin(plain_op(op),x,y)
+  else:give l.compute(e).r
+
+# The same, but overflow is noted in `bad`.
+to flagged(mut l:Low,e:TE,bad:int)->int
+ match e.k
+  Bin(op,a,b)
+   x=l.flagged(a,bad)
+   y=l.flagged(b,bad)
+   give l.over(plain_op(op),x,y,bad)
+  else:give l.compute(e).r
+
+to over(mut l:Low,op:text,a:int,b:int,bad:int)->int
+ r=l.new_reg("i")
+ c=l.new_reg("i")
+ l.emit(IOver(op,true,r,a,b,c))
+ l.note(bad,c)
+ give r
+
+# `bad = bad or c`
+to note(mut l:Low,bad:int,c:int)
+ n=l.bin("Or",bad,c)
+ l.emit(IMov(bad,n))
+
+to bounds(mut l:Low,i:int,len:int,at:int)
+ c=l.bin("ULe",len,i)
+ z=l.when(c,true)
+ p=l.whole(at)
+ l.rt_do("panic_index",[i,len,p])
+ l.emit(IDead)
+ l.done(z)
+
+to checked_elem(mut l:Low,list:int,i:int,at:int,ty:Ty)->int
+ n=l.head_of(list,8)
+ l.bounds(i,n,at)
+ give l.elem_at(l.head_of(list,24),i,size_of(ty))
+
+# Prepares the lists a loop uses but never resizes, replaces or shares: their length and
+# data address are read once, before the loop. Gives how many there were before.
+to pin_lists(mut l:Low,u:Uses)->int
+ before=l.pins.len
+ vs=u.good.keys
+ vs.sort()
+ each v in vs
+  s=l.vars[v]
+  if not s.ty.is_list or u.all.get(v)!=u.good.get(v) or u.set.contains(v) or l.pins.any(it.v==v):continue
+  at=l.place_at(s.loc)
+  only=u.changed.contains(v)
+  p=0
+  if only:p=l.alone(at,s.ty)
+  else:p=l.fetch(at,s.ty)
+  n=l.head_of(p,8)
+  l.pins.push(Pin(v:v,len:n,data:l.head_of(p,24),only:only))
+ give before
+
+to unpin(mut l:Low,n:int):while l.pins.len>n:l.pins.pop()
+
+# Whether a value cannot change in the loop over `id`.
+to is_fixed(l:Low,e:TE,id:int,u:Uses)->flag
+ match e.k
+  KInt:give true
+  Local(v)
+   if e.ty!=Int or v==id or u.set.contains(v):give false
+   match l.vars[v].loc
+    InReg:give true
+    else:give false
+  Bin(op,a,b):give (op is "+" or "-" or "*") and l.is_fixed(a,id,u) and l.is_fixed(b,id,u)
+  else:give false
+
+# Index expressions `i`, `i + x`, `x + i`, `i - x` or `x` into pinned lists that run on every
+# pass, where `x` does not change in the loop.
+to candidates(l:Low,id:int,b:[TS],u:Uses)->[Cand]
+ out:[Cand]=[]
+ each e in always_in(b)
+  match e.k
+   Index(list,i,n)
+    if let pin=l.pin_of(list)
+     v=local_of(list)
+     how=""
+     x=i
+     if i.ty==Int and local_of(i)==id:how="var"
+     else if i.ty==Int and l.is_fixed(i,id,u):how="fixed"
+     else
+      match i.k
+       Bin(op,p,q)
+        left=p.ty==Int and local_of(p)==id
+        right=q.ty==Int and local_of(q)==id
+        if op=="+" and left and l.is_fixed(q,id,u)
+         how="plus"
+         x=q
+        else if op=="+" and right and l.is_fixed(p,id,u)
+         how="plus"
+         x=p
+        else if op=="-" and left and l.is_fixed(q,id,u)
+         how="minus"
+         x=q
+       else:how=""
+     if how=="" or out.any(it.id==n):continue
+     # When the loop touches only plain fields of the elements, nothing can start
+     # sharing them, so one look at each thing is enough.
+     object=false
+     match e.ty
+      Thing:object=u.scalar.get(v)==u.all.get(v)
+      else:object=false
+     out.push(Cand(e:e,id:n,i:i,list:v,pin:pin,how:how,x:x,object:object))
+   else:continue
+ give out
+
+# ---- statements ----
+
+to lower_lines(mut l:Low,b:[TS]):each s in b:l.lower_line(s)
+
+to lower_line(mut l:Low,s:TS)
+ match s
+  Do(e)
+   if e.ty==Nothing:l.lower_do(e)
+   else
+    v=l.compute(e)
+    l.let_go(v,e.ty)
+  Set(t,op,e):l.lower_set(t,op,e)
+  If(c,a,b)
+   x=l.compute(c)
+   yes=l.open_block
+   no=l.open_block
+   end=l.open_block
+   l.branch(x.r,yes,no)
+   l.cur=yes
+   l.lower_lines(a)
+   l.jump(end)
+   l.cur=no
+   l.lower_lines(b)
+   l.done(end)
+  IfLet(id,o,a,b)
+   v=l.compute(o)
+   yes=l.open_block
+   no=l.open_block
+   end=l.open_block
+   l.branch(v.r,yes,no)
+   l.cur=yes
+   x=l.unwrap(v,o.ty)
+   at=l.var_place(id)
+   l.save_to(at,x)
+   l.lower_lines(a)
+   l.jump(end)
+   l.cur=no
+   l.lower_lines(b)
+   l.done(end)
+  While(c,b)
+   u=uses_of(b)
+   uses_of_test(mut u,c)
+   pins=l.pin_lists(u)
+   head=l.open_block
+   body=l.open_block
+   end=l.open_block
+   l.done(head)
+   l.watch()
+   x=l.compute(c)
+   l.branch(x.r,body,end)
+   l.cur=body
+   l.loop_lines(b,end,head)
+   l.jump(head)
+   l.cur=end
+   l.unpin(pins)
+  ForRange(id,from,till,all,b):l.lower_range(id,from,till,all,b)
+  ForList(id,e,b)
+   match e.k
+    Rt(n,v)
+     if n is "str_split" or "str_lines" or "str_chars"
+      l.lower_texts(id,n,v,b)
+      give
+    else:texts_no=0
+   l.lower_list(id,e,b)
+  ForMap(k,v,e,b):l.lower_map(k,v,e,b)
+  Return(e)
+   if let x=e
+    if l.ret>=0
+     r=l.own(x)
+     l.emit(IMov(l.ret,r))
+   l.jump(1)
+  Break:l.jump(l.loops[l.loops.len-1].out)
+  Continue:l.jump(l.loops[l.loops.len-1].next)
+  Drop(ids)
+   if l.ended[l.cur]==1:give
+   each i in ids
+    ty=l.vars[i].ty
+    at=l.var_place(i)
+    r=l.fetch(at,ty)
+    l.release(r,ty)
+    z=l.whole(0)
+    l.save_to(at,z)
+
+to loop_lines(mut l:Low,b:[TS],out:int,next:int)
+ l.loops.push(Loop(out:out,next:next))
+ l.lower_lines(b)
+ l.loops.pop()
+
+to lower_set(mut l:Low,t:TE,op:text,e:TE)
+ if op==""
+  r=l.own(e)
+  p=PReg(0)
+  new=false
+  match t.k
+   Index(b,i,id)
+    if b.ty.is_map
+     new=true
+     p=l.map_place(b,i,t.at,true)
+   else:new=false
+  if not new:p=l.place_of(t)
+  if not t.ty.is_heap
+   l.save_to(p,r)
+   give
+  old=l.fetch(p,t.ty)
+  # `old` may be the variable's own register, so keep its value.
+  o=l.new_reg("i")
+  l.emit(IMov(o,old))
+  l.save_to(p,r)
+  l.release(o,t.ty)
+  give
+ v=l.compute(e)
+ p=l.place_of(t)
+ old=l.fetch(p,t.ty)
+ if t.ty==Text
+  n=l.rt("append",[old,v.r])
+  l.save_to(p,n)
+  l.let_go(v,Text)
+ else if t.ty.is_list
+  list=l.alone(p,t.ty)
+  id=l.type_id(t.ty.inside)
+  l.rt_do("list_extend",[list,v.r,id])
+  l.let_go(v,t.ty)
+ else
+  n=l.math(op,old,v.r,t.ty,e.at,e)
+  l.save_to(p,n)
+
+to lower_range(mut l:Low,id:int,from:TE,till:TE,all:flag,b:[TS])
+ a=l.compute(from)
+ i=l.new_reg("i")
+ l.emit(IMov(i,a.r))
+ z=l.compute(till)
+ end=l.new_reg("i")
+ l.emit(IMov(end,z.r))
+ signed=till.ty==Int
+ u=uses_of(b)
+ pins=l.pin_lists(u)
+ # An innermost loop gets a second version without index checks, used when one test
+ # up front shows that every index fits.
+ cand:[Cand]=[]
+ if not u.has_loop and signed and b.len<=40:cand=l.candidates(id,b,u)
+ if cand.empty
+  l.range_loop(id,i,end,signed,all,b,[])
+  l.unpin(pins)
+  give
+ bad=l.new_reg("i")
+ l.emit(IMov(bad,l.whole(0)))
+ last=end
+ if not all:last=l.over("Sub",end,l.whole(1),bad)
+ # An empty loop may take the checked version.
+ l.note(bad,l.bin("SLt",last,i))
+ each c in cand
+  lo=i
+  hi=last
+  if c.how!="var"
+   x=l.flagged(c.x,bad)
+   if c.how=="fixed"
+    lo=x
+    hi=x
+   else
+    op=c.how=="minus"?"Sub":"Add"
+    lo=l.over(op,i,x,bad)
+    hi=l.over(op,last,x,bad)
+  # Since lo <= hi, both ends inside means all inside.
+  o=l.whole(0)
+  p=l.bin("SLt",lo,o)
+  q=l.bin("SLe",c.pin.len,hi)
+  l.note(bad,l.bin("Or",p,q))
+ slow=l.open_block
+ fast=l.open_block
+ end_all=l.open_block
+ l.emit(IBr(bad,slow,fast,true))
+ l.cur=fast
+ each c in cand:l.safe[c.id]=-1
+ l.objects(cand.filter(it.object and it.how=="fixed"))
+ changed=l.keep(from,b,cand)
+ l.range_loop(id,i,end,signed,all,b,cand.filter(it.object and it.how!="fixed"))
+ each k in changed:l.emit(IStore("Field",k.r,8+8*k.i,k.q))
+ l.kept=[]
+ each c in cand:l.safe.remove(c.id)
+ l.jump(end_all)
+ l.cur=slow
+ l.range_loop(id,i,end,signed,all,b,[])
+ l.done(end_all)
+ l.unpin(pins)
+
+to range_loop(mut l:Low,id:int,i:int,end_v:int,signed:flag,all:flag,b:[TS],objects_:[Cand])
+ head=l.open_block
+ body=l.open_block
+ next=l.open_block
+ end=l.open_block
+ l.done(head)
+ l.watch()
+ c=l.bin((signed?"S":"U")+(all?"Le":"Lt"),i,end_v)
+ l.branch(c,body,end)
+ l.cur=body
+ at=l.var_place(id)
+ l.save_to(at,i)
+ l.objects(objects_)
+ l.loop_lines(b,end,next)
+ l.done(next)
+ if all
+  # Stop before stepping past the largest integer.
+  c=l.bin("Eq",i,end_v)
+  step_=l.open_block
+  l.branch(c,end,step_)
+  l.cur=step_
+ l.one_more(i)
+ l.jump(head)
+ l.cur=end
+
+to one_more(mut l:Low,i:int)
+ one=l.whole(1)
+ n=l.bin("Add",i,one)
+ l.emit(IMov(i,n))
+
+# A text that is equal for equal index expressions.
+to shape(e:TE)->text
+ match e.k
+  Bin(op,a,b):give "({shape(a)} {op} {shape(b)})"
+  KInt(n):give text(n)
+  Local(v):give "v{v}"
+  else:give "?"
+
+thing Found(list:int,shape:text,r:int)
+
+# Reads the addresses of things in lists once, making them unshared if needed.
+to objects(mut l:Low,v:[Cand])
+ have:[Found]=[]
+ each c in v
+  key=shape(c.i)
+  r=-1
+  each h in have:if r<0 and h.list==c.list and h.shape==key:r=h.r
+  if r<0
+   i=l.unchecked(c.i)
+   a=l.elem_at(c.pin.data,i,8)
+   if c.pin.only:r=l.alone(PMem("Elem",a,0),c.e.ty)
+   else:r=l.fetch_from("Elem","i",a,0)
+   have.push(Found(list:c.list,shape:key,r:r))
+  l.safe[c.id]=r
+
+to index_id(e:TE)->int
+ match e.k
+  Index(b,i,id):give id
+  else:give -1
+
+# In `each j in i+1..n`, `xs[i]` and `xs[j]` are always different objects: elements that change
+# are unshared, and nothing else can point at them. So the fields of `xs[i]` can stay in
+# registers until the loop ends. Gives the ones to write back.
+to keep(mut l:Low,from:TE,b:[TS],cand:[Cand])->[Kept]
+ v=-1
+ match from.k
+  Bin(op,x,k)
+   match k.k
+    KInt(n):if op=="+" and n>=1:v=local_of(x)
+    else:v=-1
+  else:v=-1
+ if v<0:give []
+ one=-1
+ each i in 0..cand.len:if one<0 and cand[i].object and cand[i].pin.only and cand[i].how=="fixed" and local_of(cand[i].x)==v:one=i
+ if one<0:give []
+ c=cand[one]
+ # Only plain calculations, and only these two elements.
+ ok=true
+ each s in b
+  match s
+   Set:continue
+   else:ok=false
+ used:[Slot]=[]
+ numbers_:[int]=[]
+ all:[TE]=[]
+ flat_lines(b,mut all)
+ each e in all
+  match e.k
+   Field(o,i)
+    if o.ty!=c.e.ty:continue
+    id=index_id(o)
+    fits=false
+    if let d=cand.find(it.id==id)
+     if d.object and d.list==c.list
+      if d.how=="var":fits=true
+      if d.how=="fixed" and local_of(d.x)==v
+       fits=true
+       if not numbers_.contains(i)
+        numbers_.push(i)
+        used.push(Slot(name:"",ty:e.ty))
+    ok=ok and fits
+   Call,Rt,ListOp,MutArg,Parallel,Each,CallPtr,KCase:ok=false
+   else:continue
+ r=l.safe.get(c.id)??-1
+ if r<0 or not ok:give []
+ out:[Kept]=[]
+ each n in 0..used.len
+  i=numbers_[n]
+  k=sort_of(used[n].ty)
+  x=l.fetch_from("Field",k,r,8+8*i)
+  q=l.new_reg(k)
+  l.emit(IMov(q,x))
+  l.kept.push(Kept(r:r,i:i,q:q))
+  set=false
+  each s in b
+   match s
+    Set(t,op,e)
+     match t.k
+      Field(o,m):if m==i and l.safe_address(o)==r:set=true
+      else:continue
+    else:continue
+  if set:out.push(Kept(r:r,i:i,q:q))
+ give out
+
+# A register that is released when the function ends, whatever happens.
+to hold(mut l:Low,v:int,ty:Ty)->int
+ r=l.new_reg("i")
+ l.held.push(Spot(loc:InReg(r),ty:ty))
+ l.emit(IMov(r,v))
+ give r
+
+# Text is cut while the loop runs, without building a list.
+to lower_texts(mut l:Low,id:int,n:text,args_:[TE],b:[TS])
+ held:[int]=[]
+ each a in args_
+  v=l.own(a)
+  held.push(l.hold(v,Text))
+ mode=l.whole(n=="str_split"?0:(n=="str_lines"?1:2))
+ sep=held.len>1?held[1]:held[0]
+ slot=l.new_slot(1)
+ at=l.new_reg("i")
+ l.emit(ISlot(at,slot))
+ z=l.whole(0)
+ l.emit(IStore("Var",at,0,z))
+ u=uses_of(b)
+ u.set[id]=true
+ pins=l.pin_lists(u)
+ head=l.open_block
+ body=l.open_block
+ end=l.open_block
+ l.done(head)
+ l.watch()
+ # The previous part goes back to the runtime, which reuses it.
+ p=l.var_place(id)
+ old=l.fetch(p,Text)
+ x=l.rt("str_next",[held[0],sep,mode,at,old])
+ l.save_to(p,x)
+ l.branch(x,body,end)
+ l.cur=body
+ code=b
+ if b.len>0
+  match b[b.len-1]
+   Drop(ids):if ids==[id]:code.pop()
+   else:code=b
+ l.loop_lines(code,end,head)
+ l.jump(head)
+ l.cur=end
+ l.unpin(pins)
+ each r in held
+  l.release(r,Text)
+  z=l.whole(0)
+  l.emit(IMov(r,z))
+
+# Puts the next element into the variable of a loop.
+to next_value(mut l:Low,x:int,id:int,ty:Ty)
+ l.retain(x,ty)
+ p=l.var_place(id)
+ if ty.is_heap
+  # `continue` can leave the previous element behind.
+  old=l.fetch(p,ty)
+  l.release(old,ty)
+ l.save_to(p,x)
+
+to lower_map(mut l:Low,k:int,v:int,e:TE,b:[TS])
+ kt=Bad
+ vt=Bad
+ match e.ty
+  Map(x,y)
+   kt=x
+   vt=y
+  else:kt=Bad
+ x=l.own(e)
+ map=l.hold(x,e.ty)
+ i=l.new_reg("i")
+ l.emit(IMov(i,l.whole(0)))
+ u=uses_of(b)
+ u.set[k]=true
+ if v>=0:u.set[v]=true
+ pins=l.pin_lists(u)
+ head=l.open_block
+ body=l.open_block
+ next=l.open_block
+ end=l.open_block
+ l.done(head)
+ l.watch()
+ n=l.rt("map_next",[map,i])
+ l.emit(IMov(i,n))
+ z=l.whole(0)
+ c=l.bin("SLt",n,z)
+ l.branch(c,end,body)
+ l.cur=body
+ a=l.rt("map_entry",[map,i])
+ l.next_value(l.fetch_from("Elem",sort_of(kt),a,8),k,kt)
+ if v>=0:l.next_value(l.fetch_from("Elem",sort_of(vt),a,16),v,vt)
+ l.loop_lines(b,end,next)
+ l.done(next)
+ l.one_more(i)
+ l.jump(head)
+ l.cur=end
+ l.unpin(pins)
+ l.release(map,e.ty)
+ l.emit(IMov(map,l.whole(0)))
+
+to lower_list(mut l:Low,id:int,e:TE,b:[TS])
+ # The loop holds its own reference: changing the list inside the body makes a copy
+ # and the loop keeps the original.
+ x=l.own(e)
+ list=l.hold(x,e.ty)
+ i=l.new_reg("i")
+ l.emit(IMov(i,l.whole(0)))
+ ty=l.vars[id].ty
+ u=uses_of(b)
+ u.set[id]=true
+ pins=l.pin_lists(u)
+ head=l.open_block
+ body=l.open_block
+ next=l.open_block
+ end=l.open_block
+ l.done(head)
+ l.watch()
+ n=l.head_of(list,8)
+ c=l.bin("SLt",i,n)
+ l.branch(c,body,end)
+ l.cur=body
+ a=l.elem_at(l.head_of(list,24),i,size_of(ty))
+ l.next_value(l.fetch_from(mem_of(ty),sort_of(ty),a,0),id,ty)
+ l.loop_lines(b,end,next)
+ l.done(next)
+ l.one_more(i)
+ l.jump(head)
+ l.cur=end
+ l.unpin(pins)
+ l.release(list,e.ty)
+ l.emit(IMov(list,l.whole(0)))

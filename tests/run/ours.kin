@@ -1,0 +1,48 @@
+# The words of the language, and variables with the same names.
+thing Box
+    text: text
+    kind: int = 1
+
+kind State
+    On
+    Off
+
+to twice(num: int) -> int
+    give num * 2
+
+to call(f: to(int) -> int, x: int) -> int
+    give f(x)
+
+start
+    say "a", 1
+    say("b", 2)
+    say (1 + 2) * 3
+    say -1
+    say [1, 2]
+    say
+    to = 1
+    use = to + 1
+    use += 1
+    say use
+    start = 5
+    give = start
+    each = [give, to]
+    repeat = 2
+    repeat repeat
+        say each
+    repeat -1
+        say "never"
+    each text, n in {"x": 1}
+        say text, n
+    b = Box(text: text(3))
+    say b.text, b.kind, On == State.On
+    say call(twice, 4), call(to(x) x + 1, 4), int("7".chars().len()), num(2) / 4.0
+    thing = "q"
+    kind = 2
+    say thing, kind
+    $ echo {b.text} {{y}}
+    repeat 5
+        if to == 3
+            break
+        to += 1
+    say to

@@ -1,0 +1,6 @@
+# expect: E125 FILE:2:1 `fn` is written `to`
+fn add(a: i64) -> i64
+    return a
+
+start
+    say add(1)

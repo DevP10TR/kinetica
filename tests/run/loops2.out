@@ -1,0 +1,13 @@
+[P(x: 3.0, n: 1, name: "p"), P(x: 2.0, n: 2, name: "p"), P(x: 1.0, n: 4, name: "p")] P(x: 1.0, n: 1, name: "p") P(x: 1.0, n: 1, name: "p")
+[P(x: 0.5, n: 5, name: "p"), P(x: 2.5, n: 5, name: "p"), P(x: 0.5, n: 5, name: "p")] true
+1000 ["-aaa", "-aab", "-aba", "-abb", "-baa", "-bab", "-bba", "-bbb"]
+["six"] ten
+aa 1
+bb 2
+bb 2
+cc 1
+[a]
+[b]
+[]
+<>
+["six", "z", "a", "ż", "ó", "ł", "ć"] 1-292233720368547758071 -9223372036854775808

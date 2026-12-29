@@ -1,0 +1,53 @@
+# All ready parts of `app`, in the terminal or in a window.
+#   kin run examples/parts.kin           in the terminal
+#   kin run examples/parts.kin window    in a window
+
+start
+ if args().contains("window"):kui.open("Parts",980,760)
+ else:kui.terminal("Parts")
+ page=0
+ name="Ann"
+ notes="first line\nsecond line"
+ size=1
+ dark=true
+ sound=false
+ volume=40.0
+ file=0
+ row=0
+ clicks=0
+ values:[num]=[]
+ each i in 0..80:values.push(sin(num(i)/6.0)*20.0+num(i)/2.0)
+ files=["src","  main.kin","  parts","    button.kin","    list.kin","docs","  start.txt","README.md"]
+ prices=[["tea","2.50"],["milk","1.25"],["bread","4.10"]]
+ while kui.show()
+  if dark:kui.theme("dark")
+  else:kui.theme("light")
+  page=kui.tabs(["Form","Data"],page)
+  if page==0
+   kui.row()
+   name=kui.input("Name",name)
+   size=kui.choose("Size",["small","medium","large"],size)
+   kui.end()
+   notes=kui.area("Notes",notes,4)
+   kui.row()
+   dark=kui.toggle("Dark",dark)
+   sound=kui.check("Sound",sound)
+   kui.end()
+   volume=kui.slider("Volume",volume,0,100)
+   kui.progress(volume/100.0)
+   kui.row()
+   if kui.button("Save")
+    clicks+=1
+    kui.message("Saved {clicks} times")
+   if kui.button("Clear"):notes=""
+   kui.end()
+  else
+   kui.row()
+   file=kui.tree("files",files,file,160)
+   row=kui.table("prices",["Thing","Price"],prices,row,140)
+   kui.end()
+   kui.card()
+   kui.text("Sales this year")
+   kui.chart(values,160)
+   kui.end()
+   kui.text("Chosen: {files[file].trim()}, {prices[row][0]}")

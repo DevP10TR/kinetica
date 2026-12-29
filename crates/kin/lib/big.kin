@@ -1,0 +1,112 @@
+# Whole numbers of any size. `big("123456789012345678901").plus(big("1")).shown()`
+thing Big
+ minus:flag=false
+ # Nine digits in each, the lowest first.
+ parts:[int]
+
+const LIMB=1000000000
+
+to big(s:text)->Big
+ n=Big(minus:s.starts_with("-"),parts:[])
+ left=s.replace("-","").replace("_","")
+ while left!=""
+  cut=max(left.len-9,0)
+  n.parts.push(parse_int(left[cut..left.len])??0)
+  left=left[..cut]
+ n.tidy()
+ give n
+
+to tidy(mut n:Big)
+ while n.parts.len>0 and (n.parts.last??1)==0:n.parts.pop()
+ if n.parts.len==0:n.minus=false
+
+to shown(n:Big)->text
+ if n.parts.len==0:give "0"
+ out=""
+ if n.minus:out="-"
+ out+=text(n.parts.last??0)
+ i=n.parts.len-2
+ while i>=0
+  out+=text(LIMB+n.parts[i])[1..10]
+  i-=1
+ give out
+
+# Compares without the sign: -1, 0 or 1.
+to compare_size(a:Big,b:Big)->int
+ if a.parts.len!=b.parts.len
+  if a.parts.len<b.parts.len:give -1
+  give 1
+ i=a.parts.len-1
+ while i>=0
+  if a.parts[i]<b.parts[i]:give -1
+  if a.parts[i]>b.parts[i]:give 1
+  i-=1
+ give 0
+
+to less(a:Big,b:Big)->flag
+ if a.minus!=b.minus:give a.minus
+ if a.minus:give compare_size(a,b)>0
+ give compare_size(a,b)<0
+
+to negated(a:Big)->Big
+ out=a
+ out.minus=not a.minus
+ out.tidy()
+ give out
+
+to plus(a:Big,b:Big)->Big
+ if a.minus!=b.minus and compare_size(a,b)<0:give plus(b,a)
+ sign=1
+ if a.minus!=b.minus:sign=-1
+ out=Big(minus:a.minus,parts:[])
+ rest=0
+ each i in 0..max(a.parts.len,b.parts.len)
+  x=rest
+  if i<a.parts.len:x+=a.parts[i]
+  if i<b.parts.len:x+=sign*b.parts[i]
+  rest=0
+  if x<0
+   x+=LIMB
+   rest=-1
+  out.parts.push(x%LIMB)
+  rest+=x/LIMB
+ if rest>0:out.parts.push(rest)
+ out.tidy()
+ give out
+
+to minus(a:Big,b:Big)->Big:give plus(a,negated(b))
+
+to times(a:Big,b:Big)->Big
+ out=Big(minus:a.minus!=b.minus,parts:[0;a.parts.len+b.parts.len+1])
+ each i in 0..a.parts.len
+  rest=0
+  each k in 0..b.parts.len
+   x=out.parts[i+k]+a.parts[i]*b.parts[k]+rest
+   out.parts[i+k]=x%LIMB
+   rest=x/LIMB
+  out.parts[i+b.parts.len]+=rest
+ out.tidy()
+ give out
+
+# Divided by a number below 1 000 000 000, and the rest.
+to divided(a:Big,by:int)->(Big,int)
+ out=a
+ rest=0
+ i=a.parts.len-1
+ while i>=0
+  x=rest*LIMB+a.parts[i]
+  out.parts[i]=x/by
+  rest=x%by
+  i-=1
+ out.tidy()
+ give out,rest
+
+to to_power(a:Big,n:int)->Big
+ out=big("1")
+ square=a
+ left=n
+ while left>0
+  if left%2==1:out=out.times(square)
+  square=square.times(square)
+  left/=2
+ give out

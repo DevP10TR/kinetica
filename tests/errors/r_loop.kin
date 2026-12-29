@@ -1,0 +1,5 @@
+# expect: R03 FILE:5:9 index 3 is outside a list of length 3
+start
+    xs = [1, 2, 3]
+    each i in 0..5
+        xs[i] += 1

@@ -1,0 +1,77 @@
+E101 Indent with 4 spaces, not tabs.
+E102 A line is indented to a level that no open block has.
+E103 Strings use double quotes: "text".
+E104 A character or number that Kinetica cannot read.
+E105 Use `and`, `or`, `not`, and no `;` at line ends.
+E106 A string must close on its line. Use \n for line breaks.
+E107 Known escapes: \n \t \r \0 \e \\ \" \{ \}
+E108 In strings, `{x}` inserts a value. Write `{{` and `}}` for plain braces.
+E109 A text between `"""` starts on a new line, and its lines are indented at least like the closing `"""`.
+E110 Something is missing or extra before this point.
+E111 A keyword cannot be a name.
+E112 `:` is only for a block on the same line: `if x < 0: give 0`. A block below starts by indentation alone.
+E113 `if`, `each`, `while`, `to` and `thing` need an indented block below them.
+E114 Only `use`, `to`, `thing` and `const` stand at the top level. Other code goes inside `start`.
+E115 Use `use shapes` to read shapes.kin. Built-in functions need no import.
+E116 Every parameter has a type: `to f(n: int)`.
+E117 `=` assigns, `==` compares.
+E118 Write `else if`.
+E119 A variable is created by its first assignment: `x = 1`.
+E120 Write `a <= x and x <= b`.
+E121 A part of a text or a list is `s[2..5]`, `s[2..]` or `s[..5]`.
+E122 Named values use `:`, as in `Point(x: 1.0)`.
+E123 The words are `true`, `false` and `none`.
+E125 This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file.
+E124 The imported file does not exist. `use shapes` reads shapes.kin from the same directory.
+E201 Types: int uint num flag text [T] {K: V} T? and your things.
+E202 The name is taken by a function, thing, constant or variable.
+E203 A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`.
+E204 The value has another type than its place. Types never convert by themselves: use num(n), int(x), text(x), parse_int(s) ?? 0, or `if let` for T?.
+E205 `start` has no parameters and no result.
+E206 Some path reaches the end of the function without `give`.
+E207 The value is computed and thrown away.
+E208 `break` and `continue` work only in loops.
+E209 `[]` and `none` need a type: `xs: [text] = []`.
+E210 A type is given only when a variable is created.
+E211 The operation does not exist for these types.
+E212 Wrong number of arguments.
+E213 `mut` is only for parameters marked `mut`.
+E214 The number does not fit in 64 bits.
+E215 Call it with `()`. A function that changes an argument, or a built-in one, cannot be a value; wrap it in a function of your own.
+E216 Unknown name. A variable lives only in the block where it was created: assign it before the `if` or loop.
+E217 Only lists and maps can be indexed. For text use `.chars()` or `.slice(from, to)`.
+E218 The thing has no such field, or the function no such parameter. Methods need `()`.
+E219 Unknown function. All built-ins: `kin learn functions`.
+E220 Name the fields of a thing: `Point(x: 1.0, y: 2.0)`. In a function call the values without a name come first.
+E221 Write `x.len()`.
+E222 Unknown method: `kin learn text`, `kin learn lists`. Your own `to f(x: T)` can be called as `x.f()`.
+E223 A program starts in `start`.
+E225 Map keys are text, int, uint or flag.
+E226 `each key, value in m` needs a map. For a list, loop over `0..xs.len()`.
+E227 `parallel(f, xs)` needs a function that changes no arguments and uses no screen, window, drawing or input.
+E228 A color is a name (`kin learn draw` lists them), `#rrggbb`, `#rrggbbaa` or `none`. A style may add `bold italic mono`.
+E229 A path of an icon is the text of `d` in SVG: commands `M L H V C S Q T A Z`; small letters count from the last point.
+E230 `match` needs a case for every value of a kind, each once, or `else`. Numbers and text always need `else`.
+E231 Two kinds have a case with this name; write `Order.New`.
+E232 The pattern is wrong at this place: `kin learn pattern`. Write it as `r"..."`.
+E235 A letter like T in the parameters means any type: `to first(xs: [T]) -> T?`. Each call must make clear what T is.
+E234 A style has words like `white on blue to purple bold round 10 border gray pad 20`: `kin learn style`.
+E236 `f()?` ends the function with `none` when there is no value, so the function gives `T?`. In `start` it stops the program with the reason. Elsewhere: `??` or `if let`.
+E301 Parameters, loop variables and `if let` names are read-only. Copy the value, or mark the parameter `mut`.
+E302 Only a variable, a field or a list element can be changed.
+E303 The function changes this argument, so the call says it too: `f(mut x)`.
+E304 Two `mut` arguments cannot be the same variable.
+R01 The result does not fit in 64 bits.
+R02 Check the divisor before `/` or `%`.
+R03 Valid indexes are 0 to len() - 1.
+R04 A negative or too large number was converted, or a random range was empty.
+R05 A function calls itself without end, or too many times.
+R06 `ask` was called after the input had ended.
+R08 Read a key that may be missing with `m.get(key)`, which gives `T?`.
+R09 A text given to this function is not one it knows; the message lists them.
+T01 An `expect` in a test was not so: `kin learn test`.
+R07 The program asked for more memory than there is.
+R10 A command after `$` ended with an error, so the program stopped. To go on after an error use `process.run`.
+R11 This part is made of cells: begin with `kui.terminal(title)` or `kui.window(title, w, h)`. See `kin learn editor`.
+R13 A `?` in `start` found no value; the reason stands behind it. To go on without the value use `??` or `if let`.
+R12 `<<` and `>>` move bits by 0 to 63 places.

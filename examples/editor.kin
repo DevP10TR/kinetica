@@ -1,0 +1,205 @@
+# A small code editor: files, tabs, colors, search, errors of `kin check` and a terminal.
+# Run it: kin code [folder or file]      or in a window of its own: kin code --window
+
+const SKIP=[".git",".kin","target","node_modules","__pycache__",".venv","dist","build"]
+
+const COMMANDS=["Open a file  ctrl+p","Find in all files  ctrl+shift+f","Save  ctrl+s","Close the tab  ctrl+shift+w","Files on the left  ctrl+b","Terminal  ctrl+t","Changes  f4","Run this file  f5","Check this file  f6","Quit"]
+
+thing File
+ path:text
+ text:text
+ saved:text # what is on the disk
+
+thing Editor
+ folder:text
+ tree:[text] # lines for `kui.tree`
+ paths:[text] # the path of each of them; "" for a folder
+ names:[text] # files only, for the search
+ open:[File]
+ at:int
+ problems:{text:[text]} # path -> "line text"
+
+to scan(mut e:Editor,folder:text,inward:text)
+ each d in list_dir(folder)??[]
+  if SKIP.contains(d.name) or e.paths.len>5000:continue
+  path=join_path(folder,d.name)
+  e.tree.push(inward+d.name)
+  if d.is_dir
+   e.paths.push("")
+   scan(mut e,path,inward+"  ")
+  else
+   e.paths.push(path)
+   e.names.push(short(e,path))
+
+to short(e:Editor,path:text)->text:give path[e.folder.len+1..path.len]
+
+to load(mut e:Editor,path:text)
+ each i in 0..e.open.len
+  if e.open[i].path==path
+   e.at=i
+   kui.focus(path)
+   give
+ if let t=read_file(path)
+  e.open.push(File(path:path,text:t,saved:t))
+  e.at=e.open.len-1
+  kui.focus(path)
+ else:kui.message("Cannot open: "+error())
+
+to save(mut e:Editor)
+ if e.open.len==0:give
+ f=e.open[e.at]
+ if write_file(f.path,f.text)
+  e.open[e.at].saved=f.text
+  kui.message("Saved")
+ else:kui.message("Cannot save: "+error())
+
+to close(mut e:Editor,i:int)
+ e.open.remove(i)
+ e.at=max(0,min(e.at,e.open.len-1))
+
+# Closes a file, or asks first if it is not saved.
+to leave(mut e:Editor,i:int)
+ if i<0 or i>=e.open.len:give
+ if e.open[i].text==e.open[i].saved:close(mut e,i)
+ else
+  e.at=i
+  kui.pop("close")
+
+# "E204 main.kin:4:9 text" -> the number of the line and the text
+to read_problems(out:text)->[text]
+ v:[text]=[]
+ each l in out.lines
+  if let g=l.groups("^([EW]\\d+) .*:(\\d+):\\d+ (.*)"):v.push("{g[2]} {g[1]} {g[3]}")
+ give v
+
+to name_of(f:File)->text
+ name=f.path.split("\\").last??f.path
+ if f.text!=f.saved:give "● "+name
+ give name
+
+start
+ cli.about("A small code editor")
+ window=cli.on("window w","in a window of its own")
+ rest=cli.rest()
+ folder=current_dir()
+ first=""
+ if rest.len>0
+  folder=rest[0]
+  if file_exists(folder) and list_dir(folder)==none
+   first=folder
+   folder=parent_dir(first)
+ e=Editor(folder:folder,tree:[],paths:[],names:[],open:[],at:0,problems:{})
+ scan(mut e,e.folder,"")
+ line=0
+ side=true
+ terminal=false
+ view=0 # 0 code, 1 changes
+ check=-1
+ checked=""
+ report=""
+ found:[text]=[]
+ search=-1
+ word=""
+ if window:kui.window("Editor",1100,700)
+ else:kui.terminal("Editor")
+ if first!="":load(mut e,first)
+ each p in ["main.kin","README.md"]
+  if e.open.len==0 and e.names.contains(p):load(mut e,join_path(e.folder,p))
+ while kui.show()
+  # The keys work at once, and ctrl+k shows all of this with a search.
+  do=kui.commands(COMMANDS)
+  some=e.open.len>0
+  if do==0:kui.pop("files")
+  else if do==1:kui.pop("search")
+  else if do==2:save(mut e)
+  else if do==3:leave(mut e,e.at)
+  else if do==4:side=not side
+  else if do==5
+   terminal=not terminal
+   if terminal:kui.focus("terminal")
+  else if do==6:view=1-view
+  else if do==7 and some
+   save(mut e)
+   terminal=true
+   kui.send("terminal","kin run \"{e.open[e.at].path}\"\n")
+  else if do==8 and some
+   checked=e.open[e.at].path
+   report=""
+   check=bg.run("kin check \"{checked}\"")
+  else if do==9:break
+  if check>=0:report+=bg.read(check)
+  if check>=0 and not bg.running(check)
+   e.problems[checked]=read_problems(report)
+   kui.message("{e.problems[checked].len()} errors")
+   check=-1
+  if side
+   kui.columns("main",[240,0])
+   kui.pane("FILES")
+   new=kui.tree("tree",e.tree,line,0)
+   if new!=line and new>=0
+    line=new
+    if e.paths[new]!="":load(mut e,e.paths[new])
+   choice=kui.context("tree",["Read again","Copy the path"])
+   if choice==0
+    e.tree=[]
+    e.paths=[]
+    e.names=[]
+    scan(mut e,e.folder,"")
+   else if choice==1 and line<e.paths.len:clipboard.set(e.paths[line])
+   kui.end()
+  else:kui.columns("alone",[0])
+  kui.pane("")
+  if terminal:kui.stack("right",[0,220])
+  else:kui.stack("one",[0])
+  kui.pane("")
+  if e.open.len==0
+   kui.space(40)
+   kui.title("Nothing is open")
+   kui.text("ctrl+p finds a file, ctrl+shift+f finds a word in all files.")
+  else
+   e.at=kui.files(e.open.map(to(f) name_of(f)),e.at)
+   leave(mut e,kui.closed())
+  if e.open.len>0
+   f=e.open[e.at]
+   if view==1:kui.changes(f.path,f.saved,f.text,f.path,0)
+   else
+    each p in e.problems.get(f.path)??[]
+     cut=p.find(" ")??0
+     kui.mark(f.path,parse_int(p[..cut])??0,p[cut+1..p.len])
+    e.open[e.at].text=kui.code(f.path,f.text,f.path,0)
+  kui.end()
+  if terminal
+   kui.pane("TERMINAL")
+   kui.shell("terminal","",0)
+   kui.end()
+  kui.end()
+  kui.end()
+  kui.end()
+  answer=kui.confirm("close","This file is not saved. Save it before it is closed?",["Save","Do not save","Cancel"])
+  if answer==0:save(mut e)
+  if answer==0 or answer==1:close(mut e,e.at)
+  pick=kui.palette("files","Open a file",e.names)
+  if pick>=0:load(mut e,join_path(e.folder,e.names[pick]))
+  # The search in all files goes on in the background while you type.
+  now=kui.typed("search")
+  if now!=word
+   word=now
+   found=[]
+   if search>=0:bg.stop(search)
+   search=-1
+   if word.len>1:search=bg.find(e.folder,word)
+  if search>=0 and found.len<2000:each l in bg.read(search).lines:found.push(l)
+  hit=kui.results("search","Find in all files",found.map(to(l) hit_text(l)))
+  if hit>=0
+   v=found[hit].split("\t")
+   load(mut e,v[0])
+   kui.go(e.open[e.at].path,parse_int(v[1])??1,parse_int(v[2])??1)
+  if e.open.len>0
+   p=e.open[e.at].path
+   kui.status("{short(e, p)}   line {kui.line_at(p)}, column {kui.column_at(p)}","ctrl+k all commands")
+
+# "path\tline\tcolumn\ttext" -> "text  path:line"
+to hit_text(l:text)->text
+ v=l.split("\t")
+ if v.len<4:give l
+ give v[3].trim+"  "+(v[0].split("\\").last??"")+":"+v[1]

@@ -1,0 +1,13 @@
+use more
+
+const SIDES = 4
+
+thing Shape
+    name: text
+    size: num
+
+to area(s: Shape) -> num
+    give square(s.size)
+
+start
+    say area(Shape(name: "a", size: 2))

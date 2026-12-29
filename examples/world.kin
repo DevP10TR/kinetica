@@ -1,0 +1,69 @@
+# A small 3D world in a window. Arrow keys turn the camera, the wheel changes the distance.
+start
+ draw.open("world",960,600)
+ yaw=25.0
+ pitch=22.0
+ dist=11.0
+ t=0.0
+ while draw.show()
+  if draw.key()=="esc":break
+  if draw.held("left"):yaw-=2.0
+  if draw.held("right"):yaw+=2.0
+  if draw.held("up"):pitch+=1.0
+  if draw.held("down"):pitch-=1.0
+  if pitch<4.0:pitch=4.0
+  if pitch>85.0:pitch=85.0
+  dist-=draw.wheel()*0.6
+  if dist<3.0:dist=3.0
+  if dist>30.0:dist=30.0
+  rad=pitch*0.017453292519943295
+  yawr=yaw*0.017453292519943295
+  cx=dist*cos(rad)*sin(yawr)
+  cy=1.0+dist*sin(rad)
+  cz=dist*cos(rad)*cos(yawr)
+  world.start("#12161f")
+  world.camera(cx,cy,cz,0,1,0)
+  world.zoom(60)
+  world.light(0.45,0.9,0.25,0.75)
+  world.glow(0.22)
+  world.shadow(true)
+  lx=4.0*cos(t)
+  lz=4.0*sin(t)
+  world.lamp(lx,3.2,lz,2.6,"#ffcc88")
+  world.lamp(-lx,1.6,-lz,1.4,"#88bbff")
+  world.floor(16,"#39424e","#2d343e")
+  world.push()
+  world.shift(-3,1.0,0)
+  world.turn_y(t*5.0)
+  world.box(2,2,2,"#d9573f")
+  world.pop()
+  world.push()
+  world.shift(3,0.0,0.5)
+  world.tube(0.6,2.2,"#5fa8d3")
+  world.pop()
+  world.push()
+  world.shift(3,2.2,0.5)
+  world.cone(0.8,1.4,"#f2c14e")
+  world.pop()
+  world.push()
+  world.shift(0,0.9,3)
+  world.shine(0.7)
+  world.smooth(true)
+  world.ball(0.9,"#6fbf73")
+  world.shine(0.0)
+  world.pop()
+  world.push()
+  world.shift(0,0.35,-2.5)
+  world.turn_x(90)
+  world.ring(1.3,0.3,"#c58af9")
+  world.pop()
+  world.push()
+  world.shift(-3.2,0.4,2.6)
+  world.see(0.55)
+  world.box(1.4,1.4,1.4,"#7fd4d4")
+  world.see(0.0)
+  world.pop()
+  world.draw()
+  draw.text(14,12,"arrows turn, wheel zooms",15,"bold white")
+  draw.text(14,34,"under the mouse: "+text(world.pick(draw.mouse_x(),draw.mouse_y())),13,"gray")
+  t+=0.02

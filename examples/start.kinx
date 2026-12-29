@@ -1,0 +1,15 @@
+# Like start.bat, but in Kinetica: a double click runs it, or `kin open examples/start.kinx`.
+start
+ say "Hello! This program runs commands, as start.bat does."
+ $ ver
+ name=ask "Name of a folder to look into (Enter: this one): "
+ folder=if_empty(name,current_dir())
+ if not file_exists(folder)
+  say "there is no folder {folder}"
+  exit(1)
+ $ dir /b "{folder}"
+ say "All commands worked."
+
+to if_empty(value:text,other:text)->text
+ if value.trim=="":give other
+ give value.trim

@@ -1,0 +1,338 @@
+thing Node
+    kind: text
+    text: text
+    number: text
+    flag: flag
+    children: [int]
+    keys: [text]
+    values: [int]
+
+thing Tree
+    nodes: [Node]
+
+thing Parser
+    chars: [text]
+    pos: int
+    nodes: [Node]
+    err: text
+
+thing ParsedJson
+    ok: flag
+    tree: Tree
+    error: text
+
+to char_at(cs: [text], i: int) -> text
+    if i >= 0 and i < cs.len()
+        give cs[i]
+    give ""
+
+to is_digit(c: text) -> flag
+    if c == ""
+        give false
+    give c >= "0" and c <= "9"
+
+to is_hex(c: text) -> flag
+    if c == ""
+        give false
+    if c >= "0" and c <= "9"
+        give true
+    if c >= "a" and c <= "f"
+        give true
+    if c >= "A" and c <= "F"
+        give true
+    give false
+
+to is_ws(c: text) -> flag
+    give c == " " or c == "\n" or c == "\t" or c == "\r"
+
+to chars_slice(cs: [text], from: int, to: int) -> text
+    out = ""
+    each i in from..to
+        out += cs[i]
+    give out
+
+to skip_ws(mut p: Parser)
+    while is_ws(char_at(p.chars, p.pos))
+        p.pos += 1
+
+to fail(mut p: Parser, msg: text) -> int?
+    if p.err == ""
+        p.err = "{msg} at position {p.pos}"
+    give none
+
+to add_node(mut p: Parser, kind: text, text: text, number: text, flag: flag) -> int
+    p.nodes.push(Node(kind: kind, text: text, number: number, flag: flag, children: [], keys: [], values: []))
+    give p.nodes.len() - 1
+
+to consume_word(mut p: Parser, word: text) -> flag
+    wc = word.chars()
+    if p.pos + wc.len() > p.chars.len()
+        give false
+    each i in 0..wc.len()
+        if p.chars[p.pos + i] != wc[i]
+            give false
+    p.pos += wc.len()
+    give true
+
+to parse_true(mut p: Parser) -> int?
+    if not consume_word(mut p, "true")
+        give fail(mut p, "expected 'true'")
+    give add_node(mut p, "bool", "", "", true)
+
+to parse_false(mut p: Parser) -> int?
+    if not consume_word(mut p, "false")
+        give fail(mut p, "expected 'false'")
+    give add_node(mut p, "bool", "", "", false)
+
+to parse_null(mut p: Parser) -> int?
+    if not consume_word(mut p, "null")
+        give fail(mut p, "expected 'null'")
+    give add_node(mut p, "null", "", "", false)
+
+to parse_number(mut p: Parser) -> int?
+    start = p.pos
+    if char_at(p.chars, p.pos) == "-"
+        p.pos += 1
+    c = char_at(p.chars, p.pos)
+    if c == "0"
+        p.pos += 1
+    else if is_digit(c)
+        while is_digit(char_at(p.chars, p.pos))
+            p.pos += 1
+    else
+        give fail(mut p, "invalid number")
+    if char_at(p.chars, p.pos) == "."
+        p.pos += 1
+        if not is_digit(char_at(p.chars, p.pos))
+            give fail(mut p, "expected digit after decimal point")
+        while is_digit(char_at(p.chars, p.pos))
+            p.pos += 1
+    e = char_at(p.chars, p.pos)
+    if e == "e" or e == "E"
+        p.pos += 1
+        sign = char_at(p.chars, p.pos)
+        if sign == "+" or sign == "-"
+            p.pos += 1
+        if not is_digit(char_at(p.chars, p.pos))
+            give fail(mut p, "expected digit in exponent")
+        while is_digit(char_at(p.chars, p.pos))
+            p.pos += 1
+    raw = chars_slice(p.chars, start, p.pos)
+    give add_node(mut p, "number", "", raw, false)
+
+to parse_string_token(mut p: Parser) -> text?
+    if char_at(p.chars, p.pos) != "\""
+        if p.err == ""
+            p.err = "expected string at position {p.pos}"
+        give none
+    p.pos += 1
+    raw = ""
+    while p.pos < p.chars.len()
+        c = p.chars[p.pos]
+        if c == "\""
+            p.pos += 1
+            give raw
+        else if c == "\\"
+            p.pos += 1
+            e = char_at(p.chars, p.pos)
+            if e == ""
+                if p.err == ""
+                    p.err = "unterminated escape at position {p.pos}"
+                give none
+            if e == "\"" or e == "\\" or e == "/" or e == "b" or e == "f" or e == "n" or e == "r" or e == "t"
+                raw += "\\" + e
+                p.pos += 1
+            else if e == "u"
+                ok = true
+                each i in 1..5
+                    if not is_hex(char_at(p.chars, p.pos + i))
+                        ok = false
+                if not ok
+                    if p.err == ""
+                        p.err = "invalid unicode escape at position {p.pos}"
+                    give none
+                raw += "\\u"
+                each i in 1..5
+                    raw += char_at(p.chars, p.pos + i)
+                p.pos += 5
+            else
+                if p.err == ""
+                    p.err = "invalid escape sequence at position {p.pos}"
+                give none
+        else if c < " "
+            if p.err == ""
+                p.err = "control character in string at position {p.pos}"
+            give none
+        else
+            raw += c
+            p.pos += 1
+    if p.err == ""
+        p.err = "unterminated string at position {p.pos}"
+    give none
+
+to parse_string_node(mut p: Parser) -> int?
+    tok = parse_string_token(mut p)
+    if tok == none
+        give none
+    raw = tok ?? ""
+    give add_node(mut p, "string", raw, "", false)
+
+to parse_array(mut p: Parser) -> int?
+    p.pos += 1
+    idx = add_node(mut p, "array", "", "", false)
+    skip_ws(mut p)
+    if char_at(p.chars, p.pos) == "]"
+        p.pos += 1
+        give idx
+    while p.pos < p.chars.len()
+        val = parse_value(mut p) ?? -1
+        if val < 0
+            give none
+        n = p.nodes[idx]
+        n.children.push(val)
+        p.nodes[idx] = n
+        skip_ws(mut p)
+        c = char_at(p.chars, p.pos)
+        if c == ","
+            p.pos += 1
+        else if c == "]"
+            p.pos += 1
+            give idx
+        else if c == ""
+            give fail(mut p, "unterminated array")
+        else
+            give fail(mut p, "expected ',' or ']' in array")
+    give fail(mut p, "unterminated array")
+
+to parse_object(mut p: Parser) -> int?
+    p.pos += 1
+    idx = add_node(mut p, "object", "", "", false)
+    skip_ws(mut p)
+    if char_at(p.chars, p.pos) == "}"
+        p.pos += 1
+        give idx
+    while p.pos < p.chars.len()
+        skip_ws(mut p)
+        if char_at(p.chars, p.pos) != "\""
+            give fail(mut p, "expected string key")
+        keytok = parse_string_token(mut p)
+        if keytok == none
+            give none
+        key = keytok ?? ""
+        skip_ws(mut p)
+        if char_at(p.chars, p.pos) != ":"
+            give fail(mut p, "expected ':' after object key")
+        p.pos += 1
+        val = parse_value(mut p) ?? -1
+        if val < 0
+            give none
+        n = p.nodes[idx]
+        n.keys.push(key)
+        n.values.push(val)
+        p.nodes[idx] = n
+        skip_ws(mut p)
+        c = char_at(p.chars, p.pos)
+        if c == ","
+            p.pos += 1
+        else if c == "}"
+            p.pos += 1
+            give idx
+        else if c == ""
+            give fail(mut p, "unterminated object")
+        else
+            give fail(mut p, "expected ',' or '}' in object")
+    give fail(mut p, "unterminated object")
+
+to parse_value(mut p: Parser) -> int?
+    skip_ws(mut p)
+    c = char_at(p.chars, p.pos)
+    if c == ""
+        give fail(mut p, "unexpected end of input")
+    if c == "{"
+        give parse_object(mut p)
+    if c == "["
+        give parse_array(mut p)
+    if c == "\""
+        give parse_string_node(mut p)
+    if c == "t"
+        give parse_true(mut p)
+    if c == "f"
+        give parse_false(mut p)
+    if c == "n"
+        give parse_null(mut p)
+    if c == "-" or is_digit(c)
+        give parse_number(mut p)
+    give fail(mut p, "unexpected character '" + c + "'")
+
+to parse_json(src: text) -> ParsedJson
+    p = Parser(chars: src.chars(), pos: 0, nodes: [], err: "")
+    root = parse_value(mut p) ?? -1
+    if root < 0
+        msg = p.err
+        if msg == ""
+            msg = "parse error"
+        give ParsedJson(ok: false, tree: Tree(nodes: p.nodes), error: msg)
+    skip_ws(mut p)
+    if p.pos < p.chars.len()
+        p.err = "trailing characters at position {p.pos}"
+        give ParsedJson(ok: false, tree: Tree(nodes: p.nodes), error: p.err)
+    give ParsedJson(ok: true, tree: Tree(nodes: p.nodes), error: "")
+
+to value_to_json(tree: Tree, idx: int) -> text
+    if idx < 0 or idx >= tree.nodes.len()
+        give ""
+    node = tree.nodes[idx]
+    if node.kind == "null"
+        give "null"
+    if node.kind == "bool"
+        if node.flag
+            give "true"
+        give "false"
+    if node.kind == "number"
+        give node.number
+    if node.kind == "string"
+        give "\"" + node.text + "\""
+    if node.kind == "array"
+        out = "["
+        each i in 0..node.children.len()
+            if i > 0
+                out += ", "
+            out += value_to_json(tree, node.children[i])
+        out += "]"
+        give out
+    if node.kind == "object"
+        out = "{"
+        each i in 0..node.keys.len()
+            if i > 0
+                out += ", "
+            out += "\"" + node.keys[i] + "\": " + value_to_json(tree, node.values[i])
+        out += "}"
+        give out
+    give ""
+
+start
+    src = "{{\"name\": \"tea\", \"price\": 2.50, \"tags\": [\"hot\", \"sweet\"], \"in_stock\": true, \"note\": null, \"extra\": {{\"count\": 3, \"ratio\": 0.5}}}}"
+    res = parse_json(src)
+    if res.ok
+        count = res.tree.nodes.len()
+        out = value_to_json(res.tree, 0)
+        say "parsed ok, nodes: {count}"
+        say out
+        if out == src
+            say "round trip: ok"
+        else
+            say "round trip: MISMATCH"
+    else
+        say "unexpected parse error: {res.error}"
+    bad = "{{\"a\": [1, 2, ]}}"
+    badres = parse_json(bad)
+    if not badres.ok
+        say "syntax error: {badres.error}"
+    else
+        say "unexpected success on bad input"
+    bad2 = "{{ \"a\": 1 \"b\": 2 }}"
+    bad2res = parse_json(bad2)
+    if not bad2res.ok
+        say "syntax error: {bad2res.error}"
+    else
+        say "unexpected success on bad input"

@@ -1,0 +1,60 @@
+
+
+          rrrr
+        rrrrrrrr
+      rrrriiiirrrr
+    rrrrrwwwwwwrrrrr
+    rrrrrwwwwwwrrrrr
+      rrrriiiirrrr
+        rrrrrrrr
+          rrrr
+
+
+(r red, i pink, w white)
+
+ggggbbbbbbbb
+ggcbbbbbbbbb
+bbbbbbbbbbbb
+bbbyyyyyybbb
+bbbaaaaaabbb
+bbbbbbbbbbbb
+(g green, b blue, c cyan, y yellow, a gray)
+
+0.0 true true
+false false
+3 name 101.0 0.0 2.0 5
+one
+two
+ 0
+3 true false
+true
+true
+ż 380 ż -1 3 true
+
+
+  rrrrrrrrrrrrrrrrrrrr
+ rrrrrrrrrrrrrrrrrrrrrr
+ rr  rr              rr
+ rr  rr              rr
+ rr                  rr
+ rr                  rr
+ rrrrrrrrrrrrrrrrrrrrrr
+  rrrrrrrrrrrrrrrrrrrr
+
+
+(r red)
+
+                      bb
+  bbbbbbbb    b      bbb
+  bbbbbbbb    bbb  bbbb
+  bbbbbbbb    bbbbbbbbb
+  bbbbbbbb        bbbb
+                  bbbb
+          b        bb
+       bbbbbbbb
+      bbbbbbbbbb
+       bbbbbbbbb
+        bbbbbbb
+
+(b blue)
+

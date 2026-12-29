@@ -1,0 +1,6 @@
+# expect: E206 FILE:2:4 `f` can end without returning int
+to f(a: flag) -> int
+    if a
+        give 1
+start
+    say f(true)

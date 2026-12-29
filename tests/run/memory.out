@@ -1,0 +1,17 @@
+15 n3 n3x n2 n1x
+n0x note0
+true false true
+bcd1!bcd1
+["q1", "q2"] ["p1"]
+2 3
+Box(items: [["a1tail"], ["z2"]], deep: 5) Box(items: [["a1"], []], deep: none)
+5 false
+[["a1tail"], ["a1tail"]]
+a1a1a1a1a1a1a1a1 a1
+[["r0", "r0", "r1"], ["r1"], ["r0"], ["r1"]]
+t1 note0 n2
+1
+2 n7 n7 n3x
+["s1", none] none true
+["f1", "f1changed", "f1"]
+["f1", "f1changed", "f1", "i0", "i2"]

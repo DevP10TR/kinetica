@@ -1,0 +1,153 @@
+# Register code between the checked program and the code generators, the same as crates/kin/src/kir.rs.
+# Registers and blocks are numbers; a register may be assigned many times.
+use tokens
+use show
+
+# `op` and `mem` are names like Add, SLt or Head; a result of -1 means that there is none.
+kind Ins
+ IInt(d:int,n:int)
+ INum(d:int,x:num)
+ ILit(d:int,i:int)
+ IMov(d:int,a:int)
+ IBin(op:text,d:int,a:int,b:int)
+ # Arithmetic that also tells whether the result did not fit.
+ IOver(op:text,signed:flag,d:int,a:int,b:int,c:int)
+ IUn(op:text,d:int,a:int)
+ ILoad(mem:text,d:int,a:int,off:int)
+ IStore(mem:text,a:int,off:int,v:int)
+ # The address of element `i` of the data at `a`.
+ IElem(d:int,a:int,i:int,size:int)
+ ISlot(d:int,i:int)
+ IAddr(d:int,name:text)
+ ICall(d:int,name:text,v:[int])
+ IRt(d:int,name:text,v:[int])
+ IPtr(d:int,f:int,v:[int])
+ IJmp(b:int)
+ # `cold`: the first block is the unlikely one.
+ IBr(c:int,yes:int,no:int,cold:flag)
+ IRet(d:int)
+ IDead
+
+# `regs` has `i` or `f` for every register, `gives` one of them or `-`. A function that is
+# called from the runtime is `outside`.
+thing Body_(name:text,params:[int]=[],gives:text="-",regs:[text]=[],slots:[int]=[],blocks:[[Ins]]=[],outside:flag=false)
+
+to renumber(v:[int],r:int)->[int]:give v.map(it+r)
+
+to shift_one(d:int,r:int)->int:give d<0?d:d+r
+
+# The instruction with all registers, slots and blocks renumbered.
+to shifted(i:Ins,r:int,s:int,b:int)->Ins
+ match i
+  IInt(d,n):give IInt(d+r,n)
+  INum(d,x):give INum(d+r,x)
+  ILit(d,n):give ILit(d+r,n)
+  IMov(d,a):give IMov(d+r,a+r)
+  IBin(op,d,x,y):give IBin(op,d+r,x+r,y+r)
+  IOver(op,g,d,x,y,c):give IOver(op,g,d+r,x+r,y+r,c+r)
+  IUn(op,d,x):give IUn(op,d+r,x+r)
+  ILoad(m,d,x,o):give ILoad(m,d+r,x+r,o)
+  IStore(m,x,o,y):give IStore(m,x+r,o,y+r)
+  IElem(d,x,y,z):give IElem(d+r,x+r,y+r,z)
+  ISlot(d,x):give ISlot(d+r,x+s)
+  IAddr(d,n):give IAddr(d+r,n)
+  ICall(d,n,v):give ICall(shift_one(d,r),n,renumber(v,r))
+  IRt(d,n,v):give IRt(shift_one(d,r),n,renumber(v,r))
+  IPtr(d,f,v):give IPtr(shift_one(d,r),f+r,renumber(v,r))
+  IJmp(x):give IJmp(x+b)
+  IBr(c,x,y,cold):give IBr(c+r,x+b,y+b,cold)
+  IRet(d):give IRet(shift_one(d,r))
+  IDead:give IDead
+
+to calls_itself(i:Ins,name:text)->flag
+ match i
+  ICall(d,n,v):give n==name
+  else:give false
+
+# Copies a function that calls itself into its own body a few times. Each real
+# call then does the work of several, which matters most for small functions.
+to unrolled(f:Body_)->Body_
+ size=f.blocks.map(it.len).sum
+ out=f
+ repeat 4
+  whole=0
+  calls=0
+  each b in out.blocks
+   whole+=b.len
+   each i in b:if calls_itself(i,f.name):calls+=1
+  if calls==0 or whole+calls*size>1200:break
+  n=out
+  n.blocks=[]
+  repeat out.blocks.len:n.blocks.push([])
+  each at in 0..out.blocks.len
+   cur=at
+   each i in out.blocks[at]
+    match i
+     ICall(d,name,v)
+      if name==f.name:cur=put_inside(mut n,f,cur,d,v)
+      else:n.blocks[cur].push(i)
+     else:n.blocks[cur].push(i)
+  out=n
+ give out
+
+# Puts the body of `f` in the place of a call. Gives the block that goes on after it.
+to put_inside(mut n:Body_,f:Body_,cur:int,d:int,v:[int])->int
+ r=n.regs.len
+ s=n.slots.len
+ b=n.blocks.len
+ n.regs+=f.regs
+ n.slots+=f.slots
+ each k in 0..v.len:n.blocks[cur].push(IMov(r+f.params[k],v[k]))
+ n.blocks[cur].push(IJmp(b))
+ after_it=b+f.blocks.len
+ each code in f.blocks
+  o:[Ins]=[]
+  each i in code
+   match i
+    IRet(x)
+     if d>=0 and x>=0:o.push(IMov(d,r+x))
+     o.push(IJmp(after_it))
+    else:o.push(shifted(i,r,s,b))
+  n.blocks.push(o)
+ n.blocks.push([])
+ give after_it
+
+to numbers(v:[int])->text
+ o=""
+ each n in v:o+=" {n}"
+ give o
+
+to reg_name(d:int)->text:give d<0?"-":text(d)
+
+to bit(v:flag)->text:give v?"1":"0"
+
+to show_ins(i:Ins)->text
+ match i
+  IInt(d,n):give "int {d} {n}"
+  INum(d,x):give "float {d} {num_bits(x)}"
+  ILit(d,n):give "lit {d} {n}"
+  IMov(d,a):give "mov {d} {a}"
+  IBin(op,d,a,b):give "bin {op} {d} {a} {b}"
+  IOver(op,g,d,a,b,c):give "over {op} {bit(g)} {d} {a} {b} {c}"
+  IUn(op,d,a):give "un {op} {d} {a}"
+  ILoad(m,d,a,off):give "load {m} {d} {a} {off}"
+  IStore(m,a,off,v):give "store {m} {a} {off} {v}"
+  IElem(d,a,x,n):give "elem {d} {a} {x} {n}"
+  ISlot(d,s):give "slot {d} {s}"
+  IAddr(d,n):give "addr {d} {n}"
+  ICall(d,n,v):give "call {reg_name(d)}{numbers(v)} : {n}"
+  IRt(d,n,v):give "rt {reg_name(d)}{numbers(v)} : {n}"
+  IPtr(d,f,v):give "callptr {reg_name(d)} {f}{numbers(v)}"
+  IJmp(b):give "jmp {b}"
+  IBr(c,a,b,cold):give "br {c} {a} {b} {bit(cold)}"
+  IRet(d):give "ret {reg_name(d)}"
+  IDead:give "unreachable"
+
+to show_body(f:Body_,mut o:[text])
+ o.push("fun {f.gives} {bit(f.outside)} {f.name}")
+ o.push("regs "+f.regs.join(""))
+ o.push("params"+numbers(f.params))
+ o.push("slots"+numbers(f.slots))
+ each b in f.blocks
+  o.push("block")
+  each i in b:o.push(show_ins(i))

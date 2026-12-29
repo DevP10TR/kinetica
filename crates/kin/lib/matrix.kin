@@ -1,0 +1,49 @@
+# Matrices: lists of rows.
+to identity(n:int)->[[num]]
+ m=[[0.0;n];n]
+ each i in 0..n:m[i][i]=1.0
+ give m
+
+to transposed(m:[[T]])->[[T]]
+ out:[[T]]=[]
+ if m.len==0:give out
+ each c in 0..m[0].len:out.push(m.map(to(row) row[c]))
+ give out
+
+to multiplied(a:[[num]],b:[[num]])->[[num]]
+ t=transposed(b)
+ out:[[num]]=[]
+ each row in a
+  line:[num]=[]
+  each col in t
+   sum=0.0
+   each i in 0..row.len:sum+=row[i]*col[i]
+   line.push(sum)
+  out.push(line)
+ give out
+
+# Solves a x = b; `none` if there is no single answer.
+to solved(a:[[num]],b:[num])->[num]?
+ m=a
+ v=b
+ n=v.len
+ each c in 0..n
+  best=c
+  each r in c..n:if abs(m[r][c])>abs(m[best][c]):best=r
+  if abs(m[best][c])<0.000000000001:give none
+  row=m[c]
+  m[c]=m[best]
+  m[best]=row
+  x=v[c]
+  v[c]=v[best]
+  v[best]=x
+  each r in c+1..n
+   f=m[r][c]/m[c][c]
+   each k in c..n:m[r][k]-=f*m[c][k]
+   v[r]-=f*v[c]
+ c=n-1
+ while c>=0
+  each k in c+1..n:v[c]-=m[c][k]*v[k]
+  v[c]/=m[c][c]
+  c-=1
+ give v

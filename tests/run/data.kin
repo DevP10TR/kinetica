@@ -1,0 +1,50 @@
+kind Kind
+    Plain
+    Sized(w: int, name: text)
+
+thing Item
+    name: text
+    price: num
+    tags: [text]
+    kind: Kind
+    left: int?
+    on: [flag]
+    more: {text: int}
+
+start
+    a = Item(name: "tea \"x\"\n", price: 2.5, tags: ["a", "ż"], kind: Sized(3, "s"), left: none, on: [true, false], more: {"k": 1, "l": 2})
+    text = json.write([a])
+    say text
+    back: [Item]? = json.read(text)
+    if let b = back
+        say b == [a], b[0].kind, b[0].more
+    small: Item? = json.read("\{\"name\": \"n\", \"kind\": \"Plain\", \"left\": 4, \"more\": \{\"z\": 1, \"z\": 5\}, \"extra\": [1]\}")
+    say small
+    wrong: Item? = json.read("\{\"kind\": \"Plain\", \"tags\": [1]\}")
+    say wrong, error()
+    wrong = json.read("\{\"kind\": ")
+    say wrong, error()
+    nums: {int: [num]}? = json.read("\{\"1\": [1, 2.5], \"-2\": []\}")
+    say nums
+    say json.get("\{\"user\": \{\"names\": [\"Ann\", \"Bo\"], \"n\": 1.50\}\}", "user.names.1"), json.get("[1, [2]]", "1"), json.get("[]", "0") ?? error()
+    say json.items("\{\"a\": [\"x\", \{\"b\": 1\}]\}", "a")
+    say json.write(3), json.write("x"), json.write(small == none)
+
+    t = time.read("2024-01-31 10:05", "YYYY-MM-DD hh:mm") ?? 0
+    say time.text(t, "Day, DD Month YYYY, hh:mm:ss")
+    say time.text(time.add(t, 1, "month"), "YYYY-MM-DD hh:mm"), time.text(time.add(t, -1, "year"), "DD.MM.YYYY")
+    say time.text(time.add(t, 90, "days"), "YYYY-MM-DD hh:mm"), time.add(t, 2, "hours") - t
+    say time.part(t, "weekday"), time.part(t, "yearday"), time.now() > t
+    say time.read("31.02.2024", "DD.MM.YYYY"), error()
+
+    s = "Ann <ann@mail.com>, Bo <bo@x.org>"
+    say s.find_all(r"\w+@[\w.]+")
+    if let g = s.groups(r"(\w+)@(\w+)\.(com)")
+        say g
+    say s.replace_all(r"<(\w+)@.*?>", "[$1]"), "2024-05-01".fits(r"\d{4}-\d\d-\d\d"), "x1".fits(r"\d")
+    say "say \"hi\"".replace_all(r"\"", "'")
+
+    say write_bytes("data_test.bin", [0, 255, 10]), read_bytes("data_test.bin"), file_size("data_test.bin")
+    say copy_file("data_test.bin", "data_test.bin"), error()
+    say write_bytes("data_test.bin", [256]), error(), delete_file("data_test.bin"), read_file("data_test.bin"), error()
+    say web.get("nothing"), error()

@@ -1,0 +1,51 @@
+# A terminal app for talking with an AI model, with a look of its own.
+# Here the answers are made up; `kin learn bg` shows how to ask a real model.
+# Run it: kin run agent.kin
+
+const HEX=["M12 2 L21 7 V17 L12 22 L3 17 V7 Z"]
+const FOLDER=["M3 6 h6 l2 2 h10 v11 h-18 z"]
+
+thing Message(who:text,text:text)
+
+to look()
+ kui.style("page","#e6edf3 on #000000 accent #58a6ff")
+ kui.style("bubble","on #161b22 round 20 pad 20")
+ kui.style("bubble You","on #1f3a5f wide 460 right")
+ kui.style("prompt","on #161b22 round 20")
+ kui.style("prompt focus","border #58a6ff")
+ kui.style("button","#e6edf3 on #21262d round 20")
+ kui.style("button over","on #30363d")
+ kui.style("button New talk","white on #1f6feb to #8957e5 wide 180")
+ kui.style("text","#8b949e")
+
+start
+ talk=[Message(who:"You",text:"Make the button blue and explain what you changed."),Message(who:"Kinetica",text:"Done. I changed **one place** in `main.kin`:\n- the color is now `#1f6feb`\n- the corners are round\n\n```diff\n- kui.style(\"button\", \"on gray\")\n+ kui.style(\"button\", \"on blue round 10\")\n```"),]
+ typed=""
+ coming="" # what the model has still to say
+ look()
+ kui.terminal("Kinetica agent")
+ while kui.show()
+  kui.side(210)
+  kui.space(20)
+  kui.text(icon(HEX,"",1)+" KINETICA")
+  if kui.button("New talk"):talk=[]
+  kui.box("on #161b22 round 20 pad 20")
+  kui.text(icon(FOLDER,"",1)+" my project")
+  kui.text("3 files changed")
+  kui.end()
+  kui.end()
+  kui.space(20)
+  each m in talk:kui.bubble(m.who,m.text)
+  kui.steps("edit","Changed main.kin +12 -3",["- old line","+ new line"],false)
+  if coming!=""
+   kui.steps("think","Thinking",[],true)
+   n=min(3,coming.len)
+   talk[talk.len-1].text+=coming[..n]
+   coming=coming[n..coming.len]
+  typed=kui.prompt("Ask anything",typed)
+  kui.status("**model** kinetica-1","+12 -3  ctrl+q")
+  if kui.sent()
+   talk.push(Message(who:"You",text:typed))
+   talk.push(Message(who:"Kinetica",text:""))
+   coming="You wrote **{typed.len()} letters**. This is a made up answer that comes *letter by letter*, as from a real model."
+   typed=""

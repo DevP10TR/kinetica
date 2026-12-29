@@ -1,0 +1,136 @@
+# enum, match, functions as values, sort/map/filter with a small function.
+kind Order
+    New
+    Sent(day: text, boxes: int)
+    Cancelled(why: text?)
+
+kind Shape
+    Circle(r: num)
+    Rect(w: num, h: num)
+    Group(parts: [Shape])
+
+kind Color
+    Red
+    New
+
+thing Item
+    name: text
+    price: num
+    left: int
+
+thing Button
+    label: text
+    action: to(int) -> int
+
+const START = Order.New
+const TEAM = [Color.Red, Color.New]
+
+to words(o: Order) -> text
+    match o
+        New
+            give "packing"
+        Sent(day, n)
+            give "sent {n} on {day}"
+        Cancelled(why)
+            give "cancelled: {why ?? "no reason"}"
+
+to area(s: Shape) -> num
+    match s
+        Circle(r)
+            give 3.0 * r * r
+        Rect(w, h)
+            give w * h
+        Group(parts)
+            give parts.map(area).sum()
+
+to size(n: int) -> text
+    match n
+        0
+            give "none"
+        1, 2
+            give "few"
+        3..10
+            give "some"
+        else
+            give "many"
+
+to double(x: int) -> int
+    give x * 2
+to add_one(x: int) -> int
+    give x + 1
+to twice(f: to(int) -> int, x: int) -> int
+    give f(f(x))
+to price(i: Item) -> num
+    give i.price
+to half(x: num) -> num
+    give x / 2.0
+to hello(s: text)
+    say "hello {s}"
+
+start
+    orders = [Order.New, Sent(day: "Monday", boxes: 2), Cancelled("late"), Cancelled(none), START]
+    each o in orders
+        say words(o), o
+    say orders[0] == New, orders[1] == Sent("Monday", 2), orders[1] == Sent("Monday", 3), TEAM
+    s = Group([Circle(1.0), Rect(2.0, 3.5), Group([Rect(w: 1.0, h: 1.0)])])
+    say area(s), s
+    copy = s
+    s = Circle(2.0)
+    say copy == s, s
+    say [0, 2, 9, 10].map(size)
+    found = 0
+    each o in orders
+        match o
+            Sent(_, n)
+                found += n
+                continue
+            Cancelled
+                break
+            else
+                found += 100
+    say found
+    match "tea"
+        "milk", "tea"
+            say "drink"
+        else
+            say "food"
+    match found > 3
+        true
+            say "yes"
+        false
+            say "no"
+
+    items = [Item(name: "tea", price: 2.5, left: 3), Item(name: "milk", price: 1.25, left: 0), Item(name: "bread", price: 2.0, left: 3)]
+    items.sort(price)
+    say items.map(to(i) i.name)
+    items.sort(to(i) i.name)
+    say items.map(to(i) i.name)
+    items.sort(to(i) -i.left)
+    say items.map(to(i) i.name)
+    limit = 1.5
+    say items.filter(to(i) i.price > limit and i.left > 0).map(to(i) "{i.name}:{i.price * limit}")
+    say items.map(price).sum(), items.map(to(i) i.left).max(), [3, 1].min(), ["b", "a"].min(), items.map(price).max() ?? 0.0
+    none_left: [int] = []
+    say none_left.sum(), none_left.min(), none_left.map(to(x) x + 1)
+    f = double
+    say f(4), twice(f, 3), twice(add_one, 3)
+    f = add_one
+    say f(4)
+    b = Button(label: "x", action: double)
+    say b.action(21)
+    all = {"double": double, "one": add_one}
+    each k, g in all
+        say k, g(10)
+    g: to(num) -> num = half
+    say g(5.0)
+    h = hello
+    h("you")
+    flags = [true, false, true]
+    say flags.map(to(x) not x), flags.filter(to(x) x)
+    each i in 0..2
+        rows = [[3, 1], [2], []].map(to(r) r.len() + i)
+        say rows
+    nested = [[3, 1], [2]].map(to(r) r.map(to(x) x * 10))
+    say nested
+    flags.sort(to(x) x)
+    say flags

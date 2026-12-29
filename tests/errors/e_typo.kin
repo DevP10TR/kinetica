@@ -1,0 +1,4 @@
+# expect: E216 FILE:4:9 unknown name `cuont`
+start
+    count = 1
+    say cuont

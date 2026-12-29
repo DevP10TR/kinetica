@@ -1,0 +1,564 @@
+# Checks calls, and functions as values.
+use tokens
+use tree
+use show
+use types
+use typed
+use names
+use scope
+use lift
+use lines
+use values
+use methods
+
+# Other names that people try.
+const SAID={"println":"say","printf":"say","echo":"say","range":"","int":"parse_int","float":"parse_num","open":"read_file","listdir":"list_dir"}
+const PARALLEL_USE="results = parallel(work, xs)  calls work(x) for every x"
+
+to cut(mut xs:[T],n:int):while xs.len>n:xs.pop()
+
+to call_args(mut c:Check,n:text,ps:[Ty],given:[Arg],at:int)->[TE]
+ if given.len!=ps.len:c.err("E212",at,"`{n}` takes {ps.len} arguments, got {given.len}","{n}({show_types(ps)})")
+ each a in given:if a.changes:c.err("E213",a.e.at,"`{n}` does not change its arguments","remove `mut`")
+ loose=c.loose
+ c.loose=false
+ v:[TE]=[]
+ each i in 0..given.len
+  e=given[i].e
+  if i>=ps.len
+   v.push(c.value(e))
+   continue
+  if not loose or ps[i]!=Num
+   v.push(c.want(e,ps[i]))
+   continue
+  t=c.value(e,Num)
+  if t.ty.is_int:v.push(te(Inline(t.ty==Int?"i2f":"u2f",[t,te(KInt(t.at),Int,t.at)]),Num,t.at))
+  else:v.push(c.fit(t,Num,e))
+ give v
+
+# A call of the runtime. A `!` after the name adds the place in the program.
+to runtime(symbol:text,v:[TE],ty:Ty,at:int)->TE
+ if symbol.ends_with("!"):give te(Rt(symbol[..symbol.len-1],v+[te(KInt(at),Int,at)]),ty,at)
+ give te(Rt(symbol,v),ty,at)
+
+# ---- functions as values ----
+
+# `to(x) ...` that becomes a function of its own.
+to lambda(mut c:Check,names:[Naming],body:Expr,at:int,expect:Ty?)->TE
+ takes:[Ty]=[]
+ gives=Bad
+ wanted=false
+ if let t=expect
+  match t
+   Fn(a,r)
+    takes=a
+    gives=r
+    wanted=true
+   else:wanted=false
+ if wanted and takes.len!=names.len
+  c.err("E212",at,"this function gets {takes.len} values, not {names.len}")
+  give bad(at)
+ name="<fn {spot(at)} {c.name}>"
+ ps:[Ty]=[]
+ each i in 0..names.len
+  n=names[i]
+  if let t=n.of:ps.push(c.env.resolve(t,mut c.out))
+  else if wanted and not takes[i].has_any:ps.push(takes[i])
+  else
+   c.err("E116",n.at,"parameter `{n.name}` needs a type","to({n.name}: int) ...")
+   give bad(at)
+ d=c.within(name,names,ps)
+ sure=wanted and not gives.has_any
+ b=sure and gives!=Nothing?d.want(body,gives):d.value(body)
+ if b.ty==Bad
+  c.out+=d.out
+  give bad(at)
+ if not sure:gives=b.ty
+ give c.closure(mut d,name,ps,gives,[gives==Nothing?Do(b):Return(b)],at)
+
+# A checker for a function inside of this one. It sees the variables around it, as they are now.
+to within(c:Check,name:text,names:[Naming],ps:[Ty])->Check
+ d=checker(c.env,name)
+ d.vars.push(Var(name:"<self>",ty:Int,param:true))
+ own:{text:int}={}
+ each i in 0..names.len
+  n=names[i]
+  d.check_name(n.name,n.at)
+  if own.contains(n.name):d.out.push(twice("parameter `{n.name}`",n.at))
+  own[n.name]=d.vars.len
+  d.fixed[d.vars.len]="a parameter of `fn`"
+  d.vars.push(Var(name:n.name,ty:ps[i],param:true))
+ all:{text:flag}={}
+ each s in c.scopes:each n in s.keys:all[n]=true
+ if c.shell
+  each a in c.added:all[a.name]=true
+  each n in c.env.globals.keys:all[n]=true
+ sorted=all.keys
+ sorted.sort()
+ each n in sorted
+  if n.starts_with("<"):continue
+  if let t=c.find_name(n,0)
+   id=d.new_var(n,t.ty)
+   d.fixed[id]="from the function around this one"
+   d.outer.push(Outer(i: id,k: t.k))
+ d.scopes.push(own)
+ give d
+
+# The checked function as a value, together with the variables that it uses.
+to closure(mut c:Check,mut d:Check,name:text,ps:[Ty],gives:Ty,body:[TS],at:int)->TE
+ if d.out.len>0
+  c.out+=d.out
+  give bad(at)
+ code=d.constants(at)
+ all:[TE]=[]
+ flat_lines(body,mut all)
+ used:{int:flag}={}
+ each x in all
+  i=x.id_in
+  if i>=0:used[i]=true
+ have:[TE]=[]
+ each o in d.outer
+  if not used.contains(o.i)
+   d.vars[o.i].ty=Int
+   continue
+  ty=d.vars[o.i].ty
+  code.push(Set(te(Local(o.i),ty,at),"",te(Captured(have.len),ty,at)))
+  have.push(te(o.k,ty,at))
+ code=d.lifted(code+body)
+ # The value before a dot may be checked twice.
+ inner=d.inner
+ c.inner=c.inner.filter(it.name!=name).filter(to(f) not inner.any(to(g) g.name==f.name))
+ c.inner+=inner
+ c.needs+=d.needs
+ c.inner.push(TFunc(name:name,vars:d.vars,params:1+ps.len,gives:gives,body:code))
+ give te(Closure(name,have),Fn(ps,gives),at)
+
+# Fills the hidden variables for constants.
+to constants(c:Check,at:int)->[TS]
+ o:[TS]=[]
+ each u in c.used
+  t=c.env.built[u.name]
+  o.push(Set(te(Local(u.i),t.ty,at),"",te(Const(u.name,t),t.ty,at)))
+ give o
+
+# Makes every `?` a statement of its own.
+to lifted(mut c:Check,body:[TS])->[TS]
+ if not c.tries:give body
+ l=Lift(vars:c.vars,gives:c.gives)
+ out=l.lift_lines(body)
+ c.vars=l.vars
+ give out
+
+# `it > 2`, written where a function is needed, is `to(it) it > 2`.
+to with_it(c:Check,e:Expr)->Expr?
+ match e.k
+  Lambda:give none
+  else:if c.env.fns.contains("it") or not c.has_it(e):give none
+ # A variable of the program keeps its name; the `it` of an outer function gives way.
+ if let t=c.find_name("it",0)
+  i=t.id_in
+  if i<0 or not c.fixed.contains(i):give none
+ give Expr(k:Lambda([Naming(name:"it",at:e.at)],e),at:e.at,end:e.end)
+
+# Whether parameter `i` of a function takes a function.
+to takes_fn(c:Check,n:text,i:int)->flag
+ if let s=c.env.fns.get(n):if i<s.params.len:give s.params[i].ty.is_fn
+ give false
+
+to args_have_it(c:Check,n:text,given:[Arg],first:int)->flag
+ each i in 0..given.len:if not c.takes_fn(n,i+first) and c.has_it(given[i].e):give true
+ give false
+
+# Whether `it` is meant for this function, and not for one deeper in it.
+to has_it(c:Check,e:Expr)->flag
+ match e.k
+  Name(n):give n=="it"
+  IntLit,NumLit,FlagLit,NoneLit:give false
+  ListLit(v)
+   each x in v:if c.has_it(x):give true
+  Tuple(v)
+   each x in v:if c.has_it(x):give true
+  MapLit(v)
+   each x in v:if c.has_it(x.key) or c.has_it(x.value):give true
+  TextLit(v)
+   each p in v:if let x=p.e:if c.has_it(x):give true
+  FillLit(a,b):give c.has_it(a) or c.has_it(b)
+  Bin(op,a,b):give c.has_it(a) or c.has_it(b)
+  Index(a,b):give c.has_it(a) or c.has_it(b)
+  Pick(a,b,d):give c.has_it(a) or c.has_it(b) or c.has_it(d)
+  Neg(a):give c.has_it(a)
+  Not(a):give c.has_it(a)
+  Try(a):give c.has_it(a)
+  Field(a,n,at):give c.has_it(a)
+  Apply(f,given)
+   if c.has_it(f):give true
+   each a in given:if c.has_it(a.e):give true
+  Lambda(v,b):give v.empty and c.has_it(b)
+  Call(n,given):give c.args_have_it(n,given,0)
+  Method(b,n,at,given):give c.has_it(b) or not EACH.contains(n) and c.args_have_it(n,given,1)
+ give false
+
+# ---- calls by name ----
+
+to call(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?)->TE
+ at=e.at
+ ready=c.ready
+ c.ready=none
+ if let fs=c.env.things.get(n):give c.make_thing(n,fs,given,at)
+ if n=="bg" and given.len==1
+  match given[0].e.k
+   Lambda(v,body)
+    if v.empty
+     f=c.lambda([],body,given[0].e.at,none)
+     match f.ty
+      Fn(ps,r):give te(Inline("bg",[f]),Task(r),at)
+      else:give bad(at)
+   else:at=e.at
+ if let f=c.find_name(n,at)
+  match f.ty
+   Fn(ps,r):give te(CallPtr(f,c.call_args(n,ps,given,at)),r,at)
+   else:at=at
+ mine=c.env.fns.contains(n)
+ builtin=c.env.known(n)
+ if not mine and not builtin and not c.env.builtins.contains(n):if let w=c.which_case(n,at,"",expect):give c.make_case(w,given,at)
+ if builtin
+  each a in given
+   if a.name!=""
+    c.err_fix("E220",a.name_at,"built-in functions take no names",a.name_at,a.e.at,"")
+    give bad(at)
+ if c.env.any.contains(n):give c.call_any(n,given,e,expect,ready)
+ c.expect=expect
+ give c.call_fn(n,n,c.env.fns.get(n),given,e,ready)
+
+# `Point(x: 1, y: 2)`
+to make_thing(mut c:Check,n:text,fs:[Slot],given:[Arg],at:int)->TE
+ v=[bad(at);fs.len]
+ have=[false;fs.len]
+ named=true
+ each a in given
+  name=a.name
+  name_at=a.name_at
+  # `Point(x, y)` is `Point(x: x, y: y)`.
+  if name==""
+   x=a.e.name_in
+   if x!="" and slot_index(fs,x)>=0
+    name=x
+    name_at=a.e.at
+  if name==""
+   named=false
+   i=have.index(false)??-1
+   if i>=0 and given.len==fs.len:c.err_fix("E220",a.e.at,"fields of `{n}` need names",a.e.at,a.e.at,"{fs[i].name}: ")
+   else:c.err("E220",a.e.at,"fields of `{n}` need names","{n}({fs.map("{it.name}: ...").join(", ")})")
+   if i>=0:have[i]=true
+   continue
+  i=slot_index(fs,name)
+  if i<0
+   c.unknown("E218","field",name,name_at,fs.map(it.name))
+   continue
+  if have[i]:c.err("E220",name_at,"field `{name}` is set twice")
+  v[i]=c.want(a.e,fs[i].ty)
+  have[i]=true
+ if let ds=c.env.defaults.get(n)
+  each i in 0..ds.len
+   if let d=ds[i]
+    if not have[i]
+     v[i]=c.want(d,fs[i].ty)
+     have[i]=true
+ left:[text]=[]
+ each i in 0..fs.len:if not have[i]:left.push(fs[i].name)
+ if left.len>0 and named:c.err("E220",at,"`{n}` needs {left.join(", ")}")
+ give te(KThing(v),Ty.Thing(n),at)
+
+# Whether a type fits one with letters.
+to fits_any(any:Ty,t:Ty)->flag
+ m:{text:Ty}={}
+ learn(any,t,mut m)
+ w=any.with(m)
+ give w==t or w.is_opt and w.inside==t
+
+# The letter that is the key of a map in this type.
+to key_letter(t:Ty)->Ty?
+ match t
+  Map(k,v)
+   match k
+    Any:give k
+    else:give v.key_letter
+  List(of):give of.key_letter
+  Opt(of):give of.key_letter
+  else:give none
+
+# Looks at the arguments to find the types, then calls the function made for them.
+to call_any(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?,ready:TE?)->TE
+ at=e.at
+ sig=c.env.fns[n]
+ m:{text:Ty}={}
+ vars=c.vars.len
+ inner=c.inner.len
+ needs=c.needs.len
+ used=c.used.len
+ # Two rounds: a function without a name may need what a later argument tells.
+ each round in 0..2
+  each i in 0..given.len
+   a=given[i]
+   k=a.name==""?i:slot_index(sig.params,a.name)
+   if k<0 or k>=sig.params.len:continue
+   want_it=sig.params[k].ty.with(m)
+   if not want_it.has_any:continue
+   errors=c.out.len
+   ty=Bad
+   if ready!=none and i==0:if let r=ready:ty=r.ty
+   if ready==none or i>0
+    place_type:Ty?=none
+    if want_it.is_fn:place_type=want_it
+    t=c.value(a.e,place_type)
+    ty=t.ty
+   cut(mut c.vars,vars)
+   cut(mut c.inner,inner)
+   cut(mut c.needs,needs)
+   cut(mut c.used,used)
+   if c.out.len>errors
+    if round==1:give bad(at)
+    cut(mut c.out,errors)
+    continue
+   learn(sig.params[k].ty,ty,mut m)
+ if let t=expect:learn(sig.gives,t,mut m)
+ ls=c.env.letters_of(c.env.any[n])
+ if let l=ls.find(not m.contains(it))
+  # Inside of a function for any type, before it is called.
+  if c.env.letters.values.contains(Bad) or given.len!=sig.params.len
+   loose=sig.params.map(to(p) Slot(name:p.name,ty:p.ty.has_any?Bad:p.ty,changes:p.changes))
+   give c.call_fn(n,n,Sig(params:loose,gives:Bad),given,e,ready)
+  c.err("E235",at,"it is not clear what {l} is in `{n}`","an empty list or `none` needs a type: `xs: [int] = []`")
+  give bad(at)
+ name=name_for(n,ls,m)
+ each p in sig.params
+  if let k=p.ty.key_letter
+   t=k.with(m)
+   if not t.key_ok
+    c.err("E225",at,"{t.show} cannot be a map key",KEYS_ARE)
+    give bad(at)
+   break
+ exact=Sig(params:sig.params.map(to(p) Slot(name:p.name,ty:p.ty.with(m),changes:p.changes)),gives:sig.gives.with(m))
+ if not c.needs.any(it.name==name):c.needs.push(Need(name:name,of:n,types:only(m,ls),at:at))
+ give c.call_fn(n,name,exact,given,e,ready)
+
+# Puts the arguments into the order of the parameters; default values fill the gaps.
+to in_order(mut c:Check,n:text,sig:Sig,given:[Arg],at:int)->[Arg]?
+ defaults=c.env.defaults.get(n)
+ if not given.any(it.name!="") and (given.len>=sig.params.len or defaults==none):give given
+ slots:[Arg?]=[none;sig.params.len]
+ more:[Arg]=[]
+ each i in 0..given.len
+  a=given[i]
+  k=i
+  if a.name!=""
+   k=slot_index(sig.params,a.name)
+   if k<0
+    c.unknown("E218","parameter",a.name,a.name_at,sig.params.map(it.name))
+    give none
+   if slots[k]!=none
+    c.err("E220",a.name_at,"`{a.name}` is given twice")
+    give none
+  a.name=""
+  if k>=slots.len:more.push(a)
+  else if slots[k]!=none
+   c.err("E220",a.e.at,"values without a name come first")
+   give none
+  else:slots[k]=a
+ full:[Arg]=[]
+ each i in 0..slots.len
+  if let a=slots[i]
+   full.push(a)
+   continue
+  if let ds=defaults
+   if let d=ds[i]
+    full.push(Arg(e:d))
+    continue
+  c.err("E212",at,"`{n}` needs `{sig.params[i].name}`")
+  give none
+ give full+more
+
+# `n` is the name in the program, `real` the name of the function that is called.
+to call_fn(mut c:Check,n:text,real:text,of:Sig?,given:[Arg],e:Expr,ready:TE?)->TE
+ at=e.at
+ if let sig=of
+  v:[TE]=[]
+  if let full=c.in_order(n,sig,given,at)
+   if not c.pass(n,sig,full,at,ready,mut v):give bad(at)
+  else:give bad(at)
+  give te(Call(real,v),sig.gives,at)
+ expect=c.expect
+ c.expect=none
+ if let b=c.env.builtins.get(n)
+  # `ask()` without a prompt.
+  if n=="ask" and given.empty:give runtime(b.symbol,[te(KText(""),Text,at)],Text,at)
+  a=given
+  # The size of an icon may be left out, and may have its name.
+  if n=="icon"
+   each i in 2..a.len:if a[i].name=="size":a[i].name=""
+   if a.len==2:a.push(Arg(e:Expr(k:IntLit(1),at:at,end:e.end)))
+  give runtime(b.symbol,c.call_args(n,types_of(b.takes),a,at),type_of(b.gives),at)
+ give c.special(n,given,e,expect)
+
+# Checks the arguments of a function of the program.
+to pass(mut c:Check,n:text,sig:Sig,given:[Arg],at:int,before:TE?,mut v:[TE])->flag
+ ps=sig.params
+ ready=before
+ first=ready==none?0:1
+ if given.len!=ps.len
+  u=ps[first..].map("{it.changes?"mut ":""}{it.name}: {it.ty.show}").join(", ")
+  c.err("E212",at,"`{n}` takes {ps.len-first} arguments, got {given.len-first}","{n}({u})")
+ roots:[TK]=[]
+ each i in 0..given.len
+  a=given[i]
+  if i>=ps.len
+   c.value(a.e)
+   continue
+  p=ps[i]
+  if p.changes
+   if not a.changes:c.err_fix("E303",a.e.at,"`{n}` changes `{p.name}`",a.e.at,a.e.at,"mut ")
+   t=bad(at)
+   if let r=ready:t=r
+   else:t=c.value(a.e)
+   ready=none
+   if t.ty==Bad or not c.changeable(t,a.e):continue
+   if let r=t.root_of
+    if roots.contains(r.k):c.err("E304",a.e.at,"the same variable is changed twice in one call")
+    roots.push(r.k)
+   if t.ty!=p.ty and not t.ty.has_bad and not p.ty.has_bad:c.err("E204",a.e.at,"expected {p.ty.show}, got {t.ty.show}")
+   v.push(te(MutArg(t),t.ty,t.at))
+   continue
+  if a.changes:c.err("E213",a.e.at,"`{n}` does not change `{p.name}`","remove `mut`")
+  if let r=ready:v.push(c.fit(r,p.ty,a.e))
+  else:v.push(c.want(a.e,p.ty))
+  ready=none
+ give true
+
+to right_count(mut c:Check,n:text,given:[Arg],k:int,at:int)->flag
+ if given.len==k:give true
+ c.err("E212",at,"`{n}` takes {k} arguments, got {given.len}")
+ give false
+
+# Functions of the language that take several types.
+to special(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?)->TE
+ at=e.at
+ match n
+  "parallel":give c.parallel_value(given,e)
+  "say"
+   v:[TE]=[]
+   each i in 0..given.len
+    if i>0:v.push(te(KText(" "),Text,at))
+    t=c.value(given[i].e)
+    if t.ty==Nothing:c.err("E204",given[i].e.at,"this call returns nothing, so it cannot be printed")
+    v.push(to_text(t,-1))
+   s=te(Concat(v),Text,at)
+   if v.len==0:s=te(KText(""),Text,at)
+   if v.len==1:s=v[0]
+   give te(Rt("print",[s]),Nothing,at)
+  "text"
+   if not c.right_count(n,given,1,at):give bad(at)
+   give to_text(c.value(given[0].e),-1)
+  "int","uint","num"
+   if not c.right_count(n,given,1,at):give bad(at)
+   give c.convert(n,c.value(given[0].e),at)
+  "len"
+   if given.empty:give c.unknown("E219","function",n,at,[])
+   a=given[0].e
+   c.out.push(Problem(code:"E221",at:at,msg:"length is a method",label:"x.len()",fix:[Edit(at:at,end:a.at,text:""),Edit(at:a.end,end:e.end,text:".len()")]))
+   give bad(at)
+  "sqrt","floor"
+   if not c.right_count(n,given,1,at):give bad(at)
+   give te(Inline(n,[c.want(given[0].e,Num)]),Num,at)
+  "pow":give te(Rt("pow",c.call_args(n,[Num,Num],given,at)),Num,at)
+  "abs"
+   if not c.right_count(n,given,1,at):give bad(at)
+   t=c.value(given[0].e,expect)
+   match t.ty
+    Int,Num,Bad:give te(Inline("abs",[t,te(KInt(at),Int,at)]),t.ty,at)
+    else
+     c.err("E211",at,"`abs` does not work on {t.ty.show}")
+     give bad(at)
+  "min","max"
+   if not c.right_count(n,given,2,at):give bad(at)
+   a,b=c.pair(given[0].e,given[1].e,expect)
+   ty=c.arith("-",a,b,given[0].e,given[1].e)
+   give te(Inline(n,[a,b]),ty,at)
+  else
+   each a in given:c.value(a.e)
+   if let good=SAID.get(n)
+    if good=="":c.err("E219",at,"unknown function `{n}`","write `each i in 0..n`")
+    else:c.err_fix("E219",at,"unknown function `{n}`",at,at+n.len,good)
+    give bad(at)
+   all=c.env.fns.keys+c.env.things.keys+c.env.builtins.keys.filter(not it.contains("."))
+   all+=SPECIAL.filter(it!="len")
+   give c.unknown("E219","function",n,at,all)
+
+# `int(x)`, `uint(x)` and `num(x)`
+to convert(mut c:Check,n:text,t:TE,at:int)->TE
+ to_type=plain_type(n)??Int
+ if t.ty==Bad:give te(KInt(0),to_type,at)
+ if t.ty==to_type:give t
+ if t.ty.is_num
+  how="sign"
+  if to_type==Num:how=t.ty==Int?"i2f":"u2f"
+  else if t.ty==Num:how=to_type==Int?"f2i":"f2u"
+  give te(Inline(how,[t,te(KInt(at),Int,at)]),to_type,at)
+ if t.ty==Flag and to_type==Int:give te(Inline("b2i",[t]),Int,at)
+ if t.ty==Text
+  d=Problem(code:"E211",at:at,msg:"`{n}` does not read text",cause:"text may not be a number, so the result is optional")
+  c.out.push(d.repaired(at,at+3,to_type==Num?"parse_num":"parse_int"))
+ else:c.err("E211",at,"cannot convert {t.ty.show} to {n}")
+ give bad(at)
+
+# `parallel(f, xs, more...)`: `f(x, more...)` for every element, on all cores.
+to parallel_value(mut c:Check,given:[Arg],e:Expr)->TE
+ at=e.at
+ f=""
+ a_value=false
+ if given.len>1
+  match given[0].e.k
+   Name(n)
+    f=n
+    a_value=given.len==2 and c.has_name(n)
+   Lambda,Apply,Call,Index,Method:a_value=given.len==2
+   Field(b,n,n_at)
+    m=b.name_in
+    if m!="" and c.env.modules.contains(m):f=n
+   else:f=""
+ if a_value:give c.parallel_with(given,at)
+ if f==""
+  c.err("E227",at,"`parallel` needs a function name and a list",PARALLEL_USE)
+  give bad(at)
+ f_at=given[0].e.at
+ if let sig=c.env.fns.get(f)
+  if c.env.any.contains(f)
+   c.err("E235",f_at,"`{f}` is for any type; `parallel` needs a function with exact types")
+   give bad(at)
+  if let p=sig.params.find(it.changes)
+   c.err("E227",f_at,"`{f}` changes `{p.name}`, so it cannot run in parallel","return the new value instead")
+   give bad(at)
+  if sig.params.len!=given.len-1
+   c.err("E212",at,"`{f}` takes {sig.params.len} arguments, got {given.len-1}",PARALLEL_USE)
+   give bad(at)
+  v:[TE]=[]
+  each i in 0..sig.params.len
+   ty=sig.params[i].ty
+   v.push(c.want(given[i+1].e,i==0?List(ty):ty))
+  give te(Parallel(f,v),sig.gives==Nothing?Nothing:List(sig.gives),at)
+ give c.unknown("E219","function",f,f_at,c.env.fns.keys)
+
+# Any other value that is a function.
+to parallel_with(mut c:Check,given:[Arg],at:int)->TE
+ xs=c.value(given[1].e)
+ if not xs.ty.is_list
+  if xs.ty!=Bad:c.err("E227",given[1].e.at,"`parallel` needs a list, got {xs.ty.show}",PARALLEL_USE)
+  give bad(at)
+ t=xs.ty.inside
+ # What it gives is not known yet.
+ f=c.value(given[0].e,Fn([t],Any("?")))
+ match f.ty
+  Bad:give bad(at)
+  Fn(ps,r):if ps==[t]:give te(Parallel("",[xs,f]),r==Nothing?Nothing:List(r),at)
+  else:f=f
+ c.err("E227",given[0].e.at,"`parallel` needs a function that takes {t.show}, got {f.ty.show}",PARALLEL_USE)
+ give bad(at)

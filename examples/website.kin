@@ -1,0 +1,58 @@
+# A guest book: every visitor sees the entries of all others. No HTML anywhere.
+const SHOWN=50
+
+to visit()
+ name=web.kept("name") # what this browser remembers
+ message=""
+ page_of=0
+ while web.show()
+  web.accent("#e0592a")
+  web.side()
+  web.link("Guest book","/")
+  web.link("About","/about")
+  web.end()
+  if web.path()=="/about"
+   about()
+   continue
+  if web.path()!="/"
+   web.title("There is no such page")
+   web.link("Go to the guest book","/")
+   continue
+  web.refresh(5) # shows new entries of others
+  web.title("Guest book")
+  web.card()
+  name=web.input("Name",name)
+  message=web.area("Message",message,3)
+  if web.button("Sign")
+   if name.trim=="" or message.trim=="":web.message("Write your name and a message")
+   else
+    shared.push("entries","{name.trim().replace("\n", " ").slice(0, 40)}\n{message.trim().slice(0, 500)}")
+    web.keep("name",name)
+    message=""
+    web.message("Thank you!")
+  web.end()
+  entries=shared.list("entries")
+  entries.reverse()
+  web.note("{entries.len()} entries")
+  each e in entries[..min(SHOWN,entries.len)]
+   lines=e.split("\n")
+   web.card()
+   web.heading(lines[0])
+   web.text(lines[1..lines.len].join("\n"))
+   web.end()
+
+to about()
+ web.title("About")
+ web.text("This site is one Kinetica program. The entries are in `guestbook.txt` next to it.")
+ visits=shared.add("visits",0)
+ web.text("Opened **{visits}** times.")
+
+to first_page()
+ shared.add("visits",1)
+ visit()
+
+start
+ if not shared.file("guestbook.txt")
+  say "cannot use guestbook.txt"
+  exit(1)
+ if not web.run(8080,first_page):say "port 8080 is busy"

@@ -1,0 +1,63 @@
+const WIDTH = 20
+
+const HEIGHT = 10
+
+to count_neighbors(board: [int], x: int, y: int) -> int
+    count = 0
+    dy = -1
+    while dy <= 1
+        dx = -1
+        while dx <= 1
+            if dx != 0 or dy != 0
+                nx = (x + dx + WIDTH) % WIDTH
+                ny = (y + dy + HEIGHT) % HEIGHT
+                count += board[ny * WIDTH + nx]
+            dx += 1
+        dy += 1
+    give count
+
+to step(board: [int]) -> [int]
+    next = board
+    each y in 0..HEIGHT
+        each x in 0..WIDTH
+            idx = y * WIDTH + x
+            neighbors = count_neighbors(board, x, y)
+            if board[idx] == 1
+                if neighbors < 2 or neighbors > 3
+                    next[idx] = 0
+            else
+                if neighbors == 3
+                    next[idx] = 1
+    give next
+
+to print_board(board: [int], generation: int)
+    say "Generation {generation}"
+    each y in 0..HEIGHT
+        row = ""
+        each x in 0..WIDTH
+            if board[y * WIDTH + x] == 1
+                row += "#"
+            else
+                row += "."
+        say row
+    say ""
+
+start
+    board: [int] = []
+    each i in 0..(WIDTH * HEIGHT)
+        board.push(0)
+
+    board[0 * WIDTH + 1] = 1
+    board[1 * WIDTH + 2] = 1
+    board[2 * WIDTH + 0] = 1
+    board[2 * WIDTH + 1] = 1
+    board[2 * WIDTH + 2] = 1
+
+    print_board(board, 0)
+
+    board = step(board)
+    print_board(board, 1)
+
+    each i in 0..3
+        board = step(board)
+    print_board(board, 4)

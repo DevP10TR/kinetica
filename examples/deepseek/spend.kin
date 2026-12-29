@@ -1,0 +1,572 @@
+thing Expense
+    ts: int
+    name: text
+    category: text
+    amount: num
+
+thing CategoryTotal
+    name: text
+    amount: num
+
+thing Bar
+    name: text
+    value: num
+    target: num
+    amount: num
+
+to total(xs: [Expense]) -> num
+    s = 0.0
+    each e in xs
+        s += e.amount
+    give s
+
+to month_total(xs: [Expense], month: text) -> num
+    s = 0.0
+    each e in xs
+        if time.text(e.ts, "YYYY-MM") == month
+            s += e.amount
+    give s
+
+to count_expenses(xs: [Expense]) -> int
+    give xs.len()
+
+to sort_newest(xs: [Expense]) -> [Expense]
+    out = xs
+    out.sort(to(e) -e.ts)
+    give out
+
+to filter_expenses(xs: [Expense], query: text) -> [Expense]
+    q = query.trim().lower()
+    if q == ""
+        give xs
+    out: [Expense] = []
+    each e in xs
+        date_text = time.text(e.ts, "YYYY-MM-DD")
+        amount_text = "{e.amount:.2}"
+        hay = "{e.name} {e.category} {date_text} {amount_text}".lower()
+        if hay.contains(q)
+            out.push(e)
+    give out
+
+to category_totals(xs: [Expense]) -> [CategoryTotal]
+    out: [CategoryTotal] = []
+    each e in xs
+        found = -1
+        each i in 0..out.len()
+            if out[i].name == e.category
+                found = i
+        if found >= 0
+            out[found].amount += e.amount
+        else
+            out.push(CategoryTotal(name: e.category, amount: e.amount))
+    out.sort(to(c) -c.amount)
+    give out
+
+to category_names(xs: [Expense]) -> [text]
+    out: [text] = []
+    each e in xs
+        if not out.contains(e.category)
+            out.push(e.category)
+    out.sort()
+    give out
+
+to category_sum(xs: [Expense], name: text) -> num
+    s = 0.0
+    each e in xs
+        if e.category == name
+            s += e.amount
+    give s
+
+to sync_bars(bars: [Bar], names: [text]) -> [Bar]
+    same = bars.len() == names.len()
+    if same
+        each i in 0..bars.len()
+            if bars[i].name != names[i]
+                same = false
+    if same
+        give bars
+    out: [Bar] = []
+    each name in names
+        value = 0.0
+        each b in bars
+            if b.name == name
+                value = b.value
+        out.push(Bar(name: name, value: value, target: 0.0, amount: 0.0))
+    give out
+
+to clean_expenses(raw: [Expense]) -> [Expense]
+    out: [Expense] = []
+    each e in raw
+        name = e.name.trim()
+        cat = e.category.trim()
+        if cat == ""
+            cat = "Other"
+        if name != "" and e.ts > 0 and e.amount > 0.0 and e.amount <= 1000000000.0
+            out.push(Expense(ts: e.ts, name: name, category: cat, amount: e.amount))
+    give out
+
+to load_expenses(path: text) -> [Expense]
+    if let text = read_file(path)
+        raw: [Expense]? = json.read(text)
+        if let xs = raw
+            give clean_expenses(xs)
+        # Keep the damaged file: the next save would write over it.
+        rename_file(path, "{path}.{time.now()}.bad")
+    give []
+
+to save_expenses(path: text, xs: [Expense]) -> flag
+    give write_file(path, json.write(sort_newest(xs)))
+
+test "count expenses"
+    xs = [
+        Expense(ts: 100, name: "tea", category: "Food", amount: 2.5),
+        Expense(ts: 200, name: "bus", category: "Transport", amount: 1.25),
+        Expense(ts: 300, name: "book", category: "Fun", amount: 4.0)
+    ]
+    expect count_expenses(xs) == 3
+    expect count_expenses([]) == 0
+
+test "total adds amounts"
+    xs = [
+        Expense(ts: 100, name: "tea", category: "Food", amount: 2.5),
+        Expense(ts: 200, name: "bus", category: "Transport", amount: 1.25),
+        Expense(ts: 300, name: "book", category: "Fun", amount: 4.0)
+    ]
+    expect total(xs) == 7.75
+    expect total([]) == 0.0
+
+test "month total keeps only that month"
+    t1 = time.read("2026-12-05 12:00:00", "YYYY-MM-DD hh:mm:ss") ?? 0
+    t2 = time.read("2026-12-20 12:00:00", "YYYY-MM-DD hh:mm:ss") ?? 0
+    t3 = time.read("2026-11-20 12:00:00", "YYYY-MM-DD hh:mm:ss") ?? 0
+    xs = [
+        Expense(ts: t1, name: "tea", category: "Food", amount: 2.5),
+        Expense(ts: t2, name: "cake", category: "Food", amount: 5.5),
+        Expense(ts: t3, name: "bus", category: "Transport", amount: 100.0)
+    ]
+    expect month_total(xs, "2026-12") == 8.0
+    expect month_total(xs, "2026-11") == 100.0
+    expect month_total(xs, "2025-01") == 0.0
+
+test "filter finds text in name and category, ignoring case"
+    xs = [
+        Expense(ts: 100, name: "Green Tea", category: "Food", amount: 2.5),
+        Expense(ts: 200, name: "Bus ticket", category: "Transport", amount: 1.25),
+        Expense(ts: 300, name: "Book", category: "Fun", amount: 4.0)
+    ]
+    expect filter_expenses(xs, "tea").len() == 1
+    expect filter_expenses(xs, "FOOD").len() == 1
+    expect filter_expenses(xs, "transport").len() == 1
+    expect filter_expenses(xs, "zzz").len() == 0
+    expect filter_expenses(xs, "  ").len() == 3
+
+test "filter keeps newest first order"
+    xs = [
+        Expense(ts: 300, name: "new tea", category: "Food", amount: 1.0),
+        Expense(ts: 200, name: "old tea", category: "Food", amount: 1.0),
+        Expense(ts: 100, name: "bus", category: "Transport", amount: 1.0)
+    ]
+    found = filter_expenses(xs, "tea")
+    expect found.len() == 2
+    expect found[0].name == "new tea"
+    expect found[1].name == "old tea"
+
+test "sort newest first"
+    xs = [
+        Expense(ts: 100, name: "oldest", category: "Food", amount: 1.0),
+        Expense(ts: 300, name: "newest", category: "Food", amount: 1.0),
+        Expense(ts: 200, name: "middle", category: "Food", amount: 1.0)
+    ]
+    sorted = sort_newest(xs)
+    expect sorted[0].name == "newest"
+    expect sorted[1].name == "middle"
+    expect sorted[2].name == "oldest"
+
+test "category totals add up and sort by amount"
+    xs = [
+        Expense(ts: 100, name: "tea", category: "Food", amount: 2.5),
+        Expense(ts: 200, name: "cake", category: "Food", amount: 3.5),
+        Expense(ts: 300, name: "bus", category: "Transport", amount: 2.0)
+    ]
+    cats = category_totals(xs)
+    expect cats.len() == 2
+    expect cats[0].name == "Food"
+    expect cats[0].amount == 6.0
+    expect cats[1].name == "Transport"
+    expect cats[1].amount == 2.0
+
+test "broken data is cleaned, wrong values dropped"
+    raw = [
+        Expense(ts: 100, name: " tea ", category: "", amount: 2.5),
+        Expense(ts: 0, name: "bad", category: "Food", amount: 3.0),
+        Expense(ts: 200, name: "", category: "Food", amount: 3.0),
+        Expense(ts: 300, name: "neg", category: "Food", amount: -1.0)
+    ]
+    good = clean_expenses(raw)
+    expect good.len() == 1
+    expect good[0].name == "tea"
+    expect good[0].category == "Other"
+
+start
+    data_path = join_path(current_dir(), "expenses.json")
+    expenses = sort_newest(load_expenses(data_path))
+    query = ""
+    mode = "list"
+    selected = 0
+    field = 0
+    f_name = ""
+    f_category = ""
+    f_amount = ""
+    form_msg = ""
+    save_problem = ""
+    pending = Expense(ts: 0, name: "", category: "", amount: 0.0)
+    bars: [Bar] = []
+
+    kui.grid("Expenses")
+    while true
+        w = kui.width()
+        h = kui.height()
+
+        list = filter_expenses(expenses, query)
+
+        if list.len() == 0
+            selected = -1
+        else
+            if selected < 0
+                selected = 0
+            if selected >= list.len()
+                selected = list.len() - 1
+
+        names = category_names(expenses)
+        bars = sync_bars(bars, names)
+        max_target = 0.0
+        each i in 0..bars.len()
+            sum_i = category_sum(list, bars[i].name)
+            bars[i].amount = sum_i
+            if sum_i > max_target
+                max_target = sum_i
+        each i in 0..bars.len()
+            t = 0.0
+            if max_target > 0.0
+                t = bars[i].amount / max_target
+            bars[i].target = t
+            animate bars[i].value to t over 400
+
+        left_w = max(40, min(int(num(w) * 0.6), w - 28))
+        right_x = left_w
+        right_w = w - left_w
+
+        left_active = mode == "list" or mode == "filter"
+        title = "Expenses  {list.len()} / {expenses.len()}"
+        if query != ""
+            shown_title_q = query
+            if shown_title_q.len() > 12
+                shown_title_q = shown_title_q.slice(0, 12)
+            title = "{title}  [{shown_title_q}]"
+        kui.frame(title, 0, 0, left_w, h - 1, left_active)
+        kui.frame("Summary", right_x, 0, right_w, h - 1, false)
+
+        rows: [[text]] = []
+        each e in list
+            date_s = time.text(e.ts, "YYYY-MM-DD")
+            amount_s = "{e.amount:.2}"
+            rows.push([date_s, e.name, e.category, amount_s])
+
+        kui.cells("expenses", 1, 1, left_w - 2, h - 3, ["Date", "Name", "Category", "Amount"], rows, selected)
+
+        if list.len() == 0
+            if query.trim() == ""
+                kui.put(3, 3, "No expenses yet. Press a to add one.", "dim")
+            else
+                kui.put(3, 3, "Nothing matches that filter.", "dim")
+
+        rx = right_x + 2
+        rw = right_w - 4
+        ry = 2
+        kui.put(rx, ry, "TOTAL", "dim")
+        all_total = total(list)
+        total_s = "{all_total:.2}"
+        kui.put(rx, ry + 1, total_s, "bold green")
+
+        kui.put(rx, ry + 3, "THIS MONTH", "dim")
+        now = time.now()
+        month_key = time.text(now, "YYYY-MM")
+        mt = month_total(list, month_key)
+        month_s = "{mt:.2}"
+        kui.put(rx, ry + 4, month_s, "bold cyan")
+
+        cat_label = "BY CATEGORY"
+        if query.trim() != ""
+            cat_label = "BY CATEGORY (shown)"
+        kui.put(rx, ry + 6, cat_label, "dim")
+
+        by = ry + 8
+        max_rows = h - 2 - by
+        show_n = bars.len()
+        if show_n > max_rows
+            show_n = max_rows - 1
+            if show_n < 0
+                show_n = 0
+        bar_x = rx + 10
+        bar_w = rw - 10 - 8
+        if bar_w < 3
+            bar_w = 3
+        if bars.len() == 0
+            kui.put(rx, by, "No expenses yet", "dim")
+        each i in 0..show_n
+            name = bars[i].name
+            if name.len() > 9
+                name = name.slice(0, 9)
+            kui.put(rx, by + i, name.pad_right(10), "yellow")
+            part = bars[i].value
+            if part < 0.0
+                part = 0.0
+            if part > 1.0
+                part = 1.0
+            kui.bar(bar_x, by + i, bar_w, part)
+            v = bars[i].amount
+            val_s = "{v:.2}"
+            kui.put(bar_x + bar_w, by + i, val_s.pad_left(8), "white")
+        if bars.len() > show_n and max_rows > 0
+            rest = bars.len() - show_n
+            kui.put(rx, by + max_rows - 1, "+{rest} more", "dim")
+        if save_problem != ""
+            kui.put(rx, h - 3, save_problem, "bold red")
+
+        kui.fill(0, h - 1, w, 1, "white on blue")
+        if mode == "filter"
+            shown_q = query
+            if shown_q.len() > 38
+                shown_q = shown_q.slice(shown_q.len() - 38, shown_q.len())
+            kui.put(0, h - 1, " Filter: {shown_q}_   enter keep   esc clear   {list.len()} shown", "bold white on blue")
+        else if mode == "add"
+            kui.put(0, h - 1, " Add expense: type, tab/enter next field, esc cancel", "bold white on blue")
+        else if mode == "confirm"
+            kui.put(0, h - 1, " Delete? press y to delete, n or esc to cancel", "bold white on blue")
+        else
+            if query != ""
+                shown_q = query
+                if shown_q.len() > 16
+                    shown_q = shown_q.slice(shown_q.len() - 16, shown_q.len())
+                kui.put(0, h - 1, " up/down   a add   d delete   / edit   esc clear [{shown_q}]   q quit", "bold white on blue")
+            else
+                kui.put(0, h - 1, " up/down choose   a add   d delete   / filter   q quit", "bold white on blue")
+
+        if mode == "add"
+            fw = min(52, w - 4)
+            fh = 10
+            fx = (w - fw) / 2
+            fy = (h - fh) / 2
+            kui.frame("Add expense", fx, fy, fw, fh, true)
+            lx = fx + 2
+            iw = fw - 4
+
+            kui.put(lx, fy + 1, "Name", "bold yellow")
+            show_name = f_name
+            if field == 0
+                show_name = show_name + "_"
+            if show_name.len() > iw - 2
+                show_name = show_name.slice(show_name.len() - (iw - 2), show_name.len())
+            show_name = " " + show_name
+            if field == 0
+                kui.fill(lx, fy + 2, iw, 1, "white on blue")
+                kui.put(lx, fy + 2, show_name.pad_right(iw), "bold white on blue")
+            else
+                kui.put(lx, fy + 2, show_name.pad_right(iw), "white")
+
+            kui.put(lx, fy + 3, "Category", "bold yellow")
+            show_cat = f_category
+            if field == 1
+                show_cat = show_cat + "_"
+            if show_cat.len() > iw - 2
+                show_cat = show_cat.slice(show_cat.len() - (iw - 2), show_cat.len())
+            show_cat = " " + show_cat
+            if field == 1
+                kui.fill(lx, fy + 4, iw, 1, "white on blue")
+                kui.put(lx, fy + 4, show_cat.pad_right(iw), "bold white on blue")
+            else
+                kui.put(lx, fy + 4, show_cat.pad_right(iw), "white")
+
+            kui.put(lx, fy + 5, "Amount", "bold yellow")
+            show_amt = f_amount
+            if field == 2
+                show_amt = show_amt + "_"
+            if show_amt.len() > iw - 2
+                show_amt = show_amt.slice(show_amt.len() - (iw - 2), show_amt.len())
+            show_amt = " " + show_amt
+            if field == 2
+                kui.fill(lx, fy + 6, iw, 1, "white on blue")
+                kui.put(lx, fy + 6, show_amt.pad_right(iw), "bold white on blue")
+            else
+                kui.put(lx, fy + 6, show_amt.pad_right(iw), "white")
+
+            if form_msg != ""
+                kui.put(lx, fy + 7, form_msg, "bold red")
+            else
+                kui.put(lx, fy + 7, "Amount must be a number above 0", "dim")
+            kui.put(lx, fy + 8, "tab/enter next   esc cancel   empty = Other", "dim")
+
+        if mode == "confirm"
+            cw = min(46, w - 4)
+            ch = 6
+            fx = (w - cw) / 2
+            fy = (h - ch) / 2
+            kui.frame("Delete expense", fx, fy, cw, ch, true)
+            lx = fx + 2
+            kui.put(lx, fy + 1, "Delete this expense?", "bold white")
+            p_name = pending.name
+            p_cat = pending.category
+            p_amt = "{pending.amount:.2}"
+            info = "{p_name}   {p_cat}   {p_amt}"
+            if info.len() > cw - 4
+                info = info.slice(0, cw - 4)
+            kui.put(lx, fy + 2, info, "bold yellow")
+            kui.put(lx, fy + 4, "y", "bold green")
+            kui.put(lx + 1, fy + 4, " delete      ", "white")
+            kui.put(lx + 13, fy + 4, "n / esc", "bold green")
+            kui.put(lx + 20, fy + 4, " cancel", "white")
+
+        kui.show()
+        key = kui.next_key()
+
+        if key == "ctrl+c"
+            break
+
+        if mode == "add"
+            if key == "esc"
+                mode = "list"
+                form_msg = ""
+            else if key == "enter" or key == "tab"
+                if field == 0
+                    if f_name.trim() == ""
+                        form_msg = "Name cannot be empty"
+                    else
+                        form_msg = ""
+                        field = 1
+                else if field == 1
+                    form_msg = ""
+                    field = 2
+                else
+                    parsed = parse_num(f_amount.trim())
+                    if let a = parsed
+                        if a > 0.0 and a <= 1000000000.0
+                            cat = f_category.trim()
+                            if cat == ""
+                                cat = "Other"
+                            e = Expense(ts: time.now(), name: f_name.trim(), category: cat, amount: a)
+                            expenses.push(e)
+                            expenses = sort_newest(expenses)
+                            if not save_expenses(data_path, expenses)
+                                save_problem = "Could not save"
+                            else
+                                save_problem = ""
+                            query = ""
+                            selected = 0
+                            mode = "list"
+                            form_msg = ""
+                        else
+                            form_msg = "Amount must be greater than 0"
+                    else
+                        form_msg = "Amount must be a number, like 12.50"
+            else if key == "shift+tab" or key == "up"
+                if field > 0
+                    field -= 1
+                form_msg = ""
+            else if key == "down"
+                if field < 2
+                    field += 1
+                form_msg = ""
+            else if key != ""
+                form_msg = ""
+                if field == 0
+                    f_name = kui.edit(f_name, key)
+                else if field == 1
+                    f_category = kui.edit(f_category, key)
+                else
+                    f_amount = kui.edit(f_amount, key)
+        else if mode == "confirm"
+            if key == "y" or key == "Y"
+                idx = -1
+                each i in 0..expenses.len()
+                    if idx < 0 and expenses[i].ts == pending.ts and expenses[i].name == pending.name and expenses[i].category == pending.category and expenses[i].amount == pending.amount
+                        idx = i
+                if idx >= 0
+                    dropped = expenses.remove(idx)
+                    expenses = sort_newest(expenses)
+                    if not save_expenses(data_path, expenses)
+                        save_problem = "Could not save"
+                    else
+                        save_problem = ""
+                mode = "list"
+            else if key == "n" or key == "N" or key == "esc"
+                mode = "list"
+        else if mode == "filter"
+            if key == "esc"
+                query = ""
+                mode = "list"
+                selected = 0
+            else if key == "enter"
+                mode = "list"
+            else if key == "up"
+                if selected > 0
+                    selected -= 1
+            else if key == "down"
+                if list.len() > 0
+                    if selected < 0
+                        selected = 0
+                    else if selected < list.len() - 1
+                        selected += 1
+            else if key != ""
+                new_q = kui.edit(query, key)
+                if new_q != query
+                    query = new_q
+                    selected = 0
+        else
+            if key == "q"
+                break
+            else if key == "up"
+                if selected > 0
+                    selected -= 1
+            else if key == "down"
+                if list.len() > 0
+                    if selected < 0
+                        selected = 0
+                    else if selected < list.len() - 1
+                        selected += 1
+            else if key == "home"
+                if list.len() > 0
+                    selected = 0
+            else if key == "end"
+                if list.len() > 0
+                    selected = list.len() - 1
+            else if key == "pageup"
+                if selected > 9
+                    selected -= 10
+                else if list.len() > 0
+                    selected = 0
+            else if key == "pagedown"
+                if list.len() > 0
+                    selected = min(selected + 10, list.len() - 1)
+            else if key == "a"
+                mode = "add"
+                field = 0
+                f_name = ""
+                f_category = ""
+                f_amount = ""
+                form_msg = ""
+            else if key == "d"
+                if selected >= 0 and selected < list.len()
+                    pending = list[selected]
+                    mode = "confirm"
+            else if key == "/"
+                mode = "filter"
+            else if key == "esc" and query != ""
+                query = ""
+                selected = 0
+
+        if kui.clicked() and (mode == "list" or mode == "filter")
+            row = kui.row_at("expenses", kui.mouse_x(), kui.mouse_y())
+            if row >= 0 and row < list.len()
+                selected = row
+
+    kui.close()

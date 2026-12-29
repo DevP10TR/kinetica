@@ -1,0 +1,9 @@
+# expect: E204 FILE:9:9 expected to(int) -> int, got to(text)
+to run(f: to(int) -> int)
+    say f(1)
+
+to hello(s: text)
+    say s
+
+start
+    run(hello)

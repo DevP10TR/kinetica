@@ -1,0 +1,108 @@
+thing Task
+    text: text
+    done: flag
+
+to save_tasks(tasks: [Task])
+    out = ""
+    each t in tasks
+        mark = "0"
+        if t.done
+            mark = "1"
+        out += mark + "|" + t.text + "\n"
+    write_file("todo.txt", out)
+
+to load_tasks() -> [Task]
+    tasks: [Task] = []
+    content = read_file("todo.txt") ?? ""
+    each line in content.lines()
+        if line.len() >= 2
+            mark = line.slice(0, 1)
+            body = line.slice(2, line.len())
+            if body.len() > 0
+                if mark == "1"
+                    tasks.push(Task(text: body, done: true))
+                else if mark == "0"
+                    tasks.push(Task(text: body, done: false))
+    give tasks
+
+start
+    tasks = load_tasks()
+    selected = 0
+    adding = false
+    draft = ""
+    bar = 0.0
+    kui.grid("Todo")
+    while true
+        w = kui.width()
+        h = kui.height()
+        total = tasks.len()
+        done_count = 0
+        each t in tasks
+            if t.done
+                done_count += 1
+        target = 0.0
+        if total > 0
+            target = num(done_count) / num(total)
+        animate bar to target over 350
+        rows: [[text]] = []
+        each t in tasks
+            mark = "[ ]"
+            if t.done
+                mark = "[x]"
+            rows.push([mark, t.text])
+        kui.frame("Todo", 0, 0, w, h - 1, true)
+        pct = int(bar * 100.0)
+        kui.put(2, 1, "Progress {done_count}/{total} ({pct}%)", "dim")
+        kui.bar(2, 2, w - 4, bar)
+        kui.cells("tasks", 2, 4, w - 4, h - 7, ["", "Task"], rows, selected)
+        if total == 0 and not adding
+            kui.put(3, 5, "No tasks yet. Press a to add one.", "dim")
+        if adding
+            kui.put(1, h - 1, "New task: " + draft + "_  enter save  esc cancel", "yellow")
+        else
+            kui.put(1, h - 1, "up/down move   a add   space done   d delete   q quit", "dim")
+        kui.show()
+        key = kui.next_key()
+        if adding
+            draft = kui.edit(draft, key)
+            if key == "enter"
+                body = draft.trim()
+                if body.len() > 0
+                    tasks.push(Task(text: body, done: false))
+                    selected = tasks.len() - 1
+                    save_tasks(tasks)
+                adding = false
+                draft = ""
+            else if key == "esc"
+                adding = false
+                draft = ""
+        else
+            if key == "q"
+                break
+            else if key == "a"
+                adding = true
+                draft = ""
+            else if key == "space" or key == " "
+                if selected >= 0 and selected < tasks.len()
+                    tasks[selected].done = not tasks[selected].done
+                    save_tasks(tasks)
+            else if key == "d"
+                if selected >= 0 and selected < tasks.len()
+                    tasks.remove(selected)
+                    if selected >= tasks.len()
+                        selected = tasks.len() - 1
+                    if selected < 0
+                        selected = 0
+                    save_tasks(tasks)
+            else if key == "up" or key == "left" or key == "wheelup"
+                if selected > 0
+                    selected -= 1
+            else if key == "down" or key == "right" or key == "wheeldown"
+                if selected < tasks.len() - 1
+                    selected += 1
+            else if key == "home" or key == "pageup"
+                selected = 0
+            else if key == "end" or key == "pagedown"
+                if tasks.len() > 0
+                    selected = tasks.len() - 1
+    kui.close()

@@ -1,0 +1,66 @@
+# More for text.
+to capital(s:text)->text:give s[..1].upper+s[1..s.len]
+
+to title_case(s:text)->text:give s.split(" ").map(to(w) capital(w)).join(" ")
+
+# Lines of at most `width` columns, broken at spaces.
+to wrapped(s:text,width:int)->[text]
+ out:[text]=[]
+ each line in s.lines
+  now=""
+  each w in line.split(" ")
+   if now!="" and now.columns()+1+w.columns()>width
+    out.push(now)
+    now=w
+   else if now=="":now=w
+   else:now+=" "+w
+  out.push(now)
+ give out
+
+to centered(s:text,width:int)->text
+ left=max((width-s.columns())/2,0)
+ give " ".repeat(left)+s+" ".repeat(max(width-s.columns()-left,0))
+
+to indented(s:text,n:int)->text:give s.lines.map(to(l)" ".repeat(n)+l).join("\n")
+
+# "Zażółć gęślą!" -> "zazolc-gesla", for addresses and file names.
+to slug(s:text)->text
+ plain={"ą":"a","ć":"c","ę":"e","ł":"l","ń":"n","ó":"o","ś":"s","ź":"z","ż":"z","ä":"a","ö":"o","ü":"u","ß":"ss","é":"e","è":"e","á":"a","í":"i","ñ":"n","č":"c","š":"s","ž":"z"}
+ out=""
+ each c in s.lower.chars
+  l=plain.get(c)??c
+  if l.fits("[a-z0-9]+"):out+=l
+  else if not out.ends_with("-") and out!="":out+="-"
+ if out.ends_with("-"):out=out[..out.len-1]
+ give out
+
+# How many letters must change to get from one text to the other.
+to edit_distance(a:text,b:text)->int
+ x=a.chars
+ y=b.chars
+ row=[0;y.len+1]
+ each k in 0..row.len:row[k]=k
+ each i in 0..x.len
+  before=row[0]
+  row[0]=i+1
+  each k in 0..y.len
+   cost=before+1
+   if x[i]==y[k]:cost=before
+   before=row[k+1]
+   row[k+1]=min(cost,min(row[k],before)+1)
+ give row[y.len]
+
+# Rows with columns of equal width; the first row is the head.
+to text_table(rows:[[text]])->text
+ widths:[int]=[]
+ each r in rows
+  each i in 0..r.len
+   if i==widths.len:widths.push(0)
+   widths[i]=max(widths[i],r[i].columns())
+ out:[text]=[]
+ each r in rows
+  line=""
+  each i in 0..r.len:line+=r[i].pad_right(widths[i]+2)
+  out.push(line.trim_end)
+  if out.len==1:out.push(widths.map(to(w)"-".repeat(w)).join("  "))
+ give out.join("\n")

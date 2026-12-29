@@ -1,0 +1,56 @@
+# Tries single parts of the compiler. Each writes the same as the one in Rust; kin.exe itself uses seed.kin.
+#   kin run main.kin tokens FILE     like   kin parts tokens FILE
+#   kin run main.kin tree FILE       like   kin parts tree FILE
+#   kin run main.kin llvm CODE       like   kin parts llvm FILE, from what `kin parts code FILE` wrote
+#   kin run main.kin check FILE      only the errors of these parts
+use tokens
+use parser
+use show
+use llvm
+use desk
+
+to all_tokens(src:text)->text
+ o:[text]=[]
+ each c in chunks_of(src)
+  l=lex(c.text,place(c.line,1),false)
+  if let d=l.bad:o.push(show_problem(d))
+  else:each t in l.out:o.push(show_token(t))
+  o.push("")
+ give o.filter(to(l) l!="").join("\n")+"\n"
+
+to whole_tree(src:text)->text
+ o:[text]=[]
+ each c in chunks_of(src)
+  r=parse_chunk(c)
+  if let d=r.bad:o.push(show_problem(d))
+  else:o.push(show_item(r.item))
+ give o.join("\n")+"\n"
+
+to errors_of(file:text,src:text)->[text]
+ o:[text]=[]
+ each c in chunks_of(src)
+  r=parse_chunk(c)
+  if let d=r.bad:o.push("{d.code} {file}:{spot(d.at)} {d.msg}")
+ give o
+
+start
+ a=args()
+ if a.len<2
+  say "kin run main.kin tokens|tree|llvm|check FILE"
+  exit(2)
+ src=read_file(a[1])??""
+ if src=="" and a[0]!="answer"
+  say "cannot read {a[1]}"
+  exit(2)
+ out=""
+ match a[0]
+  "answer":out=answer(src)
+  "tokens":out=all_tokens(src)
+  "tree":out=whole_tree(src)
+  "llvm":out=write_llvm(read_code(src))
+  else
+   v=errors_of(a[1],src)
+   if v.len==0:v.push("OK")
+   out=v.join("\n")+"\n"
+ if a.len>2:write_file(a[2],out)
+ else:say out[..out.len-1]

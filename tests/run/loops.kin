@@ -1,0 +1,63 @@
+to add(mut a: [num], b: [num], n: int)
+    each i in 0..n
+        a[i] += b[i] * 2.0
+
+to smooth(xs: [int]) -> [int]
+    out = xs
+    each i in 1..xs.len() - 1
+        out[i] = xs[i - 1] + xs[i] + xs[i + 1]
+    give out
+
+to touch(mut n: int) -> int
+    n += 1
+    give n
+
+start
+    a = [1.0; 5]
+    keep = a
+    add(mut a, [1, 2, 3, 4, 5], 5)
+    say a, keep
+    say smooth([1, 2, 3, 4, 5]), smooth([1]), smooth([])
+    flags = [false; 9]
+    old = flags
+    each i in 0..=8
+        flags[i] = i % 3 == 0
+    say flags, old.contains(true), flags.contains(true), flags == old
+    flags.push(true)
+    flags.insert(1, true)
+    flags.reverse()
+    say flags.len(), flags.pop() ?? false, flags.remove(0), flags.slice(0, 3), [true, false]
+    grid = [[0; 4]; 3]
+    each y in 0..3
+        each x in 0..4
+            grid[y][x] = y * 10 + x
+    say grid
+    # Sharing inside the loop must not leak changes into the copies.
+    row = [0, 0]
+    all: [[int]] = []
+    each i in 0..3
+        row[0] = i
+        all.push(row)
+    say all, row
+    k = 0
+    xs = [0; 4]
+    while k < xs.len()
+        xs[k] = touch(mut k) * 10
+        if k > 2
+            xs.push(k)
+        if k > 4
+            break
+    say xs
+    each i in 3..3
+        xs[i + 100] = 1
+    sum = 0
+    each i in 0..2
+        if i > 0
+            sum += xs[i - 1]
+    say sum
+    each f in flags
+        flags[0] = f
+    say flags[0]
+    n = 9223372036854775807
+    each i in n - 1..=n
+        say i

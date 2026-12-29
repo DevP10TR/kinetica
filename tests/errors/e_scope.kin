@@ -1,0 +1,5 @@
+# expect: E216 FILE:5:9 unknown name `x`
+start
+    if true
+        x = 1
+    say x

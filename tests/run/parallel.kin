@@ -1,0 +1,66 @@
+thing Job
+    name: text
+    data: [int]
+    next: Job?
+
+to fib(n: int) -> int
+    if n < 2
+        give n
+    give fib(n - 1) + fib(n - 2)
+
+to work(j: Job, words: [text], m: {text: int}) -> Job
+    out = j
+    out.name += words[j.data.len() % words.len()]
+    out.data.push(m["a"] + j.data[0])
+    give out
+
+to same(j: Job) -> Job
+    give j
+
+to half(x: num, by: num) -> num
+    give x / by
+
+to even(n: int) -> flag
+    give n % 2 == 0
+
+to words(line: text) -> {text: int}
+    m: {text: int} = {}
+    each w in line.split(" ")
+        m[w] = (m.get(w) ?? 0) + 1
+    give m
+
+to nothing(n: int)
+    if n < 0
+        say "never"
+
+to nested(n: int) -> int
+    sum = 0
+    each x in parallel(fib, [n, n + 1, n + 2])
+        sum += x
+    give sum
+
+to find(s: text) -> int?
+    give s.find("x")
+
+start
+    say parallel(fib, [1, 2, 3, 10, 20])
+    jobs: [Job] = []
+    shared = [5, 6]
+    each i in 0..200
+        jobs.push(Job(name: "j{i}", data: shared, next: Job(name: "deep", data: shared, next: none)))
+    r = parallel(work, jobs, ["x", "y", "z"], {"a": 100})
+    say r[0], r[199].name, r.len(), jobs[0].data, shared
+    s = parallel(same, jobs)
+    s[3].name = "changed"
+    shared.push(1)
+    say s == jobs, s[3].name, jobs[3].name, s[4] == jobs[4]
+    say parallel(half, [1.0, 3.0], 2), parallel(even, [1, 2, 3])
+    all: {text: int} = {}
+    each m in parallel(words, ["a b a", "b c", "", "a"])
+        each k, v in m
+            all[k] = (all.get(k) ?? 0) + v
+    say all
+    parallel(nothing, [1, 2, 3])
+    say parallel(nested, [5, 6, 7, 8]), parallel(find, ["axe", "b"])
+    empty: [int] = []
+    say parallel(fib, empty)

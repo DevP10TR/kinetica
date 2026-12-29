@@ -1,0 +1,4 @@
+# expect: E209 FILE:3:9 into what is this read?
+start
+    x = json.read("1")
+    say x

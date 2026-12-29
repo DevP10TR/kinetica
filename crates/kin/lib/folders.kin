@@ -1,0 +1,35 @@
+# Whole folders and archives.
+
+# All files in a folder and the folders in it, with their paths.
+to all_files(folder:text)->[text]
+ out:[text]=[]
+ todo=[folder]
+ while let f=todo.pop()
+  each e in list_dir(f)??[]
+   if e.is_dir:todo.push(join_path(f,e.name))
+   else:out.push(join_path(f,e.name))
+ out.sort()
+ give out
+
+to files_ending(folder:text,end:text)->[text]
+ give all_files(folder).filter(to(f) f.lower.ends_with(end))
+
+to folder_size(folder:text)->int:give all_files(folder).map(to(f) file_size(f)??0).sum
+
+to file_name(path:text)->text:give path.replace("/","\\").split("\\").last??""
+
+# "notes.tar.gz" -> "gz"
+to file_kind(path:text)->text
+ n=file_name(path)
+ if let i=n.find_last("."):give n[i+1..n.len].lower
+ give ""
+
+# A zip of a folder, and back. Windows has the program that does it.
+to zip_folder(folder:text,zip:text)->flag
+ process.run("tar -a -c -f \"{zip}\" -C \"{folder}\" .")
+ give process.code()==0
+
+to unzip(zip:text,folder:text)->flag
+ make_dir(folder)
+ process.run("tar -x -f \"{zip}\" -C \"{folder}\"")
+ give process.code()==0

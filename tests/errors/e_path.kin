@@ -1,0 +1,3 @@
+# expect: E229 FILE:3:45 `a` needs 0 or 1 here
+start
+    draw.icon(0, 0, 24, "red", ["M2 8a2 2 0 5 1 2 -2h16"])

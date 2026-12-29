@@ -1,0 +1,6 @@
+# The compiler as a part of kin.exe, which asks it with a text and gets a text.
+# `kin parts seed` makes the file compiler/kin.seed from this.
+use desk
+
+start
+ kin.host("answer",answer(kin.host("request","")))

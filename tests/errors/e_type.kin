@@ -1,0 +1,3 @@
+# expect: E204 FILE:3:14 expected int, got text
+start
+    x: int = "a"

@@ -1,0 +1,840 @@
+# Tokens to a tree: the second part of the compiler, the same as crates/kin/src/parser.rs.
+# After the first error the parser stands on the last token, so that everything ends by itself.
+use tokens
+use old
+use tree
+
+thing Parser
+ t:[Token]
+ i:int=0
+ depth:int=0
+ # Inside of a body on the line of its head, where `else` belongs to an outer `if`.
+ inline:flag=false
+ bad:Problem?=none
+
+# ---- looking at tokens ----
+
+to now(p:Parser)->Token:give p.t[p.i]
+
+to after(p:Parser)->Token:give p.t[min(p.i+1,p.t.len-1)]
+
+to at_now(p:Parser)->int:give p.t[p.i].at
+
+to end_now(p:Parser)->int:give p.t[p.i].end
+
+to end_before(p:Parser)->int:give p.t[max(p.i,1)-1].end
+
+to is_sort(p:Parser,s:Sort)->flag:give p.t[p.i].sort==s
+
+to is_sign(p:Parser,s:text)->flag:give p.t[p.i].s==s and p.t[p.i].sort==Sign
+
+to is_key(p:Parser,s:text)->flag:give p.t[p.i].s==s and p.t[p.i].sort==Key
+
+to is_word(p:Parser,s:text)->flag:give p.t[p.i].s==s and p.t[p.i].sort==Word
+
+to forward(mut p:Parser):if p.i+1<p.t.len:p.i+=1
+
+to sign_here(mut p:Parser,s:text)->flag
+ if not p.is_sign(s):give false
+ p.forward()
+ give true
+
+to key_here(mut p:Parser,s:text)->flag
+ if not p.is_key(s):give false
+ p.forward()
+ give true
+
+const NOT_FIRST={"=":true,".":true,",":true,":":true,"+=":true,"-=":true,"*=":true,"/=":true,"%=":true,"==":true,"??":true}
+
+# `w` begins a statement here, and is not a variable: `say x`, but not `say = x`.
+to begins(p:Parser,w:text)->flag
+ if not p.is_word(w):give false
+ n=p.after()
+ give not (n.sort==Sign and NOT_FIRST.contains(n.s))
+
+# ---- errors ----
+
+to stop_at(mut p:Parser,d:Problem)
+ if p.bad==none:p.bad=d
+ p.i=p.t.len-1
+
+to words_for(t:Token)->text
+ match t.sort
+  Word,Key,Sign:give "`{t.s}`"
+  Whole:give "`{t.n}`"
+  Real:give "`{short_num(t.x)}`"
+  Quote:give "a string"
+  Line:give "end of line"
+  In:give "extra indentation"
+  Out:give "end of block"
+  Stop:give "end of input"
+
+# `3.0` is written as `3` in errors.
+to short_num(x:num)->text
+ s=text(x)
+ if s.ends_with(".0"):give s[..s.len-2]
+ give s
+
+to missing(mut p:Parser,what:text,hint:text)
+ p.stop_at(Problem(code:"E110",at:p.at_now(),msg:"expected {what}, got {words_for(p.now())}",hint:hint))
+
+to refuse(mut p:Parser,code:text,at:int,msg:text,hint:text)
+ p.stop_at(Problem(code:code,at:at,msg:msg,hint:hint))
+
+to repair(mut p:Parser,code:text,at:int,msg:text,from:int,till:int,new:text,hint:text)
+ p.stop_at(Problem(code:code,at:at,msg:msg,hint:hint,fix:[Edit(at:from,end:till,text:new)]))
+
+to no_colon(mut p:Parser)->flag
+ if p.is_sign(":")
+  p.repair("E112",p.at_now(),"blocks have no `:`",p.at_now(),p.end_now(),"","")
+  give true
+ give false
+
+to need(mut p:Parser,s:text):if not p.sign_here(s):p.missing("`{s}`","")
+
+to name(mut p:Parser,what:text)->Naming
+ t=p.now()
+ if t.sort==Word:p.forward()
+ else if t.sort==Key:p.repair("E111",t.at,"`{t.s}` is a keyword, not {what}",t.at,t.end,t.s+"_","")
+ else:p.missing(what,"")
+ give Naming(name:t.s,at:t.at)
+
+to line_end(mut p:Parser)
+ if p.is_sort(Line):p.forward()
+ else if not p.is_sort(Stop)
+  if p.is_sign("="):p.missing("end of line","use `==` to compare")
+  else:p.missing("end of line","")
+
+to in_block(p:Parser)->flag:give not (p.is_sort(Out) or p.is_sort(Stop))
+
+to block(mut p:Parser)->[Stmt]
+ v:[Stmt]=[]
+ was=p.inline
+ if p.is_sign(":")
+  if p.after().sort==Line
+   p.repair("E112",p.at_now(),"`:` is for a block on the same line",p.at_now(),p.end_now(),"","")
+   give v
+  # `if x < 0: give 0`
+  p.forward()
+  p.inline=true
+  v.push(p.statement())
+  p.inline=was
+  give v
+ if p.is_sign("\{")
+  p.missing("a new line","blocks use indentation")
+  give v
+ p.line_end()
+ if not p.is_sort(In)
+  p.refuse("E113",p.at_now(),"expected an indented block","")
+  give v
+ p.forward()
+ p.inline=false
+ while p.in_block():v.push(p.statement())
+ p.inline=was
+ p.forward()
+ give v
+
+# ---- items of a file ----
+
+# Enters the indented lines of a thing or a kind.
+to fields_of(mut p:Parser,msg:text,hint:text)->flag
+ if p.no_colon():give false
+ p.line_end()
+ if not p.is_sort(In)
+  p.refuse("E113",p.at_now(),msg,hint)
+  give false
+ p.forward()
+ give true
+
+to item(mut p:Parser)->Item
+ t=p.now()
+ next=p.after()
+ if p.is_word("start") and not (next.sort==Sign and next.s=="=")
+  p.forward()
+  if p.is_sign("(")
+   p.missing("a new line","the program is `start` and an indented block below it")
+   give Broken
+  give IsFunction(f:Function(name:"main",at:t.at,params:[],gives:none,body:p.block()))
+ if p.is_word("to")
+  p.forward()
+  n=p.after()
+  bare=not (n.sort==Sign and n.s=="(")
+  if p.i+2<p.t.len
+   z=p.t[p.i+2]
+   bare=bare or z.sort==Sign and z.s==")"
+  if p.is_word("main") or p.is_word("start") and bare
+   p.refuse("E125",t.at,"the program begins with `start`","`start` alone, without `to` and `()`")
+   give Broken
+  give IsFunction(f:p.function())
+ if p.is_word("thing")
+  p.forward()
+  n=p.name("a name for the thing")
+  r=Record(name:n.name,at:n.at,fields:[])
+  # `thing Point(x: int, y: int = 0)`
+  if p.sign_here("(")
+   while not p.is_sign(")")
+    f=p.name("a field name")
+    p.need(":")
+    x=Param(name:f.name,at:f.at,changes:false,of:p.type())
+    if p.sign_here("="):x.start=p.expr()
+    r.fields.push(x)
+    if not p.sign_here(","):break
+   p.need(")")
+   p.line_end()
+   give IsThing(r:r)
+  if not p.fields_of("a thing needs indented fields","name: type"):give Broken
+  while p.in_block()
+   f=p.name("a field name")
+   p.need(":")
+   x=Param(name:f.name,at:f.at,changes:false,of:p.type())
+   if p.sign_here("="):x.start=p.expr()
+   p.sign_here(",")
+   p.line_end()
+   r.fields.push(x)
+  p.forward()
+  give IsThing(r:r)
+ if p.is_word("kind") and next.sort==Word
+  p.forward()
+  n=p.name("a name for the kind")
+  cases:[Variant]=[]
+  # `kind Shape(Dot, Circle(r: num))`
+  if p.sign_here("(")
+   while not p.is_sign(")")
+    cases.push(p.variant())
+    if not p.sign_here(","):break
+   p.need(")")
+   p.line_end()
+   give IsKind(name:n.name,at:n.at,cases:cases)
+  if not p.fields_of("a kind needs indented cases","New  or  Sent(day: text)"):give Broken
+  while p.in_block()
+   cases.push(p.variant())
+   p.sign_here(",")
+   p.line_end()
+  p.forward()
+  give IsKind(name:n.name,at:n.at,cases:cases)
+ if p.key_here("const")
+  n=p.name("a constant name")
+  p.need("=")
+  e=p.expr()
+  p.line_end()
+  give IsConst(name:n.name,at:n.at,e:e)
+ if p.is_word("test") and next.sort==Quote
+  p.forward()
+  p.forward()
+  if next.parts.len!=1 or next.parts[0].code
+   p.refuse("E110",next.at,"a test has a plain name","test \"adds two numbers\"")
+   give Broken
+  give IsFunction(f:Function(name:"test "+next.parts[0].s,at:next.at,params:[],gives:none,body:p.block()))
+ if p.is_word("use")
+  p.forward()
+  give p.use_line()
+ if t.sort==Word
+  if ["def","func","function","fun","define"].contains(t.s)
+   p.repair("E114",t.at,"functions start with `to`, not `{t.s}`",t.at,t.end,"to","")
+  if ["from","include","require"].contains(t.s)
+   p.refuse("E115",t.at,"other files are read with `use name`","built-in functions need no import")
+  if t.s=="class"
+   p.repair("E114",t.at,"use `thing` for data and `to` for behavior",t.at,t.end,"thing","")
+ p.refuse("E114",t.at,"expected `to`, `thing`, `kind`, `const` or `use`, got {words_for(t)}","put statements inside `start`")
+ give Broken
+
+# `Circle(r: num)`
+to variant(mut p:Parser)->Variant
+ c=p.name("the name of a case")
+ v=Variant(name:c.name,at:c.at,fields:[])
+ if p.sign_here("(")
+  while not p.is_sign(")")
+   f=p.name("a field name")
+   if not p.is_sign(":")
+    p.refuse("E116",f.at,"field `{f.name}` needs a type","{c.name}({f.name}: int)")
+   p.need(":")
+   v.fields.push(Naming(name:f.name,at:f.at,of:p.type()))
+   if not p.sign_here(","):break
+  p.need(")")
+ give v
+
+to use_line(mut p:Parser)->Item
+ if p.is_sort(Quote):p.missing("a name","`use shapes` reads shapes.kin")
+ path=""
+ while p.sign_here("..")
+  p.need("/")
+  path+="../"
+ n=p.name("a file name without `.kin`")
+ while p.sign_here("/")
+  path+=n.name+"/"
+  n=p.name("a file name without `.kin`")
+ if p.is_sign("."):p.missing("end of line","a folder is written with `/`: `use lib/shapes`")
+ p.line_end()
+ give IsUse(name:path+n.name,at:n.at)
+
+to function(mut p:Parser)->Function
+ n=p.name("a function name")
+ f=Function(name:n.name,at:n.at,params:[],gives:none,body:[])
+ p.need("(")
+ optional=false
+ while not p.is_sign(")")
+  changes=p.key_here("mut")
+  a=p.name("a parameter name")
+  if not p.is_sign(":"):p.refuse("E116",a.at,"parameter `{a.name}` needs a type","{a.name}: int")
+  p.need(":")
+  x=Param(name:a.name,at:a.at,changes:changes,of:p.type())
+  if p.sign_here("=")
+   x.start=p.expr()
+   optional=true
+  else if optional
+   p.refuse("E110",a.at,"`{a.name}` needs a default value too, or a place before those that have one","")
+  f.params.push(x)
+  if not p.sign_here(","):break
+ p.need(")")
+ if p.sign_here("->")
+  if p.sign_here("(")
+   v=[p.type()]
+   while p.sign_here(","):v.push(p.type())
+   p.need(")")
+   f.gives=v[0]
+   if v.len>1:f.gives=Several(of:v)
+  else:f.gives=p.type()
+ f.body=p.block()
+ give f
+
+to type(mut p:Parser)->Type
+ t=p.simple_type()
+ while true
+  if p.sign_here("?"):t=Maybe(of:t)
+  else if p.sign_here("??"):t=Maybe(of:Maybe(of:t))
+  else:break
+ give t
+
+to simple_type(mut p:Parser)->Type
+ if p.is_word("to")
+  p.forward()
+  p.need("(")
+  v:[Type]=[]
+  while not p.is_sign(")")
+   v.push(p.type())
+   if not p.sign_here(","):break
+  p.need(")")
+  gives:Type?=none
+  if p.sign_here("->"):gives=p.type()
+  give Func(takes:v,gives:gives)
+ if p.is_word("bg")
+  p.forward()
+  of:Type?=none
+  if p.is_sort(Word) or p.is_sign("[") or p.is_sign("\{"):of=p.type()
+  give Later(of:of)
+ if p.sign_here("[")
+  t=p.type()
+  p.need("]")
+  give Many(of:t)
+ if p.sign_here("\{")
+  k=p.type()
+  p.need(":")
+  v=p.type()
+  p.need("\}")
+  give Table(key:k,value:v)
+ end=p.end_now()
+ n=p.name("a type")
+ # `shapes.Point` is the same as `Point`.
+ if p.sign_here(".")
+  end=p.end_now()
+  n=p.name("a type")
+ give Plain(name:n.name,at:n.at,end:end)
+
+# ---- statements ----
+
+to condition(mut p:Parser)->Cond
+ if p.key_here("let")
+  n=p.name("a name")
+  p.need("=")
+  give Cond(name:n.name,at:n.at,e:p.expr())
+ e=p.expr()
+ if p.is_sign("="):p.repair("E117",p.at_now(),"`=` does not compare",p.at_now(),p.end_now(),"==","")
+ give Cond(e:e)
+
+to if_rest(mut p:Parser)->St
+ c=p.condition()
+ yes=p.block()
+ at=p.at_now()
+ if p.is_word("elif"):p.repair("E118",at,"`elif` is written `else if`",at,p.end_now(),"else if","")
+ no:[Stmt]=[]
+ if not p.inline and p.key_here("else")
+  if p.key_here("if"):no=[Stmt(k:p.if_rest(),at:at)]
+  else:no=p.block()
+ give If(c:c,yes:yes,no:no)
+
+to each_line(mut p:Parser)->St
+ p.forward()
+ names=[p.name("a loop variable")]
+ if p.sign_here(","):names.push(p.name("a loop variable"))
+ if not p.key_here("in"):p.missing("`in`","")
+ over=p.span()
+ give Each(names:names,over:over,body:p.block())
+
+to span(mut p:Parser)->Span
+ s=Span(from:p.expr())
+ if p.sign_here(".."):s.till=p.expr()
+ else if p.sign_here("..=")
+  s.till=p.expr()
+  s.all=true
+ give s
+
+to match_lines(mut p:Parser)->St
+ p.forward()
+ e=p.expr()
+ cases:[Case]=[]
+ if not p.fields_of("`match` needs indented cases",""):give Match(e:e,cases:cases)
+ while p.in_block()
+  t=p.now()
+  n=p.after()
+  if p.is_word("case") and n.sort!=Line and n.sort!=Sign
+   p.repair("E110",t.at,"cases need no `case`",t.at,n.at,"","")
+  if p.is_word("_"):p.repair("E110",t.at,"`_` is written `else`",t.at,t.end,"else","")
+  if let c=cases.last:if c.spans.len==0:p.refuse("E110",t.at,"`else` is the last case","")
+  spans:[Span]=[]
+  if not p.key_here("else")
+   spans.push(p.span())
+   while p.sign_here(","):spans.push(p.span())
+  if p.is_sign("->"):p.missing("a new line","the code of a case goes below it, indented")
+  cases.push(Case(at:t.at,spans:spans,body:p.block()))
+ p.forward()
+ give Match(e:e,cases:cases)
+
+const NOT_EXPECT={"=":true,".":true,"+=":true,"-=":true,"*=":true,"/=":true,"%=":true,":":true,",":true,"[":true}
+const SETTERS={"=":"","+=":"+","-=":"-","*=":"*","/=":"/","%=":"%","&=":"&","|=":"|","^=":"^","<<=":"<<",">>=":">>"}
+
+to statement(mut p:Parser)->Stmt
+ t=p.now()
+ n=p.after()
+ if t.sort==In:p.refuse("E102",t.at,"unexpected indentation","")
+ if p.is_key("let"):p.repair("E119",t.at,"variables need no `let`",t.at,n.at,"","")
+ if t.sort==Word and n.sort==Word and ["var","auto","val"].contains(t.s)
+  p.repair("E119",t.at,"variables need no `{t.s}`",t.at,n.at,"","")
+ if p.is_word("to") and n.sort==Word and p.i+2<p.t.len and p.t[p.i+2].sort==Sign and p.t[p.i+2].s=="("
+  p.forward()
+  give Stmt(k:Inside(f:p.function()),at:t.at)
+ if p.key_here("if"):give Stmt(k:p.if_rest(),at:t.at)
+ if p.key_here("while")
+  c=p.condition()
+  b=p.block()
+  if c.name=="":give Stmt(k:While(c:c.e,body:b),at:t.at)
+  # `while let` is `while true` around `if let ... else break`.
+  inner=Stmt(k:If(c:c,yes:b,no:[Stmt(k:Break,at:t.at)]),at:t.at)
+  give Stmt(k:While(c:Expr(k:FlagLit(v:true),at:t.at,end:t.end),body:[inner]),at:t.at)
+ # `repeat 3` counts with a variable that has no name.
+ if p.begins("repeat")
+  p.forward()
+  count=p.expr()
+  over=Span(from:Expr(k:IntLit(n:0),at:t.at,end:t.end),till:count)
+  give Stmt(k:Each(names:[Naming(name:"<repeat>",at:t.at)],over:over,body:p.block()),at:t.at)
+ if p.begins("each"):give Stmt(k:p.each_line(),at:t.at)
+ if p.is_word("match") and (n.sort==Word or n.sort==Whole or n.sort==Quote or n.sort==Key and ["true","false","none"].contains(n.s))
+  give Stmt(k:p.match_lines(),at:t.at)
+ if p.is_word("expect") and n.sort!=Line and not (n.sort==Sign and NOT_EXPECT.contains(n.s))
+  p.forward()
+  e=p.expr()
+  p.line_end()
+  give Stmt(k:Expect(e:e),at:t.at)
+ if p.is_word("animate") and n.sort==Word:give p.animate_line(t)
+ if n.sort==Word and (p.is_word("to") or p.is_word("thing") or p.is_word("kind"))
+  p.refuse("E114",t.at,"functions and structs go at the top level","")
+ if p.sign_here("$")
+  e=p.expr()
+  p.line_end()
+  give Stmt(k:Do(e:Expr(k:Call(name:"$",args:[Arg(e:e)]),at:t.at,end:p.end_before())),at:t.at)
+ if p.begins("say"):give p.say_line(t)
+ k=p.short_line()
+ p.line_end()
+ give Stmt(k:k,at:t.at)
+
+# `animate x to 40.0 over 300` moves x a little on every frame.
+to animate_line(mut p:Parser,t:Token)->Stmt
+ p.forward()
+ target=p.expr()
+ given=[Arg(e:target)]
+ each w in ["to","over"]
+  if p.is_word(w):p.forward()
+  else:p.missing("`{w}`","animate x to 40.0 over 300")
+  given.push(Arg(e:p.expr()))
+ p.line_end()
+ screen_name=Expr(k:Name(name:"kui"),at:t.at,end:t.end)
+ move=Expr(k:Method(e:screen_name,name:"move",name_at:target.at,args:given),at:t.at,end:t.end)
+ give Stmt(k:Set(target:target,of:none,op:"",value:move),at:t.at)
+
+to say_line(mut p:Parser,t:Token)->Stmt
+ p.forward()
+ given:[Arg]=[]
+ if p.is_sign("(") and p.all_in_brackets()
+  p.forward()
+  given=p.arguments()
+ else if not p.is_sort(Line)
+  given.push(Arg(e:p.expr()))
+  while p.sign_here(","):given.push(Arg(e:p.expr()))
+ end=p.end_before()
+ p.line_end()
+ give Stmt(k:Do(e:Expr(k:Call(name:"say",args:given),at:t.at,end:end)),at:t.at)
+
+# `say(a, b)` is fine too, but in `say (a + b) * 2` the brackets belong to the value.
+to all_in_brackets(p:Parser)->flag
+ n=0
+ each i in p.i..p.t.len
+  t=p.t[i]
+  if t.sort==Sign
+   if t.s=="(" or t.s=="[" or t.s=="\{":n+=1
+   else if t.s==")" or t.s=="]" or t.s=="\}":n-=1
+  if n==0
+   z=p.t[min(i+1,p.t.len-1)].sort
+   give z==Line or z==Stop
+ give false
+
+to short_line(mut p:Parser)->St
+ if p.begins("give")
+  p.forward()
+  if p.is_sort(Line):give Give(e:none)
+  give Give(e:p.values)
+ if p.key_here("break"):give Break
+ if p.key_here("continue"):give Continue
+ target=p.expr()
+ if p.is_sign(",")
+  v=[target]
+  while p.sign_here(","):v.push(p.expr())
+  names:[Naming]=[]
+  each e in v
+   match e.k
+    Name(s):names.push(Naming(name:s,at:e.at))
+    else:p.refuse("E110",e.at,"several results go into plain names","a, b = f()")
+  p.need("=")
+  give Unpack(names:names,e:p.values)
+ of:Type?=none
+ if p.is_sign(":")
+  if p.after().sort==Line:p.no_colon()
+  p.forward()
+  of=p.type()
+ if p.is_sort(Sign)
+  if let op=SETTERS.get(p.now().s)
+   p.forward()
+   give Set(target:target,of:of,op:op,value:p.expr())
+ if of!=none:p.missing("`=` and a value","")
+ give Do(e:target)
+
+# One value, or several with commas.
+to values(mut p:Parser)->Expr
+ e=p.expr()
+ if not p.is_sign(","):give e
+ v=[e]
+ while p.sign_here(","):v.push(p.expr())
+ give Expr(k:Tuple(items:v),at:e.at,end:p.end_before())
+
+# ---- values ----
+
+to deeper(mut p:Parser,at:int)->flag
+ p.depth+=1
+ if p.depth>200
+  p.refuse("E110",at,"expression is nested too deeply","")
+  give false
+ give true
+
+to expr(mut p:Parser)->Expr
+ if not p.deeper(p.at_now()):give Expr(k:NoneLit,at:0,end:0)
+ e=p.binary(1)
+ if p.sign_here("?")
+  yes=p.expr()
+  if not p.sign_here(":")
+   p.missing("`:`","`x > 0 ? \"yes\" : \"no\"`; to end at `none` before more of a value: `(f()?) - 1`")
+  no=p.expr()
+  e=Expr(k:Pick(c:e,yes:yes,no:no),at:e.at,end:no.end)
+ p.depth-=1
+ give e
+
+# Whether `or` goes on with one more value for `is`: a plain one, and nothing is done with it.
+to more_is(p:Parser)->flag
+ if not p.is_key("or"):give false
+ n=p.i+2
+ a=p.after()
+ b=p.t[min(p.i+2,p.t.len-1)]
+ c=p.t[min(p.i+3,p.t.len-1)]
+ if a.sort==Sign and a.s=="-" and (b.sort==Whole or b.sort==Real):n=p.i+3
+ else if a.sort==Word and big_letter(a.s) and b.sort==Sign and b.s=="." and c.sort==Word:n=p.i+4
+ else if not (a.sort==Quote or a.sort==Whole or a.sort==Real or a.sort==Key and ["true","false","none"].contains(a.s))
+  give false
+ z=p.t[min(n,p.t.len-1)]
+ if z.sort==Sign:give [")","]","\}",",",":","?","??"].contains(z.s)
+ give z.sort==Line or z.sort==Stop or z.sort==Key
+
+to big_letter(s:text)->flag
+ c=s[..1]
+ give c!=c.lower
+
+to free(e:Expr)->flag
+ match e.k
+  Name,IntLit:give true
+  Field(b,_,_):give free(b)
+  Index(a,b):give free(a) and free(b)
+  else:give false
+
+# `x is "a" or "b"` is `x == "a" or x == "b"`, but looks at `x` only once if that is work.
+to is_rest(mut p:Parser,l:Expr)->Expr
+ no=p.key_here("not")
+ v=[p.binary(6)]
+ while p.more_is()
+  p.forward()
+  v.push(p.binary(6))
+ end=v[v.len-1].end
+ e=Expr(k:Bin(op:"==",a:l,b:v[0]),at:l.at,end:end)
+ if v.len==1 or free(l)
+  each i in 1..v.len
+   next=Expr(k:Bin(op:"==",a:l,b:v[i]),at:l.at,end:end)
+   e=Expr(k:Bin(op:"or",a:e,b:next),at:l.at,end:end)
+ else
+  all=Expr(k:ListLit(items:v),at:l.at,end:end)
+  e=Expr(k:Method(e:all,name:"contains",name_at:l.at,args:[Arg(e:l)]),at:l.at,end:end)
+ if no:give Expr(k:Not(e:e),at:l.at,end:end)
+ give e
+
+# How strongly an operator holds its values; `not` stands between `and` and `==`.
+const POWER={"??":1,"or":2,"and":3,"==":5,"!=":5,"<":5,"<=":5,">":5,">=":5,"|":6,"^":7,"&":8,"<<":9,">>":9,"+":10,"-":10,"*":11,"/":11,"%":11}
+
+to power(p:Parser)->int
+ t=p.t[p.i]
+ if t.sort==Sign or t.sort==Key:give POWER.get(t.s)??0
+ give 0
+
+to binary(mut p:Parser,level:int)->Expr
+ if level<=4 and p.is_key("not")
+  at=p.at_now()
+  p.forward()
+  e=p.binary(4)
+  give p.more(Expr(k:Not(e:e),at:at,end:e.end),level,4)
+ give p.more(p.unary(),level,99)
+
+# Takes the operators that follow. Those stronger than `most` cannot stand here.
+to more(mut p:Parser,first:Expr,level:int,most:int)->Expr
+ l=first
+ limit=most
+ while true
+  if level<=5 and limit>5 and p.is_word("is")
+   p.forward()
+   l=p.is_rest(l)
+   limit=4
+  n=p.power()
+  if n==0 or n<level or n>limit:give l
+  if n==5 and limit==5
+   p.refuse("E120",p.at_now(),"comparisons cannot be chained","write `a <= x and x <= b`")
+   give l
+  op=p.now().s
+  p.forward()
+  r=p.binary(n+1)
+  l=Expr(k:Bin(op:op,a:l,b:r),at:l.at,end:r.end)
+  limit=n
+ give l
+
+to unary(mut p:Parser)->Expr
+ at=p.at_now()
+ if p.sign_here("~")
+  e=p.unary()
+  give Expr(k:Method(e:e,name:"~",name_at:at,args:[]),at:at,end:e.end)
+ if p.sign_here("-")
+  if not p.deeper(at):give Expr(k:NoneLit,at:at,end:at)
+  e=p.unary()
+  p.depth-=1
+  give Expr(k:Neg(e:e),at:at,end:e.end)
+ e=p.atom()
+ while true
+  # `f()?`, where no value follows; else it is `c ? a : b`.
+  if p.is_sign("?") and not p.value_follows()
+   p.forward()
+   e=Expr(k:Try(e:e),at:at,end:p.end_before())
+  else if p.is_sign("(") and p.closed_here()
+   p.forward()
+   e=Expr(k:Apply(f:e,args:p.arguments()),at:at,end:p.end_before())
+  else if p.sign_here(".")
+   n=p.name("a field or method name")
+   k=Ex.Field(e:e,name:n.name,name_at:n.at)
+   if p.sign_here("("):k=Method(e:e,name:n.name,name_at:n.at,args:p.arguments())
+   e=Expr(k:k,at:at,end:p.end_before())
+  else if p.sign_here("[")
+   here=p.at_now()
+   i=Expr(k:IntLit(n:0),at:here,end:here)
+   if not (p.is_sign("..") or p.is_sign("..=")):i=p.expr()
+   if p.is_sign(":")
+    p.repair("E121",p.at_now(),"a part is written with `..`",p.at_now(),p.end_now(),"..","")
+   # `s[2..5]`, `s[2..]` and `s[..5]` are `s.slice(from, to)`.
+   with=p.is_sign("..=")
+   if with or p.is_sign("..")
+    dots=p.at_now()
+    p.forward()
+    till=Expr(k:IntLit(n:9223372036854775807),at:here,end:here)
+    if with or not p.is_sign("]"):till=p.expr()
+    if with
+     one=Expr(k:IntLit(n:1),at:here,end:here)
+     till=Expr(k:Bin(op:"+",a:till,b:one),at:till.at,end:till.end)
+    p.need("]")
+    e=Expr(k:Method(e:e,name:"slice",name_at:dots,args:[Arg(e:i),Arg(e:till)]),at:at,end:p.end_before())
+    continue
+   p.need("]")
+   e=Expr(k:Index(e:e,i:i),at:at,end:p.end_before())
+  else:give e
+ give e
+
+# Whether the token after the next one begins a value.
+to value_follows(p:Parser)->flag
+ n=p.after()
+ match n.sort
+  Word:give n.s!="is"
+  Whole,Real,Quote:give true
+  Key:give n.s is "true" or "false" or "none" or "not"
+  Sign:give n.s is "(" or "[" or "\{" or "-" or "~"
+  else:give false
+
+# Whether a bracket ends right here: `fs[0](3)` and `f(1)(2)`.
+to closed_here(p:Parser)->flag
+ if p.i==0:give false
+ t=p.t[p.i-1]
+ give t.sort==Sign and (t.s==")" or t.s=="]") and t.end==p.at_now()
+
+to arguments(mut p:Parser)->[Arg]
+ v:[Arg]=[]
+ while not p.is_sign(")")
+  a=Arg(e:Expr(k:NoneLit,at:0,end:0))
+  a.changes=p.key_here("mut")
+  n=p.after()
+  if p.is_sort(Word) and n.sort==Sign
+   if n.s==":"
+    a.name=p.now().s
+    a.name_at=p.at_now()
+    p.forward()
+    p.forward()
+   else if n.s=="=":p.repair("E122",n.at,"named arguments use `:`",n.at,n.end,":","")
+  a.e=p.expr()
+  v.push(a)
+  if not p.sign_here(","):break
+ p.need(")")
+ give v
+
+const OTHER_WORDS={"True":"true","False":"false","None":"none","null":"none","nil":"none"}
+
+to atom(mut p:Parser)->Expr
+ t=p.now()
+ p.forward()
+ k:Ex=NoneLit
+ match t.sort
+  Whole:k=IntLit(n:t.n)
+  Real:k=NumLit(x:t.x)
+  Quote:k=p.text_parts(t)
+  Word:give p.word_atom(t)
+  Key
+   if t.s=="true" or t.s=="false":k=FlagLit(v:t.s=="true")
+   else if t.s!="none":p.refuse("E110",t.at,"expected a value, got `{t.s}`","")
+  Sign:give p.sign_atom(t)
+  else:p.refuse("E110",t.at,"expected a value, got {words_for(t)}","")
+ give Expr(k:k,at:t.at,end:t.end)
+
+to word_atom(mut p:Parser,t:Token)->Expr
+ if t.s=="to" and p.sign_here("(")
+  names:[Naming]=[]
+  while not p.is_sign(")")
+   n=p.name("a name")
+   if p.sign_here(":"):n.of=p.type()
+   names.push(n)
+   if not p.sign_here(","):break
+  p.need(")")
+  if p.is_sort(Line)
+   p.missing("a value","`xs.sort(to(x) x.price)`; longer code goes into a function with a name")
+  b=p.expr()
+  give Expr(k:Lambda(names:names,body:b),at:t.at,end:b.end)
+ # `bg work(x)` is `bg(to() work(x))`: it runs in the background.
+ if t.s=="bg" and p.is_sort(Word) and not p.is_word("is")
+  e=p.unary()
+  f=Expr(k:Lambda(names:[],body:e),at:e.at,end:e.end)
+  give Expr(k:Call(name:"bg",args:[Arg(e:f)]),at:t.at,end:e.end)
+ # `ask "Name? "`, and `to() say "x"` as a short function.
+ if (t.s=="ask" or t.s=="say") and not (p.is_sort(Sign) or p.is_sort(Line) or p.is_sort(Stop))
+  e=p.expr()
+  give Expr(k:Call(name:t.s,args:[Arg(e:e)]),at:t.at,end:e.end)
+ if let good=OTHER_WORDS.get(t.s)
+  p.repair("E123",t.at,"`{t.s}` is written `{good}`",t.at,t.end,good,"")
+ if p.sign_here("(")
+  given=p.arguments()
+  give Expr(k:Call(name:t.s,args:given),at:t.at,end:p.end_before())
+ give Expr(k:Name(name:t.s),at:t.at,end:t.end)
+
+to sign_atom(mut p:Parser,t:Token)->Expr
+ k:Ex=NoneLit
+ if t.s=="("
+  e=p.expr()
+  p.need(")")
+  give Expr(k:e.k,at:t.at,end:p.end_before())
+ if t.s=="["
+  v:[Expr]=[]
+  while not p.is_sign("]")
+   v.push(p.expr())
+   if v.len==1 and p.sign_here(";")
+    n=p.expr()
+    p.need("]")
+    give Expr(k:FillLit(item:v[0],count:n),at:t.at,end:p.end_before())
+   if not p.sign_here(","):break
+  p.need("]")
+  k=ListLit(items:v)
+ else if t.s=="\{"
+  v:[Entry]=[]
+  while not p.is_sign("\}")
+   key=p.expr()
+   p.need(":")
+   v.push(Entry(key:key,value:p.expr()))
+   if not p.sign_here(","):break
+  p.need("\}")
+  k=MapLit(items:v)
+ else if t.s=="+":p.refuse("E110",t.at,"expected a value, got `+`","there is no `++`; use `x += 1`")
+ else:p.refuse("E110",t.at,"expected a value, got `{t.s}`","")
+ give Expr(k:k,at:t.at,end:p.end_before())
+
+to text_parts(mut p:Parser,t:Token)->Ex
+ v:[Piece]=[]
+ each part in t.parts
+  if not part.code
+   v.push(Piece(s:part.s))
+   continue
+  l=lex(part.s,part.at,true)
+  if let d=l.bad
+   p.stop_at(d)
+   break
+  q=Parser(t:l.out,depth:p.depth+1)
+  e=q.expr()
+  if not q.is_sort(Stop):q.missing("`\}`","")
+  if let d=q.bad
+   p.stop_at(d)
+   break
+  v.push(Piece(e:e,digits:part.digits))
+ give TextLit(parts:v)
+
+# ---- files ----
+
+# A top-level piece of a file and the line where it starts.
+thing Chunk(text:text,line:int)
+
+to chunks_of(src:text)->[Chunk]
+ out:[Chunk]=[]
+ n=0
+ lines=src.split("\n")
+ each l in lines
+  n+=1
+  if n==lines.len and l=="":break
+  whole=l
+  if n<lines.len:whole+="\n"
+  first=l[..1]
+  begins_here=is_letter(first) or first=="_" or first=="@"
+  if begins_here or out.len==0
+   if out.len==0 and not begins_here and (first=="#" or l.trim==""):continue
+   out.push(Chunk(text:"",line:n))
+  out[out.len-1].text+=whole
+ give out
+
+thing Parsed(item:Item=Item.Broken,bad:Problem?=none)
+
+to parse_chunk(c:Chunk)->Parsed
+ l=lex(c.text,place(c.line,1),false)
+ if l.bad!=none:give Parsed(bad:l.bad)
+ if let d=old_words(l.out):give Parsed(bad:d)
+ p=Parser(t:l.out)
+ it=p.item()
+ if p.bad==none and not p.is_sort(Stop):p.missing("a new item","")
+ give Parsed(item:it,bad:p.bad)

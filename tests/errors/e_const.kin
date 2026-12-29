@@ -1,0 +1,5 @@
+# expect: E301 FILE:5:5 `XS` is a constant and cannot be changed
+const XS = [1]
+
+start
+    XS.push(2)

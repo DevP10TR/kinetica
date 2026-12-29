@@ -1,0 +1,24 @@
+# A desktop app from ready parts. Run it: kin run todo.kin
+
+start
+ todos=["buy milk","call Ann"]
+ text=""
+ chosen=0
+ dark=true
+ kui.open("Todo",640,420)
+ while kui.show() # draws a frame; false when the window is closed
+  if dark:kui.theme("dark")
+  else:kui.theme("light")
+  kui.side(170) # a column on the left, until `end`
+  kui.title("Todo")
+  dark=kui.toggle("Dark",dark)
+  kui.end()
+  kui.row() # next to each other, until `end`
+  text=kui.input("What to do",text)
+  if kui.button("Add") and text!=""
+   todos.push(text)
+   text=""
+   kui.message("Added") # shown at the bottom for 3 seconds
+  kui.end()
+  chosen=kui.list("todos",todos,chosen,200)
+  if kui.button("Remove") and chosen<todos.len:todos.remove(chosen)

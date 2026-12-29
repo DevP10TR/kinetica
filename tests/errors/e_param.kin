@@ -1,0 +1,5 @@
+# expect: E301 FILE:3:5 `xs` is a parameter and cannot be changed
+to f(xs: [int])
+    xs.push(1)
+start
+    f([1])

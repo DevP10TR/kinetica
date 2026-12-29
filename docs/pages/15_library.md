@@ -1,0 +1,49 @@
+# Library, databases and packages
+Many functions are always there. More of them wait in modules: write `use` at the top.
+```kin
+use lists
+use stats
+
+start
+    words = "to be or not to be".split(" ")
+    say words.tally()
+    say mean([1.0, 2.0, 6.0])
+```
+| Module | What is in it |
+|---|---|
+| `lists` | groups, counting, pieces, shuffling, combinations, a queue by importance |
+| `maths` | primes, factors, angles, numbers in other bases |
+| `stats` | mean, median, deviation, correlation |
+| `texts` | wrapping, tables, slugs, how different two texts are |
+| `csv` | tables of spreadsheets, settings files |
+| `folders` | all files in a folder, zip |
+| `matrix` | multiplying matrices, solving equations |
+| `big` | whole numbers of any size |
+
+All functions: `kin learn library`.
+
+## A database
+A database is one file. Inside works SQLite, which is a part of Windows, so there is nothing to install.
+```kin
+start
+    b = db.open("people.db") ?? -1
+    if b < 0
+        say error()
+        exit(1)
+    db.run(b, "create table if not exists people (name text, age integer)", [])
+    db.run(b, "insert into people values (?, ?)", ["Ann", "30"])
+    each row in db.rows(b, "select name, age from people where age > ?", ["20"]) ?? []
+        say row[0], row[1]
+    db.close(b)
+```
+Always give values through `?`. Then nobody can change the command by writing something strange into a field.
+Rows become things with `db.json` and `json.read`: `kin learn db`. A whole program: `examples/expenses.kin`.
+
+## Packages
+A package is a folder with Kinetica files that somebody else can use:
+```
+kin add ../shapes
+kin add https://github.com/NAME/PROJECT
+```
+Then write `use shapes`. The files lie in the folder `packages`, and `packages.txt` remembers where they came from. `kin add` alone brings back what is missing, `kin remove shapes` takes one away.
+A package is a program of another person. Read it before you run it.

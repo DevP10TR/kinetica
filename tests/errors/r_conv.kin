@@ -1,0 +1,4 @@
+# expect: R04 FILE:4:9 the number does not fit in the new type
+start
+    x = -1
+    say uint(x)

@@ -1,0 +1,52 @@
+const MODULUS = 2147483647
+
+const MULTIPLIER = 48271
+
+const NUM_SEEDS = 24
+
+const THROWS_PER_SEED = 200000
+
+thing Stats
+    count: int
+    total: num
+    total_sq: num
+
+to next_state(state: int) -> int
+    give (state * MULTIPLIER) % MODULUS
+
+to simulate(seed: int) -> Stats
+    state = seed
+    total = 0.0
+    total_sq = 0.0
+    each t in 0..THROWS_PER_SEED
+        state = next_state(state)
+        roll = (state * 6) / MODULUS + 1
+        value = num(roll)
+        total += value
+        total_sq += value * value
+    give Stats(count: THROWS_PER_SEED, total: total, total_sq: total_sq)
+
+start
+    seeds: [int] = []
+    each i in 1..=NUM_SEEDS
+        seeds.push(i)
+
+    results = parallel(simulate, seeds)
+
+    count = 0
+    total = 0.0
+    total_sq = 0.0
+    each r in results
+        count += r.count
+        total += r.total
+        total_sq += r.total_sq
+
+    n = num(count)
+    mean = total / n
+    variance = total_sq / n - mean * mean
+    if variance < 0.0
+        variance = 0.0
+    std_dev = sqrt(variance)
+
+    say "mean: {mean:.6}"
+    say "std dev: {std_dev:.6}"

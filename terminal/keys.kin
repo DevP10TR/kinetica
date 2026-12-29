@@ -1,0 +1,38 @@
+# What programs expect to read when a key is pressed.
+use grid
+
+to arrow(g:grid.Grid,letter:text)->text
+ if g.app_keys:give "\eO"+letter
+ give "\e["+letter
+
+# The bytes that a program expects for a key.
+to bytes(g:grid.Grid,key:text)->text
+ if key.len==1:give key
+ if key=="enter":give "\r"
+ if key=="backspace":give "\u{7f}"
+ if key=="ctrl+backspace":give "\u{17}"
+ if key=="tab":give "\t"
+ if key=="shift+tab":give "\e[Z"
+ if key=="esc":give "\e"
+ if key=="up":give arrow(g,"A")
+ if key=="down":give arrow(g,"B")
+ if key=="right":give arrow(g,"C")
+ if key=="left":give arrow(g,"D")
+ if key=="ctrl+right":give "\e[1;5C"
+ if key=="ctrl+left":give "\e[1;5D"
+ if key=="home":give arrow(g,"H")
+ if key=="end":give arrow(g,"F")
+ if key=="insert":give "\e[2~"
+ if key=="delete":give "\e[3~"
+ if key=="pageup":give "\e[5~"
+ if key=="pagedown":give "\e[6~"
+ if key.starts_with("f")
+  n=parse_int(key[1..key.len])??0
+  if n>=1 and n<=4:give "\eO"+chr(79+n)
+  codes=[15,17,18,19,20,21,23,24]
+  if n>=5 and n<=12:give "\e[{codes[n - 5]}~"
+ if key.starts_with("ctrl+") and key.len==6
+  n=ord(key[5..6])
+  if n>=97 and n<=122:give chr(n-96)
+ if key.starts_with("alt+") and key.len==5:give "\e"+key[4..5]
+ give ""

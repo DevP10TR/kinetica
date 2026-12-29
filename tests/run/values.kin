@@ -1,0 +1,107 @@
+thing P
+    x: num
+    name: text
+    tags: [text]
+    next: P?
+
+const LIMIT = 3
+const NAME = "kin"
+
+to grow(mut xs: [int], n: int)
+    each i in 0..n
+        xs.push(i)
+
+to bump(mut n: int, by: int)
+    n += by
+
+to first(xs: [text]) -> text?
+    if xs.len() == 0
+        give none
+    give xs[0]
+
+to length(p: P) -> int
+    n = 1
+    if let q = p.next
+        n += length(q)
+    give n
+
+to keep(xs: [text]) -> [text]
+    ys = xs
+    ys.push("new")
+    give ys
+
+to pick(a: text, mut b: [text]) -> text
+    b.clear()
+    give a + "!"
+
+start
+    a = [1, 2, 3]
+    b = a
+    b.push(4)
+    b[0] = 9
+    say a, b
+    grow(mut a, 2)
+    say a, a.len()
+    n = 5
+    bump(mut n, 3)
+    bump(mut a[1], 10)
+    say n, a
+    p = P(x: 1, name: "a{n}", tags: ["t{n}"], next: none)
+    q = p
+    q.name = "q"
+    q.tags.push("u")
+    q.next = p
+    say p
+    say q
+    say length(q), p == q, p == p
+    grid = [[0; 3]; 2]
+    grid[1][2] = 7
+    say grid
+    words = "one two  three".split(" ")
+    say words, words.join("-")
+    say keep(words).len(), words.len()
+    say first(words) ?? "-", first([]) ?? "-"
+    # The first argument was read from the list the second one clears.
+    ws = ["x{n}", "y"]
+    say pick(ws[0], mut ws), ws
+    # Changing a list while looping over it leaves the loop alone.
+    each w in words
+        words.push(w + "2")
+    say words
+    while let w = words.pop()
+        if w == "one"
+            break
+    say words
+    s = "é"
+    s += s
+    s += "ab"
+    say s, s.len(), s.upper(), s.slice(1, 3), s.find("b"), s.find("z")
+    say LIMIT * 2, NAME, 7 / 2, -7 / 2, -7 % 3, 7.0 / 2
+    say min(2, 3), max(2.5, 1), abs(-4), sqrt(16.0), floor(2.7), int(3.9), num(2)
+    say "{1.0 / 3:.3} {{ok}} {"in" + "ner"} {true and not false}"
+    each i in 0..=2
+        if i == 1
+            continue
+        say i
+    xs = [3, 1, 2]
+    xs.sort()
+    ss = ["b{n}", "a{n}"]
+    ss.sort()
+    ss.insert(1, "mid")
+    gone = ss.remove(0)
+    say xs, ss, gone, ss.contains("mid"), xs.slice(1, 9)
+    big: uint = 18446744073709551615
+    say big, big / 2, big > 1
+    o: [int]? = [1, 2]
+    if let v = o
+        w = v
+        w.push(3)
+        say v, w, o
+    fs = [1.5, 2, -0.5]
+    fs.sort()
+    total = 0.0
+    each f in fs
+        total += f
+    say fs, total, 1e300 * 1e10
+    m: [text?] = ["a{n}", none]
+    say m, m[1] == none, m[0] == "a8"

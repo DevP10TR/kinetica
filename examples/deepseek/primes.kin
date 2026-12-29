@@ -1,0 +1,67 @@
+thing Range
+    start: int
+    end: int
+
+to small_primes(limit: int) -> [int]
+    result: [int] = []
+    n = 2
+    while n <= limit
+        is_p = true
+        each p in result
+            if n % p == 0
+                is_p = false
+        if is_p
+            result.push(n)
+        n += 1
+    give result
+
+to count_chunk(r: Range, primes: [int]) -> int
+    n = r.end - r.start
+    if n <= 0
+        give 0
+    flags: [flag] = []
+    each i in 0..n
+        flags.push(true)
+    each p in primes
+        pp = p * p
+        if pp < r.end
+            first = r.start
+            if first < pp
+                first = pp
+            rem = first % p
+            if rem != 0
+                first += p - rem
+            i = first - r.start
+            while i < n
+                flags[i] = false
+                i += p
+    count = 0
+    each i in 0..n
+        if flags[i]
+            v = r.start + i
+            if v >= 2
+                count += 1
+    give count
+
+start
+    limit = 5000000
+    root = int(sqrt(num(limit))) + 1
+    primes = small_primes(root)
+    chunks = 32
+    chunk_size = (limit + chunks - 1) / chunks
+    ranges: [Range] = []
+    start = 0
+    while start < limit
+        end = start + chunk_size
+        if end > limit
+            end = limit
+        ranges.push(Range(start: start, end: end))
+        start = end
+    t0 = clock()
+    parts = parallel(count_chunk, ranges, primes)
+    total = 0
+    each p in parts
+        total += p
+    elapsed = clock() - t0
+    say "primes below 5000000: {total}"
+    say "time: {elapsed:.2} ms"

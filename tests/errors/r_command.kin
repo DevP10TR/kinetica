@@ -1,0 +1,4 @@
+# expect: R10 FILE:3:5 exit 3: exit /b 3
+start
+    $ exit /b 3
+    say "never"

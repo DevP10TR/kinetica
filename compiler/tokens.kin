@@ -1,0 +1,428 @@
+# Text to tokens: the first part of the compiler. The same tokens and errors as crates/kin/src/lexer.rs.
+
+# A place in a file: the line in the upper half, the column in the lower one.
+to place(line:int,col:int)->int:give (line<<32)|col
+
+to line_of(at:int)->int:give at>>32
+
+to col_of(at:int)->int:give at&0xffff_ffff
+
+thing Edit(at:int,end:int,text:text)
+
+# An error for the programmer.
+#
+# `label` says what the fix does; without one it is the new text. `pending`: it only says that a
+# name does not exist yet, which is expected while a file is being written.
+thing Problem(code:text,at:int,msg:text,hint:text="",fix:[Edit]=[],cause:text="",label:text="",pending:flag=false)
+
+kind Sort(Word,Key,Whole,Real,Quote,Sign,Line,In,Out,Stop)
+
+# A part of a text: letters, or code from `{x}` with the digits of `:.2`.
+thing Part(code:flag,s:text,at:int=0,digits:int=-1)
+
+thing Token(sort:Sort,s:text="",n:uint=0,x:num=0.0,parts:[Part]=[],at:int,end:int)
+
+const KEYS={"fn":true,"struct":true,"const":true,"if":true,"else":true,"while":true,"for":true,"in":true,"return":true,"break":true,"continue":true,"and":true,"or":true,"not":true,"true":true,"false":true,"none":true,"let":true,"mut":true}
+
+const SIGNS={"..=":true,"<<=":true,">>=":true,"->":true,"..":true,"<<":true,">>":true,"&=":true,"|=":true,"^=":true,"==":true,"!=":true,"<=":true,">=":true,"+=":true,"-=":true,"*=":true,"/=":true,"%=":true,"??":true,"&&":true,"||":true,"+":true,"-":true,"*":true,"/":true,"%":true,"<":true,">":true,"=":true,"(":true,")":true,"[":true,"]":true,",":true,".":true,":":true,"?":true,";":true,"!":true,"{":true,"}":true,"&":true,"|":true,"^":true,"~":true}
+
+thing Lexer(c:[text],i:int=0,line:int,col:int,out:[Token]=[],bad:Problem?=none)
+
+to here(l:Lexer)->int:give place(l.line,l.col)
+
+# The letter `n` places further, or "" after the end.
+to look(l:Lexer,n:int)->text
+ if l.i+n<l.c.len:give l.c[l.i+n]
+ give ""
+
+to step(mut l:Lexer)->text
+ c=l.look(0)
+ l.i+=1
+ if c=="\n"
+  l.line+=1
+  l.col=1
+ else:l.col+=1
+ give c
+
+to add(mut l:Lexer,sort:Sort,s:text,at:int):l.out.push(Token(sort:sort,s:s,at:at,end:l.here()))
+
+# Only the first error counts.
+to wrong(mut l:Lexer,code:text,at:int,msg:text,hint:text)
+ if l.bad==none:l.bad=Problem(code:code,at:at,msg:msg,hint:hint)
+
+to wrong_fix(mut l:Lexer,code:text,at:int,msg:text,from:int,till:int,new:text)
+ if l.bad==none:l.bad=Problem(code:code,at:at,msg:msg,fix:[Edit(at:from,end:till,text:new)])
+
+to is_digit(c:text)->flag:give c.is_digits()
+
+to is_letter(c:text)->flag:give c.is_letters()
+
+to in_word(c:text)->flag:give is_letter(c) or c=="_" or is_digit(c) or c>"\u{7f}" and c.fits(r"\w")
+
+to digit_of(c:text)->int
+ if c>="0" and c<="9":give ord(c)-48
+ low=c.lower
+ if low>="a" and low<="z":give ord(low)-87
+ give 99
+
+# The value of digits; `none` if one is wrong, and an error if it needs more than 64 bits.
+to read_digits(s:text,base:int,mut big:flag)->uint?
+ n:uint=0
+ b=uint(base)
+ top:uint=0xffff_ffff_ffff_ffff
+ if s=="":give none
+ each c in s.chars
+  d=digit_of(c)
+  if d>=base:give none
+  if n>(top-uint(d))/b
+   big=true
+   give none
+  n=n*b+uint(d)
+ give n
+
+# Tokens of a piece of a program that starts at `at`. `inline` is code inside a text.
+to lex(src:text,at:int,inline:flag)->Lexer
+ l=Lexer(c:src.replace("\r","").chars,line:line_of(at),col:col_of(at))
+ dents=[0]
+ depth=0
+ fresh=not inline
+ while l.i<l.c.len and l.bad==none
+  if fresh
+   n=0
+   while l.look(0)==" "
+    l.step()
+    n+=1
+   c=l.look(0)
+   if c=="\t"
+    p=l.here()
+    l.wrong_fix("E101",p,"tab in indentation",p,p+1,"    ")
+    give l
+   if c=="\n"
+    l.step()
+    continue
+   if c=="#"
+    l.skip_comment()
+    continue
+   if c=="":break
+   fresh=false
+   p=l.here()
+   if n>(dents.last??0)
+    dents.push(n)
+    l.add(In,"",p)
+   while n<(dents.last??0)
+    dents.pop()
+    l.add(Out,"",p)
+   if n!=(dents.last??0)
+    l.wrong("E102",p,"indentation matches no open block","use 4 spaces per level")
+    give l
+  p=l.here()
+  c=l.look(0)
+  if c==" " or c=="\t":l.step()
+  else if c=="\n"
+   if depth<=0
+    l.add(Line,"",p)
+    fresh=true
+   l.step()
+  else if c=="#":l.skip_comment()
+  else if c=="$" and not inline and l.look(1)==" " and l.at_start()
+   l.step()
+   l.add(Sign,"$",p)
+   l.command()
+  else if c=="\""
+   if l.look(1)=="\"" and l.look(2)=="\"":l.long_text(false)
+   else:l.short_text()
+  else if c=="'":l.single_quotes()
+  else if is_digit(c):l.number()
+  else if c=="r" and l.look(1)=="\""
+   if l.look(2)=="\"" and l.look(3)=="\""
+    l.step()
+    l.long_text(true)
+   else:l.raw_text()
+  else if is_letter(c) or c=="_"
+   from=l.i
+   while in_word(l.look(0)):l.i+=1
+   l.col+=l.i-from
+   s=l.c[from..l.i].join("")
+   if KEYS.contains(s):l.add(Key,s,p)
+   else:l.add(Word,s,p)
+  else:l.sign(mut depth)
+ if l.bad!=none:give l
+ p=l.here()
+ if not inline
+  if let t=l.out.last:if t.sort!=Line:l.add(Line,"",p)
+  repeat dents.len-1:l.add(Out,"",p)
+ l.add(Stop,"",p)
+ give l
+
+to at_start(l:Lexer)->flag
+ if let t=l.out.last:give t.sort==Line or t.sort==In or t.sort==Out
+ give true
+
+to skip_comment(mut l:Lexer)
+ while l.i<l.c.len and l.c[l.i]!="\n"
+  l.i+=1
+  l.col+=1
+
+to sign(mut l:Lexer,mut depth:int)
+ p=l.here()
+ s=l.look(0)+l.look(1)+l.look(2)
+ while s!="" and not SIGNS.contains(s):s=s[..s.len-1]
+ if s==""
+  l.wrong("E104",p,"unexpected character `{l.look(0)}`","")
+  give
+ repeat s.len:l.step()
+ end=l.here()
+ if s=="(" or s=="[" or s=="\{":depth+=1
+ else if s==")" or s=="]" or s=="\}":depth-=1
+ else if s=="&&":l.wrong_fix("E105",p,"`&&` is written `and`",p,end,"and")
+ else if s=="||":l.wrong_fix("E105",p,"`||` is written `or`",p,end,"or")
+ else if s=="!":l.wrong_fix("E105",p,"`!` is written `not`",p,end,"not ")
+ else if s==";" and depth==0:l.wrong_fix("E105",p,"no `;` at the end of a line",p,end,"")
+ l.add(Sign,s,p)
+
+to single_quotes(mut l:Lexer)
+ p=l.here()
+ j=1
+ while l.look(j)!="'" and l.look(j)!="\n" and l.look(j)!="":j+=1
+ body=l.c[l.i+1..l.i+j].join("")
+ if l.look(j)=="'" and not body.contains("\"")
+  l.wrong_fix("E103",p,"strings use double quotes",p,p+j+1,"\""+body+"\"")
+ else:l.wrong("E103",p,"strings use double quotes","")
+
+to number(mut l:Lexer)
+ p=l.here()
+ s=""
+ big=false
+ second=l.look(1).lower
+ if l.look(0)=="0" and (second=="x" or second=="b")
+  base=16
+  if second=="b":base=2
+  l.step()
+  l.step()
+  while is_digit(l.look(0)) or l.look(0).fits("[a-zA-Z_]")
+   c=l.step()
+   if c!="_":s+=c
+  if let n=read_digits(s,base,mut big):l.out.push(Token(sort:Whole,n:n,at:p,end:l.here()))
+  else if big:l.wrong("E104",p,"integer does not fit in 64 bits","")
+  else if base==16:l.wrong("E104",p,"bad number; after `0x` come digits and a to f","")
+  else:l.wrong("E104",p,"bad number; after `0b` come 0 and 1","")
+  give
+ point=false
+ while true
+  c=l.look(0)
+  if is_digit(c):s+=c
+  else if c=="." and not point and is_digit(l.look(1))
+   point=true
+   s+=c
+  else if (c=="e" or c=="E") and (is_digit(l.look(1)) or l.look(1)=="-" and is_digit(l.look(2)))
+   point=true
+   s+=c
+   l.step()
+   s+=l.look(0)
+  else if c!="_":break
+  l.step()
+ if is_letter(l.look(0)):l.wrong("E104",p,"a name cannot start with a digit","")
+ else if point
+  if let x=parse_num(s):l.out.push(Token(sort:Real,x:x,at:p,end:l.here()))
+  else:l.wrong("E104",p,"invalid number","")
+ else if let n=read_digits(s,10,mut big):l.out.push(Token(sort:Whole,n:n,at:p,end:l.here()))
+ else:l.wrong("E104",p,"integer does not fit in 64 bits","")
+
+to add_text(mut l:Lexer,parts:[Part],rest:text,at:int)
+ all=parts
+ if rest!="" or parts.len==0:all.push(Part(code:false,s:rest))
+ l.out.push(Token(sort:Quote,parts:all,at:at,end:l.here()))
+
+# r"\d+": nothing in it has a meaning, except `\"`.
+to raw_text(mut l:Lexer)
+ p=l.here()
+ l.step()
+ l.step()
+ s=""
+ while l.look(0)!="\""
+  c=l.look(0)
+  if c=="" or c=="\n"
+   l.wrong("E106",p,"string is not closed","add `\"`")
+   give
+  if c=="\\" and l.look(1)=="\"":l.step()
+  s+=l.step()
+ l.step()
+ l.out.push(Token(sort:Quote,parts:[Part(code:false,s:s)],at:p,end:l.here()))
+
+to short_text(mut l:Lexer)
+ p=l.here()
+ l.step()
+ parts:[Part]=[]
+ plain=""
+ while l.look(0)!="\""
+  c=l.look(0)
+  if c=="" or c=="\n"
+   l.wrong("E106",p,"string is not closed","add `\"`; use \\n for a new line, or `\"\"\"` for a long text")
+   give
+  l.piece(mut plain,mut parts)
+  if l.bad!=none:give
+ l.step()
+ l.add_text(parts,plain,p)
+
+# A text on many lines between three quotes, indented like the closing ones.
+to long_text(mut l:Lexer,raw:flag)
+ p=l.here()
+ repeat 3:l.step()
+ while l.look(0)==" ":l.step()
+ if l.look(0)!="\n"
+  l.wrong("E109",l.here(),"the text starts on the line after `\"\"\"`","")
+  give
+ l.step()
+ # The line that has only the quotes in front ends the text and gives the indentation.
+ i=l.i
+ col=0
+ blank=true
+ found=false
+ n=l.c.len
+ while i<n
+  c=l.c[i]
+  if blank and c=="\"" and i+2<n and l.c[i+1]=="\"" and l.c[i+2]=="\""
+   found=true
+   break
+  if c=="\n"
+   col=0
+   blank=true
+  else
+   col+=1
+   blank=blank and c==" "
+  i+=1
+ if not found
+  l.wrong("E109",p,"the text is not closed","put `\"\"\"` on a line of its own")
+  give
+ parts:[Part]=[]
+ plain=""
+ end=i-col
+ first=true
+ while l.i<end
+  if not first:plain+="\n"
+  first=false
+  repeat col
+   c=l.look(0)
+   if c=="\n":break
+   if c!=" "
+    l.wrong("E109",l.here(),"this line is indented less than the closing `\"\"\"`","")
+    give
+   l.step()
+  while l.look(0)!="\n"
+   if raw or l.look(0)=="\"":plain+=l.step()
+   else
+    l.piece(mut plain,mut parts)
+    if l.bad!=none:give
+  l.step()
+ repeat col+3:l.step()
+ l.add_text(parts,plain,p)
+
+# The rest of a line that starts with `$`.
+to command(mut l:Lexer)
+ while l.look(0)==" ":l.step()
+ p=l.here()
+ parts:[Part]=[]
+ plain=""
+ while l.look(0)!="\n" and l.look(0)!=""
+  c=l.look(0)
+  if (c=="\{" or c=="\}") and l.look(1)==c
+   l.step()
+   plain+=l.step()
+  else if c=="\{"
+   q=l.here()
+   l.step()
+   at=l.here()
+   code=""
+   while l.look(0)!="\}"
+    if l.look(0)=="\n" or l.look(0)==""
+     l.wrong("E108",q,"`\{` is not closed in this command","write `\{\{` for a plain brace")
+     give
+    code+=l.step()
+   l.step()
+   parts.push(Part(code:false,s:plain))
+   plain=""
+   parts.push(Part(code:true,s:code,at:at))
+  else:plain+=l.step()
+ while plain.ends_with(" ") or plain.ends_with("\t"):plain=plain[..plain.len-1]
+ parts.push(Part(code:false,s:plain))
+ l.out.push(Token(sort:Quote,parts:parts,at:p,end:l.here()))
+
+# Tells a brace that is text from the start of code: nothing closes it, or the
+# "code" would only be the space between two texts.
+to brace_alone(l:Lexer)->flag
+ i=2
+ while l.look(i)!="\""
+  c=l.look(i)
+  if c=="" or c=="\n":give true
+  i+=1
+  if c=="\\":i+=1
+ next=l.look(i+1)
+ give in_word(next) or next=="\}" and not in_word(l.look(2))
+
+const ESCAPES={"n":"\n","t":"\t","r":"\r","0":"\0","e":"\e","\\":"\\","\"":"\"","\{":"\{","\}":"\}"}
+
+# One letter, an escape, or a value in braces.
+to piece(mut l:Lexer,mut plain:text,mut parts:[Part])
+ q=l.here()
+ c=l.look(0)
+ if c=="\\"
+  l.step()
+  if l.look(0)=="u" and l.look(1)=="\{"
+   l.step()
+   l.step()
+   h=""
+   while digit_of(l.look(0))<16 and h.len<6:h+=l.step()
+   big=false
+   n=int(read_digits(h,16,mut big)??0xffff_ffff)
+   if l.look(0)!="\}" or n>0x10ffff or n>=0xd800 and n<0xe000
+    l.wrong("E107",q,"bad letter number","write a hexadecimal number, like \\u\{1f600\}")
+    give
+   l.step()
+   plain+=chr(n)
+   give
+  e=l.step()
+  if let s=ESCAPES.get(e):plain+=s
+  else
+   l.wrong("E107",q,"unknown escape `\\{e}`","known: \\n \\t \\r \\0 \\e \\u\{1f600\} \\\\ \\\" \\\{ \\\}")
+ else if (c=="\{" or c=="\}") and l.look(1)==c
+  l.step()
+  plain+=l.step()
+ else if c!="\{" or l.look(1)=="\\" or l.look(1)=="\"" and l.brace_alone():plain+=l.step()
+ else
+  l.step()
+  if plain!=""
+   parts.push(Part(code:false,s:plain))
+   plain=""
+  at=l.here()
+  code=""
+  depth=0
+  quoted=false
+  while true
+   k=l.look(0)
+   if k=="" or k=="\n"
+    l.wrong("E108",q,"`\{` is not closed in this string","write `\{\{` for a plain brace")
+    give
+   if k=="\\" and quoted
+    code+=l.step()
+    code+=l.step()
+    continue
+   if k=="\"":quoted=not quoted
+   if not quoted
+    if k=="\{":depth+=1
+    if k=="\}"
+     if depth<=0:break
+     depth-=1
+   code+=l.step()
+  l.step()
+  digits=-1
+  if code.contains(":.")
+   last=code.split(":.").last??""
+   if last.trim.fits(r"\d+") and last.trim.len<4
+    n=parse_int(last.trim)??256
+    if n<256
+     digits=min(n,17)
+     code=code[..code.len-last.len-2]
+  if code.trim==""
+   l.wrong("E108",q,"empty `\{\}` in a string","write `\{\{\}\}` for plain braces")
+   give
+  parts.push(Part(code:true,s:code,at:at,digits:digits))

@@ -1,0 +1,7 @@
+# expect: E227 FILE:7:9 `f` draws on the screen, so it cannot run in parallel
+to f(x: int) -> int
+    draw.clear("red")
+    give x
+
+start
+    say parallel(f, [1, 2])

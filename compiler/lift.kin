@@ -1,0 +1,188 @@
+# `f()?`: takes the value, or ends the function when there is none. The same as crates/kin/src/lift.rs.
+#
+# The rest of a value may already hold something at that point. So each `?` becomes a statement
+# of its own before the one that has it, and what stands left of it is kept in hidden variables,
+# which every way out frees.
+use tokens
+use types
+use typed
+
+# `gone`: hidden variables that end after the present statement. `gives`: what the function gives.
+thing Lift(vars:[Var],gives:Ty,gone:[int]=[])
+
+to has_try(e:TE)->flag
+ match e.k
+  KInt,KNum,KFlag,KText,KNone,Local,Global,FnRef,Captured:give false
+  Try:give true
+  else:give e.parts.any(it.has_try)
+
+# Reading it later gives the same, unless something changes it.
+to simple(e:TE)->flag
+ match e.k
+  KInt,KNum,KFlag,KText,KNone,Local:give true
+  Field(x,i):give x.simple
+  else:give false
+
+to no_value(l:Lift,at:int)->TS
+ if l.gives.is_opt:give Return(te(KNone,l.gives,at))
+ give Do(te(Rt("none_failed",[te(KInt(at),Int,at)]),Nothing,at))
+
+# A hidden variable. In a loop it may still have the value of the round before.
+to hidden(mut l:Lift,ty:Ty,at:int,mut out:[TS])->TE
+ id=l.vars.len
+ l.vars.push(Var(name:"<{id}>",ty:ty))
+ if ty.is_heap
+  l.gone.push(id)
+  out.push(Drop([id]))
+ give te(Local(id),ty,at)
+
+to id_in(e:TE)->int
+ match e.k
+  Local(i):give i
+  else:give -1
+
+# What is changed in place stays where it is; only its indexes are computed before.
+to lift_place(mut l:Lift,e:TE,mut out:[TS])->TE
+ match e.k
+  Index(b,i,id)
+   b2=l.lift_place(b,mut out)
+   give te(Index(b2,l.lift(i,mut out),id),e.ty,e.at)
+  Field(b,i):give te(Field(l.lift_place(b,mut out),i),e.ty,e.at)
+  else:give l.lift(e,mut out)
+
+to is_mut_arg(e:TE)->flag
+ match e.k
+  MutArg:give true
+  else:give false
+
+# Operands from left to right.
+to lift_row(mut l:Lift,row:[TE],mut out:[TS])->[TE]
+ last=-1
+ each i in 0..row.len:if row[i].has_try:last=i
+ v=row
+ each i in 0..=last
+  v[i]=l.lift(v[i],mut out)
+  if i<last and not v[i].is_mut_arg
+   still=v[i].simple
+   if still:each k in i+1..v.len:if v[k].mutates:still=false
+   if not still
+    t=l.hidden(v[i].ty,v[i].at,mut out)
+    out.push(Set(t,"",v[i]))
+    v[i]=t
+ give v
+
+to lift(mut l:Lift,e:TE,mut out:[TS])->TE
+ if not e.has_try:give e
+ k=e.k
+ match e.k
+  Try(x)
+   y=l.lift(x,mut out)
+   t=l.hidden(e.ty,e.at,mut out)
+   out.push(IfLet(t.id_in,y,[],[l.no_value(e.at)]))
+   give t
+  Bin(op,a,b)
+   if ["and","or","??"].contains(op) and b.has_try
+    x=l.lift(a,mut out)
+    late:[TS]=[]
+    y=l.lift(b,mut late)
+    r=l.hidden(e.ty,e.at,mut out)
+    late.push(Set(r,"",y))
+    if op=="??"
+     v=l.hidden(x.ty.inside,e.at,mut out)
+     some=v
+     if x.ty==e.ty:some=te(KSome(v),e.ty,e.at)
+     out.push(IfLet(v.id_in,x,[Set(r,"",some)],late))
+    else
+     out.push(Set(r,"",x))
+     out.push(op=="and"?If(r,late,[]):If(r,[],late))
+    give r
+   v=l.lift_row([a,b],mut out)
+   k=Bin(op,v[0],v[1])
+  Pick(c,a,b)
+   x=l.lift(c,mut out)
+   if a.has_try or b.has_try
+    r=l.hidden(e.ty,e.at,mut out)
+    yes:[TS]=[]
+    y=l.lift(a,mut yes)
+    yes.push(Set(r,"",y))
+    no:[TS]=[]
+    z=l.lift(b,mut no)
+    no.push(Set(r,"",z))
+    out.push(If(x,yes,no))
+    give r
+   k=Pick(x,a,b)
+  MutArg(x):k=MutArg(l.lift_place(x,mut out))
+  ListOp(name,v)
+   first=l.lift_place(v[0],mut out)
+   k=ListOp(name,[first]+l.lift_row(v[1..],mut out))
+  Each(how,x,i,b):k=Each(how,how=="sort"?l.lift_place(x,mut out):l.lift(x,mut out),i,b)
+  KSome(x):k=KSome(l.lift(x,mut out))
+  Neg(x):k=Neg(l.lift(x,mut out))
+  Not(x):k=Not(l.lift(x,mut out))
+  Field(x,i):k=Field(l.lift(x,mut out),i)
+  ToStr(x,digits,quote):k=ToStr(l.lift(x,mut out),digits,quote)
+  KFill(a,b)
+   v=l.lift_row([a,b],mut out)
+   k=KFill(v[0],v[1])
+  Index(a,b,id)
+   v=l.lift_row([a,b],mut out)
+   k=Index(v[0],v[1],id)
+  CallPtr(f,given)
+   v=l.lift_row([f]+given,mut out)
+   k=CallPtr(v[0],v[1..])
+  KList(v):k=KList(l.lift_row(v,mut out))
+  KMap(v):k=KMap(l.lift_row(v,mut out))
+  KThing(v):k=KThing(l.lift_row(v,mut out))
+  KCase(tag,v,size):k=KCase(tag,l.lift_row(v,mut out),size)
+  Parallel(name,v):k=Parallel(name,l.lift_row(v,mut out))
+  Call(name,v):k=Call(name,l.lift_row(v,mut out))
+  Rt(name,v):k=Rt(name,l.lift_row(v,mut out))
+  Inline(name,v):k=Inline(name,l.lift_row(v,mut out))
+  Concat(v):k=Concat(l.lift_row(v,mut out))
+  Closure(name,v):k=Closure(name,l.lift_row(v,mut out))
+  KInt,KNum,KFlag,KText,KNone,Local,Global,FnRef,Captured,Const:give e
+ give te(k,e.ty,e.at)
+
+to lift_lines(mut l:Lift,b:[TS])->[TS]
+ out:[TS]=[]
+ each s in b
+  before=l.gone
+  l.gone=[]
+  r=s
+  match s
+   Set(t,op,e)
+    v=l.lift(e,mut out)
+    r=Set(l.lift_place(t,mut out),op,v)
+   If(c,a,z)
+    x=l.lift(c,mut out)
+    yes=l.lift_lines(a)
+    r=If(x,yes,l.lift_lines(z))
+   IfLet(i,c,a,z)
+    x=l.lift(c,mut out)
+    yes=l.lift_lines(a)
+    r=IfLet(i,x,yes,l.lift_lines(z))
+   While(c,z)
+    if c.has_try
+     body:[TS]=[]
+     x=l.lift(c,mut body)
+     body.push(If(x,[],[Break]))
+     body+=l.lift_lines(z)
+     r=While(te(KFlag(true),Flag,c.at),body)
+    else:r=While(c,l.lift_lines(z))
+   ForRange(i,a,z,all,x)
+    v=l.lift_row([a,z],mut out)
+    r=ForRange(i,v[0],v[1],all,l.lift_lines(x))
+   ForList(i,x,z)
+    y=l.lift(x,mut out)
+    r=ForList(i,y,l.lift_lines(z))
+   ForMap(k,v,x,z)
+    y=l.lift(x,mut out)
+    r=ForMap(k,v,y,l.lift_lines(z))
+   Return(e):if let x=e:r=Return(l.lift(x,mut out))
+   Do(e):r=Do(l.lift(e,mut out))
+   Break,Continue,Drop:r=s
+  out.push(r)
+  gone=l.gone
+  l.gone=before
+  if gone.len>0:out.push(Drop(gone))
+ give out

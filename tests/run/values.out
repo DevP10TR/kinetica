@@ -1,0 +1,24 @@
+[1, 2, 3] [9, 2, 3, 4]
+[1, 2, 3, 0, 1] 5
+8 [1, 12, 3, 0, 1]
+P(x: 1.0, name: "a8", tags: ["t8"], next: none)
+P(x: 1.0, name: "q", tags: ["t8", "u"], next: P(x: 1.0, name: "a8", tags: ["t8"], next: none))
+2 false true
+[[0, 0, 0], [0, 0, 7]]
+["one", "two", "", "three"] one-two--three
+5 4
+one -
+x8! []
+["one", "two", "", "three", "one2", "two2", "2", "three2"]
+[]
+ééab 4 ÉÉAB éa 3 none
+6 kin 3 -3 -1 3.5
+2 2.5 4 4.0 2.0 3 2.0
+0.333 {ok} inner true
+0
+2
+[1, 2, 3] ["mid", "b8"] a8 true [2, 3]
+18446744073709551615 9223372036854775807 true
+[1, 2] [1, 2, 3] [1, 2]
+[-0.5, 1.5, 2.0] 3.0 inf
+["a8", none] true true

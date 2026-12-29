@@ -1,0 +1,470 @@
+# Checks values. `expect` is the type that the place wants, if it is known.
+use tokens
+use tree
+use show
+use types
+use typed
+use names
+use scope
+use lift
+use lines
+use calls
+use methods
+
+const NO_RESULT="this call returns nothing"
+const SEVERAL="a function with several results is `to f() -> (int, text)`"
+
+# Checks `e` where a value of type `ty` is needed.
+to want(mut c:Check,e:Expr,ty:Ty)->TE:give c.fit(c.value(e,ty),ty,e)
+
+to is_literal(e:Expr)->flag
+ match e.k
+  IntLit,NoneLit,ListLit:give true
+  Neg(x):give x.is_literal
+  Bin(op,a,b):give a.is_literal and b.is_literal
+  else:give false
+
+# Two operands that should share a type; a literal takes the other side's type.
+to pair(mut c:Check,a:Expr,b:Expr,expect:Ty?)->(TE,TE)
+ if a.is_literal and not b.is_literal
+  r=c.value(b,expect)
+  give c.value(a,r.ty),r
+ l=c.value(a,expect)
+ give l,c.value(b,l.ty)
+
+to is_bits(op:text)->flag:give op is "&" or "|" or "^" or "<<" or ">>"
+
+# Checks `a op b` for arithmetic and gives the type of the result.
+to arith(mut c:Check,op:text,a:TE,b:TE,ea:Expr,eb:Expr)->Ty
+ if a.ty.has_bad:give b.ty
+ if b.ty.has_bad:give a.ty
+ same=a.ty==b.ty
+ if is_bits(op)
+  if same and a.ty.is_int:give a.ty
+  if not (a.ty.is_int and b.ty.is_int)
+   c.err("E211",ea.at,"`{op}` works on the bits of int and uint, not {a.ty.show} and {b.ty.show}")
+   give Bad
+ if same and (a.ty.is_num or op=="+" and (a.ty==Text or a.ty.is_list)):give a.ty
+ # Convert toward the num, or toward the left side.
+ left=a.ty.is_num and not (b.ty==Num)
+ d=mismatch(b.ty,a.ty,eb)
+ if op=="+" and b.ty==Text or not left and b.ty.is_num and (op!="+" or a.ty!=Text):d=mismatch(a.ty,b.ty,ea)
+ else if not a.ty.is_num and (op!="+" or a.ty!=Text):d=Problem(code:"E211",at:ea.at,msg:"`{op}` does not work on {a.ty.show} and {b.ty.show}",hint:a.ty.is_list?"`+` joins two lists; `.push(x)` adds one value":"")
+ c.out.push(d)
+ give Bad
+
+# The same 64 bits as int.
+to as_int(n:uint)->int
+ if n<=9223372036854775807:give int(n)
+ give -int(18446744073709551615-n)-1
+
+to to_text(t:TE,digits:int)->TE
+ if t.ty==Text:give t
+ give te(ToStr(t,digits,false),Text,t.at)
+
+to value(mut c:Check,e:Expr,expect:Ty?=none)->TE
+ at=e.at
+ # Places for `T?` pass `T` on to literals.
+ inner=expect
+ if let t=expect
+  if t.is_opt:inner=t.inside
+ if let t=inner
+  match t
+   Fn(ps,r):if ps.len==1:if let l=c.with_it(e):give c.value(l,expect)
+   else:inner=inner
+ match e.k
+  IntLit(n)
+   if inner==Num:give te(KNum(num(n)),Num,at)
+   if inner==Uint:give te(KInt(as_int(n)),Uint,at)
+   if n>9223372036854775807:c.err("E214",at,"integer does not fit in int","use uint")
+   give te(KInt(as_int(n)),Int,at)
+  NumLit(x):give te(KNum(x),Num,at)
+  FlagLit(v):give te(KFlag(v),Flag,at)
+  NoneLit
+   if let t=expect:if t.is_opt:give te(KNone,t,at)
+   give te(KNone,Opt(Bad),at)
+  TextLit(v):give c.text_value(v,at)
+  Name(n):give c.name_value(n,e,inner,expect)
+  ListLit(v):give c.list_value(v,at,inner)
+  MapLit(v):give c.map_value(v,at,inner)
+  FillLit(x,n)
+   w:Ty?=none
+   if let t=inner:if t.is_list:w=t.inside
+   y=bad(at)
+   if let t=w:y=c.want(x,t)
+   else:y=c.value(x)
+   z=c.want(n,Int)
+   give te(KFill(y,z),List(w??y.ty),at)
+  Neg(x):give c.neg_value(x,at,inner,expect)
+  Not(x):give te(Not(c.want(x,Flag)),Flag,at)
+  Pick(a,b,d):give c.pick_value(a,b,d,at,expect)
+  Bin(op,a,b):give c.bin_value(op,a,b,at,inner)
+  Index(b,i):give c.index_value(b,i,at)
+  Lambda(names,body):give c.lambda(names,body,at,inner)
+  Tuple(xs):give c.tuple_value(xs,at,inner)
+  Try(x):give c.try_value(x,at)
+  Apply(f,given)
+   t=c.value(f)
+   match t.ty
+    Fn(ps,gives):give te(CallPtr(t,c.call_args("this function",ps,given,at)),gives,at)
+    Bad:give bad(at)
+    else
+     c.err("E219",at,"only a function can be called, not {t.ty.show}")
+     give bad(at)
+  Field(b,n,n_at):give c.field_value(b,n,n_at,e,expect)
+  Call(n,given):give c.call(n,given,e,expect)
+  Method(b,n,n_at,given):give c.method_value(b,n,n_at,given,e,expect)
+
+to text_value(mut c:Check,v:[Piece],at:int)->TE
+ o:[TE]=[]
+ each p in v
+  if let x=p.e
+   t=c.value(x)
+   if t.ty==Nothing:c.err("E204",x.at,NO_RESULT)
+   if p.digits>=0 and t.ty!=Num and t.ty!=Bad:c.err("E204",x.at,"`:.N` needs num, got {t.ty.show}")
+   o.push(to_text(t,p.digits))
+  else:o.push(te(KText(p.s),Text,at))
+ if o.len==1:give o[0]
+ give te(Concat(o),Text,at)
+
+# The name of a function for certain types, as in `first<int>`.
+to name_for(n:text,ls:[text],m:{text:Ty})->text:give "{n}<{show_types(ls.map(m[it]))}>"
+
+to only(m:{text:Ty},ls:[text])->{text:Ty}
+ o:{text:Ty}={}
+ each l in ls:o[l]=m[l]
+ give o
+
+to is_fn_place(t:Ty?)->flag
+ if let x=t:give x.is_fn
+ give true
+
+to name_value(mut c:Check,n:text,e:Expr,inner:Ty?,expect:Ty?)->TE
+ at=e.at
+ if let t=c.find_name(n,at):give t
+ if let t=c.env.built.get(n)
+  if c.shell or c.name=="":give t
+  # A hidden variable, which the function fills when it starts.
+  if let u=c.used.find(it.name==n):give te(Local(u.i),t.ty,at)
+  id=c.vars.len
+  c.vars.push(Var(name:"<{n}>",ty:t.ty))
+  c.fixed[id]="a constant"
+  c.used.push(Used(name:n,i:id))
+  give te(Local(id),t.ty,at)
+ if let k=c.env.consts.get(n):give c.value(Expr(k:k.k,at:at,end:e.end),expect)
+ is_mine=c.env.fns.contains(n)
+ if is_mine and is_fn_place(inner)
+  sig=c.env.fns[n]
+  ty=Fn(sig.params.map(it.ty),sig.gives)
+  if c.env.any.contains(n)
+   m:{text:Ty}={}
+   if let t=inner:learn(ty,t,mut m)
+   ty=ty.with(m)
+   if ty.has_any or sig.params.any(it.changes)
+    c.err("E235",at,"it is not clear for which types `{n}` is used here","`to(x: int) {n}(x)`")
+    give bad(at)
+   ls=m.keys
+   ls.sort()
+   name=name_for(n,ls,m)
+   c.needs.push(Need(name:name,of:n,types:only(m,ls),at:at))
+   give te(FnRef(name),ty,at)
+  if let p=sig.params.find(it.changes)
+   c.err("E215",at,"`{n}` changes `{p.name}`, so it cannot be used as a value","return the new value instead")
+   give bad(at)
+  give te(FnRef(n),ty,at)
+ if is_mine or c.env.known(n)
+  c.err_fix("E215",at,"`{n}` is a function",e.end,e.end,"()")
+  give bad(at)
+ if let w=c.which_case(n,at,"",inner):give c.make_case(w,[],at)
+ all=c.seen_names+c.env.consts.keys
+ if c.shell:all+=c.env.globals.keys
+ t=c.unknown("E216","name",n,at,all)
+ if c.vars.any(it.name==n)
+  i=c.out.len-1
+  c.out[i].fix=[]
+  c.out[i].cause="`{n}` was created in an inner block that has ended"
+  c.out[i].hint="give `{n}` a value before that block"
+ give t
+
+to list_value(mut c:Check,items:[Expr],at:int,inner:Ty?)->TE
+ of=Bad
+ sure=false
+ if let t=inner
+  if t.is_list and t.inside!=Bad
+   of=t.inside
+   sure=true
+ if not sure and items.len>0
+  whole=false
+  match items[0].k
+   IntLit,Neg:whole=true
+   else:whole=false
+  if whole and items.any(it.is_real)
+   of=Num
+   sure=true
+ v:[TE]=[]
+ each x in items
+  t=bad(at)
+  if sure:t=c.want(x,of)
+  else
+   t=c.value(x)
+   of=t.ty
+   sure=true
+  v.push(t)
+ if of==Nothing
+  c.err("E204",at,NO_RESULT)
+  give bad(at)
+ give te(KList(v),List(of),at)
+
+to is_real(e:Expr)->flag
+ match e.k
+  NumLit:give true
+  else:give false
+
+to map_value(mut c:Check,items:[Entry],at:int,inner:Ty?)->TE
+ kt:Ty?=none
+ vt:Ty?=none
+ if let t=inner
+  match t
+   Map(k,v)
+    kt=k
+    vt=v
+   else:kt=none
+ o:[TE]=[]
+ each x in items
+  k=c.entry_value(x.key,kt)
+  if kt==none:kt=k.ty
+  o.push(k)
+  v=c.entry_value(x.value,vt)
+  if vt==none:vt=v.ty
+  o.push(v)
+ key=kt??Bad
+ of=vt??Bad
+ if of==Nothing
+  c.err("E204",at,NO_RESULT)
+  give bad(at)
+ if not key.key_ok
+  c.err("E225",at,"{key.show} cannot be a map key",KEYS_ARE)
+  give bad(at)
+ give te(KMap(o),Map(key,of),at)
+
+to entry_value(mut c:Check,e:Expr,ty:Ty?)->TE
+ if let t=ty:if t!=Bad:give c.want(e,t)
+ give c.value(e)
+
+to neg_value(mut c:Check,x:Expr,at:int,inner:Ty?,expect:Ty?)->TE
+ match x.k
+  IntLit(n)
+   if inner==Num:give te(KNum(-num(n)),Num,at)
+   if n>9223372036854775808:c.err("E214",at,"integer does not fit in int")
+   if n==9223372036854775808:give te(KInt(as_int(n)),Int,at)
+   give te(KInt(-as_int(n)),Int,at)
+  else
+   t=c.value(x,expect)
+   match t.ty
+    Int,Num,Bad:give te(Neg(t),t.ty,at)
+    else
+     c.err("E211",at,"`-` does not work on {t.ty.show}")
+     give bad(at)
+
+to pick_value(mut c:Check,a:Expr,b:Expr,d:Expr,at:int,expect:Ty?)->TE
+ x=c.want(a,Flag)
+ l=bad(at)
+ r=bad(at)
+ ty=expect??Bad
+ if not ty.has_bad and ty!=Nothing
+  l=c.want(b,ty)
+  r=c.want(d,ty)
+ else if b.is_none or d.is_none
+  some=c.value(d.is_none?b:d)
+  t=some.ty.is_opt or some.ty==Bad?some.ty:Opt(some.ty)
+  if t==Bad:give bad(at)
+  l=c.want(b,t)
+  r=c.want(d,t)
+ else:l,r=c.pair(b,d,none)
+ if l.ty==Bad or r.ty==Bad:give bad(at)
+ if l.ty.is_opt and l.ty.inside==r.ty:r=c.fit(r,l.ty,d)
+ else if r.ty.is_opt and r.ty.inside==l.ty:l=c.fit(l,r.ty,b)
+ if l.ty!=r.ty
+  c.out.push(mismatch(r.ty,l.ty,d))
+  give bad(at)
+ if l.ty==Nothing
+  c.err("E204",at,"`? :` gives a value; for two actions use `if` and `else`")
+  give bad(at)
+ give te(Pick(x,l,r),l.ty,at)
+
+# Whether two types are of the same sort, whatever is inside.
+to like(a:Ty,b:Ty)->flag
+ x=a.code_of
+ y=b.code_of
+ give x[..1]==y[..1]
+
+to bin_value(mut c:Check,op:text,a:Expr,b:Expr,at:int,inner:Ty?)->TE
+ if op=="and" or op=="or"
+  x=c.want(a,Flag)
+  give te(Bin(op,x,c.want(b,Flag)),Flag,at)
+ if op=="??"
+  l=c.value(a)
+  if l.ty.is_opt
+   t=l.ty.inside
+   give te(Bin(op,l,c.want(b,t)),t,at)
+  if l.ty!=Bad:c.err_fix("E204",at,"`??` needs an optional on the left, got {l.ty.show}",a.end,b.end,"")
+  give bad(at)
+ if not is_compare(op)
+  l,r=c.pair(a,b,inner)
+  ty=c.arith(op,l,r,a,b)
+  give te(Bin(op,l,r),ty,at)
+ l,r=c.pair(a,b,none)
+ if l.ty==Bad or r.ty==Bad:give te(KFlag(false),Flag,at)
+ eq=op=="==" or op=="!="
+ # `x == 5` where x is optional.
+ if eq and l.ty.is_opt and l.ty.inside==r.ty:r=c.fit(r,l.ty,b)
+ else if eq and r.ty.is_opt and r.ty.inside==l.ty:l=c.fit(l,r.ty,a)
+ if l.ty!=r.ty and not ((l.ty.has_bad or r.ty.has_bad) and like(l.ty,r.ty))
+  if a.is_none or b.is_none:c.err("E204",at,"this value is never `none`")
+  else if r.ty==Num and l.ty.is_num or not r.ty.is_opt and l.ty.is_opt:c.out.push(mismatch(l.ty,r.ty,a))
+  else:c.out.push(mismatch(r.ty,l.ty,b))
+ else if not eq and not (l.ty.is_num or l.ty==Text):c.err("E211",at,"`{op}` does not work on {l.ty.show}")
+ give te(Bin(op,l,r),Flag,at)
+
+to index_value(mut c:Check,b:Expr,i:Expr,at:int)->TE
+ x=c.value(b)
+ c.ids+=1
+ id=c.ids
+ match x.ty
+  Map(k,v):give te(Index(x,c.want(i,k),id),v,at)
+  else:id=id
+ y=c.value(i,Int)
+ if not y.ty.is_int and y.ty!=Bad:c.out.push(mismatch(y.ty,Int,i))
+ match x.ty
+  List(of):give te(Index(x,y,id),of,at)
+  Bad:give bad(at)
+  Text:c.err("E217",at,"a text cannot be indexed","make a list once, before the loop: `cs = text.chars()`, then `cs[i]`")
+  else:c.err("E217",at,"{x.ty.show} cannot be indexed")
+ give bad(at)
+
+to tuple_value(mut c:Check,xs:[Expr],at:int,inner:Ty?)->TE
+ if let t=inner
+  match t
+   Thing(s)
+    if s.starts_with("(")
+     fs=c.env.things[s]
+     if fs.len!=xs.len
+      c.err("E204",at,"expected {fs.len} values, got {xs.len}")
+      give bad(at)
+     v:[TE]=[]
+     each i in 0..xs.len:v.push(c.want(xs[i],fs[i].ty))
+     give te(KThing(v),t,at)
+   else:pass_by=0
+ c.err("E204",at,"only one value fits here",SEVERAL)
+ give bad(at)
+
+to try_value(mut c:Check,x:Expr,at:int)->TE
+ t=c.value(x)
+ if t.ty==Bad:give bad(at)
+ if not t.ty.is_opt
+  c.err("E204",at,"`?` needs an optional, got {t.ty.show}","the value is always there; leave `?` out")
+  give bad(at)
+ top=c.shell or c.name=="main" or c.name.starts_with("test ")
+ if c.short>0 or not top and not (c.gives.is_opt or c.gives==Bad)
+  if c.short>0 or c.name.starts_with("<fn "):c.err("E236",at,"`?` cannot end a short function","`??` gives another value; or use a loop")
+  else
+   r=c.gives==Nothing?"flag?":"{c.gives.show}?"
+   c.err("E236",at,"`?` ends `{c.name}` with `none`, but it gives {c.gives.show}","make it `-> {r}`, or use `??` or `if let`")
+  give bad(at)
+ c.tries=true
+ give te(Try(t),t.ty.inside,at)
+
+to field_value(mut c:Check,b:Expr,n:text,n_at:int,e:Expr,expect:Ty?)->TE
+ at=e.at
+ m=b.name_in
+ if m!=""
+  if c.env.modules.contains(m) and not c.has_name(m):give c.value(Expr(k:Name(n),at:at,end:e.end),expect)
+  if c.env.kinds.contains(m)
+   if let w=c.which_case(n,n_at,m,none):give c.make_case(w,[],at)
+   give bad(at)
+ x=c.value(b)
+ # `xs.len` is `xs.len()`; a field of a thing with this name comes first.
+ way=c.env.fns.contains(n)
+ fs:[Slot]=[]
+ match x.ty
+  Bad:give bad(at)
+  Thing(s)
+   fs=c.env.things.get(s)??[]
+   way=(way or c.env.builtins.contains("{s}.{n}")) and not fs.any(it.name==n)
+  Text:way=way or n=="empty" or c.env.texts.contains(n)
+  List:way=way or n=="empty" or LIST_METHODS.contains(n)
+  Map:way=way or n=="empty" or MAP_METHODS.contains(n)
+  Task:way=way or TASK_METHODS.contains(n)
+  else:way=way
+ if way:give c.method(b,n,n_at,[],e)
+ match x.ty
+  Thing(s)
+   each i in 0..fs.len:if fs[i].name==n:give te(Field(x,i),fs[i].ty,at)
+   all=fs.map(it.name)
+   t=c.unknown("E218","field",n,n_at,all)
+   c.better_hint("{s} has: {all.join(", ")}")
+   give t
+  else:fs=[]
+ if (x.ty.is_list or x.ty==Text) and (n=="length" or n=="size"):c.err_fix("E218",n_at,"`{n}` is a method",n_at,e.end,"len")
+ else:c.err("E218",n_at,"{x.ty.show} has no field `{n}`",x.ty.is_opt?"unwrap it: `if let x = ...`":"")
+ give bad(at)
+
+# ---- cases of a kind ----
+
+thing Which(of:text,tag:int)
+
+to case_index(v:[Choice],n:text)->int
+ each i in 0..v.len:if v[i].name==n:give i
+ give -1
+
+# Which case of which kind `n` means here. `of` is written before it, or "".
+to which_case(mut c:Check,n:text,at:int,of:text,expect:Ty?)->Which?
+ if of!=""
+  v=c.env.kinds[of]
+  i=case_index(v,n)
+  if i>=0:give Which(of:of,tag:i)
+  all=v.map(it.name)
+  c.unknown("E218","case",n,at,all)
+  c.better_hint("{of} has: {all.join(", ")}")
+  give none
+ if let t=expect
+  match t
+   Kind(k)
+    i=case_index(c.env.kinds.get(k)??[],n)
+    if i>=0:give Which(of:k,tag:i)
+   else:i0=0
+ # A name of a case begins with a big letter as a rule, but it need not.
+ all:[text]=[]
+ each k,v in c.env.kinds:if case_index(v,n)>=0:all.push(k)
+ if all.empty:give none
+ all.sort()
+ if all.len>1:c.err_fix("E231",at,"`{n}` is a case of {all[0]} and of {all[1]}",at,at,"{all[0]}.")
+ give Which(of: all[0],tag: case_index(c.env.kinds[all[0]],n))
+
+# Creates a value of a kind.
+to make_case(mut c:Check,w:Which,given:[Arg],at:int)->TE
+ all=c.env.kinds[w.of]
+ size=0
+ each v in all:size=max(size,v.slots.len)
+ name=all[w.tag].name
+ fs=all[w.tag].slots
+ v=[bad(at);fs.len]
+ have=[false;fs.len]
+ each i in 0..given.len
+  a=given[i]
+  k=i<fs.len?i:-1
+  if a.name!="":k=slot_index(fs,a.name)
+  if k>=0
+   v[k]=c.want(a.e,fs[k].ty)
+   have[k]=true
+  else
+   c.value(a.e)
+   if a.name!="":c.unknown("E218","field",a.name,a.name_at,fs.map(it.name))
+ if given.len!=fs.len or not have.all(it)
+  u=fs.map("{it.name}: {it.ty.show}").join(", ")
+  c.err("E212",at,"`{name}` takes {fs.len} values, got {given.len}",fs.empty?name:"{name}({u})")
+ give te(KCase(w.tag,v,size),Ty.Kind(w.of),at)
+
+to slot_index(fs:[Slot],n:text)->int
+ each i in 0..fs.len:if fs[i].name==n:give i
+ give -1

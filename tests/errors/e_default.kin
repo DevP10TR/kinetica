@@ -1,0 +1,6 @@
+# expect: E110 FILE:2:18 `b` needs a default value too, or a place before those that have one
+to f(a: int = 1, b: int)
+    say a, b
+
+start
+    f(1, 2)

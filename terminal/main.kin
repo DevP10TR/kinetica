@@ -1,0 +1,756 @@
+# Kinetica Terminal: tabs with the Kinetica shell, PowerShell or cmd.
+use grid
+use icons
+use keys
+use look
+
+const BAR=40.0 # height of the bar with tabs
+const PAD=8.0
+const TEXT="#ffffff"
+const WEAK="#c5c5c5"
+const OVER="#ffffff18"
+
+thing Profile(name:text,command:text,kind:text)
+
+const PROFILES=[Profile(name:"Kinetica",command:"kin.exe",kind:"kin"),Profile(name:"Windows PowerShell",command:"powershell.exe",kind:"ps"),Profile(name:"Command Prompt",command:"cmd.exe",kind:"cmd")]
+
+thing Tab
+ grid:grid.Grid
+ id:int
+ name:text
+ kind:text
+ back:int # how many lines above the end we look
+ from:Spot # the selected text, if `marked`
+ to:Spot
+ marked:flag
+
+thing Spot
+ line:int # counted from the oldest line that is kept
+ col:int
+
+to start(p:Profile,cols:int,rows:int)->Tab
+ g=grid.create(cols,rows)
+ id=process.start(p.command,cols,rows)??-1
+ if id<0:grid.feed(mut g,"\e[91mCannot start {p.command}\e[0m\r\nIs it installed?")
+ zero=Spot(line:0,col:0)
+ give Tab(grid:g,id:id,name:p.name,kind:p.kind,back:0,from:zero,to:zero,marked:false)
+
+to label(t:Tab)->text
+ title=t.grid.title
+ # Until a program names itself, Windows gives its path.
+ if title=="" or title.lower.ends_with(".exe"):give t.name
+ give title
+
+# ---- text on the page ----
+
+to line_at(t:Tab,i:int)->grid.Row
+ if i<t.grid.past.len:give t.grid.past[i]
+ give t.grid.lines[i-t.grid.past.len]
+
+to before(a:Spot,b:Spot)->flag:give a.line<b.line or a.line==b.line and a.col<b.col
+
+to selected_text(t:Tab)->text
+ a=t.from
+ b=t.to
+ if before(b,a)
+  a=t.to
+  b=t.from
+ lines:[text]=[]
+ each i in a.line..=min(b.line,t.grid.past.len+t.grid.rows-1)
+  row=line_at(t,i)
+  left=0
+  right=row.chars.len
+  if i==a.line:left=min(a.col,right)
+  if i==b.line:right=min(b.col,right)
+  lines.push(trim_end(row.chars[left..max(left,right)].join("")))
+ give lines.join("\n")
+
+to trim_end(s:text)->text:give ("|"+s).trim[1..s.len+1]
+
+to paste(mut t:Tab)
+ text=clipboard.get().replace("\n","\r")
+ if t.grid.paste:text="\e[200~"+text+"\e[201~"
+ process.write(t.id,text)
+ t.back=0
+ t.marked=false
+
+# All places of a word, from top to bottom. Letters are counted in cells.
+to places(t:Tab,word:text)->[Spot]
+ found:[Spot]=[]
+ low=word.lower
+ n=word.len
+ if n==0:give found
+ each i in 0..t.grid.past.len+t.grid.rows
+  cells=line_at(t,i).chars
+  if cells.join("").lower.contains(low)
+   col=0
+   while col+n<=cells.len
+    if cells[col..col+n].join("").lower==low
+     found.push(Spot(line:i,col:col))
+     col+=n
+    else:col+=1
+ give found
+
+# Selects a found word and brings its line into view.
+to go_to(mut t:Tab,s:Spot,n:int)
+ t.from=s
+ t.to=Spot(line:s.line,col:s.col+n)
+ t.marked=true
+ past=t.grid.past.len
+ if s.line<past-t.back+3 or s.line>=past-t.back+t.grid.rows
+  t.back=max(0,min(past-s.line+t.grid.rows/2,past))
+
+test "words are found"
+ t=Tab(grid:grid.create(20,3),id:-1,name:"",kind:"",back:0,from:Spot(line:0,col:0),to:Spot(line:0,col:0),marked:false)
+ grid.feed(mut t.grid,"one\r\ntwo Fish fish\r\nthree\r\nfour")
+ hits=places(t,"FISH")
+ expect hits.len==2
+ expect hits[1].col==9
+ expect places(t,"bird").len==0
+ go_to(mut t,hits[0],4)
+ expect selected_text(t)=="Fish"
+
+# What stays for the next time.
+to settings()->text:give join_path(join_path(env("APPDATA")??".","Kinetica"),"terminal.json")
+
+# ---- drawing ----
+
+to color_of(style:text)->text
+ each w in style.split(" "):if w.starts_with("#"):give w
+ give grid.FRONT
+
+# The address under the mouse: a link of the program, or text that looks like one.
+to link_at(row:grid.Row,col:int)->text
+ if col<0 or col>=row.chars.len:give ""
+ each w in row.styles[col].split(" "):if w.starts_with("link:"):give safe(w[5..w.len])
+ first=col
+ while first>0 and row.chars[first-1]!=" ":first-=1
+ last=col
+ while last<row.chars.len and row.chars[last]!=" ":last+=1
+ if let g=row.chars[first..last].join("").groups(r"https?://[\w./?=&%#:~+@-]*[\w/]"):give safe(g[0])
+ give ""
+
+# Programs decide what the text of a link says, so only web addresses are opened.
+to safe(url:text)->text
+ if url.fits(r"https?://[\w./?=&%#:~+@,;!$'()*-]+"):give url
+ give ""
+
+test "links are found and checked"
+ r=grid.blank(40,"")
+ text="see https://a.b/c?d=1, ok"
+ each i in 0..text.len:r.chars[i]=text.chars()[i]
+ expect link_at(r,8)=="https://a.b/c?d=1"
+ expect link_at(r,1)==""
+ expect safe("file:///c:/x.exe")==""
+ expect safe("https://a b")==""
+
+# Equal neighbors are drawn together. All colors come first, for an icon can be higher than its row.
+# With `edge` the colors go from edge to edge of the window, as a full-screen program expects.
+to draw_backs(paints:{text:text},row:grid.Row,y:num,cw:num,ch:num,edge:flag,last:flag)
+ n=row.chars.len
+ x=0
+ while x<n
+  first=x
+  back=row.backs[x]
+  while x<n and row.backs[x]==back:x+=1
+  if back!=""
+   left=draw.snap(PAD+num(first)*cw)
+   right=draw.snap(PAD+num(x)*cw)
+   above=draw.snap(y)
+   below=draw.snap(y+ch)
+   if edge and first==0:left=0.0
+   if edge and x==n:right=draw.width()
+   if edge and y<BAR+PAD+1.0:above=BAR
+   if edge and last:below=draw.height()
+   draw.rect(left,above,right-left,below-above,look.paint(paints,back))
+
+to draw_row(paints:{text:text},shapes:{text:[text]},slices:{text:[int]},pictures:{text:text},top:flag,row:grid.Row,y:num,cw:num,ch:num,size:num)
+ n=row.chars.len
+ lift=(ch-draw.text_height(size,"mono"))/2.0
+ x=0
+ while x<n
+  first=x
+  plain=row.styles[x]
+  style=look.paint(paints,plain)
+  text=""
+  while x<n and row.styles[x]==plain
+   c=row.chars[x]
+   if c>="\u{e000}" and c<="\u{f8ff}"
+    if let paths=shapes.get(c)
+     # A square, two cells wide for each line, in the color of the text.
+     part=slices.get(c)??[0,1]
+     n_lines=num(part[1])
+     wide=min(2.0*cw,ch)*n_lines
+     # The first line that is visible draws all of it.
+     if part[0]==0 or top
+      draw.icon(PAD+num(x)*cw,y-num(part[0])*ch+(ch*n_lines-wide)/2.0,wide,color_of(style),paths)
+     c=" "
+    if let dots=pictures.get(c)
+     if let at=dots.find(";")
+      cells=parse_int(dots[..at])??1
+      left=draw.snap(PAD+num(x)*cw)
+      above=draw.snap(y)
+      draw.picture(left,above,draw.snap(PAD+num(x+cells)*cw)-left,draw.snap(y+ch)-above,"sixel:"+dots[at+1..dots.len])
+     c=" "
+   # Halves of a cell fill it exactly, whatever the font says.
+   if c=="▀" or c=="▄" or c=="█"
+    left=draw.snap(PAD+num(x)*cw)
+    above=draw.snap(y)
+    below=draw.snap(y+ch)
+    if c=="▀":below=draw.snap(y+ch/2.0)
+    if c=="▄":above=draw.snap(y+ch/2.0)
+    draw.rect(left,above,draw.snap(PAD+num(x+1)*cw)-left,below-above,color_of(style))
+    c=" "
+   text+=c
+   x+=1
+  if text.trim!="":draw.text(PAD+num(first)*cw,y+lift,text,size,style)
+  if style.contains(" under"):draw.rect(PAD+num(first)*cw,y+ch-3.0,num(x-first)*cw,1,color_of(style))
+  if style.contains(" strike")
+   draw.rect(PAD+num(first)*cw,y+ch*0.55,num(x-first)*cw,1,color_of(style))
+
+to draw_page(scheme:look.Scheme,cursor:text,t:Tab,cw:num,ch:num,size:num)
+ g=t.grid
+ paints=look.paints(scheme)
+ first=g.past.len-t.back
+ a=t.from
+ b=t.to
+ if before(b,a)
+  a=t.to
+  b=t.from
+ each y in 0..g.rows:draw_backs(paints,line_at(t,first+y),BAR+PAD+num(y)*ch,cw,ch,g.full,y==g.rows-1)
+ each y in 0..g.rows
+  i=first+y
+  top=BAR+PAD+num(y)*ch
+  draw_row(paints,g.icons,g.slices,g.pictures,y==0,line_at(t,i),top,cw,ch,size)
+  if t.marked and i>=a.line and i<=b.line
+   left=0
+   right=g.cols
+   if i==a.line:left=a.col
+   if i==b.line:right=b.col
+   draw.rect(PAD+num(left)*cw,top,num(right-left)*cw,ch,scheme.front+"55")
+ if g.cursor and t.back==0
+  left=PAD+num(min(g.x,g.cols-1))*cw
+  top=BAR+PAD+num(g.y)*ch
+  if not draw.focused():draw.rect(left,top,1,ch,scheme.front+"88")
+  else if int(clock())/530%2==0
+   if cursor=="block":draw.rect(left,top,cw,ch,scheme.front+"99")
+   else if cursor=="underline":draw.rect(left,top+ch-2.0,cw,2,scheme.front)
+   else:draw.rect(left,top,1,ch,scheme.front)
+
+to inside(x:num,y:num,w:num,h:num)->flag
+ mx=draw.mouse_x()
+ my=draw.mouse_y()
+ give mx>=x and mx<x+w and my>=y and my<y+h
+
+# Text that fits in a width, cut with a dot sign.
+to shorten(text:text,wide:num)->text
+ if draw.text_width(text,12,"")<=wide:give text
+ n=text.len
+ while n>0 and draw.text_width(text[..n]+"…",12,"")>wide:n-=1
+ give text[..n]+"…"
+
+# The tab that is in front: round at the top, wider at the bottom.
+to front_tab(x:num,w:num,color:text)
+ draw.push()
+ draw.shift(x,0)
+ draw.path("M-8 40c4.4 0 8 -3.6 8 -8v-16a8 8 0 0 1 8 -8")
+ draw.to(w-8.0,8)
+ draw.curve(w-3.6,8,w,11.6,w,16)
+ draw.to(w,32)
+ draw.curve(w,36.4,w+3.6,40,w+8.0,40)
+ draw.close()
+ draw.fill(color)
+ draw.pop()
+
+# A square button with an icon; true when clicked.
+to button(x:num,y:num,w:num,h:num,corner:num,over:text)->flag
+ if inside(x,y,w,h)
+  draw.round(x,y,w,h,corner,over)
+  give draw.clicked()
+ give false
+
+# A task in the background, as `kin bg --watch` writes it.
+thing Task(n:int,name:text,running:flag,code:int,time:text,last:text)
+
+to ring(x:num,y:num,size:num,color:text)
+ draw.push()
+ draw.shift(x+size/2.0,y+size/2.0)
+ draw.turn(clock()/4.0)
+ draw.shift(0.0-size/2.0,0.0-size/2.0)
+ draw.icon(0,0,size,color,["M12 3a9 9 0 1 0 9 9"])
+ draw.pop()
+
+# The list under the button, in the look of the menu. Returns what was clicked: "out 3", "stop 3" or "".
+to panel(tasks:[Task],open:int,text:[text],width:num,height:num)->text
+ w=min(400.0,width-20.0)
+ x=width-w-8.0
+ shown=min(tasks.len,6)
+ lines=0
+ if open>=0:lines=min(text.len,max(min(12,int((height-420.0)/17.0)),3))
+ h=46.0+num(shown)*46.0
+ if shown==0:h=76.0
+ if lines>0:h+=num(lines)*17.0+16.0
+ draw.round(x-1.0,BAR+1.0,w+2.0,h+2.0,9,"#4a4a4a")
+ draw.round(x,BAR+2.0,w,h,8,"#2c2c2c")
+ draw.text(x+16.0,BAR+13.0,"In the background",12,"bold "+WEAK)
+ if shown==0:draw.text(x+16.0,BAR+40.0,"Nothing runs. Start something with: bg COMMAND",12,WEAK)
+ did=""
+ y=BAR+38.0
+ each t in tasks[..shown]
+  if inside(x+4.0,y,w-8.0,44):draw.round(x+4.0,y,w-8.0,44,5,"#ffffff10")
+  if t.running:ring(x+16.0,y+14.0,16,"#4cc2ff")
+  else if t.code==0:draw.icon(x+16.0,y+14.0,16,"#6ccb5f",["M4 12l6 6l10 -12"])
+  else if t.code<0:draw.icon(x+16.0,y+14.0,16,"#9a9a9a",["M6 6h12v12h-12z"])
+  else:icons.cross(x+17.0,y+15.0,14,"#ff7b72")
+  how="done, {t.time}"
+  if t.running:how=t.time
+  else if t.code>0:how="exit {t.code}, {t.time}"
+  else if t.code<0:how="stopped"
+  draw.text(x+44.0,y+5.0,shorten(t.name,w-130.0),13,TEXT)
+  draw.text(x+44.0,y+24.0,shorten("bg {t.n}   {how}   {t.last}",w-130.0),11,"#a0a0a0")
+  if button(x+w-74.0,y+7.0,30,30,5,OVER):did="out {t.n}"
+  color=WEAK
+  if t.n==open:color="#4cc2ff"
+  draw.icon(x+w-67.0,y+14.0,16,color,["M4 6h16","M4 12h16","M4 18h9"])
+  if t.running
+   if button(x+w-42.0,y+7.0,30,30,5,"#c42b1c"):did="stop {t.n}"
+   draw.icon(x+w-35.0,y+14.0,16,WEAK,["M7 7h10v10h-10z"])
+  y+=46.0
+  if t.n==open and lines>0
+   draw.round(x+8.0,y,w-16.0,num(lines)*17.0+10.0,5,grid.BACK)
+   each i in 0..lines
+    draw.text(x+18.0,y+5.0+num(i)*17.0,shorten(text[text.len-lines+i],w-60.0),12,"mono "+WEAK)
+   y+=num(lines)*17.0+16.0
+ give did
+
+start
+ set_env("KIN_ICONS","1")
+ state=join_path(env("TEMP")??".","kin-terminal-{clock()}.json")
+ watcher=process.start("kin.exe bg --watch \"{state}\"",80,24)??-1
+ tasks:[Task]=[]
+ looked=0.0
+ panel_open=false
+ output_of=-1
+ output:[text]=[]
+ draw.open_bare("Kinetica Terminal",1115,628)
+ size=16.0
+ chosen=look.Settings(size:size)
+ kept:look.Settings?=json.read(read_file(settings())??"")
+ if let k=kept
+  size=max(7.0,min(k.size,48.0))
+  chosen=k
+  chosen.size=size
+  # The file may come from an older terminal.
+  if chosen.font=="":chosen=look.Settings(size:size)
+ if not draw.font(chosen.font):chosen.font="Cascadia Mono"
+ saved=chosen
+ scheme=look.scheme(chosen.colors)
+ setting=false # the page with the settings is open
+ linked=false
+ fonts:[text]=[]
+ held_tab=false # the mouse holds the tab in front
+ moving=false
+ grab=0.0
+ grab_x=0.0
+ finding=false
+ word=""
+ typing=false
+ hits:[Spot]=[]
+ hit=-1
+ sought=0.0
+ first=profile(chosen.first)
+ if args().len>0
+  command=args().join(" ")
+  first=Profile(name:args()[0],command:command,kind:"ps")
+ tabs:[Tab]=[]
+ open_now:Profile?=first
+ at=0
+ menu=false
+ pushed=false # the mouse button is down for a program
+ last_cell=""
+ dragging=false # the mouse selects text
+ scrolling=false # the mouse holds the scroll bar
+ shown=""
+ while draw.show()
+  width=draw.width()
+  height=draw.height()
+  cw=draw.text_width("M",size,"mono")
+  # A cell is twice as high as wide, as pictures expect it.
+  ch=floor(cw*2.05+0.5)
+  cols=max(int((width-2.0*PAD)/cw),10)
+  rows=max(int((height-BAR-2.0*PAD)/ch),2)
+  if let p=open_now
+   tabs.push(start(p,cols,rows))
+   at=tabs.len-1
+   open_now=none
+  # ---- programs ----
+  i=0
+  while i<tabs.len
+   if tabs[i].grid.cols!=cols or tabs[i].grid.rows!=rows
+    grid.resize(mut tabs[i].grid,cols,rows)
+    process.resize(tabs[i].id,cols,rows)
+    tabs[i].marked=false
+   old=tabs[i].grid.past.len
+   alive=process.running(tabs[i].id)
+   text=process.read(tabs[i].id)
+   if text!=""
+    grid.feed(mut tabs[i].grid,text)
+    # Stay at the same lines while new ones come.
+    if tabs[i].back>0:tabs[i].back+=max(tabs[i].grid.past.len-old,0)
+   else if not alive and tabs[i].id>=0
+    process.stop(tabs[i].id)
+    tabs.remove(i)
+    if at>i or at==tabs.len:at=max(at-1,0)
+    continue
+   i+=1
+  if tabs.len==0:break
+  # ---- tasks in the background ----
+  if clock()-looked>400.0
+   looked=clock()
+   if let text=read_file(state)
+    now:[Task]?=json.read(text)
+    tasks=now??tasks
+   if panel_open and output_of>=0:output=task_output(output_of)
+  # ---- keys ----
+  step=0
+  while let key=next_key()
+   menu=false
+   t=tabs[at]
+   if key=="ctrl+,"
+    setting=not setting
+    panel_open=false
+   else if setting and key=="esc":setting=false
+   else if key=="ctrl+shift+f"
+    finding=not (finding and typing)
+    typing=finding
+    sought=0.0
+    hit=-1
+   else if key=="f3" and finding:step=-1
+   else if key=="shift+f3" and finding:step=1
+   else if finding and typing and (key=="esc" or key=="enter" or key=="shift+enter" or key=="up" or key=="down" or key=="backspace" or key=="ctrl+v" or key.len==1)
+    if key=="esc":finding=false
+    else if key=="enter" or key=="up":step=-1
+    else if key=="down" or key=="shift+enter":step=1
+    else
+     if key=="backspace":word=word[..word.len-1]
+     else if key=="ctrl+v":word+=clipboard.get().trim.split("\n")[0].trim
+     else:word+=key
+     sought=-1000.0
+     hit=-1
+   else if key=="ctrl+shift+k":clear_page(mut tabs[at])
+   else if key=="ctrl+shift+t":open_now=profile(chosen.first)
+   else if key=="ctrl+shift+w"
+    close_tab(mut tabs,mut at,at)
+    if tabs.len==0
+     process.stop(watcher)
+     delete_file(state)
+     give
+   else if key=="ctrl+tab":at=(at+1)%tabs.len
+   else if key=="ctrl+shift+tab":at=(at+tabs.len-1)%tabs.len
+   else if key=="ctrl+v" or key=="ctrl+shift+v":paste(mut tabs[at])
+   else if key=="ctrl+shift+c" or key=="ctrl+c" and t.marked
+    if t.marked
+     clipboard.set(selected_text(t))
+     tabs[at].marked=false
+   else if key=="ctrl+=" or key=="ctrl+shift+=":size=min(size+1.0,48.0)
+   else if key=="ctrl+-" or key=="ctrl+shift+-":size=max(size-1.0,7.0)
+   else if key=="ctrl+0":size=16.0
+   else
+    out=bytes(t.grid,key)
+    if out!=""
+     process.write(t.id,out)
+     tabs[at].back=0
+     tabs[at].marked=false
+  # ---- find ----
+  fw=min(460.0,width-40.0)
+  fx=(width-fw)/2.0
+  if finding
+   if clock()-sought>500.0
+    sought=clock()
+    hits=places(tabs[at],word)
+    if hit<0 and hits.len>0
+     hit=hits.len-1
+     go_to(mut tabs[at],hits[hit],word.len)
+    hit=min(hit,hits.len-1)
+    if hits.len==0:tabs[at].marked=false
+   if draw.clicked()
+    typing=inside(fx,BAR+10.0,fw,44)
+    if inside(fx+fw-112.0,BAR+16.0,32,32):step=-1
+    else if inside(fx+fw-78.0,BAR+16.0,32,32):step=1
+    else if inside(fx+fw-42.0,BAR+16.0,32,32):finding=false
+   if step!=0 and hits.len>0
+    hit=(hit+step+hits.len)%hits.len
+    go_to(mut tabs[at],hits[hit],word.len)
+   if not finding
+    typing=false
+    tabs[at].marked=false
+    tabs[at].back=0
+  # ---- page ----
+  past=tabs[at].grid.past.len
+  wheel=draw.wheel()
+  if draw.held("ctrl"):size=max(7.0,min(size+wheel,48.0))
+  else if not tabs[at].grid.mouse:tabs[at].back=max(0,min(tabs[at].back+int(wheel*3.0),past))
+  if tabs[at].grid.full:tabs[at].back=0
+  mx=draw.mouse_x()
+  my=draw.mouse_y()
+  on_page=my>=BAR and mx<width-14.0 and not menu and not panel_open and not setting and not (finding and inside(fx,BAR+10.0,fw,44))
+  draw.pointer("arrow")
+  if on_page:draw.pointer("text")
+  col=max(0,min(int((mx-PAD)/cw+0.5),cols))
+  line=past-tabs[at].back+max(0,min(int((my-BAR-PAD)/ch),rows-1))
+  # A program that listens gets the mouse; with shift the text can still be selected.
+  to_program=tabs[at].grid.mouse and on_page and not draw.held("shift")
+  if to_program
+   draw.pointer("arrow")
+   cell="{max(1, min(int((mx - PAD) / cw) + 1, cols))};{max(1, min(int((my - BAR - PAD) / ch) + 1, rows))}"
+   if draw.clicked()
+    process.write(tabs[at].id,"\e[<0;{cell}M")
+    pushed=true
+   else if pushed and not draw.pressed()
+    process.write(tabs[at].id,"\e[<0;{cell}m")
+    pushed=false
+   else if cell!=last_cell
+    if pushed:process.write(tabs[at].id,"\e[<32;{cell}M")
+    else:process.write(tabs[at].id,"\e[<35;{cell}M")
+   last_cell=cell
+   if wheel>0.0:process.write(tabs[at].id,"\e[<64;{cell}M")
+   if wheel<0.0:process.write(tabs[at].id,"\e[<65;{cell}M")
+  else if on_page and draw.held("ctrl")
+   url=link_at(line_at(tabs[at],past-tabs[at].back+max(0,min(int((my-BAR-PAD)/ch),rows-1))),int((mx-PAD)/cw))
+   if url!=""
+    draw.pointer("hand")
+    if draw.clicked():process.run("explorer \"{url}\"")
+  if draw.clicked() and on_page and not to_program
+   dragging=true
+   tabs[at].marked=false
+   tabs[at].from=Spot(line:line,col:col)
+  if dragging
+   tabs[at].to=Spot(line:line,col:col)
+   if tabs[at].to!=tabs[at].from:tabs[at].marked=true
+   if not draw.pressed():dragging=false
+  if draw.right_clicked() and on_page and not to_program
+   if tabs[at].marked
+    clipboard.set(selected_text(tabs[at]))
+    tabs[at].marked=false
+   else:paste(mut tabs[at])
+  # The scroll bar is thin until the mouse comes near.
+  high=height-BAR
+  all=num(past+rows)
+  near=mx>=width-16.0 and my>=BAR and not menu and not setting
+  if past>0 and draw.clicked() and near:scrolling=true
+  if scrolling
+   part=(my-BAR)/high*all-num(rows)/2.0
+   tabs[at].back=max(0,min(past-int(part),past))
+   scrolling=draw.pressed()
+  draw.clear(scheme.back)
+  draw_page(scheme,chosen.cursor,tabs[at],cw,ch,size)
+  if past>0 and not tabs[at].grid.full
+   long=max(high*num(rows)/all,24.0)
+   top=BAR+num(past-tabs[at].back)/num(past)*(high-long)
+   if near or scrolling:draw.round(width-11.0,top+2.0,7,long-4.0,3.5,"#9a9a9a")
+   else:draw.round(width-5.0,top+2.0,2,long-4.0,1,"#8a8a8a")
+  # ---- the field for finding ----
+  if finding
+   top=past-tabs[at].back
+   each n in 0..hits.len
+    h=hits[n]
+    if n!=hit and h.line>=top and h.line<top+rows
+     draw.rect(PAD+num(h.col)*cw,BAR+PAD+num(h.line-top)*ch,num(word.len)*cw,ch,"#ffd33d50")
+   edge="#4a4a4a"
+   if typing:edge="#4cc2ff"
+   draw.round(fx-1.0,BAR+9.0,fw+2.0,46,9,edge)
+   draw.round(fx,BAR+10.0,fw,44,8,"#2c2c2c")
+   draw.icon(fx+14.0,BAR+23.0,18,WEAK,["M10 3a7 7 0 1 0 0 14a7 7 0 0 0 0 -14z","M15 15l6 6"])
+   if word=="":draw.text(fx+44.0,BAR+22.0,"Find in this terminal",14,"#8a8a8a")
+   else
+    draw.text(fx+44.0,BAR+22.0,shorten(word,fw-260.0),14,TEXT)
+    many="{hit + 1} of {hits.len()}"
+    color="#a0a0a0"
+    if hits.len==0
+     many="not found"
+     color="#ff7b72"
+    draw.text(fx+fw-124.0-draw.text_width(many,12,""),BAR+24.0,many,12,color)
+   if typing and int(clock())/530%2==0
+    draw.rect(fx+44.0+draw.text_width(shorten(word,fw-260.0),14,""),BAR+22.0,1.5,20,TEXT)
+   button(fx+fw-112.0,BAR+16.0,32,32,5,OVER)
+   draw.icon(fx+fw-104.0,BAR+24.0,16,TEXT,["M5 15l7 -7l7 7"])
+   button(fx+fw-78.0,BAR+16.0,32,32,5,OVER)
+   draw.icon(fx+fw-70.0,BAR+24.0,16,TEXT,["M5 9l7 7l7 -7"])
+   button(fx+fw-42.0,BAR+16.0,32,32,5,OVER)
+   icons.cross(fx+fw-32.0,BAR+26.0,12,TEXT)
+  # ---- settings ----
+  if setting
+   if fonts.len==0
+    fonts=look.FONTS.filter(to(f) draw.font(f))
+    draw.font(chosen.font)
+    linked=file_exists(look.shortcut())
+   chosen.size=size
+   font=chosen.font
+   if look.settings_page(mut chosen,fonts,PROFILES.map(to(p) p.name),mut linked,width,height,BAR)
+    setting=false
+   size=chosen.size
+   scheme=look.scheme(chosen.colors)
+   if chosen.font!=font:draw.font(chosen.font)
+  chosen.size=size
+  if chosen!=saved and not draw.held("ctrl") and not draw.pressed()
+   saved=chosen
+   make_dir(parent_dir(settings()))
+   write_file(settings(),json.write(chosen))
+  # ---- tabs ----
+  draw.rect(0,0,width,BAR,"#333333")
+  room=width-46.0*3.0-170.0
+  wide=max(min(room/num(tabs.len),220.0),60.0)
+  # The tab in front follows the mouse; the others make room.
+  here=8.0+num(at)*wide
+  if held_tab
+   if not draw.pressed()
+    held_tab=false
+    moving=false
+   else if abs(mx-grab_x)>6.0:moving=true
+   if moving
+    here=max(8.0,min(mx-grab,8.0+num(tabs.len-1)*wide))
+    place=int((here-8.0)/wide+0.5)
+    if place!=at
+     t=tabs.remove(at)
+     tabs.insert(place,t)
+     at=place
+  order:[int]=[]
+  each n in 0..tabs.len:if n!=at:order.push(n)
+  order.push(at)
+  closing=-1
+  to_front=at
+  each n in order
+   x=8.0+num(n)*wide
+   if n==at:x=here
+   over=inside(x,8,wide,32) and not moving
+   color=WEAK
+   if n==at
+    front_tab(x,wide,scheme.back)
+    color=scheme.front
+    if color==grid.FRONT:color=TEXT
+   else if over:draw.round(x+2.0,8,wide-4.0,28,6,OVER)
+   else if n+1!=at and n+1<tabs.len:draw.rect(x+wide-1.0,16,1,16,"#ffffff30")
+   icons.program(tabs[n].kind,x+10.0,16,16)
+   draw.text(x+34.0,15.5,shorten(label(tabs[n]),wide-64.0),12,color)
+   if n==at or over
+    if button(x+wide-28.0,14,20,20,4,"#ffffff25"):closing=n
+    icons.cross(x+wide-24.0,18,12,color)
+   if over and draw.clicked() and closing<0
+    to_front=n
+    held_tab=true
+    grab=mx-x
+    grab_x=mx
+    menu=false
+  at=to_front
+  x=8.0+num(tabs.len)*wide+8.0
+  if button(x,8,30,28,4,OVER):open_now=profile(chosen.first)
+  icons.plus(x+8.0,15,14,TEXT)
+  draw.rect(x+32.0,14,1,16,"#ffffff30")
+  toggle=button(x+35.0,8,26,28,4,OVER)
+  icons.arrow_down(x+42.0,16,12,TEXT)
+  draw.drag_area(x+64.0,0,width-46.0*3.0-x-64.0-54.0,BAR)
+  # ---- minimize, maximize, close ----
+  if button(width-138.0,0,46,BAR,0,OVER):draw.minimize()
+  icons.minimize(width-121.0,14,12,TEXT)
+  if button(width-92.0,0,46,BAR,0,OVER):draw.maximize()
+  if draw.maximized():icons.restore(width-75.0,14,12,TEXT)
+  else:icons.maximize(width-75.0,14,12,TEXT)
+  if button(width-46.0,0,46,BAR,0,"#c42b1c"):break
+  icons.cross(width-29.0,14,12,TEXT)
+  # ---- the button and the list of tasks ----
+  running=tasks.filter(to(t) t.running).len
+  # As wide and as plain as the buttons next to it.
+  bx=width-138.0-54.0
+  press=button(bx,0,54,BAR,0,OVER)
+  if panel_open:draw.rect(bx,0,54,BAR,OVER)
+  color=WEAK
+  if running>0
+   color=TEXT
+   ring(bx+12.0,13,14,"#4cc2ff")
+  else:draw.icon(bx+12.0,13,14,color,["M12 3l9 5l-9 5l-9 -5z","M3 13l9 5l9 -5"])
+  draw.text(bx+33.0,12,"{running}",12,color)
+  if panel_open
+   did=panel(tasks,output_of,output,width,height)
+   if did.starts_with("stop "):process.run("kin.exe {did}")
+   else if did.starts_with("out ")
+    n=parse_int(did[4..did.len])??-1
+    if output_of==n:output_of=-1
+    else
+     output_of=n
+     output=task_output(n)
+   else if draw.clicked() and not press and not inside(width-409.0,BAR,409,min(height-BAR,420.0))
+    panel_open=false
+  if press
+   panel_open=not panel_open
+   menu=false
+  # ---- the menu under the arrow ----
+  if menu
+   left=min(x+32.0,width-268.0)
+   draw.round(left-1.0,BAR+1.0,262,14.0+36.0*num(PROFILES.len+3),9,"#4a4a4a")
+   draw.round(left,BAR+2.0,260,12.0+36.0*num(PROFILES.len+3),8,"#2c2c2c")
+   each n in 0..PROFILES.len
+    y=BAR+8.0+num(n)*36.0
+    if button(left+4.0,y,252,34,5,OVER):open_now=PROFILES[n]
+    icons.program(PROFILES[n].kind,left+16.0,y+9.0,16)
+    draw.text(left+44.0,y+8.0,PROFILES[n].name,13,TEXT)
+   y=BAR+8.0+num(PROFILES.len)*36.0
+   if button(left+4.0,y,252,34,5,OVER)
+    finding=true
+    typing=true
+    sought=0.0
+    hit=-1
+   draw.icon(left+16.0,y+9.0,16,WEAK,["M10 3a7 7 0 1 0 0 14a7 7 0 0 0 0 -14z","M15 15l6 6"])
+   draw.text(left+44.0,y+8.0,"Find",13,TEXT)
+   draw.text(left+172.0,y+9.0,"Ctrl+Shift+F",11.5,"#a0a0a0")
+   y+=36.0
+   if button(left+4.0,y,252,34,5,OVER):clear_page(mut tabs[at])
+   draw.icon(left+16.0,y+9.0,16,WEAK,["M4 20h16","M6 16l9 -11l5 4l-6 7z"])
+   draw.text(left+44.0,y+8.0,"Clear",13,TEXT)
+   draw.text(left+172.0,y+9.0,"Ctrl+Shift+K",11.5,"#a0a0a0")
+   y+=36.0
+   if button(left+4.0,y,252,34,5,OVER):setting=true
+   draw.icon(left+16.0,y+9.0,16,WEAK,["M4 7h9","M19 7h1","M16 4a3 3 0 1 0 0 6a3 3 0 0 0 0 -6z","M4 17h1","M11 17h9","M8 14a3 3 0 1 0 0 6a3 3 0 0 0 0 -6z"])
+   draw.text(left+44.0,y+8.0,"Settings",13,TEXT)
+   draw.text(left+172.0,y+9.0,"Ctrl+,",11.5,"#a0a0a0")
+   if draw.clicked():menu=false
+  else if toggle:menu=true
+  if closing>=0
+   close_tab(mut tabs,mut at,closing)
+   if tabs.len==0:break
+  title=label(tabs[at])
+  if title!=shown
+   shown=title
+   draw.title(title)
+ each t in tabs:process.stop(t.id)
+ process.stop(watcher)
+ delete_file(state)
+
+# The end of what a task has written, without codes.
+to task_output(n:int)->[text]
+ file=join_path(join_path(env("TEMP")??".","kin-jobs"),"{n}.log")
+ text=(read_file(file)??"").replace_all("\e"+r"\[[0-9;?]*[ -/]*[@-~]","")
+ lines=text.replace("\r","").trim.lines()
+ give lines[max(lines.len-40,0)..lines.len]
+
+# An empty page: the lines from before go, and the program draws its prompt again.
+to clear_page(mut t:Tab)
+ if t.grid.full:give
+ t.back=0
+ t.marked=false
+ if t.kind=="cmd":process.write(t.id,"\ecls\r")
+ else:process.write(t.id,"\u{c}")
+ t.grid.past=[]
+
+to close_tab(mut tabs:[Tab],mut at:int,n:int)
+ process.stop(tabs[n].id)
+ tabs.remove(n)
+ if at>n or at==tabs.len:at=max(at-1,0)
+
+to profile(name:text)->Profile
+ each p in PROFILES:if p.name==name:give p
+ give PROFILES[0]
+
+to next_key()->text?
+ key=draw.key()
+ if key=="":give none
+ give key

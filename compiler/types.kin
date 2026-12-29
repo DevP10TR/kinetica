@@ -1,0 +1,307 @@
+# The types of values, the same as crates/kin/src/types.rs.
+use tokens
+use tree
+use parser
+
+kind Ty
+ Int
+ Uint
+ Num
+ Flag
+ Text
+ List(of:Ty)
+ Opt(of:Ty)
+ Thing(name:text)
+ Kind(name:text)
+ Fn(takes:[Ty],gives:Ty)
+ Map(key:Ty,value:Ty)
+ # `bg T`: a function that runs in the background and gives a T.
+ Task(of:Ty)
+ # The values that a function has with it; only the runtime sees this type.
+ Env(have:[Ty])
+ Nothing
+ # `T` in a function for any type, before a call says what it is.
+ Any(name:text)
+ # Reported already; it silences the errors that would only follow from it.
+ Bad
+
+to is_int(t:Ty)->flag
+ match t
+  Int,Uint:give true
+  else:give false
+
+to is_num(t:Ty)->flag
+ match t
+  Int,Uint,Num:give true
+  else:give false
+
+# Values that live on the heap and are counted.
+to is_heap(t:Ty)->flag
+ match t
+  Text,List,Opt,Thing,Kind,Map,Fn,Task:give true
+  else:give false
+
+to is_list(t:Ty)->flag
+ match t
+  List:give true
+  else:give false
+
+to is_map(t:Ty)->flag
+ match t
+  Map:give true
+  else:give false
+
+to is_opt(t:Ty)->flag
+ match t
+  Opt:give true
+  else:give false
+
+to is_fn(t:Ty)->flag
+ match t
+  Fn:give true
+  else:give false
+
+# What is inside of a list, an optional or a task.
+to inside(t:Ty)->Ty
+ match t
+  List(of):give of
+  Opt(of):give of
+  Task(of):give of
+  else:give Bad
+
+to has_bad(t:Ty)->flag
+ match t
+  Bad:give true
+  List(of):give of.has_bad
+  Opt(of):give of.has_bad
+  Task(of):give of.has_bad
+  Map(k,v):give k.has_bad or v.has_bad
+  Fn(takes,gives):give gives.has_bad or takes.any(it.has_bad)
+  else:give false
+
+to has_any(t:Ty)->flag
+ match t
+  Any:give true
+  List(of):give of.has_any
+  Opt(of):give of.has_any
+  Task(of):give of.has_any
+  Map(k,v):give k.has_any or v.has_any
+  Fn(takes,gives):give gives.has_any or takes.any(it.has_any)
+  else:give false
+
+# The same type with the letters replaced by what they stand for.
+to with(t:Ty,m:{text:Ty})->Ty
+ if m.len==0:give t
+ match t
+  Any(name):give m.get(name)??t
+  List(of):give List(of.with(m))
+  Opt(of):give Opt(of.with(m))
+  Task(of):give Task(of.with(m))
+  Map(k,v):give Map(k.with(m),v.with(m))
+  Fn(takes,gives):give Fn(takes.map(it.with(m)),gives.with(m))
+  else:give t
+
+# Finds out what the letters stand for by looking at a real type.
+to learn(any:Ty,real:Ty,mut m:{text:Ty})
+ match any
+  Any(name):if not (real.has_bad or real.has_any or real==Nothing or m.contains(name)):m[name]=real
+  List(a):if real.is_list:learn(a,real.inside,mut m)
+  Task(a)
+   match real
+    Task(b):learn(a,b,mut m)
+    else:give
+  Opt(a):learn(a,real.is_opt?real.inside:real,mut m)
+  Map(a,b)
+   match real
+    Map(k,v)
+     learn(a,k,mut m)
+     learn(b,v,mut m)
+    else:give
+  Fn(a,r)
+   match real
+    Fn(b,s)
+     each i in 0..min(a.len,b.len):learn(a[i],b[i],mut m)
+     learn(r,s,mut m)
+    else:give
+  else:give
+
+# As it stands in a program.
+to show(t:Ty)->text
+ match t
+  Int:give "int"
+  Uint:give "uint"
+  Num:give "num"
+  Flag:give "flag"
+  Text:give "text"
+  List(of):give "[{of.show}]"
+  Opt(of):give "{of.show}?"
+  Thing(name):give name
+  Kind(name):give name
+  Any(name):give name
+  Fn(takes,gives)
+   s="to({show_types(takes)})"
+   if gives==Nothing:give s
+   give "{s} -> {gives.show}"
+  Map(k,v):give "\{{k.show}: {v.show}\}"
+  Task(of)
+   if of==Nothing:give "bg"
+   give "bg {of.show}"
+  Nothing,Env:give "nothing"
+  Bad:give "unknown"
+
+to show_types(v:[Ty])->text:give v.map(it.show).join(", ")
+
+# A text that is different for every type, and from which `read_type` makes the type again.
+to code_of(t:Ty)->text
+ match t
+  Int:give "i"
+  Uint:give "u"
+  Num:give "n"
+  Flag:give "f"
+  Text:give "t"
+  List(of):give "L"+of.code_of
+  Opt(of):give "O"+of.code_of
+  Thing(name):give "S{name};"
+  Kind(name):give "K{name};"
+  Any(name):give "A{name};"
+  Fn(takes,gives):give "F{takes.len};"+takes.map(it.code_of).join("")+gives.code_of
+  Map(k,v):give "M"+k.code_of+v.code_of
+  Task(of):give "T"+of.code_of
+  Env(have):give "E{have.len};"+have.map(it.code_of).join("")
+  Nothing:give "0"
+  Bad:give "x"
+
+to read_type(s:text)->Ty
+ i=0
+ give read_from(s.chars,mut i)
+
+to read_from(cs:[text],mut i:int)->Ty
+ c=cs[i]
+ i+=1
+ match c
+  "i":give Int
+  "u":give Uint
+  "n":give Num
+  "f":give Flag
+  "t":give Text
+  "0":give Nothing
+  "x":give Bad
+  "L":give List(read_from(cs,mut i))
+  "O":give Opt(read_from(cs,mut i))
+  "T":give Task(read_from(cs,mut i))
+  "M"
+   k=read_from(cs,mut i)
+   give Map(k,read_from(cs,mut i))
+  else
+   name=""
+   while cs[i]!=";"
+    name+=cs[i]
+    i+=1
+   i+=1
+   if c=="S":give Thing(name)
+   if c=="K":give Kind(name)
+   if c=="A":give Any(name)
+   v:[Ty]=[]
+   repeat parse_int(name)??0:v.push(read_from(cs,mut i))
+   if c=="E":give Env(v)
+   give Fn(v,read_from(cs,mut i))
+
+const PLAIN_TYPES={"int":true,"uint":true,"num":true,"flag":true,"text":true}
+
+to plain_type(n:text)->Ty?
+ match n
+  "int":give Int
+  "uint":give Uint
+  "num":give Num
+  "flag":give Flag
+  "text":give Text
+  else:give none
+
+to key_ok(t:Ty)->flag
+ match t
+  Text,Int,Uint,Flag,Any,Bad:give true
+  else:give false
+
+# A type of a built-in function, as in "[text]?".
+to type_of(s:text)->Ty
+ if s=="":give Nothing
+ if let t=plain_type(s):give t
+ p=Parser(t:lex(s,place(1,1),false).out)
+ give built_type(p.type())
+
+to built_type(t:Type)->Ty
+ match t
+  Plain(name,at,end):give plain_type(name)??Thing(name)
+  Many(of):give List(built_type(of))
+  Maybe(of):give Opt(built_type(of))
+  Table(k,v):give Map(built_type(k),built_type(v))
+  Func(takes,gives)
+   r=Nothing
+   if let g=gives:r=built_type(g)
+   give Fn(takes.map(built_type(it)),r)
+  Later(of)
+   if let x=of:give Task(built_type(x))
+   give Task(Nothing)
+  Several:give Bad
+
+to types_of(s:text)->[Ty]
+ if s=="":give []
+ give s.split(",").map(type_of(it))
+
+# ---- numbers for the runtime ----
+
+# The types that a program uses. `first` is the number of the first one.
+thing Types(ids:{text:int}={},list:[Ty]=[],first:int=0)
+
+to id_of(mut ts:Types,t:Ty)->int
+ k=t.code_of
+ if let i=ts.ids.get(k):give i
+ i=ts.first+ts.list.len
+ ts.ids[k]=i
+ ts.list.push(t)
+ give i
+
+# A name and a type: a field, or a parameter.
+thing Slot(name:text,ty:Ty,changes:flag=false)
+
+# A case of a kind.
+thing Choice(name:text,slots:[Slot]=[])
+
+# One line for each type: its number for the runtime, then what belongs to it, with tabs.
+to type_lines(mut ts:Types,things:{text:[Slot]},kinds:{text:[Choice]})->[text]
+ out:[text]=[]
+ i=0
+ while i<ts.list.len
+  w=["0"]
+  match ts.list[i]
+   Uint:w=["1"]
+   Num:w=["2"]
+   Flag:w=["3"]
+   Text:w=["4"]
+   List(of):w=["5",text(ts.id_of(of))]
+   Opt(of):w=["6",text(ts.id_of(of))]
+   Thing(name)
+    w=["7",name]
+    each f in things.get(name)??[]
+     w.push(f.name)
+     w.push(text(ts.id_of(f.ty)))
+   Map(k,v)
+    w=["8",text(ts.id_of(k))]
+    w.push(text(ts.id_of(v)))
+   Kind(name)
+    w=["9",name]
+    each c in kinds.get(name)??[]
+     w.push(c.name)
+     w.push(text(c.slots.len))
+     each f in c.slots
+      w.push(f.name)
+      w.push(text(ts.id_of(f.ty)))
+   Fn:w=["10"]
+   Env(have)
+    w=["11"]
+    each t in have:w.push(text(ts.id_of(t)))
+   Task:w=["12"]
+   else:w=["0"]
+  out.push(w.join("\t"))
+  i+=1
+ give out

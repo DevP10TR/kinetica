@@ -1,0 +1,5 @@
+# expect: E230 FILE:3:5 `match` has no case for else
+start
+    match 3
+        1
+            say 1

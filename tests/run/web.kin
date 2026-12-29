@@ -1,0 +1,21 @@
+start
+    say web.escape("<b>Tom & \"Jerry\"</b> 'x'")
+    say web.escape("zażółć 1 < 2")
+    say web.url("a b+c/żółć?x=1&y=2")
+    html = web.page("Tom & Jerry", "<h1>Hi</h1><p>It works</p>")
+    say html.starts_with("<!doctype html>")
+    say html.contains("<title>Tom &amp; Jerry</title>")
+    say html.contains("<h1>Hi</h1>")
+    say html.contains("prefers-color-scheme:dark"), html.contains("max-width:46rem")
+    live = web.live()
+    say live.starts_with("<script>"), live.contains("/__kin_live")
+    say web.next()
+    say web.method() == "", web.path() == "", web.query("x") == "", web.form("x") == "", web.body() == ""
+    say web.header("host") == "", web.cookie("sid") == "", web.part("id") == ""
+    say web.match("/item/:id"), web.send_file("crates/kin/guide/basics.md"), web.send_file("../x"), web.send_file("C:/x"), web.send_file("a:b")
+    web.send("<p>nobody asked</p>")
+    web.status(99)
+    web.redirect("/")
+    web.set_cookie("a", "b")
+    web.close()
+    say "done"

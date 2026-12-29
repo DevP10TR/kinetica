@@ -1,0 +1,10 @@
+# expect: E231 FILE:9:9 `X` is a case of A and of B
+kind A
+    X
+
+kind B
+    X
+
+start
+    a = X
+    say a

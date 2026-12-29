@@ -1,0 +1,373 @@
+# The cells of a terminal, and the codes that programs send to change them.
+
+const NAMES=["#0c0c0c","#c50f1f","#13a10e","#c19c00","#0037da","#881798","#3a96dd","#cccccc","#767676","#e74856","#16c60c","#f9f1a5","#3b78ff","#b4009e","#61d6d6","#f2f2f2"]
+const FRONT="#cccccc"
+const BACK="#0c0c0c"
+const HISTORY=5000
+
+thing Row
+ chars:[text] # one letter per cell; "" is the right half of a wide letter
+ styles:[text] # what `draw.text` gets
+ backs:[text] # "" is the color of the window
+
+thing Grid
+ cols:int
+ rows:int
+ lines:[Row]
+ past:[Row] # lines that went out at the top
+ other:[Row] # the main page, while a full-screen program runs
+ full:flag
+ x:int
+ y:int
+ keep_x:int
+ keep_y:int
+ top:int # first and last line that scroll
+ bottom:int
+ front:text
+ back:text
+ bold:flag
+ dim:flag
+ italic:flag
+ swap:flag
+ style:text
+ fill:text
+ cursor:flag
+ app_keys:flag
+ paste:flag
+ title:text
+ under:flag
+ strike:flag
+ link:text # where the text leads, if it is a link
+ mouse:flag # the program wants to know about the mouse
+ slices:{text:[int]} # which line of how many a letter is
+ icons:{text:[text]} # shapes that programs gave to letters
+ pictures:{text:text} # rows of a picture, for letters
+ rest:text # a code whose end has not come yet
+
+to blank(cols:int,back:text)->Row:give Row(chars:[" ";cols],styles:["mono";cols],backs:[back;cols])
+
+to page(cols:int,rows:int)->[Row]:give [blank(cols,"");rows]
+
+to create(cols:int,rows:int)->Grid
+ g=Grid(cols:cols,rows:rows,lines:page(cols,rows),past:[],other:[],full:false,x:0,y:0,keep_x:0,keep_y:0,top:0,bottom:rows-1,front:"",back:"",bold:false,dim:false,italic:false,swap:false,style:"",fill:"",cursor:true,app_keys:false,paste:false,title:"",under:false,strike:false,link:"",mouse:false,icons:{},slices:{},pictures:{},rest:"")
+ restyle(mut g)
+ give g
+
+# Joins the parts of a style into the texts that cells keep.
+to restyle(mut g:Grid)
+ front=g.front
+ back=g.back
+ if g.swap
+  front=g.back
+  back=g.front
+  if front=="":front=BACK
+  if back=="":back=FRONT
+ if front=="":front=FRONT
+ # Like in Windows Terminal, bold text has the bright color.
+ if g.bold
+  each i in 0..8
+   if front==NAMES[i]
+    front=NAMES[i+8]
+    break
+ exact=front.len==7 and front!=FRONT
+ if g.dim and front.len==7:front=front+"99"
+ style="mono "+front
+ if g.bold and exact:style="bold "+style
+ if g.italic:style="italic "+style
+ if g.under or g.link!="":style+=" under"
+ if g.strike:style+=" strike"
+ if g.link!="":style+=" link:"+g.link
+ g.style=style
+ g.fill=back
+
+to fit(row:Row,cols:int)->Row
+ r=row
+ while r.chars.len>cols
+  r.chars.pop()
+  r.styles.pop()
+  r.backs.pop()
+ while r.chars.len<cols
+  r.chars.push(" ")
+  r.styles.push("mono")
+  r.backs.push("")
+ give r
+
+to resize(mut g:Grid,cols:int,rows:int)
+ each i in 0..g.lines.len:g.lines[i]=fit(g.lines[i],cols)
+ each i in 0..g.other.len:g.other[i]=fit(g.other[i],cols)
+ # Lines leave at the top only when the cursor would not fit.
+ while g.lines.len>rows
+  if g.y<g.lines.len-1:g.lines.pop()
+  else
+   g.past.push(g.lines.remove(0))
+   g.y-=1
+ while g.lines.len<rows:g.lines.push(blank(cols,""))
+ while g.other.len>rows:g.other.pop()
+ while g.full and g.other.len<rows:g.other.push(blank(cols,""))
+ g.cols=cols
+ g.rows=rows
+ g.x=min(g.x,cols-1)
+ g.y=min(g.y,rows-1)
+ g.top=0
+ g.bottom=rows-1
+
+to scroll_up(mut g:Grid,count:int)
+ each i in 0..min(count,g.rows)
+  old=g.lines.remove(g.top)
+  if g.top==0 and not g.full
+   g.past.push(old)
+   if g.past.len>HISTORY+500:g.past=g.past[500..g.past.len]
+  g.lines.insert(g.bottom,blank(g.cols,g.fill))
+
+to scroll_down(mut g:Grid,count:int)
+ each i in 0..min(count,g.rows)
+  g.lines.remove(g.bottom)
+  g.lines.insert(g.top,blank(g.cols,g.fill))
+
+to next_line(mut g:Grid)
+ if g.y==g.bottom:scroll_up(mut g,1)
+ else if g.y<g.rows-1:g.y+=1
+
+to put(mut g:Grid,c:text)
+ wide=c.columns()
+ if wide==0:give
+ if g.x+wide>g.cols
+  g.x=0
+  next_line(mut g)
+ if g.x+wide>g.cols:give
+ g.lines[g.y].chars[g.x]=c
+ g.lines[g.y].styles[g.x]=g.style
+ g.lines[g.y].backs[g.x]=g.fill
+ if wide==2
+  g.lines[g.y].chars[g.x+1]=""
+  g.lines[g.y].backs[g.x+1]=g.fill
+ g.x+=wide
+
+# Clears cells from `a` up to `b` in line `y`.
+to wipe(mut g:Grid,y:int,a:int,b:int)
+ each x in max(a,0)..min(b,g.cols)
+  g.lines[y].chars[x]=" "
+  g.lines[y].styles[x]="mono"
+  g.lines[y].backs[x]=g.fill
+
+to hex(n:int)->text
+ digits="0123456789abcdef"
+ v=max(0,min(n,255))
+ give digits[v/16..v/16+1]+digits[v%16..v%16+1]
+
+# One of the 256 numbered colors.
+to numbered(n:int)->text
+ if n<0 or n>255:give ""
+ if n<16:give NAMES[n]
+ if n>=232
+  v=hex(8+(n-232)*10)
+  give "#"+v+v+v
+ steps=[0,95,135,175,215,255]
+ k=n-16
+ give "#"+hex(steps[k/36])+hex(steps[k/6%6])+hex(steps[k%6])
+
+to looks(mut g:Grid,n:[int])
+ i=0
+ while i<n.len
+  v=n[i]
+  if v==0
+   g.front=""
+   g.back=""
+   g.bold=false
+   g.dim=false
+   g.italic=false
+   g.swap=false
+   g.under=false
+   g.strike=false
+  else if v==1:g.bold=true
+  else if v==2:g.dim=true
+  else if v==3:g.italic=true
+  else if v==4:g.under=true
+  else if v==24:g.under=false
+  else if v==9:g.strike=true
+  else if v==29:g.strike=false
+  else if v==7:g.swap=true
+  else if v==22
+   g.bold=false
+   g.dim=false
+  else if v==23:g.italic=false
+  else if v==27:g.swap=false
+  else if v>=30 and v<=37:g.front=NAMES[v-30]
+  else if v>=40 and v<=47:g.back=NAMES[v-40]
+  else if v>=90 and v<=97:g.front=NAMES[v-82]
+  else if v>=100 and v<=107:g.back=NAMES[v-92]
+  else if v==39:g.front=""
+  else if v==49:g.back=""
+  else if v==38 or v==48
+   color=""
+   if i+2<n.len and n[i+1]==5
+    color=numbered(n[i+2])
+    i+=2
+   else if i+4<n.len and n[i+1]==2
+    color="#"+hex(n[i+2])+hex(n[i+3])+hex(n[i+4])
+    i+=4
+   if v==38:g.front=color
+   else:g.back=color
+  i+=1
+ restyle(mut g)
+
+to full_screen(mut g:Grid,on:flag)
+ if on==g.full:give
+ if on
+  g.other=g.lines
+  g.lines=page(g.cols,g.rows)
+ else
+  g.lines=g.other
+  g.other=[]
+ g.full=on
+
+# A code `ESC [ ... letter`.
+to control(mut g:Grid,body:text,last:text)
+ n:[int]=[]
+ each part in body.replace("?","").replace(":",";").split(";"):n.push(parse_int(part)??0)
+ first=n[0]
+ one=min(max(first,1),10000)
+ second=1
+ if n.len>1:second=max(n[1],1)
+ if body.starts_with("?")
+  if last=="h" or last=="l"
+   on=last=="h"
+   each v in n
+    if v==25:g.cursor=on
+    else if v==1:g.app_keys=on
+    else if v==1000 or v==1002 or v==1003:g.mouse=on
+    else if v==2004:g.paste=on
+    else if v==1049 or v==47 or v==1047:full_screen(mut g,on)
+  give
+ if body.starts_with(">") or body.starts_with("<") or body.starts_with("="):give
+ if last=="m":looks(mut g,n)
+ else if last=="H" or last=="f"
+  g.y=min(one,g.rows)-1
+  g.x=min(second,g.cols)-1
+ else if last=="A":g.y=max(g.y-one,0)
+ else if last=="B" or last=="e":g.y=min(g.y+one,g.rows-1)
+ else if last=="C" or last=="a":g.x=min(g.x+one,g.cols-1)
+ else if last=="D":g.x=max(min(g.x,g.cols-1)-one,0)
+ else if last=="E"
+  g.y=min(g.y+one,g.rows-1)
+  g.x=0
+ else if last=="F"
+  g.y=max(g.y-one,0)
+  g.x=0
+ else if last=="G" or last=="`":g.x=min(one,g.cols)-1
+ else if last=="d":g.y=min(one,g.rows)-1
+ else if last=="J"
+  if first==0
+   wipe(mut g,g.y,g.x,g.cols)
+   each y in g.y+1..g.rows:wipe(mut g,y,0,g.cols)
+  else if first==1
+   each y in 0..g.y:wipe(mut g,y,0,g.cols)
+   wipe(mut g,g.y,0,g.x+1)
+  else if first==2:each y in 0..g.rows:wipe(mut g,y,0,g.cols)
+  else:g.past=[]
+ else if last=="K"
+  if first==0:wipe(mut g,g.y,g.x,g.cols)
+  else if first==1:wipe(mut g,g.y,0,g.x+1)
+  else:wipe(mut g,g.y,0,g.cols)
+ else if last=="X":wipe(mut g,g.y,g.x,g.x+one)
+ else if last=="P" or last=="@"
+  each i in 0..min(one,g.cols-g.x)
+   from=g.x
+   to=g.cols-1
+   if last=="@"
+    from=g.cols-1
+    to=g.x
+   g.lines[g.y].chars.remove(from)
+   g.lines[g.y].chars.insert(to," ")
+   g.lines[g.y].styles.remove(from)
+   g.lines[g.y].styles.insert(to,"mono")
+   g.lines[g.y].backs.remove(from)
+   g.lines[g.y].backs.insert(to,g.fill)
+ else if last=="L" or last=="M"
+  if g.y>=g.top and g.y<=g.bottom
+   old=g.top
+   page_kept=g.full
+   g.top=g.y
+   g.full=true
+   if last=="L":scroll_down(mut g,one)
+   else:scroll_up(mut g,one)
+   g.top=old
+   g.full=page_kept
+ else if last=="S":scroll_up(mut g,one)
+ else if last=="T":scroll_down(mut g,one)
+ else if last=="r"
+  low=g.rows
+  if n.len>1 and n[1]>0:low=min(n[1],g.rows)
+  if one<low
+   g.top=one-1
+   g.bottom=low-1
+   g.x=0
+   g.y=0
+ else if last=="s"
+  g.keep_x=g.x
+  g.keep_y=g.y
+ else if last=="u"
+  g.x=g.keep_x
+  g.y=min(g.keep_y,g.rows-1)
+
+# Shows what a program wrote.
+to feed(mut g:Grid,text:text)
+ cs=(g.rest+text).chars()
+ g.rest=""
+ i=0
+ while i<cs.len
+  c=cs[i]
+  if c>=" " and c!="\u{7f}"
+   put(mut g,c)
+   i+=1
+  else if c=="\e"
+   # Find the end of the code; without it, wait for more text.
+   end=i+1
+   if end<cs.len
+    kind=cs[end]
+    if kind=="["
+     end+=1
+     while end<cs.len and (cs[end]<"@" or cs[end]>"~"):end+=1
+     if end<cs.len:control(mut g,cs[i+2..end].join(""),cs[end])
+    else if kind=="]" or kind=="P" or kind=="_"
+     end+=1
+     while end<cs.len and cs[end]!="\u{7}" and cs[end]!="\\"
+      # A backslash ends the text only after ESC.
+      end+=1
+      while end<cs.len and cs[end]=="\\" and cs[end-1]!="\e":end+=1
+     if end<cs.len and kind=="]"
+      body=cs[i+2..end].join("").replace("\e","")
+      if body.starts_with("8;")
+       # `8;settings;address` starts a link, an empty address ends it.
+       if let at=body[2..body.len].find(";")
+        g.link=body[at+3..body.len].replace(" ","%20")
+        restyle(mut g)
+      if body.starts_with("7777;")
+       parts=body.split(";")
+       if parts.len==5 and g.icons.len<6400
+        g.icons[parts[1]]=parts[2].split("|")
+        g.slices[parts[1]]=[parse_int(parts[3])??0,max(1,min(parse_int(parts[4])??1,20))]
+      if body.starts_with("7778;") and body.len>7
+       # A letter, its width in cells, and the dots.
+       g.pictures[cs[i+7]]=body[7..body.len]
+      if body.starts_with("0;") or body.starts_with("2;"):g.title=body[2..body.len]
+    else if kind=="(" or kind==")":end+=1
+    else if kind=="7"
+     g.keep_x=g.x
+     g.keep_y=g.y
+    else if kind=="8"
+     g.x=g.keep_x
+     g.y=min(g.keep_y,g.rows-1)
+    else if kind=="M"
+     if g.y==g.top:scroll_down(mut g,1)
+     else:g.y=max(g.y-1,0)
+   if end>=cs.len
+    g.rest=cs[i..cs.len].join("")
+    give
+   i=end+1
+  else
+   if c=="\r":g.x=0
+   else if c=="\n":next_line(mut g)
+   else if c=="\u{8}":g.x=max(min(g.x,g.cols-1)-1,0)
+   else if c=="\t":g.x=min((g.x/8+1)*8,g.cols-1)
+   i+=1

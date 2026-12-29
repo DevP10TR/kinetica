@@ -1,0 +1,106 @@
+# Functions as values, `?`, and work in the background.
+thing Button(label: text, press: to(int) -> int)
+thing Row(name: text, n: int)
+
+to twice(x: int) -> int: give x * 2
+to adder(n: int) -> to(int) -> int
+    give to(x) x + n
+to both(f: to(int) -> int, g: to(int) -> int) -> to(int) -> int
+    give to(x) g(f(x))
+to tagged(names: [text]) -> to(text) -> text
+    all = names.join("+")
+    give to(s) "{s}:{all}:{names.len}"
+
+to first(xs: [int]) -> int?
+    give xs.first? + 1
+to row(s: text) -> Row?
+    parts = s.split("=")
+    n = parse_int(parts.last?)?
+    give Row(name: parts.first?, n: n)
+to rows(s: text) -> [Row]?
+    out: [Row] = []
+    each l in s.split(",")
+        out.push(row(l)?)
+    give out
+to total(s: text) -> int?
+    n = 0
+    each r in rows(s)?
+        n += r.n
+    give n
+to mixed(a: text, b: text) -> text?
+    # What stands before `?` is freed when the function ends there.
+    give "{a.upper()}-{[a, b].join("/")}-{row(b)?.name.upper()}" + "!"
+to choose(yes: flag, s: text) -> int?
+    n = yes ? parse_int(s)? : 7
+    ok = yes and parse_int(s)? > 3 or parse_int(s)? == 2
+    m = none ?? parse_int(s)?
+    give ok ? n + m : -n
+to until(xs: [text]) -> int?
+    i = 0
+    while parse_int(xs[i])? > 0
+        i += 1
+        if i == xs.len: give 100
+    give i
+to change(xs: [int], s: text) -> [int]?
+    ys = xs
+    ys[parse_int(s)?] = parse_int("5")?
+    ys.push(parse_int(s)? * 10)
+    give ys
+
+to slow(name: text, n: int) -> [text]
+    sleep(20)
+    give [name; n]
+to half(x: num) -> num: give x / 2.0
+to sum(n: int) -> int
+    s = 0
+    each i in 0..n: s += i % 7
+    give s
+
+start
+    say twice(4), adder(10)(5), both(twice, adder(1))(20)
+    fs = [twice, adder(100), to(x) x * x]
+    say fs[2](9), fs[1](1), fs.len
+    say fs.map(to(f) f(3))
+    m = {"a": adder(1), "b": twice}
+    m["c"] = to(x) 0 - x
+    say m["a"](1), m["b"](8), m["c"](5)
+    b = Button(label: "ok", press: to(x) x + fs.len)
+    say b.label, b.press(4)
+    f = tagged(["x", "y"])
+    say f("s"), f("t")
+    count = 5
+    late = to() count * 2
+    count = 50
+    say late(), count
+    to fact(n: int) -> int
+        if n < 2: give 1
+        give n * fact(n - 1)
+    to note(s: text)
+        say "{s} {count} {fact(5)}"
+    note("now")
+    maybe: [to(int) -> int]? = none
+    say maybe == none, fs[0] == twice, adder(3) == adder(3), adder(3) == adder(4)
+
+    say first([4]), first([])
+    say row("a=5"), row("a=x")
+    say total("a=1,b=2,c=30"), total("a=1,b,c=3")
+    say mixed("q", "w=1"), mixed("q", "w")
+    say choose(true, "5"), choose(true, "x"), choose(false, "2"), choose(false, "x")
+    say until(["1", "2", "0"]), until(["1", "z"]), until(["3"])
+    say change([1, 2], "1"), change([1, 2], "z")
+    say first([1])?
+
+    t = bg slow("k", 3)
+    u = bg half(5.0)
+    v = bg sum(1000000)
+    w = bg say("in the background")
+    w.wait
+    say t.wait, t.wait.len, u.wait, v.wait, v.done
+    jobs: [bg int] = []
+    each i in 0..20: jobs.push(bg sum(i * 1000))
+    say jobs.map(to(j) j.wait).sum
+    say [1, 2, 3].map(bg twice(it)).map(it.wait)
+    say (bg row("n=9")).wait
+    g = (bg adder(7)).wait
+    say g(1)
+    say parallel(to(x) x + count, [1, 2, 3]), parallel(g, [1, 2])

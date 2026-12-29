@@ -1,0 +1,103 @@
+const VALUES = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1]
+
+const SYMBOLS = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"]
+
+to to_roman(n: int) -> text
+    out = ""
+    rem = n
+    each i in 0..VALUES.len()
+        while rem >= VALUES[i]
+            out = out + SYMBOLS[i]
+            rem -= VALUES[i]
+    give out
+
+to roman_value(c: text) -> int?
+    if c == "I"
+        give 1
+    if c == "V"
+        give 5
+    if c == "X"
+        give 10
+    if c == "L"
+        give 50
+    if c == "C"
+        give 100
+    if c == "D"
+        give 500
+    if c == "M"
+        give 1000
+    give none
+
+to from_roman(s: text) -> int?
+    if s.len() == 0
+        give none
+    cs = s.chars()
+    total = 0
+    prev = 0
+    each i in 0..cs.len()
+        c = cs[cs.len() - 1 - i]
+        v = roman_value(c) ?? -1
+        if v < 0
+            give none
+        if v < prev
+            total -= v
+        else
+            total += v
+            prev = v
+    if to_roman(total) != s
+        give none
+    give total
+
+start
+    failures = 0
+    checks = 0
+
+    expected_numbers = [1, 4, 9, 40, 90, 400, 900, 1994, 2024, 3999]
+    expected_romans = ["I", "IV", "IX", "XL", "XC", "CD", "CM", "MCMXCIV", "MMXXIV", "MMMCMXCIX"]
+
+    each i in 0..expected_numbers.len()
+        n = expected_numbers[i]
+        want = expected_romans[i]
+        got = to_roman(n)
+        if got != want
+            say "FAIL to_roman({n}): got {got}, want {want}"
+            failures += 1
+
+        back = from_roman(want)
+        if back == none
+            say "FAIL from_roman({want}): got none, want {n}"
+            failures += 1
+        else
+            got_back = back ?? -1
+            if got_back != n
+                say "FAIL from_roman({want}): got {got_back}, want {n}"
+                failures += 1
+
+        checks += 2
+
+    each n in 1..4000
+        r = to_roman(n)
+        back = from_roman(r)
+        if back == none
+            say "FAIL {n}: {r} -> none"
+            failures += 1
+        else
+            b = back ?? -1
+            if b != n
+                say "FAIL {n}: {r} -> {b}"
+                failures += 1
+            if to_roman(b) != r
+                say "FAIL {n}: {r} -> {b} -> {to_roman(b)}"
+                failures += 1
+        checks += 1
+
+    invalid = from_roman("ABC")
+    if invalid != none
+        say "FAIL invalid Roman numeral accepted"
+        failures += 1
+    checks += 1
+
+    if failures == 0
+        say "OK: {checks} checks passed; all numbers 1..3999 round-trip"
+    else
+        say "FAILED: {failures} failure(s)"

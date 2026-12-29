@@ -1,0 +1,4 @@
+# expect: E116 FILE:3:12 parameter `x` needs a type
+start
+    z = to(x) x
+    say z(1)

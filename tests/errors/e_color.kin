@@ -1,0 +1,4 @@
+# expect: E228 FILE:4:29 `oragne` is not a color
+start
+    draw.canvas(10, 10, 1)
+    draw.rect(0, 0, 10, 10, "oragne")

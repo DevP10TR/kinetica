@@ -1,0 +1,90 @@
+# A program as a tree, the same as crates/kin/src/ast.rs.
+use tokens
+
+thing Expr(k:Ex,at:int,end:int)
+
+kind Ex
+ IntLit(n:uint)
+ NumLit(x:num)
+ FlagLit(v:flag)
+ NoneLit
+ TextLit(parts:[Piece])
+ Name(name:text)
+ ListLit(items:[Expr])
+ FillLit(item:Expr,count:Expr)
+ MapLit(items:[Entry])
+ Neg(e:Expr)
+ Not(e:Expr)
+ Bin(op:text,a:Expr,b:Expr)
+ Pick(c:Expr,yes:Expr,no:Expr)
+ # `f()?`
+ Try(e:Expr)
+ Call(name:text,args:[Arg])
+ # `fs[0](3)`
+ Apply(f:Expr,args:[Arg])
+ Method(e:Expr,name:text,name_at:int,args:[Arg])
+ Index(e:Expr,i:Expr)
+ Field(e:Expr,name:text,name_at:int)
+ Lambda(names:[Naming],body:Expr)
+ Tuple(items:[Expr])
+
+# Letters of a text, or a value in it.
+thing Piece(s:text="",e:Expr?=none,digits:int=-1)
+
+thing Entry(key:Expr,value:Expr)
+
+thing Arg(name:text="",name_at:int=0,changes:flag=false,e:Expr)
+
+# A name with a type, or without one.
+thing Naming(name:text,at:int,of:Type?=none)
+
+kind Type
+ Plain(name:text,at:int,end:int)
+ Many(of:Type)
+ Table(key:Type,value:Type)
+ Maybe(of:Type)
+ Func(takes:[Type],gives:Type?)
+ # `bg int`
+ Later(of:Type?)
+ Several(of:[Type])
+
+# `if x`, or `if let name = x`.
+thing Cond(name:text="",at:int=0,e:Expr)
+
+# `a`, `a..b` or `a..=b`
+thing Span(from:Expr,till:Expr?=none,all:flag=false)
+
+thing Case(at:int,spans:[Span],body:[Stmt])
+
+thing Stmt(k:St,at:int)
+
+kind St
+ Set(target:Expr,of:Type?,op:text,value:Expr)
+ If(c:Cond,yes:[Stmt],no:[Stmt])
+ While(c:Expr,body:[Stmt])
+ Match(e:Expr,cases:[Case])
+ Each(names:[Naming],over:Span,body:[Stmt])
+ Give(e:Expr?)
+ Unpack(names:[Naming],e:Expr)
+ Expect(e:Expr)
+ # A function inside of a function.
+ Inside(f:Function)
+ Break
+ Continue
+ Do(e:Expr)
+
+thing Param(name:text,at:int,changes:flag,of:Type,start:Expr?=none)
+
+thing Function(name:text,at:int,params:[Param],gives:Type?,body:[Stmt])
+
+thing Record(name:text,at:int,fields:[Param])
+
+thing Variant(name:text,at:int,fields:[Naming])
+
+kind Item
+ IsFunction(f:Function)
+ IsThing(r:Record)
+ IsKind(name:text,at:int,cases:[Variant])
+ IsConst(name:text,at:int,e:Expr)
+ IsUse(name:text,at:int)
+ Broken

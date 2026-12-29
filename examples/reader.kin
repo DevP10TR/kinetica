@@ -1,0 +1,352 @@
+# The documentation of Kinetica as a program: a window, no browser and no HTML.
+# Run it: kin run examples/reader.kin docs/book.txt [CHAPTER]
+
+const SIDE=250.0
+const LINE=23.0
+const SIZE=15.0
+
+thing Chapter(path:text,group:text,title:text,text:text)
+
+# One thing on the page: a text, a colored area, or a button that copies.
+thing Bit(kind:text,x:num,y:num,w:num=0.0,h:num=0.0,text:text="",size:num=SIZE,style:text="")
+
+thing Look(back:text,side:text,text:text,weak:text,line:text,code:text,chosen:text,blue:text,green:text,violet:text,orange:text)
+
+const DARK=Look(back:"#101014",side:"#17171c",text:"#e4e4e7",weak:"#8b8b96",line:"#2b2b33",code:"#1a1a21",chosen:"#3b82f62e",blue:"#6ea8fe",green:"#8fd19e",violet:"#c4a0ff",orange:"#f2b26b")
+const LIGHT=Look(back:"#ffffff",side:"#f6f6f8",text:"#1c1c22",weak:"#6b6b76",line:"#e2e2e8",code:"#f4f4f7",chosen:"#3b82f624",blue:"#1d5fd1",green:"#1a7f37",violet:"#7c3aed",orange:"#b45309")
+const WORDS=["start","to","say","ask","give","each","repeat","thing","kind","use","if","else","in","while","match","const","test","expect","mut","and","or","not","break","continue","let","true","false","none","animate","to","over","pass"]
+
+# A chapter starts with a line `=== PATH`.
+to chapters(book:text)->[Chapter]
+ out:[Chapter]=[]
+ each part in ("\n"+book.replace("\r","")).split("\n=== ")
+  end=part.find("\n")??0
+  if end==0:continue
+  path=part[..end]
+  group="Learn"
+  if path.starts_with("/ref/"):group="Reference"
+  text=part[end+1..part.len]
+  first=text.lines()[0]
+  out.push(Chapter(path:path,group:group,title:first[2..first.len].split(":")[0],text:text))
+ give out
+
+test "chapters are found"
+ cs=chapters("=== /a\n# One: more\ntext\n=== /ref/b\n# Two\n")
+ expect cs.map(to(c) c.title)==["One","Two"]
+ expect cs[1].group=="Reference"
+
+# The cells of a table row; `|` inside `code` does not divide.
+to cells(line:text)->[text]
+ out:[text]=[]
+ now=""
+ code=false
+ each c in line.trim.chars
+  if c=="`":code=not code
+  if c=="|" and not code
+   out.push(now.trim)
+   now=""
+  else:now+=c
+ give out[1..out.len]
+
+test "a table row":expect cells("| `a|b` | c |")==["`a|b`","c"]
+
+# Puts words next to each other and starts a new line where they end. Returns the height.
+to flow(mut bits:[Bit],text:text,x:num,y:num,wide:num,look:Look)->num
+ left=x
+ top=y
+ kind=""
+ parts=text.replace("**","\u{1}").replace("`","\u{2}\u{2}").split("\u{2}")
+ each n in 0..parts.len
+  # Two marks stand for each `, so that the empty text between them tells where code starts.
+  if n%2==1
+   if kind=="code"
+    kind=""
+    left+=4.0
+   else
+    kind="code"
+    left+=2.0
+   continue
+  bold=false
+  runs=parts[n].split("\u{1}")
+  each r in 0..runs.len
+   bold=r%2==1
+   words=runs[r].split(" ")
+   each i in 0..words.len
+    word=words[i]
+    style=look.text
+    size=SIZE
+    if kind=="code"
+     style="mono "+look.blue
+     size=14.0
+    else if bold:style="bold "+look.text
+    w=draw.text_width(word,size,style)
+    if left>x and left+w>x+wide
+     left=x
+     top+=LINE
+    if word!=""
+     if kind=="code"
+      # The area goes on under a space, unless the line ends there.
+      more=6.0
+      if i<words.len-1
+       next=w+draw.text_width(" "+words[i+1],size,style)
+       if left+next<=x+wide:more=14.0
+      bits.push(Bit(kind:"area",x:left-3.0,y:top,w:w+more,h:21,style:look.code))
+     bits.push(Bit(kind:"text",x:left,y:top+1.0,text:word,size:size,style:style))
+    left+=w
+    if i<words.len-1:left+=draw.text_width(" ",size,style)
+ give top+LINE-y
+
+# A line of a program, in colors.
+to paint(mut bits:[Bit],line:text,x:num,y:num,look:Look)
+ step=draw.text_width("M",14,"mono")
+ cs=line.chars
+ i=0
+ while i<cs.len
+  from=i
+  color=look.text
+  if cs[i]=="#"
+   i=cs.len
+   color=look.weak
+  else if cs[i]=="\""
+   i+=1
+   while i<cs.len and cs[i]!="\""
+    if cs[i]=="\\":i+=1
+    i+=1
+   i=min(i+1,cs.len)
+   color=look.green
+  else if cs[i].fits(r"\w")
+   while i<cs.len and cs[i].fits(r"\w"):i+=1
+   word=cs[from..i].join("")
+   if WORDS.contains(word):color=look.violet
+   else if word.fits(r"\d\w*"):color=look.orange
+   else if i<cs.len and cs[i]=="(":color=look.blue
+  else:i+=1
+  text=cs[from..i].join("")
+  if text.trim!=""
+   bits.push(Bit(kind:"text",x:x+num(from)*step,y:y,text:text,size:14,style:"mono "+color))
+
+to natural(text:text)->num
+ give draw.text_width(text.replace("`","").replace("**",""),SIZE,"")*1.12+26.0
+
+to table(mut bits:[Bit],rows:[[text]],x:num,y:num,wide:num,look:Look)->num
+ count=rows[0].len
+ # Narrow columns keep their width, the others share the rest.
+ widths=[0.0;count]
+ each r in rows:each i in 0..min(count,r.len):widths[i]=max(widths[i],natural(r[i]))
+ rest=wide
+ open=count
+ each _ in 0..count
+  each i in 0..count
+   if widths[i]>0.0 and open>0 and widths[i]<=rest/num(open)
+    rest-=widths[i]
+    open-=1
+    widths[i]=0.0-widths[i]
+ each i in 0..count
+  if widths[i]>0.0:widths[i]=rest/num(max(open,1))
+  widths[i]=abs(widths[i])
+ top=y
+ each n in 0..rows.len
+  high=LINE
+  left=x
+  each i in 0..min(count,rows[n].len)
+   text=rows[n][i]
+   if n==0:text="**"+text+"**"
+   high=max(high,flow(mut bits,text,left+12.0,top+6.0,widths[i]-22.0,look))
+   left+=widths[i]
+  top+=high+12.0
+  bits.push(Bit(kind:"area",x:x,y:top,w:wide,h:1,style:look.line))
+ give top-y
+
+# Turns the text of a chapter into things with places. Returns them and the height.
+to arrange(text:text,wide:num,look:Look)->([Bit],num)
+ bits:[Bit]=[]
+ lines=text.lines
+ y=34.0
+ i=0
+ while i<lines.len
+  line=lines[i]
+  i+=1
+  if line.starts_with("```")
+   code:[text]=[]
+   while i<lines.len and lines[i]!="```"
+    code.push(lines[i])
+    i+=1
+   i+=1
+   high=num(code.len)*20.0+24.0
+   bits.push(Bit(kind:"area",x:0,y:y,w:wide,h:high,style:look.code,size:9))
+   each n in 0..code.len:paint(mut bits,code[n],16,y+12.0+num(n)*20.0,look)
+   bits.push(Bit(kind:"copy",x:wide-34.0,y:y+8.0,w:26,h:26,text:code.join("\n")))
+   y+=high+16.0
+  else if line.starts_with("# ")
+   bits.push(Bit(kind:"text",x:0,y:y,text:line[2..line.len],size:28,style:"bold "+look.text))
+   y+=50.0
+  else if line.starts_with("## ")
+   y+=14.0
+   bits.push(Bit(kind:"text",x:0,y:y,text:line[3..line.len],size:20,style:"bold "+look.text))
+   y+=36.0
+  else if line.starts_with("- ")
+   bits.push(Bit(kind:"area",x:5,y:y+9.0,w:5,h:5,size:2.5,style:look.blue))
+   y+=flow(mut bits,line[2..line.len],22,y,wide-22.0,look)+5.0
+  else if line.starts_with("|")
+   rows=[cells(line)]
+   while i<lines.len and lines[i].starts_with("|")
+    if not lines[i].starts_with("|--"):rows.push(cells(lines[i]))
+    i+=1
+   y+=table(mut bits,rows,0,y,wide,look)+16.0
+  else if line.trim!="":y+=flow(mut bits,line,0,y,wide,look)+10.0
+ give bits,y+40.0
+
+to over(x:num,y:num,w:num,h:num)->flag
+ mx=draw.mouse_x()
+ my=draw.mouse_y()
+ give mx>=x and mx<x+w and my>=y and my<y+h
+
+to logo(x:num,y:num,size:num)
+ draw.push()
+ draw.shift(x,y)
+ draw.scale(size/24.0)
+ draw.round(0,0,24,24,6.75,"#18181b")
+ each ahead in [90.0,0.0]
+  each i in 0..=48
+   turn=num(i)/48.0
+   px=3.9+16.2*turn
+   py=12.0-5.6*sin((turn*360.0+ahead)*3.14159265/180.0)
+   if i==0:draw.start(px,py)
+   else:draw.to(px,py)
+  if ahead==0.0:draw.stroke(1.9,"white")
+  else:draw.stroke(1.9,"#3b82f6")
+ draw.pop()
+
+to button(x:num,y:num,look:Look,paths:[text])->flag
+ color=look.weak
+ here=over(x,y,26,26)
+ if here
+  draw.round(x,y,26,26,6,look.line)
+  color=look.text
+  draw.pointer("hand")
+ draw.icon(x+5.0,y+5.0,16,color,paths)
+ give here and draw.clicked()
+
+start
+ if args().len==0
+  say "which book? kin run examples/reader.kin docs/book.txt"
+  give
+ book=chapters(read_file(args()[0])??args()[0])
+ if book.len==0
+  say "this is not a book"
+  give
+ at=0
+ if args().len>1
+  each i in 0..book.len:if book[i].path=="/"+args()[1]or book[i].path=="/ref/"+args()[1]:at=i
+ query=""
+ dark=true
+ look=DARK
+ bits:[Bit]=[]
+ high=0.0
+ made="" # for which chapter and width `bits` was made
+ scroll=0.0
+ goal=0.0
+ menu=0.0
+ copied=-10000.0
+ draw.open("Kinetica",1120,740)
+ while draw.show()
+  width=draw.width()
+  height=draw.height()
+  draw.pointer("arrow")
+  found:[int]=[]
+  each i in 0..book.len
+   if query=="" or (book[i].title+"\n"+book[i].text).lower.contains(query.lower):found.push(i)
+  next=at
+  while let key=pressed_key()
+   if key=="esc":query=""
+   else if key=="backspace":query=query[..max(query.len-1,0)]
+   else if key=="enter" and found.len>0:next=found[0]
+   else if key=="down":goal+=60.0
+   else if key=="up":goal-=60.0
+   else if key=="pagedown":goal+=height-80.0
+   else if key=="pageup":goal-=height-80.0
+   else if key=="home":goal=0.0
+   else if key=="end":goal=high
+   else if key=="right":next=min(at+1,book.len-1)
+   else if key=="left":next=max(at-1,0)
+   else if key.len==1:query+=key
+  # ---- the page ----
+  draw.clear(look.back)
+  wide=max(min(width-SIDE-90.0,780.0),200.0)
+  left=SIDE+max((width-SIDE-wide)/2.0,30.0)
+  now="{at} {wide} {dark}"
+  if made!=now
+   bits,high=arrange(book[at].text,wide,look)
+   made=now
+  most=max(high-height,0.0)
+  if draw.mouse_x()>=SIDE:goal-=draw.wheel()*90.0
+  goal=max(0.0,min(goal,most))
+  animate scroll to goal over 140
+  each b in bits
+   y=b.y-scroll
+   if y>height or y+max(b.h,40.0)<0.0:continue
+   if b.kind=="text":draw.text(left+b.x,y,b.text,b.size,b.style)
+   else if b.kind=="area"
+    corner=5.0
+    if b.size<SIZE:corner=b.size
+    if b.h<2.0:corner=0.0
+    draw.round(left+b.x,y,b.w,b.h,corner,b.style)
+   else
+    paths=["M9 9h9a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-9","M5 15h-1v-10a2 2 0 0 1 2 -2h9v2"]
+    if clock()-copied<1200.0 and over(left+b.x,y,26,26):paths=["M5 12l5 5l9 -10"]
+    if button(left+b.x,y,look,paths)
+     clipboard.set(b.text)
+     copied=clock()
+  if most>0.0
+   bar=max(height*height/high,30.0)
+   draw.round(width-9.0,scroll/most*(height-bar),5,bar,2.5,look.line)
+  # ---- the menu ----
+  draw.rect(0,0,SIDE,height,look.side)
+  rows=num(found.len+2)*28.0+140.0
+  if draw.mouse_x()<SIDE:menu-=draw.wheel()*80.0
+  menu=max(0.0,min(menu,max(rows-height,0.0)))
+  y=112.0-menu
+  group=""
+  each i in found
+   if book[i].group!=group
+    group=book[i].group
+    draw.text(20,y+8.0,group,12,"bold "+look.weak)
+    y+=32.0
+   color=look.weak
+   here=over(10,y,SIDE-20.0,27) and draw.mouse_y()>104.0
+   if i==at
+    draw.round(10,y,SIDE-20.0,27,6,look.chosen)
+    color=look.text
+   else if here
+    draw.round(10,y,SIDE-20.0,27,6,look.line)
+    color=look.text
+    draw.pointer("hand")
+   draw.text(20,y+4.0,book[i].title,14,color)
+   if here and draw.clicked():next=i
+   y+=28.0
+  if found.len==0:draw.text(20,y+6.0,"nothing found",14,look.weak)
+  draw.rect(0,0,SIDE,104,look.side)
+  logo(18,17,26)
+  draw.text(54,19,"Kinetica",17,"bold "+look.text)
+  sun=["M12 8a4 4 0 1 0 .01 0z","M12 2v2","M12 20v2","M2 12h2","M20 12h2","M5 5l1.4 1.4","M17.6 17.6l1.4 1.4","M5 19l1.4 -1.4","M17.6 6.4l1.4 -1.4"]
+  if not dark:sun=["M20 14a8 8 0 1 1 -10 -10a6.5 6.5 0 0 0 10 10z"]
+  if button(SIDE-40.0,17,look,sun)
+   dark=not dark
+   look=LIGHT
+   if dark:look=DARK
+  draw.round(12,60,SIDE-24.0,34,8,look.back)
+  draw.icon(20,69,16,look.weak,["M10 4a6 6 0 1 0 .01 0z","M14.5 14.5l5.5 5.5"])
+  if query=="":draw.text(44,68,"Type to search",14,look.weak)
+  else
+   draw.text(44,68,query,14,look.text)
+   draw.rect(45.0+draw.text_width(query,14,""),69,1,17,look.blue)
+  draw.rect(SIDE,0,1,height,look.line)
+  if next!=at
+   at=next
+   goal=0.0
+   scroll=0.0
+
+to pressed_key()->text?
+ key=draw.key()
+ if key=="":give none
+ give key

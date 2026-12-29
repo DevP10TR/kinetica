@@ -1,0 +1,198 @@
+# Collects the names of a program from all its items. Bodies are not looked at.
+use tokens
+use tree
+use types
+use typed
+use names
+use scope
+use values
+
+thing Big(name:text,e:Expr)
+
+to collect(mut env:Names,items:[Item])->[Problem]
+ out:[Problem]=[]
+ other="choose another name"
+ each it in items
+  match it
+   IsUse(name,at):env.modules[name.split("/").last??name]=true
+   IsThing(r)
+    again=plain_type(r.name)!=none or env.known(r.name)
+    if not again
+     again=env.things.contains(r.name)
+     env.things[r.name]=[]
+    if again:out.push(twice("`{r.name}`",r.at,other))
+   IsKind(name,at,cases)
+    again=plain_type(name)!=none or env.known(name) or env.things.contains(name)
+    if not again
+     again=env.kinds.contains(name)
+     env.kinds[name]=[]
+    if again:out.push(twice("`{name}`",at,other))
+   else:continue
+ big:[Big]=[]
+ each it in items
+  match it
+   IsThing(r):collect_thing(mut env,r,mut out)
+   IsFunction(f):collect_function(mut env,f,items,mut out)
+   IsKind(name,at,cases)
+    v:[Choice]=[]
+    each x in cases
+     if v.any(it.name==x.name)
+      out.push(twice("case `{x.name}`",x.at))
+      continue
+     fs:[Slot]=[]
+     each f in x.fields
+      if fs.any(it.name==f.name):out.push(twice("field `{f.name}`",f.at))
+      ty=Bad
+      if let t=f.of:ty=env.resolve(t,mut out)
+      fs.push(Slot(name:f.name,ty:ty))
+     v.push(Choice(name:x.name,slots:fs))
+    env.kinds[name]=v
+   IsConst(name,at,e)
+    k=e.k
+    ty=Bad
+    if is_built(e) and e.plain:big.push(Big(name:name,e:e))
+    else
+     ty=simple_const(e)
+     if ty==Bad
+      out.push(Problem(code:"E204",at:e.at,msg:"a constant is a number, string, flag, or a list, map or thing of them"))
+      k=IntLit(0)
+    again=env.known(name)
+    if not again
+     again=env.consts.contains(name)
+     env.consts[name]=Fixed(k,ty)
+    if again:out.push(twice("`{name}`",at))
+   else:continue
+ each it in items
+  match it
+   IsThing(r)
+    fs=env.things.get(r.name)??[]
+    each i in 0..min(r.fields.len,fs.len):if let e=r.fields[i].start:check_default(env,e,fs[i].ty,mut out)
+   IsFunction(f)
+    if let s=env.fns.get(f.name)
+     each i in 0..min(f.params.len,s.params.len):if let e=f.params[i].start:check_default(env,e,s.params[i].ty,mut out)
+   else:continue
+ # A constant in itself would never end; without such ones all others do.
+ round=big.map(in_itself(env,it.name,it.e))
+ each i in 0..big.len
+  if not round[i]:continue
+  out.push(Problem(code:"E203",at:big[i].e.at,msg:"`{big[i].name}` contains itself"))
+  env.consts[big[i].name]=Fixed(k:IntLit(0),ty:Bad)
+ # In the order of the file, so that one constant can use an earlier one.
+ each i in 0..big.len
+  if round[i]:continue
+  b=big[i]
+  c=checker(env,"")
+  t=c.value(b.e)
+  if c.out.empty and t.ty.has_bad:c.err("E209",b.e.at,"the type of `{b.name}` is not clear","an empty constant is not useful; create it in a function")
+  if c.out.empty
+   env.consts[b.name]=Fixed(k:b.e.k,ty:t.ty)
+   env.built[b.name]=t
+  out+=c.out
+ give out
+
+# The values in the value of a constant.
+to values_in(e:Expr)->[Expr]
+ match e.k
+  Neg(x):give [x]
+  ListLit(v):give v
+  FillLit(a,b):give [a,b]
+  MapLit(v)
+   o:[Expr]=[]
+   each x in v:o+=[x.key,x.value]
+   give o
+  Method(b,n,at,given):give given.map(it.e)
+  Call(n,given):give given.map(it.e)
+  else:give []
+
+# Whether the value of a constant needs the constant `n`.
+to in_itself(env:Names,n:text,e:Expr)->flag
+ seen:{text:flag}={}
+ todo=[e]
+ while let x=todo.pop()
+  name=x.name_in
+  if name==n:give true
+  if name!="" and not seen.contains(name)
+   seen[name]=true
+   if let k=env.consts.get(name):todo.push(Expr(k:k.k,at:x.at,end:x.end))
+  todo+=values_in(x)
+ give false
+
+to is_built(e:Expr)->flag
+ match e.k
+  ListLit,MapLit,FillLit,Call,Field,Method:give true
+  else:give false
+
+to simple_const(e:Expr)->Ty
+ match e.k
+  IntLit:give Int
+  NumLit:give Num
+  FlagLit:give Flag
+  TextLit(v):give v.all(it.e==none)?Text:Bad
+  Neg(x)
+   match x.k
+    IntLit:give Int
+    NumLit:give Num
+    else:give Bad
+  else:give Bad
+
+to check_default(env:Names,e:Expr,ty:Ty,mut out:[Problem])
+ if not e.plain or env.fns.contains(e.name_in)
+  out.push(Problem(code:"E204",at:e.at,msg:"a default value is a number, string, flag, none, or a list, map or thing of them"))
+  give
+ c=checker(env,"")
+ c.want(e,ty)
+ out+=c.out
+
+to collect_thing(mut env:Names,r:Record,mut out:[Problem])
+ fs:[Slot]=[]
+ each f in r.fields
+  if fs.any(it.name==f.name)
+   out.push(twice("field `{f.name}`",f.at))
+   continue
+  ty=env.resolve(f.of,mut out)
+  if ty==Ty.Thing(r.name):out.push(Problem(code:"E203",at:f.at,msg:"`{r.name}` contains itself",hint:"{f.name}: {r.name}?"))
+  fs.push(Slot(name:f.name,ty:ty))
+ env.things[r.name]=fs
+ if r.fields.any(it.start!=none):env.defaults[r.name]=r.fields.map(it.start)
+
+to collect_function(mut env:Names,f:Function,items:[Item],mut out:[Problem])
+ n=f.name
+ if env.known(n) or OURS.contains(n) or env.fns.contains(n) or env.things.contains(n) or env.kinds.contains(n)
+  # Of a name that is also in a file that is used, the program itself can be changed.
+  mine=-1
+  if f.at>>52>0
+   each it in items
+    match it
+     IsFunction(x):if mine<0 and x.name==n and x.at>>52==0:mine=x.at
+     else:continue
+  if mine>=0:out.push(twice("`{n}`",mine,"a file that you `use` has a function with this name: choose another name, or use that one"))
+  else:out.push(twice("`{n}`",f.at,"choose another name"))
+  give
+ ls=env.letters_of(f)
+ if ls.len>0:env.any[n]=f
+ env.letters={}
+ each l in ls:env.letters[l]=Any(l)
+ params:[Slot]=[]
+ each p in f.params:params.push(Slot(name:p.name,ty:env.resolve(p.of,mut out),changes:p.changes))
+ gives=Nothing
+ many=false
+ if let t=f.gives
+  gives=env.resolve(t,mut out)
+  match t
+   Several(of)
+    many=true
+    fs:[Slot]=[]
+    # The types were checked a moment ago.
+    again:[Problem]=[]
+    each x in of:fs.push(Slot(name:text(fs.len+1),ty:env.resolve(x,mut again)))
+    env.things[gives.show]=fs
+   else:many=false
+ if f.params.any(it.start!=none):env.defaults[n]=f.params.map(it.start)
+ env.letters={}
+ if env.any.contains(n)
+  each p in f.params
+   if p.start!=none
+    out.push(Problem(code:"E235",at:p.at,msg:"a function for any type has no default values"))
+    break
+ if many and params.any(it.ty.has_any):out.push(Problem(code:"E235",at:f.at,msg:"a function for any type gives one result",hint:"give a list, or make a thing for the results"))
+ env.fns[n]=Sig(params,gives)

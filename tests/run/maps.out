@@ -1,0 +1,14 @@
+{"b": 3, "a": 2, "c": 1} 3 3 false none 2
+{"b": 13, "a": 2, "c": 1, "d": 7} {"b": 3, "a": 2, "c": 1} false
+2 none ["b", "c", "d"] [13, 1, 7]
+{"b": 13, "c": 1, "d": 7, "new b": 13, "new d": 7}
+b
+a
+{1: Person(name: "Janek", tags: ["x"]), 2: Person(name: "Ola", tags: ["y"])}
+{"a": {5: [1.0, 9.0], 6: [3.0]}} true
+4.0 {"a": 2}
+1000 19527619 false 4000
+{} 0
+Janek
+{"none": 0}
+[{"x": 1}] 13

@@ -1,0 +1,7 @@
+[1, 1, 2, 55, 6765]
+Job(name: "j0z", data: [5, 6, 105], next: Job(name: "deep", data: [5, 6], next: none)) j199z 200 [5, 6] [5, 6]
+false changed j3 true
+[0.5, 1.5] [false, true, false]
+{"a": 3, "b": 2, "c": 1, "": 1}
+[26, 42, 68, 110] [1, none]
+[]

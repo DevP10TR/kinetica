@@ -1,0 +1,157 @@
+const COLS = 30
+
+const ROWS = 14
+
+thing Food
+    x: int
+    y: int
+
+to occupied(xs: [int], ys: [int], x: int, y: int) -> flag
+    each i in 0..xs.len()
+        if xs[i] == x and ys[i] == y
+            give true
+    give false
+
+to new_food(xs: [int], ys: [int]) -> Food
+    tries = 0
+    while tries < 1000
+        tries += 1
+        fx = random(0, COLS - 1)
+        fy = random(0, ROWS - 1)
+        if not occupied(xs, ys, fx, fy)
+            give Food(x: fx, y: fy)
+    each y in 0..ROWS
+        each x in 0..COLS
+            if not occupied(xs, ys, x, y)
+                give Food(x: x, y: y)
+    give Food(x: -1, y: -1)
+
+start
+    kui.grid("Snake")
+    snake_x: [int] = []
+    snake_y: [int] = []
+    each i in 0..4
+        snake_x.push(COLS / 2 - i)
+        snake_y.push(ROWS / 2)
+    food = new_food(snake_x, snake_y)
+    food_x = food.x
+    food_y = food.y
+    score = 0
+    dirx = 1
+    diry = 0
+    ndirx = 1
+    ndiry = 0
+    game_over = false
+    last_step = clock()
+    quit = false
+    while not quit
+        w = kui.width()
+        h = kui.height()
+        bx = max(0, (w - COLS * 2) / 2)
+        by = max(2, (h - ROWS) / 2)
+        step_ms = max(70.0, 140.0 - num(score) * 4.0)
+
+        kui.fill(0, 0, w, h, "black on black")
+        if bx >= 1 and by >= 1
+            kui.fill(bx - 1, by - 1, COLS * 2 + 2, ROWS + 2, "blue on blue")
+        kui.fill(bx, by, COLS * 2, ROWS, "black on black")
+        kui.put(bx, by - 2, "SNAKE", "bold bright_green")
+        kui.put(bx + 7, by - 2, "Score: {score}", "bold bright_white")
+        kui.put(bx, h - 1, "arrows move    q quit", "dim")
+
+        if food_x >= 0
+            kui.fill(bx + food_x * 2, by + food_y, 2, 1, "bright_red on red")
+        each i in 0..snake_x.len()
+            cx = bx + snake_x[i] * 2
+            cy = by + snake_y[i]
+            if i == 0
+                kui.fill(cx, cy, 2, 1, "bold bright_white on bright_green")
+            else
+                kui.fill(cx, cy, 2, 1, "bright_green on green")
+
+        if game_over
+            ox = bx + (COLS * 2 - 34) / 2
+            oy = by + (ROWS - 6) / 2
+            kui.fill(ox, oy, 34, 6, "white on blue")
+            kui.put(ox + 12, oy + 1, "GAME OVER", "bold bright_yellow on blue")
+            kui.put(ox + 12, oy + 2, "Score: {score}", "bright_white on blue")
+            kui.put(ox + 8, oy + 4, "r restart   q quit", "bright_white on blue")
+
+        kui.show()
+        key = kui.next_key()
+        if key == "q"
+            quit = true
+        else if game_over
+            if key == "r"
+                rx: [int] = []
+                ry: [int] = []
+                each i in 0..4
+                    rx.push(COLS / 2 - i)
+                    ry.push(ROWS / 2)
+                snake_x = rx
+                snake_y = ry
+                rf = new_food(snake_x, snake_y)
+                food_x = rf.x
+                food_y = rf.y
+                score = 0
+                dirx = 1
+                diry = 0
+                ndirx = 1
+                ndiry = 0
+                game_over = false
+                last_step = clock()
+        else
+            if key == "up" and diry != 1
+                ndirx = 0
+                ndiry = -1
+            else if key == "down" and diry != -1
+                ndirx = 0
+                ndiry = 1
+            else if key == "left" and dirx != 1
+                ndirx = -1
+                ndiry = 0
+            else if key == "right" and dirx != -1
+                ndirx = 1
+                ndiry = 0
+            now = clock()
+            if now - last_step >= step_ms
+                last_step = now
+                dirx = ndirx
+                diry = ndiry
+                nx = snake_x[0] + dirx
+                ny = snake_y[0] + diry
+                hit = false
+                ate = false
+                if nx < 0 or nx >= COLS or ny < 0 or ny >= ROWS
+                    hit = true
+                else
+                    ate = (nx == food_x) and (ny == food_y)
+                    limit = snake_x.len()
+                    if not ate
+                        limit -= 1
+                    each i in 0..limit
+                        if snake_x[i] == nx and snake_y[i] == ny
+                            hit = true
+                if hit
+                    game_over = true
+                else
+                    nxs: [int] = []
+                    nys: [int] = []
+                    nxs.push(nx)
+                    nys.push(ny)
+                    keep = snake_x.len()
+                    if not ate
+                        keep -= 1
+                    each i in 0..keep
+                        nxs.push(snake_x[i])
+                        nys.push(snake_y[i])
+                    snake_x = nxs
+                    snake_y = nys
+                    if ate
+                        score += 1
+                        nf = new_food(snake_x, snake_y)
+                        food_x = nf.x
+                        food_y = nf.y
+                        if food_x < 0
+                            game_over = true
+    kui.close()

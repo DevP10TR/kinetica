@@ -1,0 +1,9 @@
+# expect: E227 FILE:6:5 `f` draws on the screen, so it cannot run in parallel
+to f(n: int)
+    g()
+
+start
+    parallel(f, [1])
+
+to g()
+    kui.show()

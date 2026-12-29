@@ -1,0 +1,215 @@
+# Checks a whole program: all of its files together. The same as crates/kin/src/project.rs.
+use tokens
+use tree
+use parser
+use types
+use typed
+use names
+use scope
+use collect
+use lines
+use calls
+
+thing File(name:text,text:text)
+
+# A checked program.
+thing Program
+ env:Names=Names()
+ funs:[TFunc]=[]
+ out:[Problem]=[]
+
+# The upper bits of a line number hold the number of the file.
+to file_chunks(f:File,i:int)->[Chunk]
+ v:[Chunk]=[]
+ # A file that is used may keep a `start` of its own, for trying it out.
+ each c in chunks_of(f.text):if i==0 or not is_start(c.text):v.push(Chunk(text:c.text,line:c.line+(i<<20)))
+ give v
+
+# Whether a piece of a file is the program itself.
+to is_start(s:text)->flag
+ if not s.starts_with("start"):give false
+ l=s[..s.find("\n")??s.len]
+ give l[..l.find("#")??l.len].trim_end=="start"
+
+to first_names()->Names
+ env=Names()
+ items=chunks_of(PRELUDE).map(to(c) parse_chunk(c).item)
+ collect(mut env,items)
+ give env
+
+to check_all(start_env:Names,chunks:[Chunk])->Program
+ p=Program(env:start_env)
+ items:[Item]=[]
+ broken:[text]=[]
+ each c in chunks
+  r=parse_chunk(c)
+  if let d=r.bad
+   p.out.push(d)
+   n=name_of_chunk(c.text)
+   if n!="":broken.push(n)
+  else:items.push(r.item)
+ p.out+=collect(mut p.env,items)
+ each it in items
+  match it
+   IsFunction(f)
+    b=check_function(mut p.env,f)
+    p.out+=b.out
+    p.take(b)
+   else:continue
+ check_needs(mut p)
+ p.out+=misuse(p.funs)
+ # A broken function must not make its callers look wrong.
+ if broken.len>0:p.out=p.out.filter(not (["E201","E216","E219","E227"].contains(it.code) and names_one(it.msg,broken)))
+ give p
+
+to names_one(msg:text,names:[text])->flag:give names.any(msg.contains("`{it}`"))
+
+# What a piece of a file that cannot be read was going to define, or "".
+to name_of_chunk(s:text)->text
+ w=s.find_all(r"\w+")
+ if w.len<2:give ""
+ if ["to","thing","kind","fn","test","struct","enum","const","def","class"].contains(w[0]):give w[1]
+ give ""
+
+to in_file_order(v:[Problem])->[Problem]
+ all=v
+ all.sort(it.at)
+ out:[Problem]=[]
+ each d in all
+  if let l=out.last:if l==d:continue
+  out.push(d)
+ give out
+
+# ---- one function ----
+
+thing Body(f:TFunc?=none,out:[Problem]=[])
+
+to take(mut p:Program,b:Body)
+ if let f=b.f
+  p.funs+=f.inner
+  p.funs.push(f)
+
+to check_function(mut env:Names,f:Function)->Body
+ if not env.any.contains(f.name):give check_body(env,f,f.name)
+ # What the letters are is not known here, but all the rest can be checked.
+ ls=env.letters_of(f)
+ env.letters={}
+ each l in ls:env.letters[l]=Bad
+ b=check_body(env,f,f.name)
+ env.letters={}
+ give Body(out:b.out.filter(it.code!="E209"))
+
+# Functions for any type, once for each group of types they are called with.
+to check_needs(mut p:Program)
+ done:{text:flag}={}
+ i=0
+ while i<p.funs.len
+  each n in p.funs[i].needs
+   if done.contains(n.name):continue
+   done[n.name]=true
+   b=check_need(mut p.env,n)
+   each d in b.out:if not p.out.any(it.at==d.at and it.code==d.code):p.out.push(d)
+   p.take(b)
+  i+=1
+
+# Checks a function for any type with the types of a call.
+to check_need(mut env:Names,n:Need)->Body
+ if n.name.len>400:give Body(out:[Problem(code:"E235",at:n.at,msg:"`{n.of}` calls itself with ever longer types")])
+ env.letters=n.types
+ b=check_body(env,env.any[n.of],n.name)
+ env.letters={}
+ what:[text]=[]
+ each l,t in n.types:what.push("{l} is {t.show}")
+ each i in 0..b.out.len:if b.out[i].cause=="":b.out[i].cause="{what.join(", ")} in the call at line {line_of(n.at)&0xf_ffff}"
+ give b
+
+to check_body(env:Names,f:Function,name:text)->Body
+ if let s=env.fns.get(f.name)
+  gives=s.gives.with(env.letters)
+  c=checker(env,f.name)
+  c.gives=gives
+  c.params=f.params
+  if f.name=="main" and (f.params.len>0 or f.gives!=none):c.err("E205",f.at,"`main` takes no parameters and returns nothing","use `args()` and `exit(code)`")
+  each i in 0..min(f.params.len,s.params.len)
+   p=f.params[i]
+   if c.scopes[0].contains(p.name):c.out.push(twice("parameter `{p.name}`",p.at))
+   c.vars.push(Var(name:p.name,ty:s.params[i].ty.with(env.letters),mut_param:s.params[i].changes,param:true))
+   c.scopes[0][p.name]=i
+   if not s.params[i].changes:c.fixed[i]="a parameter"
+  body=c.lines_of(f.body)
+  body=c.constants(f.at)+body
+  if c.out.empty:body=c.lifted(body)
+  if gives!=Nothing and not f.body.ends:c.err("E206",f.at,"`{f.name}` can end without returning {gives.show}","add a `give` at the end")
+  if c.out.len>0:give Body(out:c.out)
+  give Body(f:TFunc(name:name,vars:c.vars,params:f.params.len,gives:gives,body:body,inner:c.inner,needs:c.needs))
+ give Body()
+
+# ---- what cannot run at the same time as others ----
+
+thing Started(name:text,at:int,how:text)
+
+# The functions that a value calls or stands for.
+to called(e:TE)->text
+ match e.k
+  Call(n,v):give n
+  Parallel(n,v):give n
+  FnRef(n):give n
+  Closure(n,v):give n
+  else:give ""
+
+to not_alone(symbol:text)->text
+ each p in ["screen_","draw_","window_","app_","scene_"]:if symbol.starts_with(p):give "draws on the screen"
+ if symbol.starts_with("web_") or symbol.starts_with("page_"):give "runs a web server"
+ if symbol=="input":give "reads input"
+ give ""
+
+# Functions that run in parallel cannot use the screen or read input.
+to misuse(funs:[TFunc])->[Problem]
+ starts:[Started]=[]
+ each f in funs
+  all:[TE]=[]
+  flat_lines(f.body,mut all)
+  each e in all
+   match e.k
+    Parallel(n,v)
+     # A function that is written in place.
+     name=n
+     if n=="" and v.len>1
+      match v[1].k
+       Closure(x,w):name=x
+       FnRef(x):name=x
+       else:name=""
+     starts.push(Started(name:name,at:e.at,how:"in parallel"))
+    Inline(n,v)
+     if n=="bg"
+      match v[0].k
+       Closure(x,w):starts.push(Started(name:x,at:e.at,how:"in the background"))
+       else:continue
+    else:continue
+ out:[Problem]=[]
+ if starts.empty:give out
+ by:{text:int}={}
+ each i in 0..funs.len:by[funs[i].name]=i
+ each s in starts
+  seen={s.name:true}
+  todo=[s.name]
+  what=""
+  while let n=todo.pop()
+   if not by.contains(n):break
+   all:[TE]=[]
+   flat_lines(funs[by[n]].body,mut all)
+   each e in all
+    x=e.called
+    match e.k
+     Call,Parallel,FnRef,Closure
+      if not seen.contains(x)
+       seen[x]=true
+       todo.push(x)
+     Rt(symbol,v)
+      why=not_alone(symbol)
+      if why!="":what=why
+     else:continue
+  if what!=""
+   who=s.name.starts_with("<")?"this":"`{s.name}`"
+   out.push(Problem(code:"E227",at:s.at,msg:"{who} {what}, so it cannot run {s.how}",hint:"compute there, then draw or ask in `start`"))
+ give out

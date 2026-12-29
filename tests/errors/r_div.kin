@@ -1,0 +1,4 @@
+# expect: R02 FILE:4:9 division by zero
+start
+    z = 0
+    say 5 / z

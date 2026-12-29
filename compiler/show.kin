@@ -1,0 +1,246 @@
+# Writes tokens and trees as text, to compare them with those of the compiler in Rust.
+use tokens
+use tree
+
+to quoted(s:text)->text
+ give "\""+s.replace("\\","\\\\").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t").replace("\"","\\\"")+"\""
+
+to spot(at:int)->text:give "{line_of(at)}:{col_of(at)}"
+
+to show_problem(d:Problem)->text
+ out="{d.code} {spot(d.at)} {d.msg} | {d.hint}"
+ each e in d.fix:out+=" fix {spot(e.at)}-{spot(e.end)} {quoted(e.text)}"
+ give out
+
+to show_token(t:Token)->text
+ out="{spot(t.at)}-{spot(t.end)} "
+ match t.sort
+  Word:give out+"word "+t.s
+  Key:give out+"key "+t.s
+  Whole:give out+"int {t.n}"
+  Real:give out+"num {num_bits(t.x)}"
+  Quote
+   out+="text"
+   each p in t.parts
+    if p.code:out+=" (code {quoted(p.s)} {spot(p.at)} {p.digits})"
+    else:out+=" "+quoted(p.s)
+   give out
+  Sign:give out+"sign "+t.s
+  Line:give out+"line"
+  In:give out+"in"
+  Out:give out+"out"
+  Stop:give out+"stop"
+
+to show_type(t:Type,mut o:[text])
+ match t
+  Plain(name,at,end):o.push("{name}@{spot(at)}-{spot(end)}")
+  Many(of)
+   o.push("[")
+   show_type(of,mut o)
+   o.push("]")
+  Table(k,v)
+   o.push("\{")
+   show_type(k,mut o)
+   o.push(": ")
+   show_type(v,mut o)
+   o.push("\}")
+  Maybe(of)
+   show_type(of,mut o)
+   o.push("?")
+  Func(takes,gives)
+   o.push("to(")
+   each a in takes
+    show_type(a,mut o)
+    o.push(",")
+   o.push(")")
+   if let g=gives
+    o.push(" -> ")
+    show_type(g,mut o)
+  Later(of)
+   o.push("bg(")
+   if let t=of:show_type(t,mut o)
+   o.push(")")
+  Several(of)
+   o.push("(")
+   each a in of
+    show_type(a,mut o)
+    o.push(",")
+   o.push(")")
+
+to show_name(n:Naming,mut o:[text])
+ o.push(" {n.name}@{spot(n.at)}")
+ if let t=n.of
+  o.push(": ")
+  show_type(t,mut o)
+
+to show_args(args_:[Arg],mut o:[text])
+ each a in args_
+  if a.name!="":o.push(" {a.name}@{spot(a.name_at)}:")
+  if a.changes:o.push(" mut")
+  show_expr(a.e,mut o)
+
+to show_expr(e:Expr,mut o:[text])
+ o.push(" (")
+ match e.k
+  IntLit(n):o.push("int {n}")
+  NumLit(x):o.push("num {num_bits(x)}")
+  FlagLit(v):o.push("flag {v}")
+  NoneLit:o.push("none")
+  TextLit(parts)
+   o.push("text")
+   each p in parts
+    if let x=p.e
+     show_expr(x,mut o)
+     o.push(" {p.digits}")
+    else:o.push(" "+quoted(p.s))
+  Name(n):o.push("name "+n)
+  ListLit(v)
+   o.push("list")
+   each x in v:show_expr(x,mut o)
+  FillLit(a,b)
+   o.push("fill")
+   show_expr(a,mut o)
+   show_expr(b,mut o)
+  MapLit(v)
+   o.push("map")
+   each x in v
+    show_expr(x.key,mut o)
+    show_expr(x.value,mut o)
+  Neg(a)
+   o.push("neg")
+   show_expr(a,mut o)
+  Not(a)
+   o.push("not")
+   show_expr(a,mut o)
+  Bin(op,a,b)
+   o.push("bin "+op)
+   show_expr(a,mut o)
+   show_expr(b,mut o)
+  Pick(c,a,b)
+   o.push("pick")
+   show_expr(c,mut o)
+   show_expr(a,mut o)
+   show_expr(b,mut o)
+  Try(a)
+   o.push("try")
+   show_expr(a,mut o)
+  Apply(f,v)
+   o.push("apply")
+   show_expr(f,mut o)
+   show_args(v,mut o)
+  Call(n,v)
+   o.push("call "+n)
+   show_args(v,mut o)
+  Method(a,n,at,v)
+   o.push("method {n}@{spot(at)}")
+   show_expr(a,mut o)
+   show_args(v,mut o)
+  Index(a,i)
+   o.push("index")
+   show_expr(a,mut o)
+   show_expr(i,mut o)
+  Field(a,n,at)
+   o.push("field {n}@{spot(at)}")
+   show_expr(a,mut o)
+  Lambda(names,body)
+   o.push("lambda")
+   each n in names:show_name(n,mut o)
+   show_expr(body,mut o)
+  Tuple(v)
+   o.push("tuple")
+   each x in v:show_expr(x,mut o)
+ o.push(" @{spot(e.at)}-{spot(e.end)})")
+
+to show_span(s:Span,mut o:[text])
+ show_expr(s.from,mut o)
+ if let t=s.till
+  if s.all:o.push(" ..=")
+  else:o.push(" ..")
+  show_expr(t,mut o)
+
+to show_block(b:[Stmt],mut o:[text],deep:int)
+ each s in b
+  o.push("\n"+"  ".repeat(deep)+spot(s.at)+" ")
+  match s.k
+   Set(target,of,op,value)
+    o.push("set {op}=")
+    show_expr(target,mut o)
+    if let t=of
+     o.push(" : ")
+     show_type(t,mut o)
+    show_expr(value,mut o)
+   If(c,yes,no)
+    o.push("if")
+    if c.name!="":o.push(" {c.name}@{spot(c.at)}")
+    show_expr(c.e,mut o)
+    show_block(yes,mut o,deep+1)
+    o.push("\n"+"  ".repeat(deep)+"else")
+    show_block(no,mut o,deep+1)
+   While(c,body)
+    o.push("while")
+    show_expr(c,mut o)
+    show_block(body,mut o,deep+1)
+   Match(e,cases)
+    o.push("match")
+    show_expr(e,mut o)
+    each c in cases
+     o.push("\n"+"  ".repeat(deep)+"case "+spot(c.at))
+     each x in c.spans:show_span(x,mut o)
+     show_block(c.body,mut o,deep+1)
+   Each(names,over,body)
+    o.push("each")
+    each n in names:show_name(n,mut o)
+    show_span(over,mut o)
+    show_block(body,mut o,deep+1)
+   Give(e)
+    o.push("give")
+    if let x=e:show_expr(x,mut o)
+   Unpack(names,e)
+    o.push("unpack")
+    each n in names:show_name(n,mut o)
+    show_expr(e,mut o)
+   Expect(e)
+    o.push("expect")
+    show_expr(e,mut o)
+   Inside(f):show_function(f,mut o,deep+1)
+   Break:o.push("break")
+   Continue:o.push("continue")
+   Do(e)
+    o.push("do")
+    show_expr(e,mut o)
+
+to show_param(p:Param,mut o:[text])
+ o.push("\n  {p.name}@{spot(p.at)}")
+ if p.changes:o.push(" mut")
+ o.push(": ")
+ show_type(p.of,mut o)
+ if let e=p.start
+  o.push(" =")
+  show_expr(e,mut o)
+
+to show_function(f:Function,mut o:[text],deep:int)
+ o.push("function {quoted(f.name)}@{spot(f.at)}")
+ each p in f.params:show_param(p,mut o)
+ if let t=f.gives
+  o.push("\n  -> ")
+  show_type(t,mut o)
+ show_block(f.body,mut o,deep)
+
+to show_item(it:Item)->text
+ o:[text]=[]
+ match it
+  IsFunction(f):show_function(f,mut o,1)
+  IsThing(r)
+   o.push("thing {r.name}@{spot(r.at)}")
+   each p in r.fields:show_param(p,mut o)
+  IsKind(name,at,cases)
+   o.push("kind {name}@{spot(at)}")
+   each c in cases
+    o.push("\n  {c.name}@{spot(c.at)}")
+    each n in c.fields:show_name(n,mut o)
+  IsConst(name,at,e)
+   o.push("const {name}@{spot(at)}")
+   show_expr(e,mut o)
+  IsUse(name,at):o.push("use {name}@{spot(at)}")
+  Broken:o.push("broken")
+ give o.join("")

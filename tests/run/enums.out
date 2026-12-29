@@ -1,0 +1,30 @@
+packing New
+sent 2 on Monday Sent(day: "Monday", boxes: 2)
+cancelled: late Cancelled(why: "late")
+cancelled: no reason Cancelled(why: none)
+packing New
+true true false [Red, New]
+11.0 Group(parts: [Circle(r: 1.0), Rect(w: 2.0, h: 3.5), Group(parts: [Rect(w: 1.0, h: 1.0)])])
+false Circle(r: 2.0)
+["none", "few", "some", "many"]
+102
+drink
+yes
+["milk", "bread", "tea"]
+["bread", "milk", "tea"]
+["bread", "tea", "milk"]
+["bread:3.0", "tea:3.75"]
+5.75 3 1 a 2.5
+0 none []
+8 12 5
+5
+42
+double 20
+one 11
+2.5
+hello you
+[false, true, false] [true, true]
+[2, 1, 0]
+[3, 2, 1]
+[[30, 10], [20]]
+[false, true, true]

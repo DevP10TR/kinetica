@@ -1,0 +1,57 @@
+thing Task
+    title: text
+    done: flag = false
+    tags: [text] = []
+    left: int? = none
+
+to finish(mut t: Task, note: text = "ok") -> text
+    t.done = true
+    give "{t.title} {note}"
+
+to double(x: int) -> int
+    give x * 2
+
+to shout(s: text, mark: text = "!", times: int = 1) -> text
+    give s.upper() + mark.repeat(times)
+
+to total(xs: [int]) -> int
+    give xs.sum()
+
+to split_name(s: text) -> (text, int)
+    p = s.split(" ")
+    give p[0], s.len()
+
+to apply(f: to(int) -> int, x: int) -> int
+    give f(x)
+
+to pick(up: flag) -> to(int) -> int
+    if up
+        give to(x) x + 1
+    give to(x) x - 1
+
+start
+    t = Task(title: "Milk")
+    say t
+    say t.finish(), t.done, t.finish(note: "again")
+    say 4.double().double(), "hi".shout(), "hi".shout(times: 3), shout("a", times: 2, mark: "?")
+    say [1, 2, 3].total()
+    name, n = split_name("Ann Lee")
+    say name, n
+    a = 1
+    b = 2
+    a, b = b, a
+    _, n = split_name("Bo")
+    say a, b, n
+    say apply(to(x) x * x, 7)
+    up = pick(true)
+    down = pick(false)
+    say up(1), down(1)
+    f = to(x: int, y: int) x * 10 + y
+    say f(3, 4)
+    fs: {text: to(int) -> int} = {"inc": to(x) x + 1, "neg": to(x) -x}
+    each k, g in fs
+        say k, g(5)
+    say split_name("x y")
+
+test "never runs here"
+    say "no"

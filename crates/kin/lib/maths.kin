@@ -1,0 +1,98 @@
+# More for numbers.
+const PI=3.141592653589793
+const E=2.718281828459045
+
+to gcd(a:int,b:int)->int
+ x=abs(a)
+ y=abs(b)
+ while y!=0:x,y=y,x%y
+ give x
+
+to lcm(a:int,b:int)->int
+ if a==0 or b==0:give 0
+ give abs(a/gcd(a,b)*b)
+
+to factorial(n:int)->int
+ out=1
+ each i in 2..=n:out*=i
+ give out
+
+# How many ways to take `k` of `n`.
+to ways(n:int,k:int)->int
+ if k<0 or k>n:give 0
+ out=1
+ each i in 1..=min(k,n-k):out=out*(n-i+1)/i
+ give out
+
+to is_prime(n:int)->flag
+ if n<4:give n>1
+ if n%2==0:give false
+ i=3
+ while i*i<=n
+  if n%i==0:give false
+  i+=2
+ give true
+
+# All primes below `n`.
+to primes(n:int)->[int]
+ out:[int]=[]
+ crossed=[false;max(n,0)]
+ each i in 2..n
+  if not crossed[i]
+   out.push(i)
+   k=i*i
+   while k<n
+    crossed[k]=true
+    k+=i
+ give out
+
+to factors(n:int)->[int]
+ out:[int]=[]
+ left=n
+ i=2
+ while i*i<=left
+  while left%i==0
+   out.push(i)
+   left/=i
+  i+=1
+ if left>1:out.push(left)
+ give out
+
+# The rest that is never negative: `wrap(-1, 7)` is 6.
+to wrap(n:int,size:int)->int:give (n%size+size)%size
+
+to clamp(x:T,low:T,high:T)->T
+ if x<low:give low
+ if x>high:give high
+ give x
+
+to between(a:num,b:num,part:num)->num:give a+(b-a)*part
+
+to hypot(a:num,b:num)->num:give sqrt(a*a+b*b)
+
+to degrees(x:num)->num:give x*180.0/PI
+
+to radians(x:num)->num:give x*PI/180.0
+
+to asin(x:num)->num:give atan2(x,sqrt(1.0-x*x))
+
+to acos(x:num)->num:give atan2(sqrt(1.0-x*x),x)
+
+to log2(x:num)->num:give log(x)/log(2.0)
+
+to log10(x:num)->num:give log(x)/log(10.0)
+
+# A number in another base from 2 to 36, and back.
+to in_base(n:int,base:int)->text
+ if n<0:give "-"+in_base(-n,base)
+ if n<base:give "0123456789abcdefghijklmnopqrstuvwxyz"[n..n+1]
+ give in_base(n/base,base)+in_base(n%base,base)
+
+to from_base(s:text,base:int)->int?
+ n=0
+ each c in s.lower.chars
+  d="0123456789abcdefghijklmnopqrstuvwxyz".find(c)??99
+  if d>=base:give none
+  n=n*base+d
+ if s=="":give none
+ give n

@@ -1,0 +1,748 @@
+# Register code for values: the second half of the lowering.
+use tokens
+use show
+use types
+use typed
+use names
+use code
+use uses
+use lower
+
+const SMALLEST=-9223372036854775808
+const TWO63=9223372036854775808.0
+
+to borrowed(r:int)->Val:give Val(r:r)
+
+to val(r:int,own:flag)->Val:give Val(r:r,own:own)
+
+to box_it(mut l:Low,v:int)->int
+ b=l.rt("new_struct",[l.whole(1)])
+ l.emit(IStore("Field",b,8,v))
+ give b
+
+# The value inside a non-empty optional, owned.
+to unwrap(mut l:Low,v:Val,ty:Ty)->int
+ of=ty.inside
+ if not of.boxed
+  if not v.own:l.retain(v.r,of)
+  give v.r
+ x=l.fetch_from("Field",sort_of(of),v.r,8)
+ l.retain(x,of)
+ l.let_go(v,ty)
+ give x
+
+const NUM_OPS={"+":"FAdd","-":"FSub","*":"FMul","/":"FDiv"}
+const BIT_OPS={"&":"And","|":"Or","^":"Xor","<<":"Shl"}
+const INT_OPS={"+":"Add","-":"Sub","*":"Mul"}
+
+to int_in(e:TE)->int?
+ match e.k
+  KInt(n):give n
+  else:give none
+
+# Arithmetic; `eb` is the right side as it was written.
+to math(mut l:Low,op:text,a:int,b:int,ty:Ty,at:int,eb:TE)->int
+ if ty==Num
+  if let o=NUM_OPS.get(op):give l.bin(o,a,b)
+  r=l.new_reg("f")
+  l.emit(IRt(r,"fmod",[a,b]))
+  give r
+ signed=ty==Int
+ if is_bits(op)
+  o=BIT_OPS.get(op)??(signed?"AShr":"LShr")
+  n=int_in(eb)??-1
+  if (op=="<<" or op==">>") and (n<0 or n>63)
+   m=l.whole(63)
+   l.stop_if(l.bin("ULt",m,b),6,at)
+  give l.bin(o,a,b)
+ if let o=INT_OPS.get(op)
+  r=l.new_reg("i")
+  c=l.new_reg("i")
+  l.emit(IOver(o,signed,r,a,b,c))
+  l.stop_if(c,1,at)
+  give r
+ o=(signed?"S":"U")+(op=="/"?"Div":"Rem")
+ # A plain non-zero divisor needs no checks.
+ n=int_in(eb)??0
+ if n!=0 and n!=-1:give l.bin(o,a,b)
+ z=l.whole(0)
+ l.stop_if(l.bin("Eq",b,z),2,at)
+ if signed
+  # The smallest integer divided by -1 does not fit, and traps in hardware.
+  m=l.whole(-1)
+  k=l.whole(SMALLEST)
+  x=l.bin("Eq",b,m)
+  y=l.bin("Eq",a,k)
+  l.stop_if(l.bin("And",x,y),1,at)
+ give l.bin(o,a,b)
+
+# ---- calls ----
+
+# A call that gives nothing.
+to lower_do(mut l:Low,e:TE)
+ match e.k
+  Rt(n,v)
+   x=l.compute_all(v)
+   l.rt_do(n,regs_of(x))
+   l.let_all_go(x,v)
+  Call(n,v):l.call_named(n,v,-1)
+  ListOp(n,v):l.list_op(n,v,e)
+  Parallel(n,v):l.run_parallel(n,v,Nothing)
+  CallPtr(f,v):l.call_value(f,v,-1)
+  Each(how,xs,i,x):l.lower_each(how,xs,i,x)
+  else:l.compute(e)
+
+to is_mut(e:TE)->flag
+ match e.k
+  MutArg:give true
+  else:give false
+
+to call_named(mut l:Low,n:text,v:[TE],ret:int)
+ plain_=v.filter(not it.is_mut)
+ have=l.compute_all(plain_)
+ if plain_.len<v.len
+  # Hold borrowed arguments while the function may change their owner.
+  each i in 0..have.len
+   if plain_[i].ty.is_heap and not have[i].own
+    l.retain(have[i].r,plain_[i].ty)
+    have[i].own=true
+ k=0
+ regs:[int]=[]
+ each a in v
+  match a.k
+   MutArg(x)
+    match l.place_of(x)
+     PMem(m,b,o)
+      if o==0:regs.push(b)
+      else:regs.push(l.bin("Add",b,l.whole(o)))
+     PReg(r):regs.push(r)
+   else
+    regs.push(have[k].r)
+    k+=1
+ l.emit(ICall(ret,n,regs))
+ l.let_all_go(have,plain_)
+
+to call_value(mut l:Low,f:TE,v:[TE],ret:int)
+ all=[f]+v
+ x=l.compute_all(all)
+ # A function gets itself as its first argument: there it finds the values it needs.
+ code=l.fetch_from("Field","i",x[0].r,8)
+ l.emit(IPtr(ret,code,regs_of(x)))
+ l.let_all_go(x,all)
+
+to gives_of(t:Ty)->Ty
+ match t
+  Fn(ps,r):give r
+  else:give Nothing
+
+to add_fun(mut l:Low,f:Body_)
+ l.p.names[f.name]=true
+ l.p.funs.push(f)
+
+# How a sort is written in the names of helper functions.
+to sort_name(t:Ty)->text:give t==Nothing?"None":(t==Num?"Some(F)":"Some(I)")
+
+# Calls `n` for each element of the first argument, on all processor cores.
+to run_parallel(mut l:Low,n:text,v:[TE],ty:Ty)->int
+ ret=ty==Nothing?Nothing:ty.inside
+ elem=v[0].ty.inside
+ # Without a name the function is the second argument.
+ outer=n==""?"<parallel {sort_of(elem).upper} {sort_name(ret)}>":"<parallel {n}>"
+ if not l.p.names.contains(outer):l.add_fun(for_parallel(outer,n,v,elem,ret))
+ x=l.compute_all(v)
+ slot=l.new_slot(2*v.len)
+ at=l.new_reg("i")
+ l.emit(ISlot(at,slot))
+ each i in 0..v.len
+  t=l.type_id(v[i].ty)
+  l.emit(IStore("Var",at,16*i,x[i].r))
+  l.emit(IStore("Var",at,16*i+8,t))
+ f=l.new_reg("i")
+ l.emit(IAddr(f,outer))
+ count=l.whole(v.len)
+ et=l.type_id(elem)
+ rt_=ret==Nothing?l.whole(-1):l.type_id(ret)
+ r=l.rt("parallel",[f,at,count,et,rt_])
+ l.let_all_go(x,v)
+ give r
+
+# (arguments, element, address of the result): the form the runtime calls.
+to for_parallel(outer:text,n:text,v:[TE],elem:Ty,ret:Ty)->Body_
+ regs=["i","i","i"]
+ code:[Ins]=[]
+ args_=[1]
+ if elem==Num
+  args_=[3]
+  regs.push("f")
+  code.push(IUn("BitsF",3,1))
+ each i in 1..v.len
+  code.push(ILoad("Var",regs.len,0,16*i))
+  args_.push(regs.len)
+  regs.push(sort_of(v[i].ty))
+ r=-1
+ if ret!=Nothing
+  r=regs.len
+  regs.push(sort_of(ret))
+ if n==""
+  f=regs.len
+  regs.push("i")
+  code.push(ILoad("Field",f,args_[1],8))
+  code.push(IPtr(r,f,[args_[1],args_[0]]))
+ else:code.push(ICall(r,n,args_))
+ if r>=0:code.push(IStore("Var",2,0,r))
+ code.push(IRet(-1))
+ give Body_(name:outer,params:[0,1,2],regs:regs,blocks:[code],outside:true)
+
+# A function as a value: its code, and what it takes with it.
+to make_closure(mut l:Low,code:text,have:[TE])->int
+ regs=l.own_all(have)
+ s=l.rt("new_struct",[l.whole(2+have.len)])
+ a=l.new_reg("i")
+ l.emit(IAddr(a,code))
+ l.emit(IStore("Field",s,8,a))
+ t=l.type_id(Env(have.map(it.ty)))
+ l.emit(IStore("Field",s,16,t))
+ each i in 0..regs.len:l.emit(IStore("Field",s,24+8*i,regs[i]))
+ give s
+
+# The code with which the runtime calls a function without parameters.
+to caller_for(mut l:Low,f:Ty)->int
+ ret=gives_of(f)
+ outer="<bg {sort_name(ret)}>"
+ if not l.p.names.contains(outer)
+  # (function, address of the result): the form the runtime calls.
+  regs=["i","i","i"]
+  r=-1
+  code:[Ins]=[ILoad("Field",2,0,8)]
+  if ret!=Nothing
+   regs.push(sort_of(ret))
+   r=3
+  code.push(IPtr(r,2,[0]))
+  if r>=0:code.push(IStore("Var",1,0,r))
+  code.push(IRet(-1))
+  l.add_fun(Body_(name:outer,params:[0,1],regs:regs,blocks:[code],outside:true))
+ a=l.new_reg("i")
+ l.emit(IAddr(a,outer))
+ give a
+
+# `bg f()`: hands the function to a thread. Gives the task.
+to start_task(mut l:Low,f:TE)->int
+ a=l.caller_for(f.ty)
+ ret=gives_of(f.ty)
+ v=l.compute(f)
+ t=l.type_id(f.ty)
+ rt_=ret==Nothing?l.whole(-1):l.type_id(ret)
+ r=l.rt("task_start",[a,v.r,t,rt_])
+ l.let_go(v,f.ty)
+ give r
+
+# The function `n` as a value: the same with one more parameter, for itself.
+to fn_value(mut l:Low,n:text,ty:Ty)->int
+ outer="<value {n}>"
+ if not l.p.names.contains(outer)
+  match ty
+   Fn(ps,ret)
+    regs=["i"]
+    params=[0]
+    each p in ps
+     params.push(regs.len)
+     regs.push(sort_of(p))
+    r=-1
+    if ret!=Nothing
+     r=regs.len
+     regs.push(sort_of(ret))
+    code=[ICall(r,n,params[1..]),IRet(r)]
+    l.add_fun(Body_(name:outer,params:params,gives:ret==Nothing?"-":sort_of(ret),regs:regs,blocks:[code]))
+   else:give 0
+ give l.make_closure(outer,[])
+
+# ---- lists ----
+
+# Adds a value that is owned to a list that nobody shares.
+to push_to(mut l:Low,list:int,v:int,elem:Ty)
+ n=l.head_of(list,8)
+ room=l.head_of(list,16)
+ c=l.bin("Eq",n,room)
+ z=l.when(c,true)
+ l.rt_do("list_grow",[list])
+ l.done(z)
+ a=l.elem_at(l.head_of(list,24),n,size_of(elem))
+ l.emit(IStore(mem_of(elem),a,0,v))
+ one=l.whole(1)
+ l.emit(IStore("Head",list,8,l.bin("Add",n,one)))
+
+# `sort`, `map`, `filter` and `some`: computes `x` with every element in variable `id`.
+to lower_each(mut l:Low,what:text,xs:TE,id:int,x:TE)->int
+ list=l.hold(l.own(xs),xs.ty)
+ keeps=what=="filter" or what=="some"
+ ty=l.vars[id].ty
+ made=keeps?ty:x.ty
+ o=l.whole(0)
+ stride=l.whole(size_of(made))
+ out=l.hold(l.rt("new_list",[o,stride]),List(made))
+ i=l.new_reg("i")
+ l.emit(IMov(i,o))
+ head=l.open_block
+ body=l.open_block
+ end=l.open_block
+ l.done(head)
+ l.watch()
+ n=l.head_of(list,8)
+ l.branch(l.bin("SLt",i,n),body,end)
+ l.cur=body
+ a=l.elem_at(l.head_of(list,24),i,size_of(ty))
+ l.next_value(l.fetch_from(mem_of(ty),sort_of(ty),a,0),id,ty)
+ if keeps
+  c=l.compute(x)
+  z=l.when(c.r,false)
+  y=l.fetch(l.var_place(id),ty)
+  l.retain(y,ty)
+  l.push_to(out,y,ty)
+  if what=="some"
+   l.jump(end)
+   l.cur=l.open_block
+  l.done(z)
+ else:l.push_to(out,l.own(x),made)
+ l.one_more(i)
+ l.jump(head)
+ l.cur=end
+ o=l.whole(0)
+ if ty.is_heap
+  p=l.var_place(id)
+  l.release(l.fetch(p,ty),ty)
+  l.save_to(p,o)
+ l.release(list,xs.ty)
+ l.emit(IMov(list,o))
+ if what=="sort"
+  list=l.alone(l.place_of(xs),xs.ty)
+  t=l.type_id(made)
+  l.rt_do("list_sort_by",[list,out,t])
+  l.release(out,List(made))
+  l.emit(IMov(out,o))
+  give 0
+ r=l.new_reg("i")
+ l.emit(IMov(r,out))
+ l.emit(IMov(out,o))
+ give r
+
+# What changes a list or a map in place.
+to list_op(mut l:Low,n:text,v:[TE],e:TE)->int
+ lt=v[0].ty
+ if lt.is_map
+  key=Val(r:0)
+  if v.len>1:key=l.compute(v[1])
+  m=l.alone(l.place_of(v[0]),lt)
+  t=l.type_id(lt)
+  if v.len<2
+   l.rt_do("map_clear",[m,t])
+   give 0
+  r=l.rt("map_remove",[m,key.r,t])
+  l.let_go(key,v[1].ty)
+  give r
+ elem=lt.inside
+ x=l.own_all(v[1..])
+ list=l.alone(l.place_of(v[0]),lt)
+ match n
+  "push":l.push_to(list,x[0],elem)
+  "pop"
+   out=l.new_reg("i")
+   l.emit(IMov(out,l.whole(0)))
+   n_=l.head_of(list,8)
+   z=l.when(n_,false)
+   one=l.whole(1)
+   k=l.bin("Sub",n_,one)
+   l.emit(IStore("Head",list,8,k))
+   a=l.elem_at(l.head_of(list,24),k,size_of(elem))
+   y=l.fetch_from(mem_of(elem),"i",a,0)
+   if elem.boxed:y=l.box_it(y)
+   l.emit(IMov(out,y))
+   l.done(z)
+   give out
+  "remove"
+   r=l.rt("list_remove",[list,x[0],x[1]])
+   give e.ty==Num?l.un("BitsF",r):r
+  "insert":l.rt_do("list_insert",[list,x[0],l.as_bits(x[1]),x[2]])
+  "reverse":l.rt_do("list_reverse",[list])
+  else:l.rt_do(n=="sort"?"list_sort":"list_clear",[list,l.type_id(elem)])
+ give 0
+
+# ---- values ----
+
+# A part read out of `base`: kept alive if `base` was temporary.
+to out_of(mut l:Low,r:int,base:Val,bt:Ty,ty:Ty)->Val
+ if not base.own:give borrowed(r)
+ l.retain(r,ty)
+ l.release(base.r,bt)
+ give val(r,ty.is_heap)
+
+to compute(mut l:Low,e:TE)->Val
+ heap=e.ty.is_heap
+ k=sort_of(e.ty)
+ match e.k
+  KInt(n):give borrowed(l.whole(n))
+  KFlag(v):give borrowed(l.whole(int(v)))
+  KNone:give borrowed(l.whole(0))
+  KNum(x):give borrowed(l.real(x))
+  KText(s)
+   id=l.p.text_ids.get(s)??-1
+   if id<0
+    id=l.p.texts.len
+    l.p.text_ids[s]=id
+    l.p.texts.push(s)
+   r=l.new_reg("i")
+   l.emit(ILit(r,id))
+   give borrowed(r)
+  Local,Global:give borrowed(l.fetch(l.place_of(e),e.ty))
+  KSome(x)
+   v=l.own(x)
+   give val(x.ty.boxed?l.box_it(v):v,true)
+  KList(v)
+   regs=l.own_all(v)
+   n=l.whole(v.len)
+   list=l.rt("new_list",[n,l.whole(size_of(e.ty.inside))])
+   if v.len>0
+    d=l.head_of(list,24)
+    ty=v[0].ty
+    each i in 0..regs.len:l.emit(IStore(mem_of(ty),d,size_of(ty)*i,regs[i]))
+    l.emit(IStore("Head",list,8,n))
+   give val(list,true)
+  KFill(x,n)
+   v=l.compute_all([x,n])
+   b=l.as_bits(v[0].r)
+   h=l.whole(int(x.ty.is_heap))
+   p=l.whole(e.at)
+   size=l.whole(size_of(x.ty))
+   r=l.rt("list_fill",[b,v[1].r,h,size,p])
+   l.let_go(v[0],x.ty)
+   give val(r,true)
+  KThing(v)
+   regs=l.own_all(v)
+   s=l.rt("new_struct",[l.whole(v.len)])
+   each i in 0..regs.len:l.emit(IStore("Field",s,8+8*i,regs[i]))
+   give val(s,true)
+  KCase(tag,v,size)
+   regs=l.own_all(v)
+   s=l.rt("new_struct",[l.whole(1+size)])
+   l.emit(IStore("Field",s,8,l.whole(tag)))
+   each i in 0..regs.len:l.emit(IStore("Field",s,16+8*i,regs[i]))
+   each i in regs.len..size:l.emit(IStore("Field",s,16+8*i,l.whole(0)))
+   give val(s,true)
+  FnRef(n):give val(l.fn_value(n,e.ty),true)
+  Closure(n,have):give val(l.make_closure(n,have),true)
+  Captured(i)
+   # The function itself is the first parameter.
+   if i<0:give borrowed(l.f.params[0])
+   give borrowed(l.fetch_from("Field",k,l.f.params[0],24+8*i))
+  Try,MutArg:give borrowed(0)
+  CallPtr(f,v)
+   r=l.new_reg(k)
+   l.call_value(f,v,r)
+   give val(r,heap)
+  Each(how,xs,i,x):give val(l.lower_each(how,xs,i,x),true)
+  Const(n,x)
+   id=l.p.consts.index(n)??-1
+   if id<0
+    id=l.p.consts.len
+    l.p.consts.push(n)
+   r=l.new_reg("i")
+   c=l.whole(id+l.p.first_const)
+   l.emit(IMov(r,l.rt("const_get",[c])))
+   t=l.type_id(e.ty)
+   o=l.whole(0)
+   z=l.when(l.bin("Eq",r,o),true)
+   y=l.own(x)
+   l.emit(IMov(r,l.rt("const_set",[c,y,t])))
+   l.done(z)
+   give borrowed(r)
+  Parallel(n,v):give val(l.run_parallel(n,v,e.ty),true)
+  KMap(v)
+   m=l.new_reg("i")
+   l.emit(IMov(m,l.rt("map_new",[])))
+   t=l.type_id(e.ty)
+   each i in 0..v.len/2
+    key=l.compute(v[2*i])
+    x=v[2*i+1]
+    y=l.own(x)
+    a=l.rt("map_slot",[m,key.r,t])
+    old=l.fetch_from("Elem",sort_of(x.ty),a,0)
+    l.emit(IStore("Elem",a,0,y))
+    l.release(old,x.ty)
+    l.let_go(key,v[2*i].ty)
+   give val(m,true)
+  Neg(x)
+   r=l.compute(x).r
+   if x.ty==Num:give borrowed(l.un("FNeg",r))
+   o=l.whole(0)
+   give borrowed(l.math("-",o,r,Int,e.at,x))
+  Not(x)
+   r=l.compute(x).r
+   one=l.whole(1)
+   give borrowed(l.bin("Xor",r,one))
+  Bin(op,a,b):give l.compute_two(op,a,b,e)
+  Pick(c,a,b)
+   out=l.new_reg(k)
+   x=l.compute(c)
+   yes=l.open_block
+   no=l.open_block
+   end=l.open_block
+   l.branch(x.r,yes,no)
+   l.cur=yes
+   l.emit(IMov(out,l.own(a)))
+   l.jump(end)
+   l.cur=no
+   l.emit(IMov(out,l.own(b)))
+   l.done(end)
+   give val(out,heap)
+  Call(n,v)
+   r=l.new_reg(k)
+   l.call_named(n,v,r)
+   give val(r,heap)
+  Rt(n,v)
+   x=l.compute_all(v)
+   r=l.new_reg(k)
+   regs=regs_of(x)
+   # `web.run(port, f)`: visits come from other threads.
+   if let f=v.last:if f.ty.is_fn:regs.push(l.caller_for(f.ty))
+   l.emit(IRt(r,n,regs))
+   l.let_all_go(x,v)
+   give val(r,heap)
+  ListOp(n,v):give val(l.list_op(n,v,e),heap)
+  Inline(n,v):give l.inline(n,v,e)
+  Index(b,i,id)
+   if b.ty.is_map
+    v=l.compute_all([b,i])
+    t=l.type_id(b.ty)
+    a=l.rt("map_at",[v[0].r,v[1].r,t,l.whole(e.at)])
+    r=l.fetch_from("Elem",k,a,0)
+    out=l.out_of(r,v[0],b.ty,e.ty)
+    l.let_go(v[1],i.ty)
+    give out
+   m=mem_of(e.ty)
+   if let p=l.pin_of(b):give borrowed(l.fetch_from(m,k,l.pinned_elem(p,e,i,id),0))
+   v=l.compute_all([b,i])
+   a=l.checked_elem(v[0].r,v[1].r,e.at,e.ty)
+   give l.out_of(l.fetch_from(m,k,a,0),v[0],b.ty,e.ty)
+  Field(b,i)
+   r=l.safe_address(b)
+   if r>=0
+    q=l.kept_field(r,i)
+    if q>=0:give borrowed(q)
+    give borrowed(l.fetch_from("Field",k,r,8+8*i))
+   v=l.compute(b)
+   give l.out_of(l.fetch_from("Field",k,v.r,8+8*i),v,b.ty,e.ty)
+  ToStr(x,digits,quote)
+   v=l.compute(x)
+   r=0
+   if digits>=0:r=l.rt("f64_str",[v.r,l.whole(digits)])
+   else
+    b=l.as_bits(v.r)
+    t=l.type_id(x.ty)
+    r=l.rt("to_str",[b,t,l.whole(int(quote))])
+   l.let_go(v,x.ty)
+   give val(r,true)
+  Concat(v):give l.join_parts(v)
+
+# Texts and values in one text. Plain integers are written straight into the result.
+to join_parts(mut l:Low,parts_:[TE])->Val
+ ints=0
+ from:[TE]=[]
+ each i in 0..parts_.len
+  p=parts_[i]
+  match p.k
+   ToStr(x,digits,quote)
+    if digits<0 and x.ty==Int and parts_.len<=16
+     ints|=1<<i
+     p=x
+   else:p=parts_[i]
+  from.push(p)
+ v=l.compute_all(from)
+ slot=l.new_slot(v.len)
+ a=l.new_reg("i")
+ l.emit(ISlot(a,slot))
+ each i in 0..v.len:l.emit(IStore("Var",a,8*i,v[i].r))
+ n=l.whole(v.len)
+ r=l.rt("concat_n",[a,n,l.whole(ints)])
+ each x in v:l.let_go(x,Text)
+ give val(r,true)
+
+to compute_two(mut l:Low,op:text,a:TE,b:TE,e:TE)->Val
+ heap=e.ty.is_heap
+ k=sort_of(e.ty)
+ if op=="and" or op=="or"
+  out=l.new_reg("i")
+  x=l.compute(a).r
+  l.emit(IMov(out,x))
+  more_=l.open_block
+  end=l.open_block
+  if op=="and":l.branch(x,more_,end)
+  else:l.branch(x,end,more_)
+  l.cur=more_
+  l.emit(IMov(out,l.compute(b).r))
+  l.done(end)
+  give borrowed(out)
+ if op=="??"
+  match a.k
+   Inline(n,v):if n=="map_get":give l.look_up(v[0],v[1],b,e.ty)
+   else:heap=heap
+  out=l.new_reg(k)
+  v=l.compute(a)
+  yes=l.open_block
+  no=l.open_block
+  end=l.open_block
+  l.branch(v.r,yes,no)
+  l.cur=yes
+  l.emit(IMov(out,l.unwrap(v,a.ty)))
+  l.jump(end)
+  l.cur=no
+  l.emit(IMov(out,l.own(b)))
+  l.done(end)
+  give val(out,heap)
+ if is_compare(op):give borrowed(l.compare(op,a,b))
+ v=l.compute_all([a,b])
+ if e.ty==Text or e.ty.is_list
+  r=0
+  if e.ty==Text:r=l.rt("concat",[v[0].r,v[1].r])
+  else:r=l.rt("list_concat",[v[0].r,v[1].r,l.type_id(e.ty.inside)])
+  l.let_all_go(v,[a,b])
+  give val(r,true)
+ give borrowed(l.math(op,v[0].r,v[1].r,e.ty,e.at,b))
+
+# `m.get(k) ?? default` looks straight into the map.
+to look_up(mut l:Low,m:TE,key:TE,b:TE,ty:Ty)->Val
+ v=l.compute_all([m,key])
+ p=l.rt(key.ty==Text?"map_find_str":"map_find",regs_of(v))
+ out=l.new_reg(sort_of(ty))
+ yes=l.open_block
+ no=l.open_block
+ end=l.open_block
+ l.branch(p,yes,no)
+ l.cur=yes
+ x=l.fetch_from("Elem",sort_of(ty),p,0)
+ l.retain(x,ty)
+ l.emit(IMov(out,x))
+ l.let_all_go(v,[m,key])
+ l.jump(end)
+ l.cur=no
+ l.let_all_go(v,[m,key])
+ l.emit(IMov(out,l.own(b)))
+ l.done(end)
+ give val(out,ty.is_heap)
+
+to is_nothing_there(e:TE)->flag
+ match e.k
+  KNone:give true
+  else:give false
+
+to compare(mut l:Low,op:text,a:TE,b:TE)->int
+ v=l.compute_all([a,b])
+ x=v[0].r
+ y=v[1].r
+ r=0
+ if a.ty.is_num or a.ty==Flag or a.is_nothing_there or b.is_nothing_there
+  if op==">" or op==">=":x,y=y,x
+  sort=a.ty==Num?"F":(a.ty==Uint?"U":"S")
+  o=""
+  match op
+   "==":o=sort=="F"?"FEq":"Eq"
+   "!=":o=sort=="F"?"FNe":"Ne"
+   "<",">":o=sort+"Lt"
+   else:o=sort+"Le"
+  r=l.bin(o,x,y)
+ else if op=="==" or op=="!="
+  r=l.rt("eq",[x,y,l.type_id(a.ty)])
+  if op=="!="
+   one=l.whole(1)
+   r=l.bin("Xor",r,one)
+ else
+  c=l.rt("str_cmp",[x,y])
+  z=l.whole(0)
+  match op
+   "<":r=l.bin("SLt",c,z)
+   "<=":r=l.bin("SLe",c,z)
+   ">":r=l.bin("SLt",z,c)
+   else:r=l.bin("SLe",z,c)
+ l.let_all_go(v,[a,b])
+ give r
+
+# What the code generator writes itself, and functions of the runtime that need a type.
+to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
+ if n=="bg":give val(l.start_task(args_[0]),true)
+ if n=="task_wait"
+  t=l.compute(args_[0])
+  r=l.rt("task_wait",[t.r])
+  l.let_go(t,args_[0].ty)
+  if e.ty==Num:r=l.un("BitsF",r)
+  give val(r,e.ty.is_heap)
+ if n=="list_len":if let p=l.pin_of(args_[0]):give borrowed(p.len)
+ v=l.compute_all(args_)
+ x=v[0].r
+ at=e.at
+ r=x
+ match n
+  "sqrt":r=l.un("Sqrt",x)
+  "floor":r=l.un("Floor",x)
+  "i2f":r=l.un("I2F",x)
+  "u2f":r=l.un("U2F",x)
+  "b2i":r=x
+  "f2i","f2u"
+   i=n=="f2i"
+   lo=l.real(i?-TWO63:-1.0)
+   hi=l.real(i?TWO63:TWO63*2.0)
+   a=l.bin(i?"FLe":"FLt",lo,x)
+   b=l.bin("FLt",x,hi)
+   c=l.bin("And",a,b)
+   one=l.whole(1)
+   l.stop_if(l.bin("Xor",c,one),4,at)
+   r=l.un(i?"F2I":"F2U",x)
+  "sign"
+   z=l.whole(0)
+   l.stop_if(l.bin("SLt",x,z),4,at)
+  "abs"
+   if e.ty==Num:r=l.un("FAbs",x)
+   else
+    r=l.new_reg("i")
+    l.emit(IMov(r,x))
+    z=l.whole(0)
+    y=l.when(l.bin("SLt",x,z),false)
+    m=l.whole(SMALLEST)
+    l.stop_if(l.bin("Eq",x,m),1,at)
+    l.emit(IMov(r,l.bin("Sub",z,x)))
+    l.done(y)
+  "min","max"
+   y=v[1].r
+   r=l.new_reg(sort_of(e.ty))
+   l.emit(IMov(r,x))
+   op=e.ty==Num?"FLt":(e.ty==Uint?"ULt":"SLt")
+   c=n=="min"?l.bin(op,y,x):l.bin(op,x,y)
+   z=l.when(c,false)
+   l.emit(IMov(r,y))
+   l.done(z)
+  "list_len":r=l.head_of(x,8)
+  "json_write"
+   b=l.as_bits(x)
+   r=l.rt(n,[b,l.type_id(args_[0].ty)])
+  "json_read":r=l.rt(n,[x,l.type_id(e.ty.inside)])
+  "list_sum"
+   if e.ty==Num
+    r=l.new_reg("f")
+    l.emit(IRt(r,"list_sum_f",[x]))
+   else
+    u=l.whole(int(e.ty==Uint))
+    r=l.rt(n,[x,u,l.whole(at)])
+  "list_first","list_last"
+   t=l.type_id(args_[0].ty.inside)
+   r=l.rt("list_end",[x,t,l.whole(int(n=="list_last"))])
+  "list_unique":r=l.rt(n,[x,l.type_id(args_[0].ty.inside)])
+  "list_min","list_max"
+   t=l.type_id(args_[0].ty.inside)
+   r=l.rt("list_top",[x,t,l.whole(int(n=="list_max"))])
+  else
+   if args_[0].ty.is_map
+    t=l.type_id(args_[0].ty)
+    r=l.rt(n,regs_of(v)+[t])
+   else
+    t=l.type_id(args_[0].ty.inside)
+    if n=="list_contains" or n=="list_index":r=l.rt(n,[x,l.as_bits(v[1].r),t])
+    else:r=l.rt("list_slice",[x,v[1].r,v[2].r,t])
+ l.let_all_go(v,args_)
+ give val(r,e.ty.is_heap)

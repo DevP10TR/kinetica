@@ -1,0 +1,40 @@
+thing P
+    x: num
+    n: int
+    name: text
+
+to pairs(mut b: [P])
+    each i in 0..b.len()
+        each j in i + 1..b.len()
+            d = b[i].x - b[j].x
+            b[i].x += d * 0.5
+            b[j].x -= b[i].x
+            t = b[i].n
+            b[i].n = b[j].n + 1
+            b[j].n = t * 2
+            b[i].n += t
+
+to other(mut b: [P], mut c: [P])
+    each i in 0..2
+        each j in i + 1..3
+            b[i].n += c[j].n
+            c[j].n += b[i].n
+
+to short(mut b: [P], n: int)
+    each i in 0..n
+        each j in i + 1..n
+            b[i].n += b[j].n
+
+start
+    p = P(x: 1, n: 1, name: "p")
+    b = [p, P(x: 2, n: 2, name: "q"), p, p]
+    old = b
+    pairs(mut b)
+    say b
+    say old
+    c = b
+    other(mut b, mut c)
+    say b
+    say c, p
+    short(mut b, 2)
+    say b[0].n

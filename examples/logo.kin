@@ -1,0 +1,27 @@
+# The logo of Kinetica: one full turn of sine (white) and cosine (blue).
+# Saves logo.svg and logo.png in the current folder.
+
+# From 0 to 360 degrees; `ahead` 90 turns sine into cosine.
+to wave(ahead:num,width:num,color:text)
+ each i in 0..=72
+  turn=num(i)/72.0
+  x=3.9+16.2*turn
+  y=12.0-5.6*sin((turn*360.0+ahead)*3.14159265/180.0)
+  if i==0:draw.start(x,y)
+  else:draw.to(x,y)
+ draw.stroke(width,color)
+
+to logo(x:num,y:num,size:num)
+ draw.push()
+ draw.shift(x,y)
+ draw.scale(size/24.0)
+ draw.round(0,0,24,24,6.75,"#18181b")
+ wave(90.0,1.9,"#3b82f6")
+ if size>=40.0:wave(0.0,2.9,"#18181b") # sine passes in front of cosine
+ wave(0.0,1.9,"white")
+ draw.pop()
+
+start
+ draw.canvas(24,24,20)
+ logo(0.0,0.0,24.0)
+ say draw.save("logo.svg"),draw.save("logo.png")

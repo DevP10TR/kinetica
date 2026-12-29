@@ -1,0 +1,156 @@
+# More for lists of any type. `xs.group(f)` is the same as `group(xs, f)`.
+
+# One value from all: `xs.reduce(0, to(sum, x) sum + x)`.
+to reduce(xs:[T],start_with:R,f:to(R,T)->R)->R
+ out=start_with
+ each x in xs:out=f(out,x)
+ give out
+
+# Lists of those with the same key.
+to group(xs:[T],key:to(T)->K)->{K:[T]}
+ out:{K:[T]}={}
+ each x in xs
+  k=key(x)
+  if not out.contains(k):out[k]=[]
+  out[k].push(x)
+ give out
+
+# How many times each value is there.
+to tally(xs:[T])->{T:int}
+ out:{T:int}={}
+ each x in xs:out[x]=(out.get(x)??0)+1
+ give out
+
+# Pieces of `size`; the last one may be shorter.
+to pieces(xs:[T],size:int)->[[T]]
+ out:[[T]]=[]
+ i=0
+ while i<xs.len
+  out.push(xs[i..i+max(size,1)])
+  i+=max(size,1)
+ give out
+
+# Every `size` neighbors.
+to neighbors(xs:[T],size:int)->[[T]]
+ out:[[T]]=[]
+ each i in 0..max(xs.len-size+1,0):out.push(xs[i..i+size])
+ give out
+
+to flat(xs:[[T]])->[T]
+ out:[T]=[]
+ each x in xs:out+=x
+ give out
+
+to take(xs:[T],n:int)->[T]:give xs[..n]
+
+to skip(xs:[T],n:int)->[T]:give xs[n..xs.len]
+
+# Copies in order; `sort` and `reverse` change the list itself.
+to sorted(xs:[T],by:to(T)->K)->[T]
+ out=xs
+ out.sort(to(x) by(x))
+ give out
+
+to reversed(xs:[T])->[T]
+ out=xs
+ out.reverse()
+ give out
+
+# Two lists as sets.
+to common(a:[T],b:[T])->[T]:give a.unique.filter(to(x) b.contains(x))
+
+to union(a:[T],b:[T])->[T]:give (a+b).unique
+
+to without(a:[T],b:[T])->[T]:give a.filter(to(x) not b.contains(x))
+
+to smallest(xs:[T],by:to(T)->num)->T?
+ out=xs.first
+ low=0.0
+ each x in xs
+  n=by(x)
+  if n<low or x==xs[0]
+   out=x
+   low=n
+ give out
+
+to largest(xs:[T],by:to(T)->num)->T?
+ out=xs.first
+ top=0.0
+ each x in xs
+  n=by(x)
+  if n>top or x==xs[0]
+   out=x
+   top=n
+ give out
+
+to swap(mut xs:[T],i:int,k:int)
+ x=xs[i]
+ xs[i]=xs[k]
+ xs[k]=x
+
+to shuffled(xs:[T])->[T]
+ out=xs
+ i=out.len-1
+ while i>0
+  swap(mut out,i,random(0,i))
+  i-=1
+ give out
+
+to pick(xs:[T])->T?
+ if xs.len==0:give none
+ give xs[random(0,xs.len-1)]
+
+# Numbers from `a` up to but not including `b`.
+to steps(a:int,b:int,by:int)->[int]
+ out:[int]=[]
+ i=a
+ while by>0 and i<b or by<0 and i>b
+  out.push(i)
+  i+=by
+ give out
+
+# All ways to take `size` of them; the order does not matter.
+to choices(xs:[T],size:int)->[[T]]
+ if size==0:give [[]]
+ out:[[T]]=[]
+ each i in 0..xs.len:each more in choices(xs[i+1..xs.len],size-1):out.push([xs[i]]+more)
+ give out
+
+# All orders of a list.
+to orders(xs:[T])->[[T]]
+ if xs.len==0:give [[]]
+ out:[[T]]=[]
+ each i in 0..xs.len:each more in orders(xs[..i]+xs[i+1..xs.len]):out.push([xs[i]]+more)
+ give out
+
+# The place of `x` in a list that is in order, fast.
+to place_in(xs:[T],x:T)->int?
+ a=0
+ b=xs.len
+ while a<b
+  mid=(a+b)/2
+  if xs[mid]<x:a=mid+1
+  else:b=mid
+ if a<xs.len:if xs[a]==x:give a
+ give none
+
+# A queue where the smallest `by` comes out first.
+to queue_add(mut q:[T],x:T,by:to(T)->num)
+ q.push(x)
+ i=q.len-1
+ while i>0 and by(q[i])<by(q[(i-1)/2])
+  swap(mut q,i,(i-1)/2)
+  i=(i-1)/2
+
+to queue_next(mut q:[T],by:to(T)->num)->T?
+ if q.len==0:give none
+ swap(mut q,0,q.len-1)
+ out=q.pop()
+ i=0
+ while true
+  low=i
+  each k in [2*i+1,2*i+2]:if k<q.len:if by(q[k])<by(q[low]):low=k
+  if low==i:break
+  swap(mut q,i,low)
+  i=low
+ give out

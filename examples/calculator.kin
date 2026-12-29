@@ -1,0 +1,76 @@
+# A calculator: + - * / and parentheses, with a memory called `ans`.
+
+thing Reader(tokens:[text],at:int,ans:num,error:text?)
+
+to is_digit(c:text)->flag:give "0123456789.".contains(c)
+
+to tokenize(text:text)->[text]
+ tokens:[text]=[]
+ word=""
+ each c in text.chars
+  if is_digit(c) or "ans".contains(c):word+=c
+  else
+   if word!=""
+    tokens.push(word)
+    word=""
+   if c!=" ":tokens.push(c)
+ if word!="":tokens.push(word)
+ give tokens
+
+to peek(r:Reader)->text
+ if r.at<r.tokens.len:give r.tokens[r.at]
+ give ""
+
+to fail(mut r:Reader,message:text)->num
+ if r.error==none:r.error=message
+ give 0.0
+
+to sum(mut r:Reader)->num
+ total=product(mut r)
+ while peek(r)=="+" or peek(r)=="-"
+  op=peek(r)
+  r.at+=1
+  next=product(mut r)
+  if op=="+":total+=next
+  else:total-=next
+ give total
+
+to product(mut r:Reader)->num
+ total=value(mut r)
+ while peek(r)=="*" or peek(r)=="/"
+  op=peek(r)
+  r.at+=1
+  next=value(mut r)
+  if op=="*":total*=next
+  else if next==0:give fail(mut r,"cannot divide by zero")
+  else:total/=next
+ give total
+
+to value(mut r:Reader)->num
+ token=peek(r)
+ r.at+=1
+ if token=="-":give -value(mut r)
+ if token=="("
+  inner=sum(mut r)
+  if peek(r)!=")":give fail(mut r,"missing )")
+  r.at+=1
+  give inner
+ if token=="ans":give r.ans
+ if let n=parse_num(token):give n
+ if token=="":give fail(mut r,"unexpected end")
+ give fail(mut r,"unexpected {token}")
+
+start
+ say "Calculator. Type an expression, or `exit`."
+ ans=0.0
+ while true
+  line=ask "> "
+  if line=="exit":give
+  if line.trim=="":continue
+  r=Reader(tokens:tokenize(line),at:0,ans:ans,error:none)
+  result=sum(mut r)
+  if r.error==none and r.at<r.tokens.len:fail(mut r,"unexpected {peek(r)}")
+  if let e=r.error:say "error: {e}"
+  else
+   ans=result
+   say ans

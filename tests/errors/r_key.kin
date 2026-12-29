@@ -1,0 +1,4 @@
+# expect: R08 FILE:4:9 the map has no key "b"
+start
+    m = {"a": 1}
+    say m["b"]

@@ -1,0 +1,68 @@
+thing CacheEntry
+    key: text
+    value: int
+
+thing LRUCache
+    entries: [CacheEntry]
+    capacity: int
+
+to cache_get(mut c: LRUCache, key: text) -> int?
+    found = -1
+    each i in 0..c.entries.len()
+        if c.entries[i].key == key
+            found = i
+    if found < 0
+        give none
+    hit = c.entries[found]
+    rest: [CacheEntry] = []
+    each i in 0..c.entries.len()
+        if i != found
+            rest.push(c.entries[i])
+    rest.push(hit)
+    c.entries = rest
+    give hit.value
+
+to cache_put(mut c: LRUCache, key: text, value: int)
+    found = -1
+    each i in 0..c.entries.len()
+        if c.entries[i].key == key
+            found = i
+    rest: [CacheEntry] = []
+    each i in 0..c.entries.len()
+        if i != found
+            rest.push(c.entries[i])
+    rest.push(CacheEntry(key: key, value: value))
+    while rest.len() > c.capacity
+        trimmed: [CacheEntry] = []
+        each i in 1..rest.len()
+            trimmed.push(rest[i])
+        rest = trimmed
+    c.entries = rest
+
+to show(c: LRUCache) -> text
+    out = ""
+    each e in c.entries
+        if out != ""
+            out += ", "
+        out += "{e.key}={e.value}"
+    give out
+
+start
+    c = LRUCache(entries: [], capacity: 3)
+    say "start: {show(c)}"
+    cache_put(mut c, "a", 1)
+    say "put a=1: {show(c)}"
+    cache_put(mut c, "b", 2)
+    say "put b=2: {show(c)}"
+    cache_put(mut c, "c", 3)
+    say "put c=3: {show(c)}"
+    say "get a: {cache_get(mut c, "a") ?? -1}"
+    say "after get a: {show(c)}"
+    cache_put(mut c, "d", 4)
+    say "put d=4: {show(c)}"
+    say "get b: {cache_get(mut c, "b") ?? -1}"
+    say "after get b: {show(c)}"
+    cache_put(mut c, "a", 10)
+    say "put a=10: {show(c)}"
+    say "get c: {cache_get(mut c, "c") ?? -1}"
+    say "after get c: {show(c)}"

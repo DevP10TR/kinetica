@@ -1,0 +1,4 @@
+# expect: R03 FILE:4:9 index 3 is outside a list of length 3
+start
+    xs = [1, 2, 3]
+    say xs[3]

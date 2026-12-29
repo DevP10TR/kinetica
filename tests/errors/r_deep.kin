@@ -1,0 +1,5 @@
+# expect: R05 FILE:0:0 recursion is too deep
+to f(n: int) -> int
+    give f(n + 1) + 1
+start
+    say f(0)

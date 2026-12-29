@@ -1,0 +1,4 @@
+# expect: R01 FILE:4:10 integer overflow
+start
+    x = 9223372036854775807
+    x += 1

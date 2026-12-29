@@ -1,0 +1,61 @@
+const MONTHS = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"
+]
+
+to is_leap(year: int) -> flag
+    give (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+
+to days_in_month(month: int, year: int) -> int
+    if month == 2
+        if is_leap(year)
+            give 29
+        give 28
+    if month == 4 or month == 6 or month == 9 or month == 11
+        give 30
+    give 31
+
+to first_weekday(month: int, year: int) -> int
+    offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    y = year
+    if month < 3
+        y = y - 1
+    give (y + y / 4 - y / 100 + y / 400 + offsets[month - 1] + 1) % 7
+
+start
+    a = args()
+    month: int = 12
+    year: int = 2026
+
+    if a.len() >= 1
+        month = (parse_int(a[0]) ?? -1)
+    if a.len() >= 2
+        year = (parse_int(a[1]) ?? -1)
+
+    if month < 1 or month > 12
+        say "month must be 1..12"
+        exit(1)
+    if year < 1
+        say "year must be positive"
+        exit(1)
+
+    name = MONTHS[month - 1]
+    say "{name} {year}"
+    say "Su Mo Tu We Th Fr Sa"
+
+    dow = first_weekday(month, year)
+    days = days_in_month(month, year)
+
+    line = ""
+    each i in 0..dow
+        line = line + "   "
+
+    day = 1
+    while day <= days
+        line = line + text(day).pad_left(2)
+        if (dow + day) % 7 == 0 or day == days
+            say line
+            line = ""
+        else
+            line = line + " "
+        day += 1

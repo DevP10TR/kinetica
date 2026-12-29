@@ -1,0 +1,34 @@
+# The compiler of Kinetica, written in Kinetica
+
+`kin.exe` uses this compiler for `run`, `build`, `check`, `test`, `live`, `fix` and the shell.
+
+| Part | Files |
+|---|---|
+| words of the text | `tokens.kin` |
+| tree of the program | `tree.kin`, `parser.kin`, `old.kin` (words of the first version) |
+| types and errors | `types.kin`, `typed.kin`, `names.kin`, `scope.kin`, `collect.kin`, `lines.kin`, `values.kin`, `calls.kin`, `methods.kin`, `whole.kin` |
+| register code | `lift.kin`, `uses.kin`, `lower.kin`, `compute.kin`, `code.kin` |
+| code for LLVM | `llvm.kin` |
+| the shell | `shell.kin` |
+| questions and answers | `desk.kin`: `kin.exe` sends a program as text and gets errors or code back |
+
+## The seed
+
+A compiler that is written in its own language needs a compiled copy of itself. That is `kin.seed`, which `kin.exe` holds inside. After a change here:
+
+```text
+cargo build --release
+target/release/kin.exe parts seed compiler/seed.kin compiler/kin.seed
+cargo build --release
+cargo test -p kin
+```
+
+If the change alters the code that programs get, make the seed twice: the second one is made by the new compiler.
+
+## What is still in Rust
+
+- LLVM and Cranelift, which make machine code (LLVM itself is C++), the linker and the library that programs run on.
+- The first compiler: `crates/kin/src/check.rs` and `lower.rs`. It made the first seed. `KIN_RUST=1` uses it, and so does `kin.exe` if the compiler here ever stops with an error; it prints a note then.
+- `kin short`, `nice`, `edit`, `read` and `convert`, which use the first parser.
+
+Tests keep both compilers equal: `kin parts same FILES` compares errors, code and types, and the seed must come out byte for byte the same from both.

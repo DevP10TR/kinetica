@@ -1,0 +1,309 @@
+# Register code to LLVM's text form: the last part of the compiler, the same as crates/kin/src/llvm.rs.
+# It reads what `kin parts code FILE` writes.
+use tokens
+
+# Every function exists twice: for any 64-bit processor of the last 15 years,
+# and for those with AVX2. The program picks one when it starts.
+const LEVELS=["x86-64-v2","x86-64-v3"]
+
+thing Fun(name:text,gives:text,outside:flag,regs:[text]=[],params:[int]=[],slots:[text]=[],blocks:[[text]]=[])
+
+thing Code
+ symbols:[text]=[]
+ texts:[text]=[]
+ entry:text=""
+ funs:[Fun]=[]
+ # What each function gives, by its name.
+ results:{text:text}={}
+
+to unquoted(s:text)->text
+ out:[text]=[]
+ cs=s.chars
+ i=1
+ while i<cs.len-1
+  c=cs[i]
+  if c=="\\"
+   i+=1
+   c=ESCAPES.get(cs[i])??cs[i]
+  out.push(c)
+  i+=1
+ give out.join("")
+
+to words_after(l:text)->[text]
+ v=l.split(" ")
+ v.remove(0)
+ give v
+
+# The text after the first `n` words.
+to rest_of(l:text,n:int)->text
+ v=l.split(" ")
+ give v[n..v.len].join(" ")
+
+to kind_name(c:text)->text
+ if c=="f":give "double"
+ if c=="i":give "i64"
+ give "void"
+
+to read_code(src:text)->Code
+ c=Code()
+ each l in src.lines
+  if l=="":continue
+  w=l[..l.find(" ")??l.len]
+  match w
+   "symbol":c.symbols.push(rest_of(l,1))
+   "text":c.texts.push(unquoted(rest_of(l,1)))
+   "entry":c.entry=rest_of(l,1)
+   "fun"
+    v=l.split(" ")
+    f=Fun(name:rest_of(l,3),gives:kind_name(v[1]),outside:v[2]=="1")
+    c.results[f.name]=f.gives
+    c.funs.push(f)
+   else
+    at=c.funs.len-1
+    if w=="regs":c.funs[at].regs=rest_of(l,1).chars.map(to(k) kind_name(k))
+    else if w=="params":c.funs[at].params=words_after(l).map(to(x) parse_int(x)??0)
+    else if w=="slots":c.funs[at].slots=words_after(l)
+    else if w=="block":c.funs[at].blocks.push([])
+    else
+     b=c.funs[at].blocks.len-1
+     c.funs[at].blocks[b].push(l)
+ give c
+
+const HEX="0123456789ABCDEF"
+
+to hex_digits(n:uint,size:int)->text
+ out=""
+ left=n
+ repeat size
+  d=int(left&15)
+  out=HEX[d..d+1]+out
+  left>>=4
+ give out
+
+# A name as LLVM wants it: other letters than A-Z, digits and `_` are numbers.
+to real_name(s:text,level:int)->text
+ out="@\"k{level}_"
+ if s.fits("[a-zA-Z0-9_]*"):give out+s+"\""
+ each b in s.bytes()
+  c=chr(b)
+  if b<128 and c.fits("[a-zA-Z0-9_]"):out+=c
+  else:out+="\\"+hex_digits(uint(b),2)
+ give out+"\""
+
+# A text as the runtime keeps it: a count that never changes, the length and the letters.
+to literal(s:text)->[int]
+ b=s.bytes()
+ out=[1<<63,b.len]
+ i=0
+ while i<b.len
+  n=0
+  each k in 0..8:if i+k<b.len:n|=b[i+k]<<8*k
+  out.push(n)
+  i+=8
+ give out
+
+to write_llvm(c:Code)->text
+ o=["target triple = \"x86_64-pc-windows-msvc\"\n"]
+ each s in c.symbols
+  v=s.split(" ")
+  sig=v[1].split(">")
+  takes=sig[0].chars.map(to(k) kind_name(k)).join(", ")
+  how="nounwind"
+  if v[0].starts_with("panic"):how="cold noreturn nounwind"
+  o.push("declare dllimport {kind_name(sig[1])} @rt_{v[0]}({takes}) {how}\n")
+ i=0
+ each s in c.texts
+  w=literal(s).map(to(n)"i64 {n}")
+  o.push("@lit{i} = private unnamed_addr constant [{w.len()} x i64] [{w.join(", ")}], align 8\n")
+  i+=1
+ each level in 0..LEVELS.len:each f in c.funs:write_fun(f,c,level,mut o)
+ o.push("define void @kin_entry(i64 %m) nounwind \{\n  %c = icmp ne i64 %m, 0\n  br i1 %c, label %new, label %old\nnew:\n  call fastcc void {real_name(c.entry, 1)}()\n  ret void\nold:\n  call fastcc void {real_name(c.entry, 0)}()\n  ret void\n\}\n")
+ each op in ["sadd","ssub","smul","uadd","usub","umul"]
+  o.push("declare \{i64, i1\} @llvm.{op}.with.overflow.i64(i64, i64)\n")
+ o.push("declare double @llvm.sqrt.f64(double)\ndeclare double @llvm.floor.f64(double)\ndeclare double @llvm.fabs.f64(double)\n")
+ o.push("!0 = !\{!\"kinetica\"\}\n")
+ each n,name in {1:"head",2:"elem",3:"field",4:"var",5:"byte"}
+  o.push("!{n} = !\{!\"{name}\", !0, i64 0\}\n")
+ each n in 1..=5:o.push("!1{n} = !\{!{n}, !{n}, i64 0\}\n")
+ o.push("!20 = !\{!\"branch_weights\", i32 1, i32 100000\}\n")
+ give o.join("")
+
+const BINARY={"Add":"add i64","Sub":"sub i64","Mul":"mul i64","SDiv":"sdiv i64","UDiv":"udiv i64","SRem":"srem i64","URem":"urem i64","And":"and i64","Or":"or i64","Xor":"xor i64","Shl":"shl i64","AShr":"ashr i64","LShr":"lshr i64","FAdd":"fadd double","FSub":"fsub double","FMul":"fmul double","FDiv":"fdiv double"}
+const COMPARE={"Eq":"icmp eq i64","Ne":"icmp ne i64","SLt":"icmp slt i64","SLe":"icmp sle i64","ULt":"icmp ult i64","ULe":"icmp ule i64","FEq":"fcmp oeq double","FNe":"fcmp une double","FLt":"fcmp olt double","FLe":"fcmp ole double"}
+const SINGLE={"Sqrt":"call double @llvm.sqrt.f64(double #)","Floor":"call double @llvm.floor.f64(double #)","FAbs":"call double @llvm.fabs.f64(double #)","FNeg":"fneg double #","I2F":"sitofp i64 # to double","U2F":"uitofp i64 # to double","F2I":"fptosi double # to i64","F2U":"fptoui double # to i64","FBits":"bitcast double # to i64","BitsF":"bitcast i64 # to double"}
+const TAGS={"Head":"!11","Elem":"!12","Field":"!13","Var":"!14","Byte":"!15"}
+
+# Writes one function; `n` counts the values it has named.
+thing Writer(o:[text],regs:[text],n:int=0)
+
+to fresh(mut w:Writer)->text
+ w.n+=1
+ give "%t{w.n}"
+
+to line(mut w:Writer,s:text):w.o.push("  "+s+"\n")
+
+to reg(w:Writer,r:text)->text:give w.regs[parse_int(r)??0]
+
+to load(mut w:Writer,r:text)->text
+ v=w.fresh()
+ w.line("{v} = load {w.reg(r)}, ptr %r{r}")
+ give v
+
+to store(mut w:Writer,r:text,v:text):w.line("store {w.reg(r)} {v}, ptr %r{r}")
+
+# The values of a call, each with its type.
+to load_all(mut w:Writer,regs:[text])->text
+ out:[text]=[]
+ each r in regs:out.push("{w.reg(r)} {w.load(r)}")
+ give out.join(", ")
+
+to write_fun(f:Fun,c:Code,level:int,mut o:[text])
+ params:[text]=[]
+ each r in f.params:params.push("{f.regs[r]} %a{params.len()}")
+ cc="fastcc "
+ if f.outside:cc=""
+ o.push("define internal {cc}{f.gives} {real_name(f.name, level)}({params.join(", ")}) nounwind \"no-stack-arg-probe\" \"target-cpu\"=\"{LEVELS[level]}\" \{\nentry:\n")
+ w=Writer(o:[],regs:f.regs)
+ each i in 0..f.regs.len:w.line("%r{i} = alloca {f.regs[i]}")
+ each i in 0..f.slots.len:w.line("%s{i} = alloca [{f.slots[i]} x i64], align 8")
+ each i in 0..f.params.len:w.line("store {f.regs[f.params[i]]} %a{i}, ptr %r{f.params[i]}")
+ w.line("br label %b0")
+ each i in 0..f.blocks.len
+  w.o.push("b{i}:\n")
+  ended=false
+  each l in f.blocks[i]:ended=w.instruction(l,c,f.gives,level) or ended
+  if not ended:w.line("unreachable")
+ o+=w.o
+ o.push("\}\n")
+
+# Writes one instruction; true if it ends the block.
+to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
+ v=l.split(" ")
+ match v[0]
+  "int":w.store(v[1],v[2])
+  "float":w.store(v[1],"0x"+hex_digits(read_big(v[2]),16))
+  "lit":w.store(v[1],"ptrtoint (ptr @lit{v[2]} to i64)")
+  "mov"
+   x=w.load(v[2])
+   w.store(v[1],x)
+  "bin"
+   a=w.load(v[3])
+   b=w.load(v[4])
+   r=w.fresh()
+   if let s=BINARY.get(v[1])
+    w.line("{r} = {s} {a}, {b}")
+    w.store(v[2],r)
+   else
+    w.line("{r} = {COMPARE[v[1]]} {a}, {b}")
+    z=w.fresh()
+    w.line("{z} = zext i1 {r} to i64")
+    w.store(v[2],z)
+  "over"
+   a=w.load(v[4])
+   b=w.load(v[5])
+   r=w.fresh()
+   sum=w.fresh()
+   x=w.fresh()
+   z=w.fresh()
+   sign_="u"
+   if v[2]=="1":sign_="s"
+   w.line("{r} = call \{i64, i1\} @llvm.{sign_}{v[1].lower()}.with.overflow.i64(i64 {a}, i64 {b})")
+   w.line("{sum} = extractvalue \{i64, i1\} {r}, 0")
+   w.line("{x} = extractvalue \{i64, i1\} {r}, 1")
+   w.line("{z} = zext i1 {x} to i64")
+   w.store(v[3],sum)
+   w.store(v[6],z)
+  "un"
+   a=w.load(v[3])
+   r=w.fresh()
+   w.line("{r} = {SINGLE[v[1]].replace("#", a)}")
+   w.store(v[2],r)
+  "load"
+   b=w.load(v[3])
+   q=w.fresh()
+   a=w.fresh()
+   r=w.fresh()
+   w.line("{q} = inttoptr i64 {b} to ptr")
+   w.line("{a} = getelementptr i8, ptr {q}, i64 {v[4]}")
+   if v[1]=="Byte"
+    z=w.fresh()
+    w.line("{r} = load i8, ptr {a}, !tbaa {TAGS[v[1]]}")
+    w.line("{z} = zext i8 {r} to i64")
+    r=z
+   else:w.line("{r} = load {w.reg(v[2])}, ptr {a}, align 8, !tbaa {TAGS[v[1]]}")
+   w.store(v[2],r)
+  "store"
+   b=w.load(v[2])
+   x=w.load(v[4])
+   q=w.fresh()
+   a=w.fresh()
+   w.line("{q} = inttoptr i64 {b} to ptr")
+   w.line("{a} = getelementptr i8, ptr {q}, i64 {v[3]}")
+   if v[1]=="Byte"
+    z=w.fresh()
+    w.line("{z} = trunc i64 {x} to i8")
+    w.line("store i8 {z}, ptr {a}, !tbaa {TAGS[v[1]]}")
+   else:w.line("store {w.reg(v[4])} {x}, ptr {a}, align 8, !tbaa {TAGS[v[1]]}")
+  "elem"
+   b=w.load(v[2])
+   x=w.load(v[3])
+   q=w.fresh()
+   a=w.fresh()
+   r=w.fresh()
+   size="i64"
+   if v[4]=="1":size="i8"
+   w.line("{q} = inttoptr i64 {b} to ptr")
+   w.line("{a} = getelementptr {size}, ptr {q}, i64 {x}")
+   w.line("{r} = ptrtoint ptr {a} to i64")
+   w.store(v[1],r)
+  "slot"
+   r=w.fresh()
+   w.line("{r} = ptrtoint ptr %s{v[2]} to i64")
+   w.store(v[1],r)
+  "addr":w.store(v[1],"ptrtoint (ptr {real_name(rest_of(l, 2), level)} to i64)")
+  "call","rt"
+   colon=v.index(":")??0
+   given=w.load_all(v[2..colon])
+   name=v[colon+1..v.len].join(" ")
+   if v[0]=="call":w.finish_call(v[1],"fastcc {c.results[name]} {real_name(name, level)}({given})")
+   else if v[1]=="-":w.finish_call(v[1],"void @rt_{name}({given})")
+   else:w.finish_call(v[1],"{w.reg(v[1])} @rt_{name}({given})")
+  "callptr"
+   given=w.load_all(v[3..v.len])
+   q=w.load(v[2])
+   x=w.fresh()
+   w.line("{x} = inttoptr i64 {q} to ptr")
+   if v[1]=="-":w.finish_call(v[1],"fastcc void {x}({given})")
+   else:w.finish_call(v[1],"fastcc {w.reg(v[1])} {x}({given})")
+  "jmp"
+   w.line("br label %b{v[1]}")
+   give true
+  "br"
+   x=w.load(v[1])
+   r=w.fresh()
+   w.line("{r} = icmp ne i64 {x}, 0")
+   rare=""
+   if v[4]=="1":rare=", !prof !20"
+   w.line("br i1 {r}, label %b{v[2]}, label %b{v[3]}{rare}")
+   give true
+  "ret"
+   if v[1]=="-":w.line("ret void")
+   else
+    x=w.load(v[1])
+    w.line("ret {gives} {x}")
+   give true
+  else
+   w.line(v[0])
+   give true
+ give false
+
+to finish_call(mut w:Writer,result:text,call:text)
+ if result=="-":w.line("call "+call)
+ else
+  r=w.fresh()
+  w.line("{r} = call {call}")
+  w.store(result,r)
+
+to read_big(s:text)->uint
+ big=false
+ give read_digits(s,10,mut big)??0

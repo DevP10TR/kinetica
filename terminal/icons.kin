@@ -1,0 +1,46 @@
+# The icons of the terminal, written like SVG.
+
+to plus(x:num,y:num,size:num,color:text):draw.icon(x,y,size,color,["M12 4v16","M4 12h16"])
+
+to cross(x:num,y:num,size:num,color:text):draw.icon(x,y,size,color,["M5 5l14 14","M19 5l-14 14"])
+
+to arrow_down(x:num,y:num,size:num,color:text):draw.icon(x,y,size,color,["M5 9l7 7l7 -7"])
+
+to minimize(x:num,y:num,size:num,color:text):draw.icon(x,y,size,color,["M4 12h16"])
+
+to maximize(x:num,y:num,size:num,color:text)
+ draw.icon(x,y,size,color,["M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2z"])
+
+to restore(x:num,y:num,size:num,color:text)
+ draw.icon(x,y,size,color,["M6 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z","M8 4h8a4 4 0 0 1 4 4v8",])
+
+# The picture of a program: a colored tile with a sign.
+to program(kind:text,x:num,y:num,size:num)
+ if kind=="kin"
+  logo(x,y,size)
+  give
+ color="#2b579a"
+ if kind=="cmd":color="#3a3a3a"
+ draw.round(x,y+size*0.08,size,size*0.84,size*0.18,color)
+ draw.icon(x,y,size,"white",["M6 8l4 4l-4 4","M13 16h5"])
+
+# The logo, one turn of sine and cosine: the same code as in crates/kin/icon/logo.kin.
+# From 0 to 360 degrees; `ahead` 90 turns sine into cosine.
+to wave(ahead:num,width:num,color:text)
+ each i in 0..=72
+  turn=num(i)/72.0
+  x=3.9+16.2*turn
+  y=12.0-5.6*sin((turn*360.0+ahead)*3.14159265/180.0)
+  if i==0:draw.start(x,y)
+  else:draw.to(x,y)
+ draw.stroke(width,color)
+
+to logo(x:num,y:num,size:num)
+ draw.push()
+ draw.shift(x,y)
+ draw.scale(size/24.0)
+ draw.round(0,0,24,24,6.75,"#18181b")
+ wave(90.0,1.9,"#3b82f6")
+ if size>=40.0:wave(0.0,2.9,"#18181b") # sine passes in front of cosine
+ wave(0.0,1.9,"white")
+ draw.pop()

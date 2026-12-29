@@ -1,0 +1,108 @@
+# Words of the first version of the language, which used those of Python and Rust. One error names
+# all of them in a piece of code, and its fix changes all of them. See crates/kin/src/old.rs.
+use tokens
+
+const OLD_NAMES={"i64":"int","u64":"uint","f64":"num","str":"text","bool":"flag","parse_i64":"parse_int","parse_f64":"parse_num"}
+
+# Four pairs of modes did nearly the same; each pair is one now. Most functions kept their names.
+const MODES={"scene":"world","window":"draw","page":"web","screen":"kui"}
+
+const MOVED={"window.close":"draw.quit","page.save":"web.keep","page.saved":"web.kept","web.save":"web.download","web.json":"web.send_json","screen.open":"kui.grid","screen.key":"kui.next_key","screen.text":"kui.put","screen.window":"kui.frame","screen.table":"kui.cells","screen.progress":"kui.bar","screen.picture":"kui.paint"}
+
+# These names mean parts of a page now; in a loop with `web.next` they were answers.
+const ANSWERS={"web.html":"web.send","web.text":"web.send_text","web.file":"web.send_file"}
+
+# What is known about the whole piece: its own names, and whether it answers requests.
+thing Around(names:{text:flag}={},answers:flag=false)
+
+to around(t:[Token])->Around
+ a=Around()
+ each i in 0..t.len
+  if t[i].sort!=Word:continue
+  n=t[i].s
+  if sign_at(t,i+1,".")
+   if n=="web" and is_kind_at(t,i+2,Word) and t[i+2].s=="next":a.answers=true
+  else if MODES.contains(n) and not (i>0 and sign_at(t,i-1,".")):a.names[n]=true
+ give a
+
+to moved(a:Around,m:text,n:text)->text?
+ if a.names.contains(m):give none
+ full="{m}.{n}"
+ if let new=MOVED.get(full):give new
+ if a.answers
+  if let new=ANSWERS.get(full):give new
+ if let new=MODES.get(m):give "{new}.{n}"
+ give none
+
+thing Changed(old:text,new:text,edit:Edit)
+
+to put(mut v:[Changed],old:text,new:text,at:int,end:int,s:text):v.push(Changed(old:old,new:new,edit:Edit(at:at,end:end,text:s)))
+
+to sign_at(t:[Token],i:int,s:text)->flag:give i<t.len and t[i].sort==Sign and t[i].s==s
+
+to is_kind_at(t:[Token],i:int,s:Sort)->flag:give i>=0 and i<t.len and t[i].sort==s
+
+# Where the bracket at `from` is closed.
+to closed_at(t:[Token],from:int)->int
+ n=0
+ each i in from..t.len
+  if t[i].sort!=Sign:continue
+  if t[i].s is "(" or "[" or "{":n+=1
+  if t[i].s is ")" or "]" or "}":n-=1
+  if n==0:give i
+ give t.len-1
+
+to old_in(t:[Token],a:Around,mut v:[Changed])
+ each i in 0..t.len
+  k=t[i]
+  first=i==0 or (t[i-1].sort==Line or t[i-1].sort==In or t[i-1].sort==Out)
+  match k.sort
+   Key
+    match k.s
+     "fn"
+      if is_kind_at(t,i+1,Word) and t[i+1].s=="main" and sign_at(t,i+2,"(") and sign_at(t,i+3,")"):put(mut v,"fn main()","start",k.at,t[i+3].end,"start")
+      else:put(mut v,"fn","to",k.at,k.end,"to")
+     "return":put(mut v,"return","give",k.at,k.end,"give")
+     "for":put(mut v,"for","each",k.at,k.end,"each")
+     "struct":put(mut v,"struct","thing",k.at,k.end,"thing")
+     else:continue
+   Word
+    n=k.s
+    if n=="enum" and first and is_kind_at(t,i+1,Word):put(mut v,"enum","kind",k.at,k.end,"kind")
+    else if n=="import" and first and not sign_at(t,i+1,"="):put(mut v,"import","use",k.at,k.end,"use")
+    else if i>0 and sign_at(t,i-1,"."):continue
+    else if (n=="print" or n=="input") and sign_at(t,i+1,"("):old_call(t,i,first,mut v)
+    else if n=="print" and first and (is_kind_at(t,i+1,Quote) or is_kind_at(t,i+1,Word) or is_kind_at(t,i+1,Whole)):put(mut v,"print","say",k.at,k.end,"say")
+    else if sign_at(t,i+1,".") and sign_at(t,i+3,"(")
+     if is_kind_at(t,i+2,Word)
+      if let new=moved(a,n,t[i+2].s):put(mut v,"{n}.{t[i+2].s}",new,k.at,t[i+2].end,new)
+    else if let new=OLD_NAMES.get(n):put(mut v,n,new,k.at,k.end,new)
+   Quote
+    each p in k.parts
+     if not p.code:continue
+     l=lex(p.s,p.at,true)
+     if l.bad==none:old_in(l.out,a,mut v)
+   else:continue
+
+# `print(x)` and `x = input("")`: our words need no brackets.
+to old_call(t:[Token],i:int,first:flag,mut v:[Changed])
+ k=t[i]
+ old=k.s
+ new=old=="print"?"say":"ask"
+ fits=old=="print"?first:i>0 and sign_at(t,i-1,"=")
+ z=closed_at(t,i+1)
+ fits=fits and is_kind_at(t,z+1,Line) and line_of(t[z].at)==line_of(k.at)
+ if fits and z>i+2
+  # The space keeps `say -1` and `say [1]` apart from a name.
+  put(mut v,old,new,k.at,t[i+1].end,new+" ")
+  put(mut v,old,new,t[z].at,t[z].end,"")
+ else if fits and old=="print":put(mut v,old,new,k.at,t[z].end,"say \"\"")
+ else:put(mut v,old,new,k.at,k.end,new)
+
+# The error for old words in one piece of code.
+to old_words(t:[Token])->Problem?
+ v:[Changed]=[]
+ old_in(t,around(t),mut v)
+ if v.empty:give none
+ words=v.map("{it.old} -> {it.new}").unique
+ give Problem(code:"E125",at:v[0].edit.at,msg:"`{v[0].old}` is written `{v[0].new}`",fix:v.map(it.edit),label:words.join(", "))

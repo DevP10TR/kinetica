@@ -1,0 +1,59 @@
+thing P
+    x: num
+    n: int
+    name: text
+
+to step(mut b: [P])
+    each i in 0..b.len()
+        each j in i + 1..b.len()
+            b[i].x += b[j].x
+            b[j].n += b[i].n
+
+to deep(n: int) -> int
+    if n == 0
+        give 0
+    give deep(n - 1) + 1
+
+to grow(n: int, s: text) -> [text]
+    if n == 0
+        give [s]
+    out = grow(n - 1, s + "a")
+    each x in grow(n - 1, s + "b")
+        out.push(x)
+    give out
+
+start
+    p = P(x: 1, n: 1, name: "p")
+    b = [p, p, p]
+    old = b
+    step(mut b)
+    say b, old[2], p
+    each i in 0..3
+        b[i].n = 5
+        b[2 - i].x = 0.5
+        b[1].x += 1
+    say b, old == [p, p, p]
+    say deep(1000), grow(3, "-")
+    # Parts of text that are kept must not change later.
+    kept: [text] = []
+    last = ""
+    each w in "one two six ten".split(" ")
+        if w == "six"
+            kept.push(w)
+        last = w
+    say kept, last
+    each l in "a\r\nbb\n\nc\n".lines()
+        each c in l.chars()
+            each d in "{c}{c},z".split(",")
+                if d == "z"
+                    break
+                say d, l.len()
+    each x in "a--b--".split("--")
+        say "[{x}]"
+    each x in "zażółć".split("")
+        kept.push(x)
+    each x in "".split(",")
+        say "<{x}>"
+    each x in "".lines()
+        say "never"
+    say kept, "{1}{-2}{9223372036854775807}{p.n} {-9223372036854775807 - 1}"

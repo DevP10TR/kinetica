@@ -1,0 +1,191 @@
+# The state of the checker in one function: its variables, and the errors so far.
+use tokens
+use tree
+use types
+use typed
+use names
+
+thing Used(name:text,i:int)
+
+thing Added(name:text,slot:int,ty:Ty)
+
+thing Check
+ env:Names
+ # The function, for messages.
+ name:text
+ needs:[Need]=[]
+ # The type that the place of a built-in call wants.
+ expect:Ty?=none
+ vars:[Var]=[]
+ scopes:[{text:int}]=[]
+ # Loop variables and parameters cannot be changed; the text says why.
+ fixed:{int:text}={}
+ params:[Param]=[]
+ gives:Ty=Nothing
+ loops:int=0
+ out:[Problem]=[]
+ # In the shell new variables at the top get these slots.
+ shell:flag=false
+ added:[Added]=[]
+ slot:int=0
+ # Built constants of this function and their hidden variables.
+ used:[Used]=[]
+ # The checked value before the dot of `value.function()`.
+ ready:TE?=none
+ inner:[TFunc]=[]
+ # Integers may stand for num in the arguments of `draw` and `window`.
+ loose:flag=false
+ # Whether there is a `?` in it.
+ tries:flag=false
+ # Inside of `map`, `filter` and the like, where nothing can end the function.
+ short:int=0
+ # Numbers for `Index`.
+ ids:int=0
+
+ # The variables of the function around this one: which they are here, and there.
+ outer:[Outer]=[]
+
+thing Outer(i:int,k:TK)
+
+to checker(env:Names,name:text)->Check:give Check(env:env,name:name,scopes:[{}])
+
+to err(mut c:Check,code:text,at:int,msg:text,hint:text=""):c.out.push(Problem(code,at,msg,hint))
+
+to err_fix(mut c:Check,code:text,at:int,msg:text,from:int,till:int,new:text):c.out.push(Problem(code,at,msg).repaired(from,till,new))
+
+# The value is missing: the last error gets another hint, unless it knows a fix.
+to better_hint(mut c:Check,hint:text)
+ i=c.out.len-1
+ if c.out[i].fix.empty:c.out[i].hint=hint
+
+to new_var(mut c:Check,name:text,ty:Ty)->int
+ id=c.vars.len
+ c.vars.push(Var(name:name,ty:ty))
+ c.scopes[c.scopes.len-1][name]=id
+ give id
+
+to find_name(c:Check,n:text,at:int)->TE?
+ i=c.scopes.len-1
+ while i>=0
+  if let v=c.scopes[i].get(n):give te(Local(v),c.vars[v].ty,at)
+  i-=1
+ if c.shell
+  i=c.added.len-1
+  while i>=0
+   if c.added[i].name==n:give te(Global(c.added[i].slot),c.added[i].ty,at)
+   i-=1
+  if let g=c.env.globals.get(n):give te(Global(g.slot),g.ty,at)
+ give none
+
+to has_name(c:Check,n:text)->flag
+ each s in c.scopes:if s.contains(n):give true
+ give c.shell and (c.env.globals.contains(n) or c.added.any(it.name==n))
+
+# All names that a program sees here.
+to seen_names(c:Check)->[text]
+ o:[text]=[]
+ each s in c.scopes:o+=s.keys
+ give o
+
+to check_name(mut c:Check,n:text,at:int)
+ e=c.env
+ if e.known(n) or e.things.contains(n) or e.kinds.contains(n) or e.consts.contains(n)
+  c.out.push(twice("`{n}`",at,"choose another name, like `my_{n}`"))
+
+to without_marks(n:text)->text
+ a=0
+ z=n.len
+ while a<z and (n[a..a+1]=="<" or n[a..a+1]==">"):a+=1
+ while z>a and (n[z-1..z]=="<" or n[z-1..z]==">"):z-=1
+ give n[a..z]
+
+# Reports an error unless the place may be changed.
+to changeable(mut c:Check,t:TE,src:Expr)->flag
+ if let r=t.root_of
+  match r.k
+   Local(i)
+    if let why=c.fixed.get(i)
+     n=c.vars[i].name.without_marks
+     d=Problem(code:"E301",at:src.at,msg:"`{n}` is {why} and cannot be changed",hint:"copy it first: `new_{n.lower} = {n}`")
+     if why=="a parameter"
+      each p in c.params
+       if p.name!=n:continue
+       match c.vars[i].ty
+        List,Thing,Map
+         d.hint=""
+         d.cause="changes would not reach the caller"
+         d.label="mut {n}  (callers then pass `mut` too)"
+         d.fix=[Edit(at:p.at,end:p.at,text:"mut ")]
+        else:d=d
+       break
+     c.out.push(d)
+     give false
+   else:give true
+  give true
+ c.err("E302",src.at,"only a variable, field or list element can be changed")
+ give false
+
+to unknown(mut c:Check,code:text,what:text,n:text,at:int,all:[text])->TE
+ d=Problem(code:code,at:at,msg:"unknown {what} `{n}`")
+ near=closest(n,all)
+ if near!="":d=d.repaired(at,at+n.len,near)
+ else if what=="function"
+  d.pending=true
+  d.hint="define it, or see `kin learn functions`"
+  if let m=c.env.library.get(n):d.hint="the library has it: write `use {m}` at the top"
+ c.out.push(d)
+ give bad(at)
+
+# ---- types that do not fit ----
+
+to wrapped(f:text,e:Expr)->[Edit]:give [Edit(at:e.at,end:e.at,text:f+"("),Edit(at:e.end,end:e.end,text:")")]
+
+to put_after(d:Problem,e:Expr,t:text)->Problem
+ x=d
+ x.label=t.trim
+ x.fix=[Edit(at:e.end,end:e.end,text:t)]
+ match e.k
+  Bin,Neg,Not:x.fix=[Edit(at:e.end,end:e.end,text:")"+t),Edit(at:e.at,end:e.at,text:"(")]
+  else:give x
+ give x
+
+to zero_of(t:Ty)->text
+ match t
+  Int,Uint:give "0"
+  Num:give "0.0"
+  Text:give "\"\""
+  Flag:give "false"
+  List:give "[]"
+  else:give ""
+
+to mismatch(got:Ty,ty:Ty,e:Expr)->Problem
+ d=Problem(code:"E204",at:e.at,msg:"expected {ty.show}, got {got.show}")
+ n=e.name_in
+ if n!="":d.cause="`{n}` is {got.show}"
+ if got.is_num and ty.is_num
+  d.label="{ty.show}(...)"
+  d.fix=wrapped(ty.show,e)
+  give d
+ if ty==Text and got!=Nothing
+  d.label="text(...)"
+  d.fix=wrapped("text",e)
+  give d
+ if got==Text and (ty==Int or ty==Num)
+  f=ty==Int?"parse_int":"parse_num"
+  d.label="{f}(...) ?? 0"
+  d.fix=wrapped(f,e)
+  d.fix[1].text+=ty==Int?" ?? 0":" ?? 0.0"
+  give d
+ if got.is_opt and got.inside==ty
+  z=ty.zero_of
+  if z!="":give d.put_after(e," ?? "+z)
+  d.hint="unwrap it: `if let x = ...`"
+  give d
+ if got.is_int and ty==Flag:give d.put_after(e," != 0")
+ give d
+
+to fit(mut c:Check,t:TE,ty:Ty,e:Expr)->TE
+ if t.ty==ty or t.ty.has_bad or ty.has_bad:give t
+ if ty.is_opt and t.ty==ty.inside:give te(KSome(t),ty,t.at)
+ c.out.push(mismatch(t.ty,ty,e))
+ give bad(e.at)

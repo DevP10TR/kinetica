@@ -1,0 +1,83 @@
+# A to-do list in the terminal. Its icons are drawn here, and are as small as the text.
+#   kin run examples/todo_terminal.kin
+
+thing Todo(text:text,done:flag=false)
+
+const FILE="todo_terminal.json"
+const PURPLE="#8f7bff"
+const GREEN="#3ddc97"
+const GRAY="#8b8ba7"
+
+const RING=["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z"]
+const DONE=["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z","M8 12l3 3l5 -6"]
+const PENCIL=["M4 20h4l11 -11l-4 -4l-11 11z","M13 7l4 4"]
+const TRASH=["M4 7h16","M9 7v-3h6v3","M6 7l1 13h10l1 -13","M10 11v5","M14 11v5"]
+const LIST=["M6 5h12v16h-12z","M9 3h6v4h-6z","M9 11h6","M9 15h6"]
+
+start
+ todos:[Todo]=[Todo(text:"buy milk",done:true),Todo(text:"write a program"),Todo(text:"go for a walk")]
+ saved:[Todo]?=json.read(read_file(FILE)??"")
+ if let old=saved:todos=old
+ typed=""
+ editing=-1
+ selected=0
+ kui.grid("To do")
+ while true
+  w=kui.width()
+  h=kui.height()
+  key=kui.next_key()
+  click=kui.clicked()
+  mx=kui.mouse_x()
+  row=kui.mouse_y()-7
+  kui.frame("To do",0,0,w,h-1,true)
+  # An icon may have any size: this one is 3 lines high, those in the list only one.
+  kui.icon(2,1,3,PURPLE,LIST,"")
+  left=todos.filter(to(t) not t.done).len
+  kui.put(10,1,"My tasks","bold")
+  kui.put(10,2,"{left} of {todos.len()} left",GRAY)
+  label="New: "
+  if editing>=0:label="Change: "
+  kui.put(2,5,label+typed+"▌","bold")
+  each i in 0..min(todos.len,h-9)
+   t=todos[i]
+   y=7+i
+   back=""
+   if i==selected
+    back=" on #2b2b47"
+    kui.fill(1,y,w-2,1,back)
+   if t.done
+    kui.icon(2,y,1,GREEN+back,DONE,"x")
+    kui.put(5,y,t.text,GRAY+back)
+   else
+    kui.icon(2,y,1,PURPLE+back,RING,"o")
+    kui.put(5,y,t.text,"white"+back)
+   kui.icon(w-8,y,1,GRAY+back,PENCIL,"e")
+   kui.icon(w-4,y,1,"#ff5c7a"+back,TRASH,"d")
+  kui.put(1,h-1,"type and Enter: add   up/down   tab: done   del: remove   esc: quit","dim")
+  kui.show()
+  if key=="esc":break
+  remove=-1
+  if key=="up":selected=max(selected-1,0)
+  else if key=="down":selected=min(selected+1,max(todos.len-1,0))
+  else if key=="tab" and selected<todos.len:todos[selected].done=not todos[selected].done
+  else if key=="delete" and selected<todos.len:remove=selected
+  else if key=="enter"
+   if typed.trim!=""
+    if editing>=0:todos[editing].text=typed.trim
+    else:todos.push(Todo(text:typed.trim))
+   typed=""
+   editing=-1
+  else if key!="":typed=kui.edit(typed,key)
+  if click and row>=0 and row<todos.len
+   selected=row
+   if mx<=3:todos[row].done=not todos[row].done
+   else if mx>=w-4:remove=row
+   else if mx>=w-8
+    editing=row
+    typed=todos[row].text
+  if remove>=0
+   todos.remove(remove)
+   selected=max(min(selected,todos.len-1),0)
+   editing=-1
+  if key!="" or click:write_file(FILE,json.write(todos))
+ kui.close()

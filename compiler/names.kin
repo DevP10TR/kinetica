@@ -1,0 +1,199 @@
+# What a program can use: the names of the language, and those that the program defines.
+# The same as `Env` in crates/kin/src/check.rs.
+use tokens
+use tree
+use parser
+use types
+use typed
+
+# A built-in function: its types as text, and its symbol. A `!` at the end of the symbol
+# appends the place in the program, for functions that can stop it.
+thing Builtin(name:text,takes:text,gives:text,symbol:text)
+
+thing Fixed(k:Ex,ty:Ty)
+
+# A variable of the shell.
+thing Shared(slot:int,ty:Ty)
+
+thing Names
+ things:{text:[Slot]}={}
+ kinds:{text:[Choice]}={}
+ fns:{text:Sig}={}
+ # Functions with a letter for a type, like `to first(xs: [T]) -> T?`.
+ any:{text:Function}={}
+ # What the letters are at the moment.
+ letters:{text:Ty}={}
+ # Values for parameters and fields that are left out.
+ defaults:{text:[Expr?]}={}
+ consts:{text:Fixed}={}
+ # Constants that are lists, maps or things. They are built once.
+ built:{text:TE}={}
+ # Names of files that are used.
+ modules:{text:flag}={}
+ globals:{text:Shared}={}
+ builtins:{text:Builtin}={}
+ texts:{text:Builtin}={}
+ # The module of the library that has a function.
+ library:{text:text}={}
+
+# Things that exist in every program.
+const PRELUDE="thing DirEntry\n    name: text\n    is_dir: flag\n    size: int\nthing WebReply\n    status: int\n    text: text\nthing Solid\n    id: int\n"
+
+# Names that stand before a dot: `draw.line`.
+const MODULES={"kui":true,"web":true,"draw":true,"world":true,"json":true,"time":true,"shared":true,"process":true,"clipboard":true,"bg":true,"cli":true,"db":true,"hash":true,"net":true,"kin":true}
+const MAP_METHODS=["len","get","contains","remove","keys","values","clear"]
+const LIST_METHODS=["len","push","pop","insert","remove","clear","sort","reverse","contains","slice","join","map","filter","sum","min","max","any","all","count","find","first","last","index","unique"]
+const TASK_METHODS=["done","wait"]
+# Those that take a function.
+const EACH=["map","filter","sort","any","all","count","find"]
+const SPECIAL=["say","text","int","uint","num","flag","abs","min","max","sqrt","floor","pow","len","parallel"]
+# Built-in functions whose names a program may use for something else.
+const SOFT={"sin":true,"cos":true,"tan":true,"atan2":true,"exp":true,"log":true,"round":true,"ceil":true,"chr":true,"ord":true,"error":true,"icon":true,"env":true,"set_env":true,"diff":true,"delete_folder":true}
+# Words that start something, so nothing of a program can be called like this.
+const OURS=["to","give","each","repeat","text","int","uint","num","flag"]
+# What other languages call our types.
+const ALIAS={"integer":"int","i32":"int","Int":"int","i16":"int","i8":"int","isize":"int","unsigned":"uint","u32":"uint","u8":"uint","u16":"uint","usize":"uint","float":"num","number":"num","f32":"num","double":"num","Float":"num","string":"text","String":"text","boolean":"flag","Bool":"flag"}
+const KEYS_ARE="keys are text, int, uint or flag"
+
+to known(env:Names,n:text)->flag
+ if env.builtins.contains(n):give not SOFT.contains(n)
+ give SPECIAL.contains(n) and not PLAIN_TYPES.contains(n)
+
+# Edit distance where swapping two neighbors counts as one mistake.
+to distance(a:[text],b:[text])->int
+ d=[[0;b.len+1];a.len+1]
+ each i in 0..=a.len
+  each j in 0..=b.len
+   if i==0 or j==0
+    d[i][j]=i+j
+    continue
+   m=d[i-1][j-1]
+   if a[i-1]!=b[j-1]:m+=1
+   m=min(m,min(d[i-1][j],d[i][j-1])+1)
+   if i>1 and j>1 and a[i-1]==b[j-2] and a[i-2]==b[j-1]:m=min(m,d[i-2][j-2]+1)
+   d[i][j]=m
+ give d[a.len][b.len]
+
+# The closest known name, if it is close enough to be a typo, or "".
+to closest(name:text,all:[text])->text
+ cs=name.chars
+ most=2
+ if cs.len<=2:give ""
+ if cs.len<=5:most=1
+ best=""
+ far=most+1
+ each n in all
+  if abs(n.len-cs.len)>most:continue
+  d=distance(cs,n.chars)
+  if d>0 and d<=most and (d<far or d==far and n<best)
+   far=d
+   best=n
+ give best
+
+to twice(what:text,at:int,hint:text="")->Problem:give Problem(code:"E202",at:at,msg:"{what} is already defined",hint:hint)
+
+# The problem with a fix that puts `new` in place of a part.
+to repaired(d:Problem,from:int,till:int,new:text)->Problem
+ x=d
+ x.fix=[Edit(at:from,end:till,text:new)]
+ give x
+
+# Whether a name can be a letter for any type.
+to is_type_letter(n:text)->flag:give n.len==1 and n>="A" and n<="Z"
+
+to add_letters(t:Type,mut o:[text])
+ match t
+  Plain(name,at,end):if is_type_letter(name) and not o.contains(name):o.push(name)
+  Many(of):add_letters(of,mut o)
+  Maybe(of):add_letters(of,mut o)
+  Table(k,v)
+   add_letters(k,mut o)
+   add_letters(v,mut o)
+  Func(takes,gives)
+   each a in takes:add_letters(a,mut o)
+   if let g=gives:add_letters(g,mut o)
+  Several(of):each a in of:add_letters(a,mut o)
+  Later(of):if let a=of:add_letters(a,mut o)
+
+# The letters in the parameters of a function.
+to letters_of(env:Names,f:Function)->[text]
+ o:[text]=[]
+ each p in f.params:add_letters(p.of,mut o)
+ give o.filter(not (env.things.contains(it) or env.kinds.contains(it)))
+
+to tuple_name(v:[Ty])->text:give "({show_types(v)})"
+
+to resolve(env:Names,t:Type,mut out:[Problem])->Ty
+ match t
+  Many(of):give List(env.resolve(of,mut out))
+  Maybe(of):give Opt(env.resolve(of,mut out))
+  Later(of)
+   if let x=of:give Task(env.resolve(x,mut out))
+   give Task(Nothing)
+  # Such a type is a thing that `collect` makes.
+  Several(of)
+   v:[Ty]=[]
+   each x in of:v.push(env.resolve(x,mut out))
+   give Ty.Thing(tuple_name(v))
+  Func(takes,gives)
+   v:[Ty]=[]
+   each x in takes:v.push(env.resolve(x,mut out))
+   r=Nothing
+   if let g=gives:r=env.resolve(g,mut out)
+   give Fn(v,r)
+  Table(k,v)
+   n=out.len
+   key=env.resolve(k,mut out)
+   if out.len==n and not key.key_ok
+    p=place(1,1)
+    match k
+     Plain(name,at,end):p=at
+     else:p=p
+    out.push(Problem(code:"E225",at:p,msg:"{key.show} cannot be a map key",hint:KEYS_ARE))
+   give Map(key,env.resolve(v,mut out))
+  Plain(n,at,end)
+   if let x=plain_type(n):give x
+   if env.things.contains(n):give Ty.Thing(n)
+   if env.kinds.contains(n):give Ty.Kind(n)
+   if let x=env.letters.get(n):give x
+   d=Problem(code:"E201",at:at,msg:"unknown type `{n}`")
+   near=ALIAS.get(n)??closest(n,env.things.keys+env.kinds.keys+["int","uint","num","flag","text"])
+   if near!="":d=d.repaired(at,end,near)
+   else if is_type_letter(n):d.hint="a letter for any type stands in the parameters of a function: `to first(xs: [T]) -> T?`"
+   else
+    d.hint="types: int uint num flag text [T] \{K: V\} T? to(T) -> T, a thing or a kind"
+    d.pending=true
+   out.push(d)
+   give Bad
+
+# Can this be the value of a constant?
+to plain(e:Expr)->flag
+ match e.k
+  IntLit,NumLit,FlagLit,NoneLit,Name:give true
+  TextLit(v):give v.all(it.e==none)
+  Neg(x):give x.plain
+  ListLit(v):give v.all(it.plain)
+  FillLit(a,b):give a.plain and b.plain
+  MapLit(v):give v.all(it.key.plain and it.value.plain)
+  Field(b,n,at):give b.big_name
+  Method(b,n,at,given):give b.big_name and given.all(it.e.plain)
+  Call(n,given):give is_big(n) and given.all(it.e.plain)
+  else:give false
+
+to is_big(n:text)->flag:give n[..1]!=n[..1].lower
+
+to big_name(e:Expr)->flag
+ match e.k
+  Name(n):give is_big(n)
+  else:give false
+
+# The name of a variable, or "".
+to name_in(e:Expr)->text
+ match e.k
+  Name(n):give n
+  else:give ""
+
+to is_none(e:Expr)->flag
+ match e.k
+  NoneLit:give true
+  else:give false

@@ -1,0 +1,6 @@
+# expect: R01 FILE:6:20 integer overflow
+start
+    xs = [1, 2, 3]
+    big = 9223372036854775807
+    each i in 1..3
+        xs[0] = xs[big + i]

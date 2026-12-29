@@ -1,0 +1,85 @@
+to parse_number(s: text) -> num?
+    t = s.trim()
+    if t == ""
+        give none
+    parts = t.split(".")
+    if parts.len() > 2
+        give none
+    if let whole = parse_int(parts[0])
+        if parts.len() == 1
+            give num(whole)
+        frac_s = parts[1]
+        if frac_s == ""
+            give num(whole)
+        if let frac = parse_int(frac_s)
+            scale = 1.0
+            each i in 0..frac_s.len()
+                scale *= 10.0
+            give num(whole) + num(frac) / scale
+        give none
+    give none
+
+start
+    path = join_path(current_dir(), "data.csv")
+    if not file_exists(path)
+        sample = "name,city,amount\nalice,paris,12.50\nbob,london,7.25\ncarol,paris,3.00\ndave,berlin,20\neve,london,5.75\nfrank,paris,4.25\n"
+        if not write_file(path, sample)
+            say "cannot create {path}"
+            exit(1)
+
+    text = read_file(path) ?? ""
+    cities: [text] = []
+    totals: [num] = []
+
+    line_no = 0
+    each line in text.lines()
+        line_no += 1
+        trimmed = line.trim()
+        if trimmed == ""
+            continue
+        fields = trimmed.split(",")
+        if fields.len() < 3
+            say "skipping malformed line {line_no}"
+            continue
+        if line_no == 1 and fields[0].trim() == "name"
+            continue
+        city = fields[1].trim()
+        if city == ""
+            say "skipping line {line_no}: no city"
+            continue
+        amount = parse_number(fields[2])
+        if amount == none
+            say "skipping line {line_no}: bad amount"
+            continue
+        value = amount ?? 0.0
+        found = -1
+        each i in 0..cities.len()
+            if cities[i] == city
+                found = i
+        if found < 0
+            cities.push(city)
+            totals.push(value)
+        else
+            totals[found] += value
+
+    n = cities.len()
+    if n == 0
+        say "no data"
+        give
+
+    i = 1
+    while i < n
+        key_city = cities[i]
+        key_total = totals[i]
+        j = i - 1
+        while j >= 0 and totals[j] < key_total
+            cities[j + 1] = cities[j]
+            totals[j + 1] = totals[j]
+            j -= 1
+        cities[j + 1] = key_city
+        totals[j + 1] = key_total
+        i += 1
+
+    say "city | total"
+    each k in 0..n
+        say "{cities[k]} | {totals[k]:.2}"

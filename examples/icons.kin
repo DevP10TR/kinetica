@@ -1,0 +1,36 @@
+# Icons written like SVG: a square of 24 units, lines 2 units wide.
+
+to keyboard(x:num,y:num,size:num,color:text)
+ draw.icon(x,y,size,color,["M2 8a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2l0 -8","M6 10l0 .01","M10 10l0 .01","M14 10l0 .01","M18 10l0 .01","M6 14l0 .01","M18 14l0 .01","M10 14l4 .01",])
+
+to folder(x:num,y:num,size:num,color:text)
+ draw.icon(x,y,size,color,["M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2",])
+
+to heart(x:num,y:num,size:num,color:text)
+ draw.icon(x,y,size,color,["M12 20l-7.5 -7.5a5 5 0 0 1 7.5 -6.5a5 5 0 0 1 7.5 6.5z",])
+
+to terminal(x:num,y:num,size:num,color:text)
+ draw.icon(x,y,size,color,["M5 7l5 5l-5 5","M12 19l7 0"])
+
+# A filled icon: `path` and then `fill`.
+to star(x:num,y:num,size:num,color:text)
+ draw.push()
+ draw.shift(x,y)
+ draw.scale(size/24.0)
+ draw.path("M12 2l3.1 6.3l6.9 1l-5 4.9l1.2 6.8l-6.2 -3.2l-6.2 3.2l1.2 -6.8l-5 -4.9l6.9 -1z")
+ draw.fill(color)
+ draw.pop()
+
+start
+ draw.canvas(24,24,10)
+ keyboard(0.0,0.0,24.0,"#1f2937")
+ draw.save("keyboard.svg")
+ say draw.look(48)
+ draw.canvas(600,130,2)
+ draw.clear("#0c0c0c")
+ keyboard(20.0,20.0,90.0,"white")
+ folder(140.0,20.0,90.0,"yellow")
+ heart(260.0,20.0,90.0,"red")
+ terminal(380.0,20.0,90.0,"green")
+ star(490.0,20.0,90.0,"orange")
+ draw.save("icons.png")

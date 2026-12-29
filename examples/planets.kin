@@ -1,0 +1,28 @@
+# A small world of solids: planets, a bouncing ball and a dog that runs after what you click.
+#   kin run examples/planets.kin
+start
+ world.open("Planets")
+ world.sky("#0d1220")
+ world.add("floor 14 #26324a #212b40",0,0,0)
+ sun=world.add("ball 0.9 orange shine 0.3",0,1.6,0)
+ earth=world.add("ball 0.4 #3b82f6 shine 0.5",2.6,2.1,0)
+ moon=world.add("ball 0.14 #dddddd",3.4,2.4,0)
+ world.add("ring 1.6 0.07 #c58af9",0,0.8,0)
+ moon.join(earth)
+ earth.join(sun)
+ sun.spin(40)
+ earth.spin(160)
+ world.add("tube 0.3 1.6 #5fa8d3",-4,0,-3)
+ world.add("cone 0.6 1.1 #f2c14e",-4,1.6,-3)
+ ball=world.add("ball 0.45 #6fbf73 shine 0.7",4,0,3)
+ ball.jump(2,1100)
+ dog=world.add("box 0.5 0.4 0.9 #e05c40",-3,0,4)
+ world.add("lamp 2.5 #ffcc88",0,4.5,0)
+ goal=dog
+ while world.show()
+  if draw.key()=="esc":break
+  each s in [sun,ball]:if s.clicked:goal=s
+  if goal!=dog:dog.follow(goal,2)
+  text="Click the green ball"
+  if goal!=dog and dog.hits(goal):text="Caught!"
+  draw.text(20,18,text,20,"#e6edf3")

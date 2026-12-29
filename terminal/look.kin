@@ -1,0 +1,147 @@
+# How the terminal looks and what it remembers: colors, font, cursor.
+use grid
+use icons
+
+thing Scheme
+ name:text
+ front:text
+ back:text
+ names:[text] # the 16 colors of programs, as in grid.NAMES
+
+const SCHEMES=[Scheme(name:"Kinetica",front:"#cccccc",back:"#0c0c0c",names:[]),Scheme(name:"Midnight",front:"#dcdfe4",back:"#282c34",names:["#282c34","#e06c75","#98c379","#e5c07b","#61afef","#c678dd","#56b6c2","#dcdfe4","#6f7a8d","#ff8790","#b4e091","#ffd995","#82c5ff","#dc92f0","#74d3df","#ffffff"]),Scheme(name:"Ocean",front:"#a9b8b8",back:"#002b36",names:["#073642","#dc322f","#859900","#b58900","#268bd2","#d33682","#2aa198","#eee8d5","#66808a","#f0605c","#a5bd1c","#d9a928","#56aeea","#ec62a5","#4fc4ba","#fdf6e3"]),Scheme(name:"Violet",front:"#f8f8f2",back:"#21202e",names:["#21222c","#ff5555","#50fa7b","#f1fa8c","#bd93f9","#ff79c6","#8be9fd","#f8f8f2","#7583b8","#ff6e6e","#69ff94","#ffffa5","#d6acff","#ff92df","#a4ffff","#ffffff"]),Scheme(name:"Contrast",front:"#ffffff",back:"#000000",names:["#000000","#ff4040","#33ff33","#ffff33","#5c9dff","#ff55ff","#33ffff","#ffffff","#b0b0b0","#ff7070","#80ff80","#ffff90","#90c0ff","#ff99ff","#99ffff","#ffffff"]),Scheme(name:"Paper",front:"#383a42",back:"#fafafa",names:["#383a42","#d03b2f","#3f8f3e","#986801","#0b6fb8","#a626a4","#077f98","#5c5f69","#7a7d87","#c42b1c","#2f7d2e","#8a5a00","#0a5fa0","#8f1d8d","#056b80","#383a42"]),]
+const FONTS=["Cascadia Mono","Cascadia Code","Consolas","JetBrains Mono","Fira Code","Lucida Console","Courier New"]
+const CURSORS=["line","block","underline"]
+
+thing Settings(size:num,colors:text="Kinetica",font:text="Cascadia Mono",cursor:text="line",first:text="Kinetica")
+
+to scheme(name:text)->Scheme
+ each s in SCHEMES:if s.name==name:give s
+ give SCHEMES[0]
+
+# What every color of the grid becomes.
+to paints(s:Scheme)->{text:text}
+ out:{text:text}={}
+ each i in 0..s.names.len:out[grid.NAMES[i]]=s.names[i]
+ if s.names.len>0
+  out[grid.FRONT]=s.front
+  out[grid.BACK]=s.back
+ give out
+
+# A style or a color with the colors of the scheme.
+to paint(paints:{text:text},style:text)->text
+ if paints.len==0:give style
+ if let i=style.find("#"):if let c=paints.get(style[i..i+7]):give style[..i]+c+style[i+7..style.len]
+ give style
+
+test "schemes change only the colors of the palette"
+ p=paints(scheme("Paper"))
+ expect paint(p,"bold mono #c50f1f99 under")=="bold mono #d03b2f99 under"
+ expect paint(p,"mono #123456")=="mono #123456"
+ expect paint(p,"")==""
+ expect paint(paints(scheme("Kinetica")),"mono #cccccc")=="mono #cccccc"
+ each s in SCHEMES:expect s.names.len==0 or s.names.len==16
+
+# ---- the shortcut in the Start menu ----
+
+to shortcut()->text
+ give join_path(env("APPDATA")??".","Microsoft\\Windows\\Start Menu\\Programs\\Kinetica Terminal.lnk")
+
+to quoted(s:text)->text:give "'"+s.replace("'","''")+"'"
+
+# Windows writes shortcuts only through its own object, so PowerShell does it.
+to add_shortcut()->flag
+ exe=program_path()
+ home=env("USERPROFILE")??parent_dir(exe)
+ file=join_path(env("TEMP")??".","kinetica-shortcut-{clock()}.ps1")
+ # The mark at the front says that the file is UTF-8.
+ write_file(file,"\u{feff}$s = (New-Object -ComObject WScript.Shell).CreateShortcut({quoted(shortcut())})\n$s.TargetPath = {quoted(exe)}\n$s.WorkingDirectory = {quoted(home)}\n$s.Description = 'Kinetica Terminal'\n$s.Save()\n")
+ process.run("powershell -NoProfile -ExecutionPolicy Bypass -File \"{file}\"")
+ delete_file(file)
+ give file_exists(shortcut())
+
+# ---- the page with the settings ----
+
+to over(x:num,y:num,w:num,h:num)->flag
+ mx=draw.mouse_x()
+ my=draw.mouse_y()
+ give mx>=x and mx<x+w and my>=y and my<y+h
+
+# A small button with text; blue when it is the chosen one. Its width goes to `wide`.
+to choice(x:num,y:num,text:text,chosen:flag,mut wide:num)->flag
+ wide=draw.text_width(text,13,"")+24.0
+ back="#3d3d3d"
+ if over(x,y,wide,30):back="#4a4a4a"
+ front="#ffffff"
+ if chosen
+  back="#4cc2ff"
+  front="#10202b"
+ draw.round(x,y,wide,30,6,back)
+ draw.text(x+12.0,y+6.0,text,13,front)
+ give over(x,y,wide,30) and draw.clicked()
+
+const WIDE=600.0
+const HIGH=452.0
+
+# Draws the page and changes what is clicked. True when it wants to close.
+to settings_page(mut s:Settings,fonts:[text],programs:[text],mut linked:flag,width:num,height:num,bar:num)->flag
+ w=min(WIDE,width-20.0)
+ x=(width-w)/2.0
+ y=max(bar+8.0,bar+(height-bar-HIGH)/2.0)
+ draw.rect(0,bar,width,height-bar,"#00000080")
+ draw.round(x-1.0,y-1.0,w+2.0,HIGH+2.0,11,"#4a4a4a")
+ draw.round(x,y,w,HIGH,10,"#2c2c2c")
+ draw.text(x+24.0,y+16.0,"Settings",18,"bold white")
+ if over(x+w-44.0,y+12.0,30,30):draw.round(x+w-44.0,y+12.0,30,30,5,"#ffffff18")
+ icons.cross(x+w-35.0,y+21.0,12,"white")
+ weak="#a8a8a8"
+ draw.text(x+24.0,y+56.0,"Colors",12,weak)
+ cw=(w-48.0-20.0)/3.0
+ each i in 0..SCHEMES.len
+  c=SCHEMES[i]
+  cx=x+24.0+num(i%3)*(cw+10.0)
+  cy=y+76.0+num(i/3)*62.0
+  edge="#4a4a4a"
+  if c.name==s.colors:edge="#4cc2ff"
+  else if over(cx,cy,cw,52):edge="#8a8a8a"
+  draw.round(cx-2.0,cy-2.0,cw+4.0,56,8,edge)
+  draw.round(cx,cy,cw,52,6,c.back)
+  draw.text(cx+12.0,cy+7.0,c.name,13,c.front)
+  names=c.names
+  if names.len==0:names=grid.NAMES
+  each n in 1..7:draw.circle(cx+2.0+num(n)*16.0,cy+37.0,5,names[n])
+  if over(cx,cy,cw,52) and draw.clicked():s.colors=c.name
+ wide=0.0
+ draw.text(x+24.0,y+208.0,"Font",12,weak)
+ at=x+24.0
+ line=y+228.0
+ each f in fonts
+  if at+draw.text_width(f,13,"")+24.0>x+w-24.0
+   at=x+24.0
+   line+=36.0
+  if choice(at,line,f,f==s.font,mut wide):s.font=f
+  at+=wide+8.0
+ draw.text(x+24.0,y+306.0,"Size",12,weak)
+ if choice(x+24.0,y+326.0,"-",false,mut wide):s.size=max(s.size-1.0,7.0)
+ shown="{int(s.size)}"
+ draw.text(x+76.0-draw.text_width(shown,14,"")/2.0,y+331.0,shown,14,"white")
+ if choice(x+94.0,y+326.0,"+",false,mut wide):s.size=min(s.size+1.0,48.0)
+ draw.text(x+170.0,y+306.0,"Cursor",12,weak)
+ at=x+170.0
+ each c in CURSORS
+  if choice(at,y+326.0,c,c==s.cursor,mut wide):s.cursor=c
+  at+=wide+8.0
+ draw.text(x+24.0,y+374.0,"A new tab opens",12,weak)
+ at=x+24.0
+ each p in programs
+  if choice(at,y+394.0,p,p==s.first,mut wide):s.first=p
+  at+=wide+8.0
+ draw.text(x+w-160.0,y+306.0,"Start menu",12,weak)
+ text="Add shortcut"
+ if linked:text="Remove shortcut"
+ if choice(x+w-160.0,y+326.0,text,false,mut wide)
+  if linked
+   delete_file(shortcut())
+   linked=file_exists(shortcut())
+  else:linked=add_shortcut()
+ if draw.clicked():give over(x+w-44.0,y+12.0,30,30) or not over(x,y,w,HIGH)
+ give false

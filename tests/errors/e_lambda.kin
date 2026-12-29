@@ -1,0 +1,7 @@
+# expect: E301 FILE:5:9 `n` is from the function around this one and cannot be changed
+start
+    n = 3
+    to add(x: int)
+        n = n + x
+    add(2)
+    say n

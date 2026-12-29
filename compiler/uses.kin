@@ -1,0 +1,168 @@
+# What a loop does with its variables, and which index expressions can be checked before it.
+use tree
+use types
+use typed
+
+thing Uses
+ # Mentions of a variable, and those that only touch its elements or length.
+ all:{int:int}={}
+ good:{int:int}={}
+ # Mentions that only touch plain fields of the elements, or the length.
+ scalar:{int:int}={}
+ # Lists with an element that is assigned or passed as `mut`.
+ changed:{int:flag}={}
+ # Variables that get a value in the body.
+ set:{int:flag}={}
+ has_loop:flag=false
+
+to more_of(mut m:{int:int},i:int):m[i]=(m.get(i)??0)+1
+
+to local_of(e:TE)->int
+ match e.k
+  Local(i):give i
+  else:give -1
+
+to note_change(mut u:Uses,e:TE)
+ match e.k
+  Index(b,i,id)
+   v=local_of(b)
+   if v>=0:u.changed[v]=true
+   else:note_change(mut u,b)
+  Field(b,i)
+   v=local_of(b)
+   if v>=0:u.changed[v]=true
+   else:note_change(mut u,b)
+  else:give
+
+to uses_of(b:[TS])->Uses
+ u=Uses()
+ uses_in(mut u,b)
+ give u
+
+to uses_in(mut u:Uses,b:[TS])
+ each s in b
+  match s
+   Set(t,op,e)
+    v=local_of(t)
+    if v>=0:u.set[v]=true
+    else:note_change(mut u,t)
+    note_uses(mut u,t)
+    note_uses(mut u,e)
+   If(c,x,y)
+    note_uses(mut u,c)
+    uses_in(mut u,x)
+    uses_in(mut u,y)
+   IfLet(i,c,x,y)
+    u.set[i]=true
+    note_uses(mut u,c)
+    uses_in(mut u,x)
+    uses_in(mut u,y)
+   While(c,x)
+    u.has_loop=true
+    note_uses(mut u,c)
+    uses_in(mut u,x)
+   ForRange(i,a,z,whole,x)
+    u.has_loop=true
+    u.set[i]=true
+    note_uses(mut u,a)
+    note_uses(mut u,z)
+    uses_in(mut u,x)
+   ForList(i,c,x)
+    u.has_loop=true
+    u.set[i]=true
+    note_uses(mut u,c)
+    uses_in(mut u,x)
+   ForMap(k,v,c,x)
+    u.has_loop=true
+    u.set[k]=true
+    if v>=0:u.set[v]=true
+    note_uses(mut u,c)
+    uses_in(mut u,x)
+   Return(e):if let x=e:note_uses(mut u,x)
+   Do(e):note_uses(mut u,e)
+   Drop(ids):each i in ids:u.set[i]=true
+   Break,Continue:continue
+
+to note_uses(mut u:Uses,e:TE)
+ match e.k
+  KInt,KNum,KFlag,KText,KNone,Global,FnRef,Captured:give
+  Local(i)
+   more_of(mut u.all,i)
+   give
+  Index(b,i,id)
+   v=local_of(b)
+   if v>=0:more_of(mut u.good,v)
+  Inline(n,a)
+   if n=="list_len"
+    v=local_of(a[0])
+    if v>=0
+     more_of(mut u.good,v)
+     more_of(mut u.scalar,v)
+  Field(b,i)
+   if not e.ty.is_heap
+    match b.k
+     Index(l,x,id)
+      v=local_of(l)
+      if v>=0:more_of(mut u.scalar,v)
+     else:u.has_loop=u.has_loop
+  MutArg(a)
+   v=local_of(a)
+   if v>=0:u.set[v]=true
+   else:note_change(mut u,a)
+  ListOp(n,a):note_change(mut u,a[0])
+  Each(how,xs,i,x)
+   u.has_loop=true
+   u.set[i]=true
+   if how=="sort":note_change(mut u,xs)
+  else:u.has_loop=u.has_loop
+ each x in e.parts:note_uses(mut u,x)
+
+# The condition of `while` runs in the loop too; any other use of a list there rules it out.
+to uses_of_test(mut u:Uses,c:TE)
+ all:[TE]=[]
+ flat(c,mut all)
+ each e in all
+  v=-1
+  match e.k
+   Local(i):more_of(mut u.all,i)
+   Index(b,i,id):v=local_of(b)
+   Inline(n,a):if n=="list_len":v=local_of(a[0])
+   MutArg(a)
+    i=local_of(a)
+    if i>=0:u.set[i]=true
+   else:v=-1
+  if v>=0:more_of(mut u.good,v)
+ if c.mutates:u.good={}
+
+# Index expressions that run whenever `e` does.
+to always(e:TE,mut o:[TE])
+ match e.k
+  Pick(c,a,b):always(c,mut o)
+  Each(how,xs,i,x):always(xs,mut o)
+  Bin(op,a,b)
+   always(a,mut o)
+   # The right side may not run.
+   if op!="and" and op!="or" and op!="??":always(b,mut o)
+  Index(b,i,id)
+   o.push(e)
+   always(b,mut o)
+   always(i,mut o)
+  KInt,KNum,KFlag,KText,KNone,Local,Global,FnRef,Captured,Const,CallPtr,Closure,Try:give
+  else:each x in e.parts:always(x,mut o)
+
+# Those of a loop body, as far as every pass gets.
+to always_in(b:[TS])->[TE]
+ o:[TE]=[]
+ each s in b
+  match s
+   Set(t,op,e)
+    always(t,mut o)
+    always(e,mut o)
+   Do(e):always(e,mut o)
+   Drop:continue
+   # After a possible exit nothing is certain any more.
+   If(c,x,y)
+    always(c,mut o)
+    break
+   else:break
+ give o

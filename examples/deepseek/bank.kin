@@ -1,0 +1,130 @@
+thing Account
+    id: int
+    owner: text
+    balance: num
+
+thing Outcome
+    ok: flag
+    reason: text
+
+thing Bank
+    accounts: [Account]
+    history: [text]
+    next_id: int
+
+to new_bank() -> Bank
+    give Bank(accounts: [], history: [], next_id: 1)
+
+to find_index(bank: Bank, id: int) -> int
+    i = 0
+    each acct in bank.accounts
+        if acct.id == id
+            give i
+        i += 1
+    give -1
+
+to ok() -> Outcome
+    give Outcome(ok: true, reason: "")
+
+to fail(reason: text) -> Outcome
+    give Outcome(ok: false, reason: reason)
+
+to open_account(mut bank: Bank, owner: text, initial: num) -> int
+    id = bank.next_id
+    bank.next_id += 1
+    bank.accounts.push(Account(id: id, owner: owner, balance: initial))
+    bank.history.push("open account {id} ({owner}) starting balance {initial:.2}")
+    give id
+
+to deposit(mut bank: Bank, id: int, amount: num) -> Outcome
+    idx = find_index(bank, id)
+    if idx < 0
+        bank.history.push("deposit failed: account {id} not found")
+        give fail("account {id} not found")
+    if amount <= 0.0
+        bank.history.push("deposit failed: account {id}, amount {amount:.2} is not positive")
+        give fail("amount must be positive")
+    acct = bank.accounts[idx]
+    acct.balance += amount
+    bank.accounts[idx] = acct
+    bank.history.push("deposit into account {id} ({acct.owner}) {amount:.2}, balance now {acct.balance:.2}")
+    give ok()
+
+to withdraw(mut bank: Bank, id: int, amount: num) -> Outcome
+    idx = find_index(bank, id)
+    if idx < 0
+        bank.history.push("withdraw failed: account {id} not found")
+        give fail("account {id} not found")
+    if amount <= 0.0
+        bank.history.push("withdraw failed: account {id}, amount {amount:.2} is not positive")
+        give fail("amount must be positive")
+    acct = bank.accounts[idx]
+    if acct.balance < amount
+        bank.history.push("withdraw failed: account {id} ({acct.owner}) {amount:.2}, insufficient funds (balance {acct.balance:.2})")
+        give fail("insufficient funds")
+    acct.balance -= amount
+    bank.accounts[idx] = acct
+    bank.history.push("withdraw from account {id} ({acct.owner}) {amount:.2}, balance now {acct.balance:.2}")
+    give ok()
+
+to transfer(mut bank: Bank, from_id: int, to_id: int, amount: num) -> Outcome
+    from_idx = find_index(bank, from_id)
+    to_idx = find_index(bank, to_id)
+    if from_idx < 0
+        bank.history.push("transfer failed: from account {from_id} not found")
+        give fail("from account {from_id} not found")
+    if to_idx < 0
+        bank.history.push("transfer failed: to account {to_id} not found")
+        give fail("to account {to_id} not found")
+    if from_id == to_id
+        bank.history.push("transfer failed: account {from_id} to itself")
+        give fail("cannot transfer to the same account")
+    if amount <= 0.0
+        bank.history.push("transfer failed: {from_id} to {to_id}, amount {amount:.2} is not positive")
+        give fail("amount must be positive")
+    src = bank.accounts[from_idx]
+    if src.balance < amount
+        bank.history.push("transfer failed: {from_id} to {to_id} {amount:.2}, insufficient funds (balance {src.balance:.2})")
+        give fail("insufficient funds")
+    dst = bank.accounts[to_idx]
+    src.balance -= amount
+    dst.balance += amount
+    bank.accounts[from_idx] = src
+    bank.accounts[to_idx] = dst
+    bank.history.push("transfer {amount:.2} from account {from_id} ({src.owner}) to account {to_id} ({dst.owner}), balances {src.balance:.2} / {dst.balance:.2}")
+    give ok()
+
+to show_result(label: text, result: Outcome)
+    if result.ok
+        say "ok     | {label}"
+    else
+        say "failed | {label} -- {result.reason}"
+
+to print_accounts(bank: Bank)
+    say ""
+    say "accounts:"
+    each acct in bank.accounts
+        say "  account {acct.id}: {acct.owner}, balance {acct.balance:.2}"
+
+to print_history(bank: Bank)
+    say ""
+    say "history:"
+    each line in bank.history
+        say "  {line}"
+
+start
+    bank = new_bank()
+    alice = open_account(mut bank, "Alice", 100.0)
+    bob = open_account(mut bank, "Bob", 20.0)
+    carol = open_account(mut bank, "Carol", 0.0)
+
+    show_result("Alice deposits 50", deposit(mut bank, alice, 50.0))
+    show_result("Alice withdraws 30", withdraw(mut bank, alice, 30.0))
+    show_result("Bob withdraws 500", withdraw(mut bank, bob, 500.0))
+    show_result("Alice transfers 75 to Bob", transfer(mut bank, alice, bob, 75.0))
+    show_result("Bob transfers 200 to Alice", transfer(mut bank, bob, alice, 200.0))
+    show_result("Alice transfers 10 to account 99", transfer(mut bank, alice, 99, 10.0))
+    show_result("Carol deposits -5", deposit(mut bank, carol, -5.0))
+
+    print_accounts(bank)
+    print_history(bank)

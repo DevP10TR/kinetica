@@ -1,0 +1,14 @@
+thing P
+    name: text
+    age: int
+start
+    xs = [3, 1, 2, 3]
+    say xs.any(to(x) x > 2), xs.any(to(x) x > 5), xs.all(to(x) x > 0), xs.all(to(x) x > 1), xs.count(to(x) x == 3)
+    say xs.find(to(x) x < 3), xs.find(to(x) x > 9), xs.first(), xs.last(), xs.index(2), xs.index(7), xs.unique()
+    ps = [P(name: "a", age: 1), P(name: "b", age: 2), P(name: "a", age: 1)]
+    if let p = ps.find(to(p) p.age == 2)
+        say p.name
+    say ps.unique().len(), ps.index(P(name: "b", age: 2)), ["x", "y", "x"].unique(), [true, false, true].unique(), [true, false].first()
+    e: [text] = []
+    say e.first(), e.last(), [1.5, 1.5].unique(), [[1], [2], [1]].unique(), [[1], [2]].last()
+    say ["b", "a"].find(to(t) t == "a")

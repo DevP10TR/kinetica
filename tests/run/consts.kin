@@ -1,0 +1,43 @@
+thing Level
+    name: text
+    size: int
+    next: Level?
+
+const PRIMES = [2, 3, 5, 7]
+const PRICES = {"tea": 2.5, "milk": 1}
+const GRID = ["#.#", "..."]
+const LEVELS = [Level(name: "a", size: 1, next: none), Level(name: "b", size: PRIMES_LEFT, next: Level(name: "c", size: -3, next: none))]
+const PRIMES_LEFT = 9
+const ALL = [PRIMES, [1], PRIMES]
+const ZEROS = [0; 4]
+
+to sum(n: int) -> int
+    s = 0
+    each i in 0..PRIMES.len()
+        s += PRIMES[i] * n
+    give s
+
+to change(mut xs: [int])
+    xs.push(1)
+
+start
+    say PRIMES, PRICES["tea"], GRID[0], ALL, ZEROS
+    if PRIMES.len() == 4
+        each l in LEVELS
+            say l
+    own = PRIMES
+    own.push(11)
+    change(mut own)
+    say own, PRIMES, sum(2)
+    first = LEVELS[1]
+    first.name = "changed"
+    say first.name, LEVELS[1].name
+    total = 0
+    each x in parallel(sum, [1, 2, 3, 4, 5, 6])
+        total += x
+    say total, PRIMES.contains(5)
+    each i in 0..3
+        say GRID[i % 2].chars()
+    prices = PRICES
+    prices["tea"] = 9
+    say prices, PRICES

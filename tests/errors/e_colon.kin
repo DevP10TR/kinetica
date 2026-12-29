@@ -1,0 +1,4 @@
+# expect: E112 FILE:3:12 `:` is for a block on the same line
+start
+    if true:
+        say 1

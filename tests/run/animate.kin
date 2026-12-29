@@ -1,0 +1,17 @@
+thing Box
+    x: num
+
+start
+    b = Box(x: 0)
+    kui.grid("t")
+    frames = 0
+    while b.x < 40.0
+        before = b.x
+        animate b.x to 40.0 over 200
+        if b.x <= before
+            say "stuck"
+            break
+        kui.show()
+        frames += 1
+    kui.close()
+    say b.x, frames > 5, frames < 100

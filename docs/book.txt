@@ -1,0 +1,1962 @@
+=== /start
+# Start here
+Kinetica is a programming language for people and for AI models. It has few words of its own, runs about as fast as C++ and Rust in our small tests, and becomes one `.exe` file that needs nothing else.
+
+Everything is in one file, `kin.exe`: the compiler, the terminal commands, the library and the guide. There are no packages to install.
+
+## Your first program
+Write this into a file called `hello.kin`:
+```kin
+start
+    name = ask "What is your name? "
+    say "Hello, {name}!"
+```
+Run it:
+```
+kin run hello.kin
+```
+- `start` is where every program starts.
+- The lines that belong to it are moved to the right by 4 spaces. There are no brackets or colons around them.
+- `ask` asks a question and gives back the answer as text.
+- `{name}` inside quotes puts a value into the text.
+
+## The commands you need
+| Command | What it does |
+|---|---|
+| `kin run hello.kin` | runs the program at once |
+| `kin check hello.kin` | looks for mistakes, prints `OK` when there are none |
+| `kin fix all` | repairs the mistakes that have one clear repair |
+| `kin build hello.kin` | makes `hello.exe`, which you can give to anyone with Windows |
+| `kin live hello.kin` | checks again every time you save |
+| `kin into shop` | puts Kinetica into the folder `shop`: `AGENTS.md` for AI models and the language itself in `.kin`. Without a name: into this folder |
+| `kin install` | the command `kin`, icons for `.kin` and `.kinx`, a double click and the terminal; `kin install off` undoes it |
+| `kin learn "a todo list"` | shows how to write what you describe |
+| `kin explain E204` | says more about one error |
+
+## When something is wrong
+Kinetica checks the whole program before it starts. An error names the file, the line and the column, and often the repair:
+```
+E204 hello.kin:3:11 expected text, got int
+  fix F1: text(...)
+```
+Run `kin fix F1` and the repair is made for you.
+=== /values
+# Values and text
+A value has a type. You rarely write types, because Kinetica sees them, but it helps to know them.
+
+| Type | What it is | Example |
+|---|---|---|
+| `int` | a whole number | `42`, `-7` |
+| `uint` | a whole number that is never below zero | `count: uint = 0` |
+| `num` | a number with a fraction | `3.14` |
+| `flag` | yes or no | `true`, `false` |
+| `text` | text | `"tea"` |
+
+## Variables
+```kin
+start
+    price = 2.5
+    pieces = 4
+    total = price * num(pieces)
+    say "total: {total:.2}"
+    pieces += 1
+    say pieces
+```
+- A new name creates a variable, the same name later changes it.
+- A variable keeps its type. `pieces` stays a whole number.
+- Whole numbers and fractions do not mix by themselves: `num(pieces)` turns 4 into 4.0.
+- `{total:.2}` shows two places after the point.
+
+## Calculating
+`+ - * /` work as you expect, `%` is what is left after dividing. Dividing whole numbers drops the fraction: `7 / 2` is 3, `7.0 / 2.0` is 3.5.
+
+A number that gets too large, or a division by zero, stops the program and names the line. It never gives a wrong result in silence.
+
+## Text
+```kin
+start
+    text = "  Good morning, Anna  "
+    clean = text.trim()
+    say clean.upper(), clean.len()
+    say clean.contains("Anna"), clean.replace("Anna", "Tom")
+    each word in clean.split(" ")
+        say word
+    letters = clean.chars()
+    say letters[0], clean.slice(0, 4)
+```
+Text cannot be opened with `text[0]`. A part is `text[0..4]`; for single letters make a list first with `chars()`.
+
+## Long texts
+
+A text on many lines stands between `"""`. The indentation of the closing quotes is taken away, and `{x}` works as usual.
+
+```kin
+start
+    name = "Ann"
+    say """
+        Dear {name},
+            thank you.
+        """
+```
+
+`r"""` keeps every letter as it is.
+
+## Bits
+
+`0xff` is a hexadecimal number, `0b1010` a binary one. `&` keeps the bits that both numbers have, `|` the bits of either, `^` those that differ, `~` turns all of them, `<<` and `>>` move them.
+
+```kin
+start
+    color = 0xff8800
+    say color >> 16, (color >> 8) & 0xff, color & 0xff
+```
+=== /decisions
+# Decisions
+## if
+```kin
+start
+    age = parse_int(ask("Your age: ")) ?? 0
+    if age >= 18
+        say "welcome"
+    else if age > 0
+        say "come back later"
+    else
+        say "that is not an age"
+```
+Comparisons are `== != < <= > >=`. Join them with `and`, `or`, `not`.
+
+One `=` gives a value, two `==` compare.
+
+## match
+When one value has many possible answers, `match` is shorter and clearer:
+```kin
+start
+    day = 6
+    match day
+        1..=5
+            say "work"
+        6, 7
+            say "weekend"
+        else
+            say "there is no such day"
+```
+- `1..=5` means from 1 to 5. `1..5` would stop before 5.
+- `6, 7` means either of them.
+- `else` is for everything that is left. Numbers and text always need it, so no value is ever forgotten.
+
+`match` is even better together with your own list of possibilities: see the page about kinds.
+=== /lists
+# Loops and lists
+## Repeating
+```kin
+start
+    each i in 0..3
+        say "round {i}"
+    left = 3
+    while left > 0
+        say "{left}..."
+        left -= 1
+    say "start!"
+```
+`0..3` counts 0, 1, 2. When you do not need the number, write `repeat 3`. `break` leaves a loop, `continue` goes to its next round.
+
+## Lists
+```kin
+start
+    shopping = ["tea", "bread"]
+    shopping.push("milk")
+    shopping[0] = "coffee"
+    each item in shopping
+        say "- {item}"
+    say shopping.len(), shopping.contains("milk")
+    last = shopping.pop() ?? "nothing"
+    say last, shopping
+```
+- The first place in a list has number 0.
+- All elements have the same type. A list of numbers is `[int]`, a list of texts `[text]`.
+- A new empty list needs its type: `names: [text] = []`.
+- Going outside the list stops the program with the line and the number, so nothing breaks quietly.
+
+## Doing something with every element
+```kin
+thing Product
+    name: text
+    price: num
+
+start
+    all = [Product(name: "tea", price: 9.5), Product(name: "bread", price: 4.0), Product(name: "milk", price: 3.2)]
+    all.sort(to(p) p.price)
+    cheap = all.filter(to(p) p.price < 5.0)
+    say cheap.map(to(p) p.name).join(", ")
+    say "together {all.map(to(p) p.price).sum():.2}"
+```
+| Method | Result |
+|---|---|
+| `xs.sort(to(x) x.price)` | puts the list in order, by what you say |
+| `xs.filter(to(x) x > 2)` | a new list with the elements that fit |
+| `xs.map(to(x) x * 2)` | a new list made from every element |
+| `xs.sum()`, `xs.min()`, `xs.max()` | one value from the whole list |
+
+`to(p) p.price` is a tiny function: it gets one element `p` and gives back its price.
+
+## Joining lists
+
+```kin
+start
+    xs = [1, 2] + [3]
+    xs += [4, 5]
+    say xs
+```
+=== /functions
+# Functions
+A function is a piece of a program with a name. You write it once and use it many times.
+```kin
+to with_tax(price: num, percent: num) -> num
+    give price * (1.0 + percent / 100.0)
+
+to greet(name: text)
+    say "Hi {name}"
+
+start
+    greet("Ola")
+    say "{with_tax(100.0, 23.0):.2}"
+```
+- Every parameter has a type: `price: num`.
+- `-> num` says what comes back. A function that gives nothing back leaves it out.
+
+## Changing what you were given
+A function gets copies. When it should change the original, both sides say `mut`, so nobody is surprised:
+```kin
+to add_twice(mut xs: [int], n: int)
+    xs.push(n)
+    xs.push(n)
+
+start
+    numbers = [1]
+    add_twice(mut numbers, 7)
+    say numbers
+```
+
+## A function as a value
+You can put a function into a variable, a list, a map or a thing, and give it to another function:
+```kin
+to plus(a: num, b: num) -> num
+    give a + b
+to times(a: num, b: num) -> num
+    give a * b
+
+to show(name: text, f: to(num, num) -> num)
+    say "6 {name} 7 = {f(6.0, 7.0)}"
+
+start
+    actions = {"+": plus, "*": times}
+    each name, f in actions
+        show(name, f)
+```
+
+A small function needs no name: `to(a) a * 2`. When Kinetica cannot know the type, say it: `to(a: num) a * 2.0`.
+
+## Functions that remember
+A function sees the variables around it. It keeps the values that they had when it was made:
+```kin
+to adder(n: int) -> to(int) -> int
+    give to(x) x + n
+
+start
+    add5 = adder(5)
+    say add5(1), add5(10)
+
+    steps = [add5, to(x) x * 2]
+    each step in steps
+        say step(3)
+    say steps[1](4)
+```
+It can read these variables but not change them.
+
+A longer one gets a name and stands inside of another function. It may call itself:
+```kin
+start
+    prices = {"tea": 3, "milk": 2}
+    to cost(what: text, count: int) -> int
+        if count == 0: give 0
+        give (prices.get(what) ?? 0) + cost(what, count - 1)
+    say cost("tea", 4)
+```
+
+## Values you may leave out
+```kin
+to box(width: int, height: int = 1, mark: text = "#")
+    each _ in 0..height
+        say mark.repeat(width)
+
+start
+    box(5)
+    box(5, 2)
+    box(3, mark: "*")
+```
+
+## More than one result
+```kin
+to divide(a: int, b: int) -> (int, int)
+    give a / b, a % b
+
+start
+    whole, rest = divide(17, 5)
+    say "{whole} and {rest} left"
+    whole, rest = rest, whole
+    say whole, rest
+```
+
+## Several files
+- `use shapes` at the top of a file reads `shapes.kin` from the same folder. Then you can call its functions.
+- `use lib/shapes` reads it from the folder `lib`, `use ../shapes` from the folder above.
+
+## Functions for any type
+
+A capital letter in the parameters stands for any type. Every call finds out what it is, and the compiler makes a separate fast function for it.
+
+```kin
+to keep(xs: [T], ok: to(T) -> flag) -> [T]
+    out: [T] = []
+    each x in xs
+        if ok(x)
+            out.push(x)
+    give out
+
+start
+    say keep([1, 2, 3], to(x) x > 1)
+    say keep(["a", "bb"], to(x) x.len() == 1)
+```
+
+If the body does something that a type cannot do, the error shows the line in the body and the types of the call.
+=== /maps
+# Maps
+A map finds a value by a key, like a dictionary: a word leads to its meaning.
+```kin
+start
+    stock = {"tea": 5, "milk": 2}
+    stock["bread"] = 7
+    stock["tea"] -= 1
+    say stock.get("sugar") ?? 0
+    if stock.contains("milk")
+        say "we have milk: {stock["milk"]}"
+    each name, count in stock
+        say "{name}: {count}"
+```
+- `stock.get("sugar")` may find nothing, so `?? 0` says what to use then.
+- `stock["sugar"]` on a missing key stops the program.
+- A key can be a `text`, `int`, `uint` or `flag`.
+- An empty map needs its types: `stock: {text: int} = {}`.
+
+## Counting words
+```kin
+start
+    count: {text: int} = {}
+    each word in "to be or not to be".split(" ")
+        count[word] = (count.get(word) ?? 0) + 1
+    say count
+```
+=== /things
+# Things: your own data
+A thing keeps values that belong together.
+```kin
+thing Task
+    title: text
+    done: flag
+    minutes: int
+
+to finish(mut t: Task)
+    t.done = true
+
+start
+    tasks = [Task(title: "write", done: false, minutes: 30), Task(title: "rest", done: false, minutes: 10)]
+    finish(mut tasks[0])
+    each t in tasks
+        mark = "[ ]"
+        if t.done
+            mark = "[x]"
+        say "{mark} {t.title}"
+    left = tasks.filter(to(t) not t.done).map(to(t) t.minutes).sum()
+    say "{left} minutes left"
+```
+- You create one with all its fields named: `Task(title: "write", ...)`.
+- `b = a` makes a copy. Changing `b` leaves `a` as it was.
+- A field may have a value of its own: `done: flag = false`. Then you can leave it out.
+
+## What a thing can do
+You write ordinary functions. When the first parameter is your thing, you can also call the function with a dot:
+```kin
+thing Account
+    owner: text
+    money: num = 0.0
+
+to pay(mut a: Account, how_much: num)
+    a.money += how_much
+
+to about(a: Account) -> text
+    give "{a.owner} has {a.money:.2}"
+
+start
+    ola = Account(owner: "Ola")
+    ola.pay(20.0)
+    say ola.about()
+```
+There are no classes, and there is nothing to inherit. `ola.pay(20.0)` is a shorter way to write `pay(mut ola, 20.0)`.
+=== /kinds
+# Kinds and match
+A kind is a list of the only possibilities. An order is new, or sent, or cancelled, and nothing else.
+```kin
+kind Order
+    New
+    Sent(day: text)
+    Cancelled(why: text)
+
+to describe(o: Order) -> text
+    match o
+        New
+            give "we are packing it"
+        Sent(day)
+            give "it left on {day}"
+        Cancelled(why)
+            give "cancelled: {why}"
+
+start
+    orders = [Order.New, Sent("Monday"), Cancelled("too late")]
+    each o in orders
+        say describe(o)
+```
+- Every case is on its own line. A case can carry values, like the day.
+- `match` looks which case it is and gives you the values.
+- **If you forget a case, `kin check` tells you which one.** When you add a case next month, it shows every place that has to change.
+
+Why not simply use the text `"sent"`? Because `"snet"` is also a text, and nobody would notice.
+
+`Order.New` is the full name of a case. `New` alone is enough when only one kind has it, or when the type is clear.
+
+## Cases inside cases
+```kin
+kind Calc
+    Number(value: num)
+    Add(a: Calc, b: Calc)
+    Times(a: Calc, b: Calc)
+
+to result(c: Calc) -> num
+    match c
+        Number(v)
+            give v
+        Add(a, b)
+            give result(a) + result(b)
+        Times(a, b)
+            give result(a) * result(b)
+
+start
+    say result(Add(Number(2.0), Times(Number(3.0), Number(4.0))))
+```
+=== /missing
+# Values that may be missing
+Text may not be a number, a file may not exist, a list may be empty. Then the type has a question mark: `int?` is a number or `none`.
+
+Kinetica does not let you use such a value before you say what happens without it.
+```kin
+start
+    text = ask "How many? "
+    count = parse_int(text) ?? 1
+    say "I take {count}"
+
+    if let n = parse_int(text)
+        say "you wrote the number {n}"
+    else
+        say "`{text}` is not a number"
+```
+- `value ?? 1` means: the value, or 1 when it is missing.
+- `if let n = value` runs its block only when there is a value, and calls it `n`.
+
+## Files
+```kin
+start
+    if not write_file("note.txt", "buy tea\nbuy milk\n")
+        say "cannot write here"
+        give
+    if let text = read_file("note.txt")
+        each line in text.lines()
+            say "* {line}"
+    else
+        say "the file is gone"
+```
+| Function | What it does |
+|---|---|
+| `read_file(path)` | the text of a file, or `none` |
+| `write_file(path, text)` | writes a file, `false` when it fails |
+| `append_file(path, text)` | adds to the end |
+| `list_dir(path)` | what is in a folder |
+| `copy_file(from, to)` | copies a file |
+| `read_bytes(path)`, `write_bytes(path, bytes)` | files that are not text, as numbers from 0 to 255 |
+| `file_exists(path)`, `delete_file(path)`, `rename_file(from, to)`, `make_dir(path)` | the rest |
+
+## Pass it on with `?`
+Often a function cannot do anything without the value. Then `?` ends it, and it gives `none` too:
+```kin
+to total(path: text) -> int?
+    sum = 0
+    each line in read_file(path)?.lines()
+        sum += parse_int(line)?
+    give sum
+
+start
+    if let n = total("prices.txt")
+        say "together {n}"
+    else
+        say "no total: {error()}"
+```
+- The function must be able to give `none`, so its result has a question mark: `int?`.
+- In `start` a `?` without a value stops the program and prints the line and the reason.
+- When `-`, `(` or `[` comes after it, put brackets round it: `(parse_int(a)?) - 1`.
+
+## Why did it fail?
+`error()` tells the reason of the last failure:
+```kin
+start
+    if read_file("nothing.txt") == none
+        say error()
+```
+=== /programs
+# Windows, websites, 3D
+All of this is built in. Try the examples with `kin run`, and read more with the topic in the last column.
+
+| You want | Example | Topic |
+|---|---|---|
+| an app for a window or the terminal, with buttons and lists | `examples/todo.kin` | kui |
+| a website | `examples/website.kin` | web, web.look |
+| a server for other programs (API) | | web.server |
+| a 3D world or game | `examples/planets.kin` | world |
+| a 2D game or your own drawing in a window | `examples/icons.kin` | draw, draw.window |
+| a terminal program that places every letter itself | `examples/files.kin` | kui.grid |
+
+## An app in a few lines
+```kin
+start
+    kui.open("Counter", 320, 200)
+    n = 0
+    while kui.show()
+        kui.title("Clicked {n} times")
+        if kui.button("Click me")
+            n += 1
+```
+The loop runs again for every picture. `kui.button` draws the button and says whether it was just clicked.
+
+## A website, without HTML
+```kin
+to visit()
+    count = 0
+    while web.show()
+        web.title("Hello")
+        web.text("This page is written in Kinetica.")
+        if web.button("Like")
+            count += 1
+        web.text("You clicked {count} times.")
+
+start
+    if not web.run(8080, visit)
+        say "port 8080 is busy"
+```
+`visit` runs once for every visitor, so `count` is their own number. The parts have the same names as those of an app. The browser gets HTML in the end, because it knows nothing else, but Kinetica writes it.
+
+This documentation is such a website too: `docs/site.kin`. `web.write` turns a site into one file that any host can serve.
+
+Parts can move, without any extra code for it: between `web.motion("rise 500 each 80 over lift")` and `web.end()` they rise one after another and lift under the mouse.
+
+## 3D
+```kin
+start
+    world.open("My world")
+    world.add("floor 12 #2f6b3a", 0, 0, 0)
+    box = world.add("box 1.5 red", -2, 0, 0)
+    ball = world.add("ball 0.7 blue shine 0.6", 2, 0, 0)
+    ball.jump(2, 1200)
+    while world.show()
+        if box.clicked
+            box.go(0, 0, 3, 800)
+        if box.hits(ball)
+            box.color("orange")
+```
+You add a solid once and it stays. `jump`, `spin`, `go`, `follow` and `join` move it on their own. The mouse turns the camera, the wheel comes nearer, and light and shadows are ready.
+
+## All processor cores
+```kin
+to work(n: int) -> int
+    sum = 0
+    each i in 0..n
+        sum += i % 7
+    give sum
+
+start
+    say parallel(work, [1000000, 2000000, 3000000])
+```
+
+## In the background
+`bg` before a call starts it and goes on at once:
+```kin
+to work(n: int) -> int
+    sum = 0
+    each i in 0..n
+        sum += i % 7
+    give sum
+
+start
+    task = bg work(50000000)
+    say "I can do something else now"
+    say "result: {task.wait}"
+
+    many = [100, 200, 300].map(bg work(it))
+    say many.map(it.wait)
+```
+- `task.done` says whether it is ready, `task.wait` waits and gives the result.
+- The task gets copies of its values, so two tasks can never spoil something for each other.
+- A list of tasks has the type `[bg int]`; tasks that give nothing are `bg`.
+- When the program ends, its tasks end too.
+=== /terminal
+# The terminal, for you and for AI
+`terminal/terminal.exe` is our own terminal, written in Kinetica. It understands Kinetica code and has commands of its own. Commands of Windows, such as `dir` or `ipconfig`, do not exist in it; when you type one, it tells you the Kinetica one.
+
+A line starts with the folder you are in. The wave `~` is blue, and turns red after a command that failed.
+```
+C:\Kinetic ~ go examples
+C:\Kinetic\examples ~ 2 + 2
+4
+C:\Kinetic\examples ~ go E:\My games
+E:\My games ~ show | find .txt
+```
+The name of a folder alone, such as `E:\My games`, goes there too. You may also type `/` instead of `\`.
+
+`terminal.exe` is a program with its own window. Start it with a double click; no other terminal is needed.
+
+Tasks in the background: our terminal shows them behind the button next to "minimize". In Windows Terminal the tab says how many run, and they are listed under the line where you type.
+
+## Your own icons
+`icon(paths, "x")` in a line of text and `kui.icon(...)` in a full-screen program show an icon as high as one line; the program may ask for more lines. They are real pictures in our terminal and in Windows Terminal from version 1.22. `kui.paint` shows drawings and photos the same way. See `examples/todo_terminal.kin` and `kin learn icons`.
+
+`Ctrl+Shift+F` looks for a word in everything that was printed.
+
+| Command | What it does |
+|---|---|
+| `go games`, `go back`, `up` | changes the folder |
+| `show`, `show notes.txt` | what is in the folder, the text of a file |
+| `clear` | an empty screen; `Ctrl+L` does the same |
+| `add games` | makes a folder |
+| `copy a.txt`, `move a.txt games` | makes a second one, puts it somewhere else |
+| `name a.txt b.txt`, `bin a.txt` | gives it another name, puts it into the recycle bin |
+| `find hello`, `find hello a.txt` | lines with this text in all files here, or in one |
+| `files photo`, `size` | files with this word in their name, how much room everything takes |
+| `open a.pdf`, `open .` | opens it in its program, opens the folder in a window |
+| `programs`, `end notepad` | what runs on the computer, ends it |
+| `net`, `net example.com` | your address in the network, does that computer answer |
+| `get https://a.com/b.zip b.zip` | fetches a file from the internet |
+| `now`, `info`, `set` | the time, the computer, variables for programs |
+| `run game.kin` | runs a program |
+| `bg npm run dev` | starts something and lets it run in the background |
+| `bg` | what is running |
+| `wait 1`, `wait 5s` | waits for bg 1, waits five seconds |
+| `out 1`, `out 1 error` | what bg 1 printed, only the lines with that word |
+| `stop 1` | ends bg 1 |
+
+Signs between commands: `show | find kin` gives what one prints to the next, `find error > list.txt` writes it to a file, `check a.kin && run a.kin` runs the second when the first is fine.
+
+## Your programs
+Nothing from Windows works by itself. You decide what belongs here, once:
+```
+C:\Kinetic ~ git status
+`git` is not added here; type: link git
+C:\Kinetic ~ link git python npm
+C:\Kinetic ~ link notes = E:\My notes\notes.exe
+C:\Kinetic ~ links
+C:\Kinetic ~ unlink python
+```
+`link NAME = FILE OR COMMAND` works for every file and every command, also one of Windows.
+
+## Your own start.bat, in Kinetica
+A line that starts with `$` runs a command. The rest of the program is ordinary Kinetica, so it can ask, decide and repeat:
+```kin
+start
+    say "Starting..."
+    if not file_exists("node_modules")
+        $ npm install
+    port = ask "Port: "
+    $ set PORT={port}
+    $ npm run dev
+```
+- A command that fails stops the program and names the line.
+- `kin run start.kinx` runs it, `kin build start.kinx` makes `start.exe`.
+- After `kin install` a double click runs `.kinx` files. The window stays open until you press Enter, so you can read what happened. A `.kin` file opens in the editor.
+
+## For AI agents
+An agent uses one command instead of bash and PowerShell:
+```
+kin do "git status"
+kin do "npm test"
+kin bg "npm run dev"
+kin out 1 error
+```
+- The output has no colors, no repeated lines and at most 60 lines, so it costs few tokens. The rest can be searched with `out`.
+- The exit code stays the same as that of the command.
+- It never hangs: after 100 seconds the command goes on in the background, and the agent gets its number.
+- A mistake gives one line, never a help text.
+- `$x = 3; $x * 2`, `dir | findstr a` and Kinetica code all work in the same place.
+
+`kin learn "what I build"` gives a model only the page it needs. `kin hook` checks every file that an agent changes; `kin learn agents` shows how to connect it. The whole guide in one file is `llms.txt`.
+=== /data
+# Data: JSON, internet, dates, patterns
+## JSON
+Programs and websites give each other data as JSON. You describe the data as a thing, and Kinetica fills it in:
+```kin
+thing Song
+    title: text
+    minutes: num
+    tags: [text]
+
+start
+    text = json.write([Song(title: "Blue", minutes: 3.5, tags: ["calm"])])
+    say text
+    songs: [Song]? = json.read(text)
+    if let list = songs
+        say list[0].title
+    else
+        say error()
+```
+- A field that is missing in the text becomes empty: `0`, `""`, `false`, `[]`.
+- A field of a wrong type gives `none`, and `error()` says which one: `JSON [0].minutes: expected a number, got "x"`.
+- One value without a thing: `json.get(text, "0.title")`.
+
+## The internet
+```kin
+start
+    if let page = web.get("https://example.com")
+        say "{page.len()} letters"
+    else
+        say error()
+```
+| Function | What it does |
+|---|---|
+| `web.get(url)` | the text at this address, or `none` |
+| `web.download(url, path)` | puts it into a file |
+| `web.ask(method, url, headers, body)` | sends data; the answer has `status` and `text` |
+
+## Dates
+A moment is a number of seconds. You turn it into text and back:
+```kin
+start
+    now = time.now()
+    say time.text(now, "Day, DD Month YYYY, hh:mm")
+    say time.text(time.add(now, 2, "weeks"), "YYYY-MM-DD")
+    if let day = time.read("24.12.2030", "DD.MM.YYYY")
+        say "{(day - now) / 86400} days left"
+```
+
+## Patterns
+A pattern describes what a text looks like. `\d` is a digit, `\w` a letter, `+` means one or more:
+```kin
+start
+    text = "Call 600 100 200 or write to ann@mail.com"
+    say text.find_all(r"\d+")
+    say text.replace_all(r"\w+@[\w.]+", "(hidden)")
+    say "00-950".fits(r"\d\d-\d{3}")
+```
+Write patterns as `r"..."`. All signs: `kin learn pattern`.
+=== /tests
+# Tests: does it still work?
+A test checks your functions. You run all of them after every change, and you know at once what broke.
+```kin
+to initials(name: text) -> text
+    give name.split(" ").map(to(w) w.slice(0, 1).upper()).join("")
+
+test "takes the first letters"
+    expect initials("ann lee") == "AL"
+    expect initials("bo") == "B"
+
+start
+    say initials("ola nowak")
+```
+- `kin test main.kin` runs them and prints `OK 1 tests`.
+- When something is wrong, it says where, what you expected and what came out.
+- `kin run` and `kin build` leave tests out, so they cost nothing.
+=== /python
+# Coming from Python
+## The same thing in both
+| Python | Kinetica |
+|---|---|
+| `def f(n):` | `to f(n: int) -> int` |
+| `if x > 0:` | `if x > 0` |
+| `elif` | `else if` |
+| `range(10)` | `0..10` |
+| `len(xs)` | `xs.len()` |
+| `xs.append(x)` | `xs.push(x)` |
+| `[f(x) for x in xs if x > 2]` | `xs.filter(to(x) x > 2).map(f)` |
+| `sorted(xs, key=lambda p: p.price)` | `xs.sort(to(p) p.price)` |
+| `sum(xs)`, `max(xs)` | `xs.sum()`, `xs.max()` |
+| `f"{name}: {price:.2f}"` | `"{name}: {price:.2}"` |
+| `d.get(k, 0)` | `d.get(k) ?? 0` |
+| `for k, v in d.items():` | `each k, v in d` |
+| `class` with data | `thing` |
+| `class Color(Enum)` | `kind Color` |
+| `match x: case 1:` | `match x`, then `1` |
+| `return a, b`, `x, y = f()` | the same, with `-> (int, text)` |
+| `def f(a, b=1):` | `to f(a: int, b: int = 1)` |
+| `self.name`, `task.finish()` | `t.name`, `task.finish()` |
+| `json.loads`, `json.dumps` | `x: T? = json.read(text)`, `json.write(x)` |
+| `re.findall(r"\d+", s)` | `s.find_all(r"\d+")` |
+| `requests.get(url).text` | `web.get(url)` |
+| `datetime.now().strftime(...)` | `time.text(time.now(), "DD.MM.YYYY")` |
+| `assert`, `pytest` | `expect`, `kin test` |
+| `None` | `none`, only where the type has `?` |
+| `try` / `except` | `if let`, `??`, `f()?` |
+| `multiprocessing` | `parallel(f, xs)`, `bg f(x)` |
+| `pip install` | not needed for windows, websites, 3D |
+| `pyinstaller` | `kin build` |
+
+## What Kinetica does better
+- Mistakes are found before the program runs, with a repair where possible.
+- A program is one small `.exe`. The other person installs nothing.
+- Speed close to C++ and Rust in our tests, without a second language for the slow parts.
+- Windows, websites, 3D and terminal programs without choosing a library.
+
+## What Python can do and Kinetica cannot yet
+Kinetica is young. Not everything that works in Python works here. This list is honest and will get shorter.
+
+| Missing | What you can do now |
+|---|---|
+| XML | patterns |
+| time zones other than your own | add the hours yourself |
+| changing single dots of a picture | `draw.picture` shows it, `draw` paints over it, `draw.save` keeps it |
+| sound | nothing yet |
+| a function that changes the variables around it (`nonlocal`) | it can read them; give back the new value |
+| tuples as values in lists and maps | a thing |
+| exact decimals | count money in cents, as `int` |
+| a debugger, support in editors | `kin check`, `kin test`, `say` |
+| the 500,000 packages of Python, such as numpy or pytorch | start a Python program with `process.run` |
+| Linux and Mac | only Windows for now |
+=== /library
+# Library, databases and packages
+Many functions are always there. More of them wait in modules: write `use` at the top.
+```kin
+use lists
+use stats
+
+start
+    words = "to be or not to be".split(" ")
+    say words.tally()
+    say mean([1.0, 2.0, 6.0])
+```
+| Module | What is in it |
+|---|---|
+| `lists` | groups, counting, pieces, shuffling, combinations, a queue by importance |
+| `maths` | primes, factors, angles, numbers in other bases |
+| `stats` | mean, median, deviation, correlation |
+| `texts` | wrapping, tables, slugs, how different two texts are |
+| `csv` | tables of spreadsheets, settings files |
+| `folders` | all files in a folder, zip |
+| `matrix` | multiplying matrices, solving equations |
+| `big` | whole numbers of any size |
+
+All functions: `kin learn library`.
+
+## A database
+A database is one file. Inside works SQLite, which is a part of Windows, so there is nothing to install.
+```kin
+start
+    b = db.open("people.db") ?? -1
+    if b < 0
+        say error()
+        exit(1)
+    db.run(b, "create table if not exists people (name text, age integer)", [])
+    db.run(b, "insert into people values (?, ?)", ["Ann", "30"])
+    each row in db.rows(b, "select name, age from people where age > ?", ["20"]) ?? []
+        say row[0], row[1]
+    db.close(b)
+```
+Always give values through `?`. Then nobody can change the command by writing something strange into a field.
+Rows become things with `db.json` and `json.read`: `kin learn db`. A whole program: `examples/expenses.kin`.
+
+## Packages
+A package is a folder with Kinetica files that somebody else can use:
+```
+kin add ../shapes
+kin add https://github.com/NAME/PROJECT
+```
+Then write `use shapes`. The files lie in the folder `packages`, and `packages.txt` remembers where they came from. `kin add` alone brings back what is missing, `kin remove shapes` takes one away.
+A package is a program of another person. Read it before you run it.
+=== /short
+# Short and readable
+A program can be written with fewer signs. It means exactly the same, and an AI model pays for every sign it reads or writes, so this is the form it should use. You can turn one into the other at any time.
+
+| Command | What it does |
+|---|---|
+| `kin short main.kin` | shows the program with the fewest signs |
+| `kin nice main.kin` | shows it easy to read |
+| `kin short main.kin -w` | writes it to the file; the same for `nice` |
+
+Comments stay. If the result were a different program, you would get an error and not the program.
+
+## The same thing, shorter
+
+| Short | Long |
+|---|---|
+| `if x < 0: give 0` | `if x < 0` and `give 0` on the next line |
+| `x > 0 ? "yes" : "no"` | `if` and `else` in four lines |
+| `s[2..5]`, `s[2..]`, `s[..5]` | `s.slice(2, 5)` and so on |
+| `xs.len`, `s.upper` | `xs.len()`, `s.upper()` |
+| `xs.empty` | `xs.len() == 0` |
+| `key is "up" or "w"` | `key == "up" or key == "w"` |
+| `key is not "up" or "w"` | `not (key == "up" or key == "w")` |
+| `xs.filter(it > 2)` | `xs.filter(to(x) x > 2)` |
+| `Point(x, y)` | `Point(x: x, y: y)` |
+| `thing Point(x: int, y: int = 0)` | a line for every field |
+| `kind Color(Red, Mix(a: int))` | a line for every case |
+
+```kin
+thing Point(x: int, y: int = 0)
+
+to sign(n: int) -> text
+    if n < 0: give "minus"
+    give n > 0 ? "plus" : "zero"
+
+start
+    x = 3
+    xs = [4, 1, 3]
+    say Point(x), sign(-2), sign(0)
+    say xs.len, xs[1..], xs.filter(it > 2), "kinetica"[..3]
+    word = "up"
+    if word is "up" or "down": say "a direction"
+```
+
+- After `:` comes one action. Two actions need a block below, without `:`.
+- An `else` after a one-line `if` stands on the next line.
+- `it` is the value that the function gets. Inside another `filter` or `map` it is the value of the inner one.
+- One space is enough for a block, and signs need no spaces round them: `x=a*2`.
+
+## One function at a time
+
+| Command | What it does |
+|---|---|
+| `kin read main.kin` | the list of what is in the file |
+| `kin read main.kin total` | shows the function `total` |
+| `kin edit main.kin` | puts the functions you give as input in the place of the old ones, adds new ones, and checks the file |
+| `kin edit main.kin drop total` | takes `total` out |
+
+If the new function has a mistake in its writing, the file stays as it was.
+=== /ref/basics
+# basics: program structure, variables, control flow
+```kin
+const LIMIT=3
+
+start
+ name=ask "Name: " # text; a new name creates a variable
+ count:uint=0 # a type is optional
+ while count<3:count+=1
+ if name=="" or name=="?":say "no name"
+ else if name.len>20:say "long name"
+ else:say "Hi {name}, {count} {1.0 / 3:.2}"
+ each i in 0..LIMIT # 0 1 2; `0..=3` includes 3
+  if i==1:continue
+  say i,i*2
+ repeat 2 # when the number of the round does not matter
+  say "again"
+```
+A variable lives in its block: give it a value before `if` to use it after.
+Integers never wrap: overflow, division by zero and bad indexes stop the program with a position.
+`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt.
+=== /ref/bg
+# bg: work while the screen goes on: commands, AI models, searching files
+Nothing here waits. `start` gives a number; ask for its new text once in every frame. Any number of them can run.
+```kin
+start
+ ids=["one","two","three"].map(to(name) bg.run("echo {name}"))
+ texts=ids.map(to(id)"")
+ each frame in 0..500
+  each i in 0..ids.len:texts[i]+=bg.read(ids[i]) # what is new, or ""
+  if not ids.any(to(id) bg.running(id)):break
+  sleep(10) # an app draws here instead
+ say texts.map(to(t) t.trim)
+```
+bg.run(command) -> int                      a command of the system shell; its output and errors
+bg.ask("POST", url, headers, body) -> int   like `web.ask`; the answer comes in parts, for models that stream
+bg.find(folder, word) -> int                all files with a word, any case; lines `path\tline\tcolumn\ttext`; skips .git, node_modules and such
+bg.read(id) -> text     bg.running(id) -> flag   false when it ended and all is read
+bg.code(id) -> int      exit code, HTTP status (0: no connection) or number of lines found; -1 until known
+bg.stop(id)             ends it and all that it started; tasks also end with the program
+A program that needs keys or a screen: `process.start`. Your own function: `t = bg work(x)`, `t.done`, `t.wait`: `kin learn parallel`.
+=== /ref/chat
+# chat: a talk with an AI model in kui: messages, steps, a prompt, status
+```kin
+start
+ talk=["Hello! Ask **anything**."]
+ typed=""
+ kui.terminal("Chat")
+ while kui.show()
+  each i in 0..talk.len:kui.bubble(["Kinetica","You"][i%2],talk[i])
+  kui.steps("edit","Changed main.kin +2 -1",["- old","+ new"],false)
+  typed=kui.prompt("Ask anything",typed) # always at the bottom, grows with its text
+  kui.status("**model** one","ctrl+q close")
+  if kui.sent() # enter; shift+enter is a new line
+   talk.push(typed)
+   talk.push("You wrote `{typed}`")
+   typed=""
+```
+kui.bubble(who, text)   kui.markdown(text): both know **bold**, `code`, # titles, - lists, 1. lists, ``` blocks and ```diff
+kui.steps(name, title, lines, running) -> flag: one line that opens with a click; true when open
+kui.prompt(hint, text) -> text   kui.sent() -> flag   kui.status(left, right)   kui.picture(file, wide) -> flag: 0 is its own width
+Longer than the screen it stays at the end; the wheel goes up. Let the model write while it draws: `kin learn bg`. Looks: `kin learn style`.
+=== /ref/cli
+# cli: options of a program: --port 80, --web, --help
+```kin
+start
+ cli.about("Shows a folder as a page")
+ port=parse_int(cli.option("port p","8787","port of the page"))??8787
+ web=cli.on("web","open the browser")
+ files=cli.rest() # all that is left; call it last
+ say port,web,files
+```
+`kin run main.kin --port 80 --web notes` prints `80 true ["notes"]`. Also `--port=80` and `-p 80`.
+cli.option(names, value, help) -> text   the value when it is not given; several names with spaces between
+cli.on(names, help) -> flag
+cli.rest() -> [text]   answers `--help`, and stops with exit code 2 at an option that you did not name; `--` ends the options
+Your own command in the Kinetica terminal: `link NAME = main.kin`, then `NAME --port 80`. `links` shows them, `unlink NAME` removes one. PATH of Windows stays as it is.
+=== /ref/commands
+# commands: programs like start.bat, lines with `$`
+A line that starts with `$ ` runs a command of cmd, as it stands. It writes to the same window, and you can answer its questions.
+```kin
+start
+ say "Starting..."
+ if not file_exists("node_modules")
+  $ npm install
+ port=3000
+ each name in ["api","web"]
+  $ echo {name} on port {port}
+ $ cd app
+ $ set MODE=test
+ $ npm run dev
+```
+`{x}` puts a value in; `{{` and `}}` are plain braces. `$ cd` and `$ set` stay in force for the lines after them.
+A command that fails stops the program and names the line: `R10 start.kinx:4:9 exit 1: npm install`. When a failure is fine, or you need the output: `text = process.run("git status")`, then `process.code()`.
+Call the file `start.kinx`: after `kin install` a double click runs it and keeps the window open, like `kin open start.kinx`. A `.kin` file opens in the editor instead. The language is the same. `kin run start.kinx` runs it, `kin build start.kinx` makes `start.exe`.
+=== /ref/data
+# data: JSON, dates and time
+```kin
+thing User(name:text,age:int,tags:[text])
+
+start
+ text=json.write([User(name:"Ann",age:30,tags:[])])
+ users:[User]?=json.read(text) # the type says what to read
+ if let us=users:say us[0].name
+ else:say error() # JSON [0].age: expected a whole number, got "x"
+ reply="\{\"user\": \{\"names\": [\"Ann\", \"Bo\"]\}\}"
+ say json.get(reply,"user.names.1")??"-",json.items(reply,"user.names")
+ now=time.now()
+ say time.text(now,"Day, DD Month YYYY hh:mm:ss")
+ due=time.add(now,2,"weeks")
+ if let day=time.read("24.12.2026","DD.MM.YYYY")
+  say (day-now)/86400,"days",due>day,time.part(day,"weekday")
+```
+json.write(any value) -> text   json.read(text) -> T?: a missing field is 0, "", false or [], a wrong type gives `none`; unknown fields are ignored
+json.get(text, path) -> text? one value without a thing, "" is the whole   json.items(text, path) -> [text] each item of a list, as JSON; a text without quotes
+A file that cannot be read may still be repaired: `rename_file(path, path + ".bad")` before you save over it.
+A time is an `int`: seconds since 1970. Everything is shown and read in the time zone of the computer.
+time.now()   time.text(t, format) -> text   time.read(text, format) -> int?   format: YYYY MM DD hh mm ss Month Day
+time.add(t, n, unit) -> int: seconds minutes hours days weeks months years; n may be negative
+time.part(t, what) -> int: year month day hour minute second weekday (Monday is 1) yearday
+error() -> text: why the last built-in function gave `none` or false (files, web, json, time).
+=== /ref/db
+# db: databases (SQLite), checksums, codes, network connections
+```kin
+thing Person(id:int,name:text,age:int,member:flag)
+
+start
+ db_id=db.open("people.db")??-1 # a file; ":memory:" is gone at the end
+ if db_id<0
+  say error()
+  exit(1)
+ db.run(db_id,"create table if not exists people (id integer primary key, name text, age integer, member flag)",[])
+ if not db.run(db_id,"insert into people (name, age, member) values (?, ?, ?)",["Ann","30","1"])
+  say error()
+ people:[Person]?=json.read(db.json(db_id,"select * from people where age > ? order by name",["20"]))
+ each p in people??[]:say p.id,p.name,p.member
+ say db.value(db_id,"select count(*) from people",[])??"0"
+ db.close(db_id)
+```
+Values always go in through `?`, never into the text of the command: so nobody can break it. They are given as text; the column makes numbers of them.
+db.open(path) -> int?   db.run(id, sql, values) -> flag; several commands with `;` are fine   db.rows(id, sql, values) -> [[text]]?   db.value(...) -> text?: the first one
+db.json(id, sql, values) -> text for json.read into things; `flag` columns give true and false   db.columns(id, sql) -> [text]   db.last_id(id)   db.changes(id)   db.close(id)
+Many changes are 100 times faster between `begin` and `commit`.
+hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens
+base64(bytes) -> text   from_base64(s) -> [int]?   `base64(s.bytes())`, `bytes_text(b)`   from_url(s) undoes web.url
+net.open(host, port) -> int?   net.listen(port) -> int? on this computer   net.accept(id) -> int? waits   net.send(id, text) -> flag   net.line(id) -> text?: `none` at the end   net.close(id). For the web use `kin learn web`.
+=== /ref/draw
+# draw: your own svg icons, shapes, curves and text; saves svg and png
+There are no ready icons: make each one as a function. The paths are the text of `d` in SVG, in a square of 24 units; lines are 2 wide with round ends.
+```kin
+to keyboard(x:num,y:num,size:num,color:text)
+ draw.icon(x,y,size,color,["M2 8a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2l0 -8","M6 10l0 .01",  # a dot
+  "M10 14l4 .01",])
+
+to star(x:num,y:num,size:num) # filled, or with several colors
+ draw.push() # remember the position
+ draw.shift(x,y)
+ draw.scale(size/24.0)
+ draw.path("M12 2l3.1 6.3l6.9 1l-5 4.9l1.2 6.8l-6.2 -3.2l-6.2 3.2l1.2 -6.8l-5 -4.9l6.9 -1z")
+ draw.fill("yellow to orange") # from top to bottom
+ draw.pop() # back to the old position
+
+start
+ draw.canvas(24,24,10) # w, h, pixels per unit
+ keyboard(0.0,0.0,24.0,"blue")
+ say draw.look(48) # the picture as letters: check your icon
+ say draw.save("keyboard.svg"),draw.save("keyboard.png")
+```
+To copy an SVG icon, take every `d="..."`, without the empty frame `M0 0h24v24H0z`. `kin check` finds mistakes in paths.
+draw.clear(color)   draw.rect(x, y, w, h, color)   draw.round(x, y, w, h, corner, color)
+draw.circle(x, y, r, color)   draw.line(x1, y1, x2, y2, width, color)
+Path by hand: draw.start(x, y) to(x, y) curve(x1, y1, x2, y2, x, y) close(), then fill(color) or stroke(width, color)
+draw.text(x, y, text, size, style)   x, y is the top left corner; style: "bold italic mono red"
+draw.picture(x, y, w, h, "photo.jpg") -> flag   png, jpg, gif, bmp; w or h 0: as it is; false if it cannot be read
+draw.font("Consolas") -> flag: another font for `mono`, "" the usual one; false if it is not installed
+draw.text_width(text, size, style)   draw.text_height(size, style)   draw.snap(x) -> num: the nearest edge of a screen dot, for areas without a seam
+draw.turn(degrees) clockwise around the current 0, 0; use it after `shift`
+Plain numbers and int are fine for all sizes.
+Colors: black red green yellow blue magenta cyan white gray orange pink purple brown bright_red ... none, "#rrggbb", "#rrggbbaa" (aa: 00 clear, ff solid).
+In a window: `kin learn draw.window`. In a terminal: small icons `kin learn icons`, a large picture `kui.paint(x, y, w, h)`.
+=== /ref/draw_window
+# draw.window: a real window for `draw`, with mouse and keys; clipboard
+Draw the whole frame every time with `kin learn draw`, then `show`.
+```kin
+to button(x:num,y:num,label:text)->flag
+ over=draw.mouse_x()>=x and draw.mouse_x()<x+120.0 and draw.mouse_y()>=y and draw.mouse_y()<y+36.0
+ color="blue"
+ if over:color="bright_blue"
+ draw.round(x,y,120,36,8,color)
+ draw.text(x+16.0,y+8.0,label,15,"bold white")
+ give over and draw.clicked()
+
+start
+ draw.open("Hello",640,400) # title, width, height
+ x=40.0
+ goal=40.0
+ while draw.show() # shows the frame; false after closing
+  key=draw.key() # "" when nothing was pressed
+  if key=="esc":break
+  if draw.held("right") # true as long as the key is down
+   goal+=5.0
+  animate x to goal over 200 # glides, a bit in every frame
+  draw.clear("#1e1e2e")
+  draw.circle(x,200,20,"orange")
+  if button(40.0,40.0,"Move"):goal+=100.0
+```
+`show` comes first in the loop: it also reads the keys and the mouse for the next frame.
+draw.width() height() -> num   the user can resize the window, so ask in every frame
+draw.mouse_x() mouse_y() -> num   clicked() pressed() -> flag   wheel() -> num, up is positive
+draw.right_clicked() -> flag   draw.pointer("text")   also "arrow", "hand", "wait"
+Your own title bar: `draw.open_bare(title, w, h)`, then in every frame `draw.drag_area(x, y, w, h)` for the part that moves the window, and your buttons call draw.minimize() maximize() close(). maximized() -> flag
+draw.title(text)   draw.focused() -> flag   draw.quit()
+clipboard.get() -> text   clipboard.set(text) -> flag
+Keys: `a` `A` ` ` up down left right enter esc tab backspace delete home end pageup pagedown insert f1 ctrl+c shift+tab ctrl+shift+v. One key per call: use `while` to read all.
+Test without a window, one step per frame:
+KIN_WINDOW="640x400 wait20 a @100,60 look save:a.png q" kin run main.kin
+`@x,y` clicks, `press:x,y move:x,y up:x,y right:x,y wheel:1` move the mouse, `hold:right` and `release:right` hold a key, `look` prints the frame as letters, `save:` writes it, `close` closes the window, `sleep:500` waits in real time for another program.
+=== /ref/editor
+# editor: parts for big kui apps: panels, a field for code, search windows, menus, tabs, a terminal
+After `kui.terminal(title)`, or `kui.window(title, w, h)`: the same look in a window of its own.
+```kin
+start
+ code="start\n    say 1\n"
+ old=code
+ kui.terminal("Editor")
+ while kui.show()
+  do=kui.commands(["Save  ctrl+s","Find a file  ctrl+p","Quit"])
+  if do==1:kui.pop("files") # opens what has this name
+  else if do==2:break
+  kui.columns("main",[240,0]) # panels side by side; 0 takes the rest
+  kui.pane("FILES")
+  kui.text("main.kin")
+  kui.end()
+  kui.pane("")
+  kui.mark("main.kin",2,"E204 a message at line 2")
+  code=kui.code("main.kin",code,"kin",0) # h 0: all that is left
+  kui.end()
+  kui.end()
+  pick=kui.palette("files","Open a file",["main.kin","notes.md  detail"])
+  if pick>=0:kui.message("chosen {pick}")
+  kui.status("line {kui.line_at("main.kin")}","ctrl+k all commands")
+```
+Panels: kui.columns(name, sizes)  kui.stack(name, sizes) (one above another), in them a kui.pane(title) for each size. Each until kui.end(). Borders move with the mouse, a panel scrolls.
+These give the number of the line chosen in this frame, else -1. Two spaces: a detail or keys on the right, `-`: a line.
+kui.commands(items): the keys work, ctrl+k opens a search   kui.menu(label, items)   kui.context(name, items): right click on the part before
+kui.palette(name, hint, items): search   kui.results(name, hint, items): you search by kui.typed(name)   kui.confirm(name, text, buttons)
+kui.question(name, text, start) -> text?   All but `commands`, `menu`, `context` open with kui.pop(name).
+kui.key("ctrl+s") -> flag   kui.focus(name)   kui.tip(text): on the part before
+kui.files(names, at) -> int: tabs with ×; then kui.closed() -> int
+Code: kui.code(name, text, language or file, h) -> text: colors, undo, ctrl+f, ctrl+h, ctrl+space, ctrl+/, alt+up
+kui.mark(name, line, text or "+" "~" "-"), kui.suggest(name, items) before it   kui.word(name)   kui.picked(name)   kui.insert(name, text)
+kui.line_at(name)   kui.column_at(name)   kui.go(name, line, column)   kui.changes(name, old, new, language, h): a diff
+kui.shell(name, command, h) -> flag: a terminal, "" is cmd   kui.send(name, text)
+Styles: pane "pane head" split tab palette tip editor "editor chosen" number select found keyword string comment digit function type shell.
+A whole editor: examples/editor.kin.
+=== /ref/files
+# files: files, directories, arguments
+```kin
+start
+ path=join_path(current_dir(),"notes.txt")
+ if not write_file(path,"one\ntwo\n")
+  say "cannot write"
+  exit(1)
+ append_file(path,"three\n")
+ if let text=read_file(path):say text.lines.len
+ if let entries=list_dir(current_dir())
+  each e in entries # directories first
+   if not e.is_dir:say "{e.name} {e.size}"
+ delete_file(path)
+ say args(),file_exists(path),parent_dir(path)
+```
+`DirEntry` has `name: text`, `is_dir: flag`, `size: int`. Also `make_dir(p)`, `rename_file(from, to)`, `copy_file(from, to)` (never overwrite); all give `flag`. `file_size(p)`, `file_time(p) -> int?`. Any file as bytes 0..255: `read_bytes(p) -> [int]?`, `write_bytes(p, bytes) -> flag`. `error()` tells why something failed. `delete_file` also removes an empty directory.
+program_path() -> text   the file of this program   delete_folder(path) -> flag   with all in it, into the recycle bin   diff(old, new) -> [text]   lines of two texts with `  `, `- ` or `+ ` in front
+=== /ref/functions
+# functions: every built-in function
+say a, b, ...   ask(prompt) -> text   exit(code)   args() -> [text]
+text(x)  int(x)  uint(x)  num(x)   parse_int(s) -> int?   parse_num(s) -> num?
+abs(x)  min(a, b)  max(a, b)   sqrt(num)  floor(num)  pow(num, num) -> num
+sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own names may replace these
+random(from, to) -> int, both ends included   clock() -> num in ms   sleep(ms)
+parallel(f, xs, more...) -> [result], on all cores; `t = bg f(x)`, `t.wait`: `kin learn parallel`
+A function is a value too: `f = double`, a parameter `f: to(int) -> int`, a thing field `action: to()`; call it as `f(3)`. It cannot change its arguments. `to(x) x * 2` is a function without a name; `to(x: int) x * 2` where the type is not known. Where a function of one value is needed, `it * 2` is enough. A function can stand in lists, maps and things: `fs[0](3)`, `m["add"](1, 2)`, and be a result: `to adder(n: int) -> to(int) -> int`. It sees the variables around it, with the values they had when it was made, and cannot change them. A longer one stands inside of a function: `to add(x: int) -> int` and its block; it may call itself.
+Any type: a capital letter, `to keep(xs: [T], ok: to(T) -> flag) -> [T]`, `to change(xs: [T], f: to(T) -> R) -> [R]`. Each call finds out what T is; what the body does must work for it.
+Bits of int and uint: `a & b`  `a | b`  `a ^ b`  `~a`  `a << n`  `a >> n`, also `&=`, `<<=`. `num_bits(x)`, `bits_num(n)`: the bits of a num. Numbers: 0xff  0b1010  1_000_000
+Windows and drawing: `kin learn draw`, `kin learn draw.window`. Other programs: `kin learn process`.
+Default values and names: `to box(w: int, h: int = 1)`, then `box(3)` or `box(h: 2, w: 3)`.
+Methods: `x.f(a)` is `f(x, a)` for any function of yours whose first parameter has the type of x; with `mut` it changes x.
+Several results: `to f() -> (int, text)`, `give 1, "a"`, `n, s = f()`; `_` leaves one out. Swap: `a, b = b, a`.
+Files: `kin learn files`. Text and list methods: `kin learn text`, `kin learn lists`.
+=== /ref/habits
+# habits: what to write instead of Python, Rust or JavaScript
+| Write | Not |
+|---|---|
+| `if x > 0` and an indented block, or `if x > 0: give 1` | `{ }`, `:` with a block below |
+| `x = 1`, later `x += 1` | `let x`, `var x`, `mut x = 1`, `x++` |
+| `to f(n: int) -> text` | `def`, `function`, a parameter without a type |
+| `add(mut xs)` when the function changes `xs` | `&mut xs`, or expecting it to change by itself |
+| `none`, `maybe ?? 0`, `if let x = maybe` | `null`, `None`, `unwrap()`, `try` |
+| `each i in 0..xs.len()` | `range(len(xs))`, `enumerate(xs)` |
+| `each key, value in m` | `m.items()` |
+| `xs.len`, `s.upper`, `xs.empty` | `len(xs)`, `s.length`, `xs.len() == 0` |
+| `xs.push(x)` | `xs.append(x)` |
+| `s.trim`, `s.contains("a")` | `strip()`, `"a" in s` |
+| `key is "up" or "w"`, `is not` | `key == "up" or key == "w"`, `key in ("up", "w")` |
+| `s[..3]`, `s[2..]`, `s.chars[i]` | `s[:3]`, `s[i]` |
+| `"{name}: {price:.2}"` | `f"..."`, `+ str(x)`, `format()` |
+| `num(n) / 2.0` | `n / 2.0` with an integer variable `n` |
+| `a and b`, `not a` | `&&`, `!a` |
+| `Point(x: 1.0, y: 2.0)`, `Point(x, y)` from variables x and y | `Point(1.0, 2.0)`, `new Point` |
+| `to move(mut p: Point)`, called `p.move()` | `class`, `self` |
+| `a, b = f()`, `-> (int, text)` | `tuple`, `Tuple[int, str]` |
+| `x: Config? = json.read(text)` | `json.loads(text)` |
+| `a > b ? a : b` | `a if a > b else b` |
+| `xs.filter(it > 2).map(f)` | `[f(x) for x in xs if x > 2]` |
+| `xs.sort(it.price)`, `xs.sum` | `sorted(xs, key=lambda p: p.price)`, `sum(xs)` |
+| `match x` with indented cases and `else` | `case`, `_`, `=>`, `switch` |
+| `kind Color` with a case on each line | `class Color(Enum)`, text like `"red"` |
+| `read_file(path)` gives `text?`: check it | `open(path)`, exceptions |
+
+`b = a` copies lists, maps and things; changing `b` leaves `a` alone.
+=== /ref/hook
+# agents: connecting an AI coding tool, running commands from it
+`kin hook` reads the tool's JSON on input, checks the edited `.kin` file, prints nothing when it is fine and exits with 2 and the errors when it is not. For Claude Code, in `.claude/settings.json`:
+
+{"hooks": {"PostToolUse": [{"matcher": "Write|Edit", "hooks": [{"type": "command", "command": "kin hook"}]}]}}
+
+`kin do COMMAND` replaces bash and PowerShell: any command of cmd, PowerShell or Kinetica, or several lines with `kin do -`. Output is cleaned and at most 60 lines, the exit code is kept, and only an error is printed, never a help text.
+After 100 seconds (`-t N` changes it) it returns and the command goes on as a bg:
+kin bg npm run dev   start; gives 1    kin wait 1    wait for it; prints only what is new
+kin out 1 error      lines with a word kin stop 1    end it and all that it started     kin bg
+
+`kin edit FILE` with one function as input replaces that function (or adds it) and prints `OK` or errors: no need to send the whole file. `kin edit FILE drop NAME` removes it, `kin read FILE [NAME]` shows it. `kin short FILE -w` writes a program with the fewest tokens, `kin nice FILE` shows it to a person.
+
+An agent that sees the model's output as it arrives can send it to `kin live --stream FILE`: errors come back while the text is still being written.
+=== /ref/icons
+# icons: your own small icons in a terminal, as large as you say
+An icon is one line high, like a letter, and two cells wide, which makes a square. Never use blocks, braille or `kui.paint` for icons: they need many cells. Write SVG paths in a square of 24 units:
+```kin
+const TRASH=["M4 7h16","M9 7v-3h6v3","M6 7l1 13h10l1 -13","M10 11v5","M14 11v5"]
+const DONE=["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z","M8 12l3 3l5 -6"]
+
+start
+ say icon(DONE,"x")+" finished" # in a line of text
+ each line in icon(TRASH,"d",size:3).lines # 3 lines high, 6 cells wide
+  say line+" text next to it"
+ kui.grid("Icons")
+ while kui.next_key()==""
+  kui.icon(2,1,1,"green",DONE,"x") # x, y, lines, style, paths, instead
+  kui.put(5,1,"finished","") # 2 cells and a space
+  kui.icon(2,3,4,"red on #202020",TRASH,"d") # larger: 4 lines, 8 cells
+  kui.show()
+ kui.close()
+```
+The last text (`"x"`) stands there when a terminal shows no pictures.
+Pictures work in the Kinetica terminal and in Windows Terminal from version 1.22. Look at your screen: `KIN_SCREEN="80x24 wait2 save:a.png" kin run main.kin` makes a picture of it.
+Useful: plus `M12 5v14` `M5 12h14`; cross `M6 6l12 12` `M18 6l-12 12`; check `M5 12l5 5l9 -10`; circle `M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z`; pencil `M4 20h4l11 -11l-4 -4l-11 11z` `M13 7l4 4`.
+Whole example: `examples/todo_terminal.kin`.
+=== /ref/kinds
+# kinds: one of several cases, and `match`
+```kin
+kind Order(New,Sent(day:text,boxes:int),Cancelled)
+
+to words(o:Order)->text
+ match o
+  New:give "packing"
+  Sent(day,n) # names for the values, in order
+   give "{n} boxes, {day}"
+  Cancelled:give "cancelled"
+
+start
+ orders=[Order.New,Sent(day:"Monday",boxes:2)]
+ each o in orders:say words(o),o==New
+ match orders.len # also int, uint, text, flag
+  0:say "none"
+  1,2:say "few"
+  3..10:say "some"
+  else:say "many"
+```
+A `match` on a kind needs every case or `else`; the checker names the missing ones. Numbers and text always need `else`. `match` is a statement, not a value. On one line: `kind Color(Red, Green, Mix(a: int))`; a case with one action: `Red: give 1`. A case may hold its own kind: `Add(a: Expr, b: Expr)`.
+=== /ref/kui
+# kui: apps in the terminal or in a window from ready parts: buttons, fields, lists, tables, tabs
+Parts go from top to bottom. A part takes the present value and gives back the new one, so keep it: `name = kui.input("Name", name)`.
+```kin
+start
+ todos=["buy milk","call Ann"]
+ text=""
+ chosen=0
+ dark=true
+ kui.open("Todo",640,420)
+ while kui.show() # draws a frame; false when the window is closed
+  if dark:kui.theme("dark")
+  else:kui.theme("light")
+  kui.side(170) # a column on the left, until `end`
+  kui.title("Todo")
+  dark=kui.toggle("Dark",dark)
+  kui.end()
+  kui.row() # next to each other, until `end`
+  text=kui.input("What to do",text)
+  if kui.button("Add") and text!=""
+   todos.push(text)
+   text=""
+   kui.message("Added") # shown at the bottom for 3 seconds
+  kui.end()
+  chosen=kui.list("todos",todos,chosen,200)
+  if kui.button("Remove") and chosen<todos.len:todos.remove(chosen)
+```
+kui.open(title, w, h)   kui.show() -> flag   kui.close()   kui.theme("dark" or "light")   kui.accent(color)
+kui.title(text)   kui.text(text)   kui.space(h)   kui.line()   kui.progress(0.5)   kui.message(text)
+kui.button(label) -> flag   kui.link(label) -> flag: true in the frame of the click
+kui.input(label, text) -> text   kui.area(label, text, lines) -> text
+kui.check(label, on) -> flag   kui.toggle(label, on) -> flag   kui.slider(label, value, from, to) -> num
+kui.choose(label, options, chosen) -> int   kui.tabs(names, chosen) -> int
+kui.list(name, items, chosen, h) -> int   kui.table(name, headers, rows, chosen, h) -> int
+kui.tree(name, lines, chosen, h) -> int: two spaces before a line for every step inward   kui.chart([num], h)
+kui.row()   kui.card()   kui.side(w)   kui.box(style)   each until kui.end()
+Colors, round corners: `kin learn style`. Panels, code, menus, search: `kin learn editor`. Talks with AI, markdown, pictures: `kin learn chat`.
+In the terminal: `kui.terminal(title)` instead of `kui.open`; all parts stay the same. ctrl+q closes it.
+Two parts of one kind need different labels. Tab moves between parts. All of `draw` works too. Letters by their place: `kin learn kui.grid`.
+Test without a window: KIN_WINDOW="640x420 wait3 @300,40 t e a wait2 save:a.png close" kin run main.kin
+=== /ref/kui_grid
+# kui.grid: every letter of the terminal by its place: games, animation, own tables
+Apps with buttons and fields are easier with ready parts: `kin learn kui`. Here you draw the whole frame yourself, then `show`.
+```kin
+start
+ items=[["tea","2.50"],["milk","1.25"]]
+ selected=0
+ wide=0.0
+ kui.grid("Shop")
+ while true
+  w=kui.width()
+  h=kui.height()
+  animate wide to num(w) over 300 # num; moves a bit in every frame
+  kui.frame("Shop",0,0,int(wide),h-1,true) # title, x, y, w, h, active
+  kui.cells("items",2,1,int(wide)-4,h-3,["Name","Price"],items,selected)
+  kui.put(1,h-1,"up/down choose, q quit","dim")
+  kui.show() # draws, waits for the next frame
+  key=kui.next_key() # "" when nothing was pressed
+  if key=="q":break
+  if key=="down":selected=min(selected+1,items.len-1)
+  if key=="up":selected=max(selected-1,0)
+  if kui.clicked()
+   row=kui.row_at("items",kui.mouse_x(),kui.mouse_y())
+   if row>=0:selected=row
+ kui.close()
+```
+Keys: `a` `A` ` ` up down left right enter esc tab shift+tab backspace delete home end pageup pagedown f1 ctrl+s wheelup wheeldown. ctrl+c always quits.
+Styles: `bold dim underline reverse`, a color, `on` a color: `"bold yellow on blue"`, `"#ff8800"`. Colors: black red green yellow blue magenta cyan white gray bright_red ...
+Icons as small as a letter: `kui.icon(x, y, 1, "red", paths, "d")`, `kin learn icons`. More: `kin learn kui.grid.more`.
+=== /ref/kui_grid_more
+# kui.grid.more: progress, text input, colors, animation details, testing
+kui.fill(x, y, w, h, style)          a colored area
+kui.bar(x, y, w, part)          part is 0.0 to 1.0
+kui.spinner() -> text                 a turning symbol, while something loads
+text = kui.edit(text, key)           applies a key press to typed text
+animate x to target over ms             x is an num variable, field or element; write it inside the frame loop
+kui.ease(name, target, ms) -> num    glides to target; starts at 0; a new target starts a new move
+kui.cells(name, x, y, w, h, headers, rows, selected)   scrolls by itself; rows is [[text]]; -1 selects nothing
+kui.paint(x, y, w, h)              shows what you drew with `draw` (`kin learn draw`), also a file with `draw.picture`; in full quality while it does not move. Not for icons: `kui.icon`
+Test without a terminal: set KIN_SCREEN to a size and keys, one per frame:
+KIN_SCREEN="80x24 down down wait20 print q" kin run main.kin
+`save:a.png` makes a picture of the screen, `print` writes the frame as text, `colors` also shows colored empty cells as letters, `waitN` lets N frames pass, `space` is the space key, `@10,5` clicks.
+=== /ref/library
+# library: modules inside of kin, `use lists`, and packages of others, `kin add`
+```kin
+use lists
+use stats
+
+start
+ words="to be or not to be".split(" ")
+ say words.tally(),words.group(to(w) w.len)
+ say mean([1.0,2.0,6.0]),[3,1,2].sorted(to(x) x),[1,2,3].reduce(0,to(sum,x) sum+x)
+```
+Functions of a module are used as `tally(xs)`, `xs.tally()` or `lists.tally(xs)`.
+lists: reduce(xs, first, f) group(xs, key) tally pieces(xs, n) neighbors(xs, n) flat take skip sorted(xs, by) reversed common(a, b) union without smallest(xs, by) largest swap shuffled pick -> T? steps(from, to, by) choices(xs, n) orders place_in(sorted, x) -> int?; the smallest first: queue_add(mut q, x, by) queue_next(mut q, by) -> T? with by giving num
+maths: PI E gcd lcm factorial ways(n, k) is_prime primes(n) factors wrap(n, size) clamp(x, low, high) between(a, b, part) hypot degrees radians asin acos log2 log10 in_base(n, base) -> text from_base(s, base) -> int?
+stats, for [num]: mean median percentile(xs, p) variance deviation most_common correlation(xs, ys) line_through(xs, ys) -> (slope, height)
+texts: capital title_case wrapped(s, width) -> [text] centered(s, width) indented(s, n) slug edit_distance(a, b) text_table(rows)
+csv: read_csv(text, ",") -> [[text]] write_csv(rows, ",") read_ini(text) -> {text: {text: text}}
+folders: all_files(folder) -> [text] files_ending(folder, ".kin") folder_size file_name file_kind zip_folder(folder, zip) unzip(zip, folder)
+matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [num]?
+big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
+Packages: `kin add FOLDER`, `kin add https://github.com/NAME/PROJECT` or `kin add NAME/PROJECT`, then `use project`. They lie in `packages`, `packages.txt` keeps the versions, `kin add` alone brings back what is missing, `kin remove NAME`. A package is a folder with NAME.kin. It is a program of somebody else: read it before you run it.
+=== /ref/lists
+# lists: [T]
+```kin
+start
+ xs=[3,1,2]
+ names:[text]=[]
+ grid=[[0;10];5] # 5 rows of 10 zeros
+ grid[2][3]=7
+ xs.push(4)
+ xs[0]=9
+ last=xs.pop()??0 # pop gives T?
+ first=xs.remove(0) # by index
+ xs.insert(0,5)
+ xs.sort() # numbers or text
+ xs.sort(-it) # by a value; things: it.name
+ big=xs.filter(it>2) # `it` is the element; `to(x) x > 2` is the same
+ names=xs.map("no. {it}") # also the name of a function: xs.map(double)
+ say big,names.join(", "),xs.sum,xs.max()??0,xs.min()??0
+ say xs.any(it>2),xs.all(it>0),xs.count(it>2)
+ say xs.find(it>2)??0,xs.first??0,xs.last??0,xs.index(5)??-1 # each gives T?
+ xs=xs.unique # without the second of equal ones
+ xs.reverse()
+ say xs.len,xs.contains(5),xs[..2],last,first
+ each x in xs:say x
+ while let x=xs.pop():say x
+ say names.empty,xs[1..3],xs[2..] # parts of a list; also of a text
+```
+For lookups by key use a map: `kin learn maps`. There are no comprehensions: use `filter` and `map`.
+`a + b` joins two lists into a new one; `xs += ys` adds all of ys to xs.
+=== /ref/maps
+# maps: {K: V}, values found by a key
+```kin
+start
+ ages={"Ola":30,"Jan":25}
+ counts:{text:int}={} # an empty map needs a type
+ each w in "a b a".split(" "):counts[w]=(counts.get(w)??0)+1
+ ages["Ewa"]=41 # adds or replaces
+ say ages["Ola"] # stops the program if the key is missing
+ if let a=ages.get("Jan") # get gives V?
+  say a
+ each name,age in ages # in the order of insertion
+  say "{name}: {age}"
+ old=ages.remove("Ola") # V?
+ say ages.len,ages.contains("Ola"),old??0
+ names=ages.keys # [K]; ages.values() is [V]
+ names.sort()
+ say names
+ groups:{text:[int]}={}
+ if not groups.contains("x"):groups["x"]=[]
+ groups["x"].push(1)
+ ages.clear()
+```
+Keys: text, int, uint or flag. For a set use `{text: flag}`.
+=== /ref/modules
+# modules: a program in several files
+`use shapes` at the top of a file reads `shapes.kin` from the same directory. Its functions, things and constants can then be used as `area(s)` or `shapes.area(s)`, `shapes.Shape`.
+`use lib/shapes` reads it from a folder, `use ../shapes` from the one above; the name is `shapes` in both.
+Names must be unique in the whole program. `main` of an imported file is ignored, so a module can have one for trying it out. Files may import each other.
+Ready modules and packages: `kin learn library`.
+`kin check main.kin` checks every imported file too.
+=== /ref/optional
+# optional: values that may be missing (T?)
+```kin
+to half(n:int)->int?
+ if n%2!=0:give none
+ give n/2
+
+start
+ n=parse_int("42")??0 # default
+ if let h=half(n):say "half is {h}"
+ else:say "odd"
+ if half(3)==none:say "no half"
+```
+`x = f()?` takes the value; when there is none, the function ends and gives `none`, so it must give a `T?`. In `start` the program stops with the reason.
+```kin
+to sum(path:text)->int?
+ n=0
+ each l in read_file(path)?.lines:n+=parse_int(l)?
+ give n
+
+start
+ say sum("no.txt")??0,error()
+```
+Put `?` in brackets when `-`, `(` or `[` follows: `(f()?) - 1`. Not in the function of `map`, `filter`.
+There are no exceptions. A function that can fail returns `T?`, or a `text?` with the error text, or both: `-> (int, text)`. After a built-in function `error()` tells the reason.
+=== /ref/parallel
+# parallel: use all processor cores
+```kin
+to count(n:int,step:int)->int
+ sum=0
+ each i in 0..n:sum+=i%step
+ give sum
+
+start
+ sums=parallel(count,[1000,2000,3000],7) # count(1000, 7), count(2000, 7), ...
+ say sums # in the order of the list
+```
+The function gets one element of the list and then the other arguments. It cannot have `mut` parameters, draw on the screen or read input. There are no locks and no shared state: combine the results afterwards. Worth it when one call takes over 0.01 ms. A function as a value works too: `parallel(to(x) x * n, xs)`.
+
+`bg` starts one call and goes on. The task has the type `bg T`:
+```kin
+to load(name:text)->int?
+ give read_file(name)?.len
+
+start
+ t=bg load("a.txt")
+ all:[bg int?]=["b","c"].map(bg load(it))
+ if not t.done:say "still busy"
+ say t.wait??0, all.map(it.wait) # wait gives the result, as often as you ask
+```
+The task works with copies of its values. When the program ends, tasks end too: `t.wait` first. Same limits: no screen, no input. In an app ask `t.done` once in every frame. Commands and AI models: `kin learn bg`.
+=== /ref/pattern
+# pattern: find and replace with regular expressions
+```kin
+start
+ s="Ann <ann@mail.com>, Bo <bo@x.org>"
+ say s.find_all(r"\w+@[\w.]+") # ["ann@mail.com", "bo@x.org"]
+ if let g=s.groups(r"(\w+)@(\w+)\.com") # the first match
+  say g[0],g[1],g[2] # ann@mail.com ann mail
+ say s.replace_all(r"<(\w+)@.*?>","[$1]") # Ann [ann], Bo [bo]
+ say "2026-05-01".fits(r"\d{4}-\d\d-\d\d") # the whole text: true
+```
+`r"..."` is text without escapes and without `{x}`; only `\"` is a quote in it. Always write patterns this way.
+`.` any letter   `\d` digit   `\w` letter, digit, _   `\s` space   `\D \W \S` the opposite   `[a-z_]` `[^,]` one of, none of
+`* + ? {2} {1,3}` repeat, `*?` as few as possible   `a|b` or   `( )` group   `(?: )` without a group   `^ $` start and end of the text   `\b` edge of a word   `(?i)` at the start: ignore case
+No pattern is slow, however odd the text. A wrong pattern is error E232, with the place.
+For plain text use `contains`, `find`, `replace`, `split`.
+=== /ref/process
+# process: run other programs, wait for them or talk to them
+```kin
+start
+ text=process.run("git --version") # waits; everything it wrote, errors too
+ if process.code()==0 # result of the last `run`
+  say text.trim
+ id=process.start("cmd /c echo hello",80,25)??-1 # none if it cannot start
+ out=""
+ while process.running(id)
+  out+=process.read(id) # new text or ""; never waits
+  sleep(10)
+ sleep(50)
+ out+=process.read(id) # the last part
+ say out.contains("hello")
+ process.stop(id)
+```
+`run` uses the system shell, so `|`, `>` and `&&` work. It gives no input to the program.
+`start(command, columns, rows)` gives the program a terminal of its own, so also full-screen programs work. Its text contains terminal codes such as `\e[31m`.
+process.write(id, text)   types into the program: "\r" is enter, "\u{3}" is ctrl+c
+process.resize(id, columns, rows)
+env(name) -> text?   set_env(name, value)   environment variables; programs that start later get them
+`stop` also closes a program that still runs. An unknown id does nothing.
+=== /ref/style
+# style: colors, round corners, borders and sizes of the parts of kui
+The parts look good without any style. The same words work in the terminal and in a window.
+```kin
+start
+ kui.style("page","#e6edf3 on #0d1117 accent #58a6ff") # letters on background
+ kui.style("button","bold white on #21262d round 20") # all buttons
+ kui.style("button Send","white on #1f6feb to #8957e5") # only this one: a color that changes
+ kui.style("button over","on #30363d") # under the mouse
+ kui.style("bubble You","on #1f3a5f wide 400 right")
+ kui.terminal("Styles")
+ while kui.show()
+  kui.box("on #161b22 border #30363d round 20 pad 20") # a box with its own style
+  kui.title("Hello")
+  kui.end()
+  if kui.button("Send"):kui.message("Sent")
+```
+Words: COLOR   on COLOR   to COLOR   border COLOR   flat (no border)   hidden   shown   floating   accent COLOR   bold   plain   left   center   right   round N   pad N   gap N (empty around a box)   wide N   high N
+A terminal app has no line at the top; `kui.style("bar", "shown")` adds one with the title. ctrl+q closes.
+Sizes are points: in a terminal a letter is 10 wide and 20 high.
+`kui.box("floating wide 400 on #222222 round 20 pad 20")` lies in the middle above everything; only its round shape covers. Draw it last, while it is open.
+Parts: page bar title text weak link button input list head (of a table) card tabs check slider progress chart scroll line bubble name steps prompt status code plus minus menu message
+In check, slider and progress the color is the part that is on, `on COLOR` the rest: `kui.style("slider", "orange on #333333")`.
+States after the name: over (mouse), focus (keys), chosen: `button over`, `input focus`, `list chosen`, `tabs over`, `menu chosen`, `link over`, `check over`, `steps over`.
+=== /ref/terminal
+# terminal: how the Kinetica terminal is made and how to change it
+It is a Kinetica program in `terminal/`; build it with `kin build terminal/main.kin -o terminal/terminal.exe`.
+main.kin    window, tabs, menu, mouse, copying. `PROFILES` is the list of programs in the menu
+look.kin    the page with the settings (ctrl+,): `SCHEMES` of colors, `FONTS`, cursor, the shortcut in the Start menu
+grid.kin    the cells, and the codes that programs send (`feed`); colors are in `NAMES`, `FRONT`, `BACK`
+keys.kin    what a program gets for a key (`bytes`)
+icons.kin   all icons; add a function with `draw.icon`
+The first tab is the Kinetica shell (`kin` without arguments): it runs Kinetica code, `kin` commands without `kin`, and its own commands. Commands of Windows, cmd and PowerShell do not exist in it.
+Its own short commands: `go FOLDER` (`go back`, `go` alone: home), `up`, `show` (names and sizes, `show FILE`: its text), `add FOLDER`, `copy FILE [PLACE]`, `move FILE PLACE`, `name FILE NEW`, `bin FILE` (recycle bin), `find TEXT [PLACE]`, `files NAME`, `size`, `open FILE`, `run FILE`, `clear`. Computer: `programs`, `end NAME`, `net [ADDRESS]`, `get ADDRESS [FILE]`, `now`, `info`, `set [NAME = VALUE]`. Between them: `show | find a > b.txt`. Background: `bg COMMAND`, `bg`, `wait N`, `out N [WORD]`, `stop N`, `wait 5s`. Other programs are added once: `link git python`, `link NAME = FILE OR COMMAND`, `links`, `unlink NAME`. `kin do` for agents still runs everything.
+Icons in text and in full-screen programs: `kin learn icons`.
+`terminal.exe COMMAND` runs a command in the first tab. Keys: ctrl+shift+t new tab, ctrl+shift+w close, ctrl+tab next, ctrl+c copies selected text, ctrl+v pastes, ctrl+= and ctrl+- size, ctrl+, settings; tabs are moved with the mouse, ctrl+shift+f find (F3 next), ctrl+shift+k or `clear` an empty page.
+Test without a window (a program needs real time, so use `sleep`):
+KIN_WINDOW="1115x628 wait3 sleep:2000 wait3 l s enter sleep:900 wait3 save:a.png close" terminal/terminal.exe
+=== /ref/test
+# test: checking that code works
+```kin
+to add(a:int,b:int)->int:give a+b
+
+test "adds"
+ expect add(2,2)==4
+ expect add(-1,1)==0
+
+start:say add(1,2)
+```
+`kin test main.kin` runs every test, also of imported files; `kin test main.kin adds` those with this word; `kin test` those of all files in the folder. It prints `OK 1 tests`, or only what failed:
+FAILED adds
+  T01 main.kin:5:5 expected 4, got 5
+A test ends at its first failure, others go on. `run` and `build` leave tests out.
+`expect` takes any flag; with `== != < <= > >=` it shows both values. The value you want stands on the right.
+=== /ref/text
+# text: working with text
+```kin
+start
+ s="Ala ma kota"
+ say "{s} has {s.len()} letters, pi is {3.14159:.2}, {{braces}}"
+ each word in s.split(" "):say word.upper.pad_right(8)+"|"
+ say s[..3],s.find("ma")??-1,s.replace("kota","psa")
+ if s.contains("ma") and s.starts_with("Ala"):say ["a","b"].join(", ")
+ out=""
+ each c in s.chars # each c is a text
+  out=c+out
+ say out
+```
+Also: `count(part) find_last(part) is_digits() is_letters() trim_start() trim_end()`, `lower trim lines ends_with repeat(n) pad_left(n) columns()` (width in a terminal). Escapes: `\n \t \" \\ \{ \u{1f600}`. `ord("a")` is 97, `chr(97)` is "a". `s.bytes()` is [int], `bytes_text(v)` is text?. A `"{"` alone is a plain brace.
+Text has no `s[i]`. A parser or scanner makes a list once, `cs = s.chars()`, and then uses `cs[i]` and `cs.len()`. Compare characters as text: `c >= "0" and c <= "9"`.
+Many lines, without the indentation of the closing quotes; `r"""` takes them as they are, without `{x}`:
+```kin
+start
+ name="Ann"
+ say """
+        Dear {name},
+            "quotes" are fine here.
+        """
+```
+A part is `s[2..5]`, `s[2..]` or `s[..5]`, the same as `s.slice(2, 5)`; ends that are too far are cut to the text.
+=== /ref/things
+# things: your own data, and changing it in functions
+```kin
+thing Task(title:text,done:flag,parent:Task?)
+
+to finish(mut t:Task):t.done=true
+
+start
+ a=Task(title:"write",done:false,parent:none)
+ b=a # a copy
+ b.parent=a
+ finish(mut b)
+ tasks=[a,b]
+ finish(mut tasks[0])
+ tasks[1].title="check"
+ say tasks[0].done,a.done,b==a
+ say b
+```
+`b.finish()` is the same as `finish(mut b)`: a method is a function whose first parameter has this type. On one line: `thing Point(x: int, y: int = 0)`. `Point(x, y)` takes the variables x and y. A field may have a default value: `tags: [text] = []`. Loop variables are read-only: to change elements, use `each i in 0..tasks.len()` and `tasks[i]`.
+=== /ref/web
+# web: websites from ready parts, without HTML
+`web.run` calls your function once for every visitor, on a thread of its own: its variables belong to that visitor. Parts work like those of `kui`.
+```kin
+to visit()
+ text=""
+ while web.show() # draws the page again after everything that happens
+  web.side() # menu on the left, until `end`
+  web.link("Home","/")
+  web.link("About","/about")
+  web.end()
+  if web.path()=="/about"
+   web.title("About")
+   web.text("Made with `Kinetica`, **no HTML**.")
+   continue
+  web.title("Shopping")
+  web.row() # next to each other, until `end`
+  text=web.input("What",text)
+  if web.button("Add") and text!=""
+   shared.push("list",text) # seen by all visitors
+   text=""
+   web.message("Added")
+  web.end()
+  each item in shared.list("list")
+   web.card()
+   web.text(item)
+   if web.button("Remove"):shared.remove("list",item)
+   web.end()
+
+start
+ shared.file("list.txt") # keeps the shared values
+ if not web.run(8080,visit):say "port 8080 is busy"
+```
+web.title(t) heading(t) text(t) note(t) code(t, "kin") line() space(h) list([text]) table([text], [[text]]) progress(0.5)
+web.link(t, "/path" or "https://...") image("a.png", width; 0: as it is) file(t, path) a download, icon(size, color, paths) as draw.icon
+web.button(t) -> flag   web.ask(label, text) password(label, text) area(label, text, lines) -> text
+web.check(label, on) toggle(label, on) -> flag   slider(label, x, from, to) -> num   choose(label, [text], i) tabs([text], i) -> int
+web.search(label): finds among the links below it   web.html(t): your own HTML, only if you must
+Until web.end(): web.row() card() side() columns(n), where each card is one cell. web.wide(): use the whole width
+web.theme("dark" or "light", else as the system) accent(color) back(color) name(title of the tab) message(t)
+web.path() -> text   web.go("/path")   web.refresh(seconds): again without a click, to show what others did
+web.keep(name, text), web.kept(name) -> text: remembered by this browser, visible to its owner: no secrets
+shared.get(name) -> text  set(name, text)  add(name, n) -> int  push(name, text)  list(name) -> [text]  remove(name, text) -> flag
+web.run(port, f) only this computer, web.run_all(port, f) the whole network; false if the port is busy
+web.write("site.html", f) -> flag: all pages that links reach in one file, for any host; buttons do nothing there
+Test without a browser: KIN_WEB="/ ; input What=milk ; click Add ; /about" kin run main.kin   (second `Remove`: click Remove~2)
+Animations, boxes, colors, pictures: `kin learn web.look`. An API, your own HTML, or data from other sites: `kin learn web.server`.
+=== /ref/web_look
+# web.look: animations, boxes, colors and drawings of a website
+```kin
+to wave(ahead:num,color:text)
+ each i in 0..=60
+  x=num(i)*4.0
+  y=60.0-40.0*sin((num(i)*6.0+ahead)*0.0174533)
+  if i==0:draw.start(x,y)
+  else:draw.to(x,y)
+ draw.stroke(6,color)
+
+to visit()
+ while web.show()
+  web.wide()
+  web.style("page","#e8eaf0 on #0b0d12 accent #6ba1ff") # letters on background
+  web.style("button","bold white on #2563eb to #7c3aed round 20") # a color that changes
+  web.motion("draw 1500 float") # until `end`: the lines draw themselves, then it floats
+  draw.canvas(240,120,1)
+  wave(0.0,"white")
+  wave(90.0,"#3b82f6")
+  web.drawing(320) # what `draw` made, 320 wide; 0: as it is
+  web.end()
+  web.motion("rise blur 700 each 120") # its parts come one after another
+  web.title("Kinetica")
+  web.text("Fast and small.")
+  if web.button("Start"):web.go("/start")
+  web.end()
+  web.motion("rise 500 each 80 over lift") # when they are scrolled into view
+  web.columns(3)
+  each t in ["One","Two","Three"]
+   web.card()
+   web.heading(t)
+   web.end()
+  web.end()
+  web.end()
+
+start:web.run(8080,visit)
+```
+web.motion(words), until `web.end()`. Appearing, also several together: fade rise fall left right grow blur draw (lines of icons and drawings)
+ then a number: milliseconds. `wait 300` before it starts, `each 80` between one part and the next
+ Under the mouse: `over lift`, `over grow`, `over glow`. Without an end: `float` `pulse` `spin` `flow` (light runs along lines), then milliseconds for one round
+ Changing to another page glides by itself. People who switched animations off in their system see none.
+web.box(style), until `web.end()`: `web.box("center on #161b22 to #1f2937 round 20 pad 40")`
+web.style(part, style): the words of `kin learn style`, as in `kui`. Parts: page title text weak link button input list head card tabs check slider progress line code menu message; `button over`, `button Send` for one
+web.drawing(width): each visitor has a picture of their own, so draw it in every round
+Blocks of `web.code` have a button that copies them.
+=== /ref/web_server
+# web.server: APIs, answers in your own HTML, asking other sites (websites from ready parts: `web`)
+Call `web.next()` in a loop: it waits for one request and makes it the current one; false means the server was closed. Answer it with one `web.send` `web.send_text` `web.send_json` `web.send_file` or `web.redirect`. A request left without an answer gets 404.
+```kin
+start
+ if not web.open(8080) # 127.0.0.1 only; web.open_all(8080) lets others in
+  say "port is busy"
+  give
+ say "open http://127.0.0.1:8080"
+ while web.next()
+  if web.path()=="/":web.send(web.page("Home","<h1>Hello</h1><p><a href=\"/item/3\">item 3</a></p>"))
+  else if web.match("/item/:id") # the path without the query
+   id=web.part("id")
+   web.send(web.page("Item","<h1>Item {web.escape(id)}</h1>"))
+  else if web.method()=="POST" and web.path()=="/add"
+   web.set_cookie("last",web.form("name"))
+   web.redirect("/")
+  else
+   web.status(404)
+   web.send_text("not found")
+ web.close()
+```
+web.open(port) -> flag   web.open_all(port) -> flag   web.close()
+web.next() -> flag   web.method() path() body() -> text   web.query(name) form(name) cookie(name) header(name) -> text
+web.match("/item/:id") -> flag, then web.part("id") -> text   web.status(code) before answering
+web.send(text)   web.send_text(text)   web.send_json(text)   web.redirect(path)   web.set_cookie(name, value) (HttpOnly)
+web.send_file(path) -> flag   a file inside the folder of the program, with the right content type
+web.page(title, body) -> text   a whole HTML page with a small style: light and dark, cards, forms, buttons, tables
+web.escape(text) -> text for HTML   web.url(text) -> text percent encoding   web.live() -> text a script that reloads the page when the server restarted
+Asking others: web.get(url) -> text?   web.download(url, path) -> flag   `error()` tells why it failed
+web.ask("POST", url, ["Content-Type: application/json"], body) -> WebReply? with `status: int` and `text: text`
+Test without a network: KIN_WEB="GET / ; POST /add name=tea&price=2" kin run main.kin
+The body limit is 10 MB and headers 32 KB; slow clients do not block other clients.
+
+```
+=== /ref/world
+# world: 3D worlds with solids that move on their own
+```kin
+start
+ world.open("My world")
+ world.add("floor 12 #2f6b3a",0,0,0)
+ red=world.add("box 1.5 red",-2,0,0)
+ ball=world.add("ball 0.7 blue shine 0.6",2,0,0)
+ moon=world.add("ball 0.2 white",3.4,0.5,0)
+ moon.join(ball) # stays where it is and turns with it
+ ball.spin(90) # degrees in a second
+ ball.jump(2,1200) # height, milliseconds of one jump; repeats
+ while world.show()
+  if red.clicked:red.go(0,0,3,800) # to a place, in milliseconds
+  if red.hits(ball):red.color("orange")
+  draw.text(20,20,"Click the red box",18,"white") # 2D goes on top
+```
+The mouse turns the camera, the wheel comes nearer; light and shadows are ready. `world.play()` instead of the loop: only shows.
+y goes up. A solid stands with its bottom at x, y, z, so y 0 is on the floor. Colors as in `draw`.
+
+world.add(look, x, y, z) gives a Solid. Looks: `box SIZE` `box W H D` `ball R` `tube R H` `cone R H` `ring R THICK` (lies flat) `floor SIZE` `model ship.obj` `lamp STRENGTH` (at most 8)
+ then a color (a floor can have two), `shine 0.5`, `see 0.5` (glass), `flat` (edges)
+Moves: s.at(x,y,z) at once   s.go(x,y,z,ms)   s.spin(speed)   s.turn(x,y,z) degrees   s.jump(height,ms), 0 stops
+ s.follow(other,speed) walks after it until they touch   s.join(other)   s.size(2)   s.color("red")   s.remove()
+Asks: s.x s.y s.z   s.moving   s.clicked   s.over (under the mouse)   s.hits(other)
+World: world.sky(color)   world.view(around,above,distance): degrees, distance 0 fits everything   world.watch(s): the camera goes after it
+Keys: `if draw.held("left"):car.at(car.x-0.1,0,car.z)`. In a function: `to win(s:Solid)`.
+Try without a window: `KIN_WINDOW="800x600 wait30 @400,300 save:a.png"`.
+Your own shapes, lights and camera in every frame: `kin learn world.frames`.
+=== /ref/world_frames
+# world.frames: 3D drawn by hand in every frame, for shapes and cameras of your own
+
+Most programs need `kin learn world`. Here call `world.start` every frame. It clears the picture and the list of bodies.
+Add bodies, then call `world.draw` to render them. You can call `draw.*` after that to draw 2D on top.
+The y axis goes up. Angles are in degrees. Colors work like in `draw`.
+
+```kin
+start
+ draw.open("world",800,600)
+ spin=0
+ while draw.show()
+  world.start("#1b2430")
+  world.camera(0,2,8,0,0.5,0)
+  world.light(0.4,1,0.3,0.9)
+  world.glow(0.25)
+  world.floor(12,"#3a4a3a","#2f3d2f")
+  world.push()
+  world.shift(-2,0.75,0)
+  world.turn_y(spin)
+  world.box(1.5,1.5,1.5,"#e05c40")
+  world.pop()
+  world.push()
+  world.shift(2,0.75,0)
+  world.ball(0.75,"#4aa3ff")
+  world.pop()
+  world.draw()
+  draw.text(10,10,"hello 3d",16,"#ffffff")
+  spin+=1
+```
+
+Functions:
+- `world.start(bg)` new frame, default camera and light
+- `world.camera(x, y, z, look_x, look_y, look_z)` eye and target
+- `world.zoom(deg)` field of view, default 60
+- `world.light(x, y, z, strength)` sun direction and strength
+- `world.glow(strength)` light from everywhere
+- `world.lamp(x, y, z, strength, color)` point light, at most 8
+- `world.box(w, h, d, color)` `world.ball(r, color)` `world.tube(r, h, color)` `world.cone(r, h, color)` `world.ring(r, thick, color)` `world.floor(size, color, color2)`
+- `world.triangle(x1,y1,z1, x2,y2,z2, x3,y3,z3, color)` `world.mesh(points, faces, color)` `world.line(x1,y1,z1, x2,y2,z2, width, color)`
+- `world.push()` `world.pop()` `world.shift(x, y, z)` `world.turn_x(deg)` `world.turn_y(deg)` `world.turn_z(deg)` `world.scale(f)`
+- `world.shine(amount)` `world.smooth(on)` `world.see(amount)` transparency
+- `world.shadow(on)` sun shadows
+- `world.draw()` render into the picture
+- `world.pick(mouse_x, mouse_y)` body number under the mouse, -1 if none
+- `world.name(n)` number for the next bodies, kept until changed
+- `world.save(path)` writes .obj and .mtl, true on success
+- `world.load(path)` reads an .obj once, returns its number or -1
+- `world.model(id, color)` draws a loaded model
+=== /ref/errors
+# errors: what every code means
+| Code | Meaning |
+|---|---|
+| `E101` | Indent with 4 spaces, not tabs. |
+| `E102` | A line is indented to a level that no open block has. |
+| `E103` | Strings use double quotes: "text". |
+| `E104` | A character or number that Kinetica cannot read. |
+| `E105` | Use `and`, `or`, `not`, and no `;` at line ends. |
+| `E106` | A string must close on its line. Use \n for line breaks. |
+| `E107` | Known escapes: \n \t \r \0 \e \\ \" \{ \} |
+| `E108` | In strings, `{x}` inserts a value. Write `{{` and `}}` for plain braces. |
+| `E109` | A text between `"""` starts on a new line, and its lines are indented at least like the closing `"""`. |
+| `E110` | Something is missing or extra before this point. |
+| `E111` | A keyword cannot be a name. |
+| `E112` | `:` is only for a block on the same line: `if x < 0: give 0`. A block below starts by indentation alone. |
+| `E113` | `if`, `each`, `while`, `to` and `thing` need an indented block below them. |
+| `E114` | Only `use`, `to`, `thing` and `const` stand at the top level. Other code goes inside `start`. |
+| `E115` | Use `use shapes` to read shapes.kin. Built-in functions need no import. |
+| `E116` | Every parameter has a type: `to f(n: int)`. |
+| `E117` | `=` assigns, `==` compares. |
+| `E118` | Write `else if`. |
+| `E119` | A variable is created by its first assignment: `x = 1`. |
+| `E120` | Write `a <= x and x <= b`. |
+| `E121` | A part of a text or a list is `s[2..5]`, `s[2..]` or `s[..5]`. |
+| `E122` | Named values use `:`, as in `Point(x: 1.0)`. |
+| `E123` | The words are `true`, `false` and `none`. |
+| `E125` | This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file. |
+| `E124` | The imported file does not exist. `use shapes` reads shapes.kin from the same directory. |
+| `E201` | Types: int uint num flag text [T] {K: V} T? and your things. |
+| `E202` | The name is taken by a function, thing, constant or variable. |
+| `E203` | A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`. |
+| `E204` | The value has another type than its place. Types never convert by themselves: use num(n), int(x), text(x), parse_int(s) ?? 0, or `if let` for T?. |
+| `E205` | `start` has no parameters and no result. |
+| `E206` | Some path reaches the end of the function without `give`. |
+| `E207` | The value is computed and thrown away. |
+| `E208` | `break` and `continue` work only in loops. |
+| `E209` | `[]` and `none` need a type: `xs: [text] = []`. |
+| `E210` | A type is given only when a variable is created. |
+| `E211` | The operation does not exist for these types. |
+| `E212` | Wrong number of arguments. |
+| `E213` | `mut` is only for parameters marked `mut`. |
+| `E214` | The number does not fit in 64 bits. |
+| `E215` | Call it with `()`. A function that changes an argument, or a built-in one, cannot be a value; wrap it in a function of your own. |
+| `E216` | Unknown name. A variable lives only in the block where it was created: assign it before the `if` or loop. |
+| `E217` | Only lists and maps can be indexed. For text use `.chars()` or `.slice(from, to)`. |
+| `E218` | The thing has no such field, or the function no such parameter. Methods need `()`. |
+| `E219` | Unknown function. All built-ins: `kin learn functions`. |
+| `E220` | Name the fields of a thing: `Point(x: 1.0, y: 2.0)`. In a function call the values without a name come first. |
+| `E221` | Write `x.len()`. |
+| `E222` | Unknown method: `kin learn text`, `kin learn lists`. Your own `to f(x: T)` can be called as `x.f()`. |
+| `E223` | A program starts in `start`. |
+| `E225` | Map keys are text, int, uint or flag. |
+| `E226` | `each key, value in m` needs a map. For a list, loop over `0..xs.len()`. |
+| `E227` | `parallel(f, xs)` needs a function that changes no arguments and uses no screen, window, drawing or input. |
+| `E228` | A color is a name (`kin learn draw` lists them), `#rrggbb`, `#rrggbbaa` or `none`. A style may add `bold italic mono`. |
+| `E229` | A path of an icon is the text of `d` in SVG: commands `M L H V C S Q T A Z`; small letters count from the last point. |
+| `E230` | `match` needs a case for every value of a kind, each once, or `else`. Numbers and text always need `else`. |
+| `E231` | Two kinds have a case with this name; write `Order.New`. |
+| `E232` | The pattern is wrong at this place: `kin learn pattern`. Write it as `r"..."`. |
+| `E235` | A letter like T in the parameters means any type: `to first(xs: [T]) -> T?`. Each call must make clear what T is. |
+| `E234` | A style has words like `white on blue to purple bold round 10 border gray pad 20`: `kin learn style`. |
+| `E236` | `f()?` ends the function with `none` when there is no value, so the function gives `T?`. In `start` it stops the program with the reason. Elsewhere: `??` or `if let`. |
+| `E301` | Parameters, loop variables and `if let` names are read-only. Copy the value, or mark the parameter `mut`. |
+| `E302` | Only a variable, a field or a list element can be changed. |
+| `E303` | The function changes this argument, so the call says it too: `f(mut x)`. |
+| `E304` | Two `mut` arguments cannot be the same variable. |
+| `R01` | The result does not fit in 64 bits. |
+| `R02` | Check the divisor before `/` or `%`. |
+| `R03` | Valid indexes are 0 to len() - 1. |
+| `R04` | A negative or too large number was converted, or a random range was empty. |
+| `R05` | A function calls itself without end, or too many times. |
+| `R06` | `ask` was called after the input had ended. |
+| `R08` | Read a key that may be missing with `m.get(key)`, which gives `T?`. |
+| `R09` | A text given to this function is not one it knows; the message lists them. |
+| `T01` | An `expect` in a test was not so: `kin learn test`. |
+| `R07` | The program asked for more memory than there is. |
+| `R10` | A command after `$` ended with an error, so the program stopped. To go on after an error use `process.run`. |
+| `R11` | This part is made of cells: begin with `kui.terminal(title)` or `kui.window(title, w, h)`. See `kin learn editor`. |
+| `R13` | A `?` in `start` found no value; the reason stands behind it. To go on without the value use `??` or `if let`. |
+| `R12` | `<<` and `>>` move bits by 0 to 63 places. |

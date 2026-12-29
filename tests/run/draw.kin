@@ -1,0 +1,53 @@
+# Shapes, text, saving, processes and the names that programs may reuse.
+to icon()
+    draw.push()
+    draw.shift(12, 12)
+    draw.turn(45)
+    draw.rect(-6, -6, 12, 12, "red")
+    draw.pop()
+    draw.circle(12, 12, 3, "white")
+
+to round(x: num) -> num
+    give x + 100.0
+
+start
+    draw.canvas(24, 24, 4)
+    icon()
+    say draw.look(24)
+    draw.clear("blue")
+    n = 6
+    draw.rect(n, n * 2, 12, 6, "yellow")
+    draw.start(0, 0)
+    draw.to(8, 0)
+    draw.curve(8, 4, 4, 8, 0, 8)
+    draw.close()
+    draw.fill("green")
+    say draw.look(12)
+    say draw.text_width("", 20, "bold"), draw.text_width("ab", 20, "mono") > 5.0, draw.text_height(20, "") > 10.0
+    say draw.save("no/such/folder.svg"), draw.save("x.bmp")
+    window = 3
+    log = "name"
+    say window, log, round(1.0), sin(0.0), ceil(1.2), "日本a".columns()
+    say process.run("echo one& echo two 1>&2").replace(" ", ""), process.code()
+    process.run("exit 3")
+    say process.code(), process.read(77) == "", process.running(77)
+    id = process.start("cmd /c echo zażółć", 80, 25) ?? -1
+    out = ""
+    each i in 0..500
+        out += process.read(id)
+        if out.contains("zażółć")
+            break
+        sleep(10)
+    say out.contains("zażółć")
+    process.stop(id)
+    say process.start("no-such-program", 80, 25) == none
+    say "\u{17c}", ord("ż"), chr(380), ord("") , ord("\u{3}"), chr(-1) == ""
+    # Paths: every command, packed flags, numbers without gaps.
+    draw.canvas(24, 24, 4)
+    draw.icon(0, 0, 24, "red", ["M2 8a2 2 0 012-2h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z", "M6 10l0 .01"])
+    say draw.look(24)
+    draw.clear("none")
+    draw.path("M2 2 L10 2 V10 H2 Z m12 0 q4 8 8 0 t0 8 c0 4 -4 4 -4 0 s-4-4-4 0z")
+    draw.path("M12 22A5 4 30 1 1 12.1 22")
+    draw.fill("blue")
+    say draw.look(24)

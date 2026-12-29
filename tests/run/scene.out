@@ -1,0 +1,86 @@
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkrrrrrrkkkkkkkkk
+kkkkkkkkkrrrrrrkkkkkkkkk
+kkkkkkkkkrrrrrrkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+(k black, r red)
+
+4 -1 -1
+2 1 1 -1
+-1
+-1
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwiiiiiiiiiiiiwwwwww
+wwwwwwimppppppppmrwwwwww
+wwwwwwimppppppppprwwwwww
+wwwwwwimppppppppprwwwwww
+wwwwwwimppppppppprwwwwww
+wwwwwwimppppppppmrwwwwww
+wwwwwwiiiiiiiiiiiiwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+(w white, i pink, m magenta, p purple, r red)
+ 1
+0 1 2 3 0
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkrrrrkkkkkkkkkk
+kkkkggggggkkkkggggggkkkk
+kkkgggggggkkkkgggggggkkk
+kggggggggggggggggggggggk
+gggggggggggggggggggggggg
+gggggggggggggggggggggggg
+gggggggggggggggggggggggg
+(k black, r red, g green)
+
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkrrrrkkkkkkkkkk
+kkkkggggggkkkkggggggkkkk
+kkkggggggggggggggggggkkk
+kggggggggggggggggggggggk
+gggggggggggggggggggggggg
+gggggggggggggggggggggggg
+gggggggggggggggggggggggg
+(k black, r red, g green)
+
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkcckkkkkkkkkkk
+kkkkkkkkkkcccckkkkkkkkkk
+kkkkkkkkkcccccckkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+(k black, c cyan)
+
+-1
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkggkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkkk
+(k black, g green)
+ 3
+true false
+0 0 -1
+9 true
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwww
+(w white)
+

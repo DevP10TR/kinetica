@@ -1,0 +1,5 @@
+# expect: E124 FILE:2:5 cannot read nowhere.kin
+use nowhere
+
+start
+    say 1

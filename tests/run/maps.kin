@@ -1,0 +1,58 @@
+thing Person
+    name: text
+    tags: [text]
+
+to count(text: text) -> {text: int}
+    seen: {text: int} = {}
+    each w in text.split(" ")
+        seen[w] = (seen.get(w) ?? 0) + 1
+    give seen
+
+to rename(mut p: Person)
+    p.name += "ek"
+
+start
+    m = count("b a b c a b")
+    say m, m.len(), m["b"], m.contains("z"), m.get("z"), m.get("a")
+    copy = m
+    m["b"] += 10
+    m["d"] = 7
+    say m, copy, m == copy
+    say m.remove("a"), m.remove("a"), m.keys(), m.values()
+    each k, v in m
+        if k == "c"
+            continue
+        m["new " + k] = v
+    say m
+    each k in copy
+        if k == "c"
+            break
+        say k
+    people = {1: Person(name: "Jan", tags: ["x"]), 2: Person(name: "Ola", tags: [])}
+    people[2].tags.push("y")
+    rename(mut people[1])
+    say people
+    nested: {text: {int: [num]}} = {}
+    nested["a"] = {5: [1, 2]}
+    nested["a"][6] = [3]
+    nested["a"][5][1] = 9
+    say nested, nested == {"a": {6: [3.0], 5: [1.0, 9.0]}}
+    flags = {true: 1.5, false: 2.5}
+    say flags[true] + flags[false], {"a": 1, "a": 2}
+    big: {int: int} = {}
+    each i in 0..5000
+        big[i * 7919 % 10007] = i
+    each i in 0..4000
+        big.remove(i * 7919 % 10007)
+    total = 0
+    each k, v in big
+        total += k * 3 + v
+    say big.len(), total, big.contains(0), big[4000 * 7919 % 10007]
+    big.clear()
+    say big, big.len()
+    opt = {"a": people.get(1)}
+    if let p = opt["a"]
+        say p.name
+    maybe: {text: int}? = none
+    say maybe ?? {"none": 0}
+    say [{"x": 1}], "{m.get("b") ?? 0}"

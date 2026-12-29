@@ -1,0 +1,137 @@
+# The shell: definitions and variables stay between entries.
+use tokens
+use tree
+use parser
+use types
+use typed
+use names
+use scope
+use collect
+use values
+use lines
+use calls
+use whole
+use old
+
+# Something that was defined in the shell, with its text.
+thing Defined(name:text,sort:text,item:Item,from:Chunk)
+
+thing Entry_
+ defs:[Defined]=[]
+ # What was defined now, by name.
+ fresh:[text]=[]
+ # `use` was one of the lines, which only the program around the compiler can do.
+ uses:flag=false
+ funs:[TFunc]=[]
+ added:[Added]=[]
+ out:[Problem]=[]
+
+to define(env_:Names,before:[Chunk],src:text)->Entry_
+ r=Entry_()
+ each c in before:r.defs.push(defined(c,parse_chunk(c).item))
+ each c in chunks_of(src)
+  x=parse_chunk(c)
+  if let d=x.bad
+   r.out=[d]
+   give r
+  n=defined(c,x.item)
+  if n.sort=="use"
+   r.uses=true
+   give r
+  r.defs=r.defs.filter(it.name!=n.name)
+  r.defs.push(n)
+  r.fresh.push(n.name)
+ env=env_
+ r.out=collect(mut env,r.defs.map(it.item))
+ each d in r.defs
+  if not r.fresh.contains(d.name):continue
+  match d.item
+   # Functions may refer to ones that are typed in later.
+   IsFunction(f):r.out+=check_function(mut env,f).out.filter(not it.pending)
+   else:continue
+ give r
+
+to defined(c:Chunk,it:Item)->Defined
+ match it
+  IsFunction(f):give Defined(name:f.name,sort:"function",item:it,from:c)
+  IsThing(t):give Defined(name:t.name,sort:"thing",item:it,from:c)
+  IsKind(n,at,cases):give Defined(name:n,sort:"kind",item:it,from:c)
+  IsConst(n,at,e):give Defined(name:n,sort:"const",item:it,from:c)
+  else:give Defined(name:"",sort:"use",item:it,from:c)
+
+thing Lines(lines:[Stmt]=[],bad:Problem?=none)
+
+# Lines without a function around them.
+to parse_lines(src:text)->Lines
+ l=lex(src,place(1,1),false)
+ if l.bad!=none:give Lines(bad:l.bad)
+ if let d=old_words(l.out):give Lines(bad:d)
+ p=Parser(t:l.out)
+ v:[Stmt]=[]
+ while p.bad==none and not p.is_sort(Stop):v.push(p.statement())
+ give Lines(lines:v,bad:p.bad)
+
+# One entry, as the function `<shell>`, and all functions that it can reach.
+to run_entry(env_:Names,before:[Chunk],vars:{text:Shared},slot:int,src:text)->Entry_
+ r=Entry_()
+ l=parse_lines(src)
+ if let d=l.bad
+  r.out=[d]
+  give r
+ each c in before:r.defs.push(defined(c,parse_chunk(c).item))
+ env=env_
+ collect(mut env,r.defs.map(it.item))
+ env.globals=vars
+ c=checker(env,"shell")
+ c.shell=true
+ c.slot=slot
+ body:[TS]=[]
+ each s in l.lines
+  match s.k
+   # A bare value is shown.
+   Do(e)
+    t=c.value(e)
+    if t.ty!=Nothing and t.ty!=Bad:t=te(Rt("print",[te(ToStr(t,-1,true),Text,t.at)]),Nothing,t.at)
+    body.push(Do(t))
+   else:c.check_line(s,mut body)
+ if c.out.len>0
+  r.out=c.out
+  give r
+ body=c.lifted(body)
+ r.added=c.added
+ r.funs=[TFunc(name:"<shell>",vars:c.vars,params:0,gives:Nothing,body:body,needs:c.needs)]
+ r.funs+=c.inner
+ have={"<shell>":true}
+ each f in c.inner:have[f.name]=true
+ i=0
+ while i<r.funs.len
+  all:[TE]=[]
+  flat_lines(r.funs[i].body,mut all)
+  wanted:{text:flag}={}
+  each e in all
+   match e.k
+    Call(n,v):wanted[n]=true
+    Parallel(n,v):wanted[n]=true
+    FnRef(n):wanted[n]=true
+    else:continue
+  each d in r.defs
+   if not wanted.contains(d.name) or have.contains(d.name):continue
+   match d.item
+    IsFunction(f):if not r.add_body(check_function(mut env,f),mut have):give r
+    else:continue
+  each n in r.funs[i].needs
+   if have.contains(n.name):continue
+   if not r.add_body(check_need(mut env,n),mut have):give r
+  i+=1
+ give r
+
+to add_body(mut r:Entry_,b:Body,mut have:{text:flag})->flag
+ if let f=b.f
+  each x in f.inner
+   have[x.name]=true
+   r.funs.push(x)
+  have[f.name]=true
+  r.funs.push(f)
+  give true
+ r.out=b.out
+ give false

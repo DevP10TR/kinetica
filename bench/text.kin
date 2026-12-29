@@ -1,0 +1,14 @@
+thing Count
+    word: text
+    n: int
+
+start
+    t = clock()
+    total = 0
+    each r in 0..300000
+        line = "id {r} name user{r % 100} value {r * 7}"
+        each w in line.split(" ")
+            if w.starts_with("user")
+                total += w.len()
+    ms = clock() - t
+    say total, "{ms:.0}"

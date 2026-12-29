@@ -1,0 +1,8 @@
+use shapes
+
+to grow(s: shapes.Shape) -> Shape
+    give shapes.Shape(name: s.name + "!", size: s.size + num(shapes.SIDES))
+
+start
+    s = Shape(name: "box", size: 1)
+    say shapes.area(grow(s)), area(s), SIDES, grow(s)

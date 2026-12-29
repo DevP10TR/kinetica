@@ -1,0 +1,339 @@
+# Checks `value.method(...)` and `module.function(...)`.
+use tokens
+use tree
+use types
+use typed
+use names
+use scope
+use values
+use calls
+
+const EACH_USE={"sort":"xs.sort(to(x) x.price)","map":"xs.map(to(x) x * 2)","find":"xs.find(to(x) x > 2)","any":"xs.any(to(x) x > 2)","all":"xs.all(to(x) x > 2)","count":"xs.count(to(x) x > 2)","filter":"xs.filter(to(x) x > 2)"}
+# Integers may stand for num in these.
+# Functions of `draw` that end with a text which is no color.
+const NO_COLOR={"save":true,"path":true,"picture":true,"open":true,"open_bare":true,"title":true,"held":true,"pointer":true}
+
+const LOOSE={"draw":true,"kui":true,"world":true}
+
+to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?)->TE
+ at=e.at
+ m=b.name_in
+ if m!=""
+  if c.env.kinds.contains(m)
+   if let w=c.which_case(n,n_at,m,none):give c.make_case(w,given,at)
+   give bad(at)
+  if not c.has_name(m)
+   # `shapes.area(x)` is the same as `area(x)`.
+   if c.env.modules.contains(m):give c.call(n,given,Expr(k:NoneLit,at:n_at,end:e.end),expect)
+   # `app` is the first name of `kui`.
+   if m=="app":m="kui"
+   if MODULES.contains(m):give c.module_call(m,n,n_at,given,at,expect)
+ give c.method(b,n,n_at,given,e)
+
+to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)->TE
+ if m=="json" and (n=="write" or n=="read"):give c.json_value(n,given,at,expect)
+ full="{m}.{n}"
+ if let b=c.env.builtins.get(full)
+  if full=="kui.move" and given.len==3
+   t=c.value(given[0].e)
+   if t.ty!=Num
+    if t.ty!=Bad:c.err("E204",given[0].e.at,"`animate` needs an num variable, got {t.ty.show}","start it as `x = 0.0` and draw with `int(x)`")
+    give te(KNum(0.0),Bad,at)
+  mark=c.out.len
+  c.loose=LOOSE.contains(m)
+  v=c.call_args(b.name,types_of(b.takes),given,at)
+  if c.out.len==mark
+   if m=="kui" or m=="web" or m=="world":c.check_look(m,n,v,given)
+   if m=="draw" or m=="kui" and n=="icon":c.check_drawing(m,n,b,v,given)
+  give runtime(b.symbol,v,type_of(b.gives),at)
+ start_=m+"."
+ all=c.env.builtins.keys.filter(it.starts_with(start_)).map(it[start_.len..])
+ t=c.unknown("E219","{m} function",n,n_at,all)
+ c.better_hint("see `kin learn {m}`")
+ give t
+
+# The text of a value that is written out, or "".
+to letters_in(v:[TE],i:int)->text
+ if i<0 or i>=v.len:give ""
+ match v[i].k
+  KText(s):give s
+  else:give ""
+
+to check_look(mut c:Check,m:text,n:text,v:[TE],given:[Arg])
+ if m!="world":c.check_style(n,v,given)
+ else if n=="add" and v.len>0 and v[0].is_written
+  wrong=kin.host("solid",letters_in(v,0))
+  if wrong!="":c.err("E234",given[0].e.at,wrong,"write it like `ball 0.7 blue shine 0.5`")
+
+# A style that is written out can be checked here.
+to check_style(mut c:Check,n:text,v:[TE],given:[Arg])
+ if n!="style" and n!="box" and n!="motion":give
+ sort=n=="motion"?"motion":"style"
+ hint=n=="motion"?"write it like `rise 500 each 80 over lift`":"write it like `white on blue round 10 border gray pad 20`"
+ each i in 0..v.len
+  s=letters_in(v,i)
+  if n=="box" and i>0 or s=="" and not is_written(v[i]):continue
+  wrong=kin.host(n=="style" and i==0?"part":sort,s)
+  if wrong!="":c.err("E234",given[i].e.at,wrong,hint)
+
+to is_written(t:TE)->flag
+ match t.k
+  KText:give true
+  else:give false
+
+# So can a color and a path.
+to check_drawing(mut c:Check,m:text,n:text,b:Builtin,v:[TE],given:[Arg])
+ paths:[TE]=[]
+ if n=="path":paths=v
+ if n=="icon"
+  k=m=="kui"?v.len-2:v.len-1
+  if k>=0
+   match v[k].k
+    KList(w):paths=w
+    else:paths=[]
+ each p in paths
+  if not p.is_written:continue
+  wrong=kin.host("path",letters_in([p],0))
+  if wrong=="":continue
+  # One letter for the quotation mark.
+  i=parse_int(wrong[..wrong.find(" ")??0])??0
+  c.err("E229",p.at+1+i,wrong[(wrong.find(" ")??0)+1..],"write it like `d` in SVG: M x y, l dx dy, h, v, c, a, z")
+ k=-1
+ if m!="kui" and not NO_COLOR.contains(n)
+  if n=="icon":k=3
+  else if b.takes.ends_with("text"):k=v.len-1
+ if k<0 or k>=v.len or not v[k].is_written:give
+ w=kin.host("color",letters_in(v,k))
+ if w=="":give
+ near=closest(w,kin.host("colors","").split(" "))
+ hint="a color is a name like \"red\" or \"#rrggbb\""
+ if near!="":hint="did you mean `{near}`? a color is a name or \"#rrggbb\""
+ c.err("E228",given[k].e.at,"`{w}` is not a color",hint)
+
+# `json.write(x)` for any value, and `x: T? = json.read(text)`.
+to json_value(mut c:Check,n:text,given:[Arg],at:int,expect:Ty?)->TE
+ if given.len!=1
+  c.err("E212",at,"`json.{n}` takes 1 arguments, got {given.len}")
+  give bad(at)
+ if n=="write"
+  t=c.value(given[0].e)
+  if t.ty==Nothing
+   c.err("E204",given[0].e.at,NO_RESULT)
+   give bad(at)
+  give te(Inline("json_write",[t]),Text,at)
+ a=c.want(given[0].e,Text)
+ if let t=expect:if not t.has_bad and t!=Nothing:give te(Inline("json_read",[a]),t.is_opt?t:Opt(t),at)
+ c.err("E209",at,"into what is this read?","say the type: `x: Config? = json.read(text)`; for one value: `json.get(text, \"user.name\")`")
+ give bad(at)
+
+to field_is_fn(fs:[Slot],n:text)->flag:give fs.any(it.name==n and it.ty.is_fn)
+
+to method(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr)->TE
+ at=e.at
+ recv=c.value(b)
+ if n=="~"
+  if not recv.ty.is_int and recv.ty!=Bad
+   c.err("E211",at,"`~` works on the bits of int and uint, not {recv.ty.show}")
+   give bad(at)
+  give te(Bin("^",recv,te(KInt(-1),recv.ty,at)),recv.ty,at)
+ # `task.finish()` is `finish(mut task)`, for every function whose first parameter fits.
+ own=false
+ sized=false
+ able:Builtin?=none
+ match recv.ty
+  Text
+   own=c.env.texts.contains(n)
+   sized=true
+  List
+   own=LIST_METHODS.contains(n)
+   sized=true
+  Map
+   own=MAP_METHODS.contains(n)
+   sized=true
+  Task:own=TASK_METHODS.contains(n)
+  Thing(s)
+   own=field_is_fn(c.env.things[s],n)
+   able=c.env.builtins.get("{s}.{n}")
+  else:own=false
+ if not own and recv.ty!=Bad
+  if let s=c.env.fns.get(n)
+   if s.params.len>0
+    p=s.params[0]
+    if p.ty==recv.ty or p.ty.is_opt and p.ty.inside==recv.ty or p.ty.has_any and fits_any(p.ty,recv.ty)
+     c.ready=recv
+     give c.call(n,[Arg(changes:p.changes,e:b)]+given,Expr(k:NoneLit,at:n_at,end:e.end),none)
+ # `ball.jump(2, 900)`: what the language itself can do with a built-in thing.
+ if let b2=able
+  c.loose=true
+  v=[recv]+c.call_args(n,types_of(b2.takes),given,n_at)
+  give runtime(b2.symbol,v,type_of(b2.gives),at)
+ if n=="empty" and given.empty and sized:give te(Bin("==",c.method(b,"len",n_at,given,e),te(KInt(0),Int,at)),Flag,at)
+ match recv.ty
+  Bad
+   each a in given:c.value(a.e)
+   give bad(at)
+  Text:give c.text_method(recv,n,n_at,given,at)
+  List(of):give c.list_method(recv,of,b,n,n_at,given,at)
+  Map(k,v):give c.map_method(recv,k,v,b,n,n_at,given,at)
+  Task(of)
+   if own
+    c.call_args(n,[],given,n_at)
+    if n=="done":give te(Rt("task_done",[recv]),Flag,at)
+    if of==Nothing:give te(Rt("task_join",[recv]),Nothing,at)
+    give te(Inline("task_wait",[recv]),of,at)
+  # A function kept in a field: `item.action(3)`.
+  Thing(s)
+   if own
+    fs=c.env.things[s]
+    i=slot_index(fs,n)
+    match fs[i].ty
+     Fn(ps,r):give te(CallPtr(te(Field(recv,i),fs[i].ty,at),c.call_args(n,ps,given,n_at)),r,at)
+     else:give bad(at)
+  else:own=false
+ hint=""
+ if let m=c.env.library.get(n):hint="the library has it: write `use {m}` at the top"
+ else if recv.ty.is_opt:hint="unwrap it: `if let x = ...` or `?? default`"
+ else
+  match recv.ty
+   Thing(s):hint="a method is a function: `to {n}(x: {s})`"
+   else:hint=""
+ c.err("E222",n_at,"{recv.ty.show} has no method `{n}`",hint)
+ give bad(at)
+
+to text_method(mut c:Check,recv:TE,n:text,n_at:int,given:[Arg],at:int)->TE
+ if let m=c.env.texts.get(n)
+  v=c.call_args(n,types_of(m.takes),given,n_at)
+  if ["fits","groups","find_all","replace_all"].contains(n) and v.len>0 and v[0].is_written
+   p=letters_in(v,0)
+   wrong=kin.host("pattern",p)
+   if wrong!=""
+    k=wrong.find(" ")??0
+    raw=col_of(given[0].e.end)>=col_of(v[0].at)+p.len+3
+    c.err("E232",v[0].at+(parse_int(wrong[..k])??0)+1+int(raw),wrong[k+1..],r"write patterns as r\"\d+\", without `\\` and `{{`")
+  give runtime(m.symbol,[recv]+v,type_of(m.gives),at)
+ t=c.unknown("E222","text method",n,n_at,c.env.texts.keys)
+ c.better_hint(c.env.texts.keys.join(" "))
+ give t
+
+to list_method(mut c:Check,recv:TE,of:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:int)->TE
+ if EACH.contains(n) and (n!="sort" or given.len>0):give c.each_value(n,recv,b,of,given,at)
+ none_given:[Ty]=[]
+ match n
+  "first","last"
+   c.call_args(n,none_given,given,n_at)
+   give te(Inline("list_"+n,[recv]),Opt(of),at)
+  "unique"
+   c.call_args(n,none_given,given,n_at)
+   give te(Inline("list_unique",[recv]),recv.ty,at)
+  "index":give te(Inline("list_index",[recv]+c.call_args(n,[of],given,n_at)),Opt(Int),at)
+  "sum","min","max"
+   c.call_args(n,none_given,given,n_at)
+   if not (of.is_num or of==Bad or of==Text and n!="sum")
+    c.err("E211",n_at,"`{n}` does not work on a list of {of.show}","xs.map(to(x) x.price).{n}()")
+    give bad(at)
+   give te(Inline("list_"+n,[recv]),n=="sum"?of:Opt(of),at)
+  "push":give c.list_change(recv,b,n,[of],Nothing,n_at,given,at)
+  "pop":give c.list_change(recv,b,n,none_given,Opt(of),n_at,given,at)
+  "insert":give c.list_change(recv,b,n,[Int,of],Nothing,n_at,given,at)
+  "remove":give c.list_change(recv,b,n,[Int],of,n_at,given,at)
+  "clear","reverse":give c.list_change(recv,b,n,none_given,Nothing,n_at,given,at)
+  "sort"
+   if not (of.is_num or of==Text or of==Bad):c.err("E211",n_at,"cannot sort a list of {of.show}","say by what: `xs.sort(to(x) x.price)`")
+   give c.list_change(recv,b,n,none_given,Nothing,n_at,given,at)
+  "len"
+   c.call_args(n,none_given,given,n_at)
+   give te(Inline("list_len",[recv]),Int,at)
+  "contains":give te(Inline("list_contains",[recv]+c.call_args(n,[of],given,n_at)),Flag,at)
+  "slice":give te(Inline("list_slice",[recv]+c.call_args(n,[Int,Int],given,n_at)),recv.ty,at)
+  "join"
+   if of!=Text and of!=Bad:c.err("E211",n_at,"`join` needs [text], got {recv.ty.show}")
+   give te(Rt("list_join",[recv]+c.call_args(n,[Text],given,n_at)),Text,at)
+  else
+   each a in given:c.value(a.e)
+   if n=="append" or n=="add"
+    c.err_fix("E222",n_at,"unknown list method `{n}`",n_at,n_at+n.len,"push")
+    give bad(at)
+   t=c.unknown("E222","list method",n,n_at,LIST_METHODS)
+   hint=LIST_METHODS.join(" ")
+   if let m=c.env.library.get(n):hint="the library has it: write `use {m}` at the top"
+   c.better_hint(hint)
+   give t
+
+# A method that changes the list.
+to list_change(mut c:Check,recv:TE,b:Expr,n:text,ps:[Ty],gives:Ty,n_at:int,given:[Arg],at:int)->TE
+ v=c.call_args(n,ps,given,n_at)
+ if not c.changeable(recv,b):give te(KInt(0),Bad,at)
+ give te(ListOp(n,[recv]+v+[te(KInt(at),Int,at)]),gives,at)
+
+to map_method(mut c:Check,recv:TE,k:Ty,v:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:int)->TE
+ if not MAP_METHODS.contains(n)
+  each a in given:c.value(a.e)
+  if n is "has" or "contains_key" or "pop"
+   c.err_fix("E222",n_at,"unknown map method `{n}`",n_at,n_at+n.len,n=="pop"?"remove":"contains")
+   give bad(at)
+  t=c.unknown("E222","map method",n,n_at,MAP_METHODS)
+  c.better_hint(n is "insert" or "set" or "push"?"m[key] = value":MAP_METHODS.join(" "))
+  give t
+ ps:[Ty]=[]
+ if n is "get" or "contains" or "remove":ps=[k]
+ a=[recv]+c.call_args(n,ps,given,n_at)
+ if (n=="remove" or n=="clear") and not c.changeable(recv,b):give te(KInt(0),Bad,at)
+ match n
+  "len":give te(Inline("list_len",a),Int,at)
+  "get":give te(Inline("map_get",a),Opt(v),at)
+  "contains":give te(Inline("map_has",a),Flag,at)
+  "keys":give te(Inline("map_keys",a),List(k),at)
+  "values":give te(Inline("map_values",a),List(v),at)
+  "remove":give te(ListOp("map_remove",a),Opt(v),at)
+  else:give te(ListOp("map_clear",a),Nothing,at)
+
+# `xs.sort(f)`, `xs.map(f)`, `xs.filter(f)`, where `f` is `to(x) ...` or the name of a function.
+to each_value(mut c:Check,what:text,xs:TE,src:Expr,of:Ty,given:[Arg],at:int)->TE
+ how=EACH_USE[what]
+ if given.len!=1
+  c.err("E212",at,"`{what}` takes one function, got {given.len} arguments",how)
+  give bad(at)
+ if what=="sort" and not c.changeable(xs,src):give bad(at)
+ a=c.with_it(given[0].e)??given[0].e
+ name="<x>"
+ body=a
+ match a.k
+  Lambda(names,e)
+   if names.len!=1
+    c.err("E212",a.at,"`{what}` gives one value to its function",how)
+    give bad(at)
+   c.check_name(names[0].name,names[0].at)
+   name=names[0].name
+   body=e
+  Name(f):body=Expr(k:Call(f,[Arg(e:Expr(k:Name("<x>"),at:a.at,end:a.end))]),at:a.at,end:a.end)
+  else
+   c.err("E204",a.at,"`{what}` needs a function",how)
+   give bad(at)
+ c.scopes.push({})
+ id=c.new_var(name,of)
+ c.fixed[id]="a parameter of `fn`"
+ c.short+=1
+ b=what=="map" or what=="sort"?c.value(body):c.want(body,Flag)
+ c.short-=1
+ c.scopes.pop()
+ if b.ty==Bad:give bad(at)
+ match what
+  "sort"
+   if not (b.ty.is_num or b.ty==Text or b.ty==Flag)
+    c.err("E211",body.at,"cannot sort by {b.ty.show}","sort by a number or text")
+    give bad(at)
+   give te(Each(what,xs,id,b),Nothing,at)
+  "map"
+   if b.ty==Nothing
+    c.err("E204",body.at,"this returns nothing","use a `each` loop")
+    give bad(at)
+   give te(Each(what,xs,id,b),List(b.ty),at)
+  "filter":give te(Each(what,xs,id,b),xs.ty,at)
+  # The others are a filter that may stop at the first one, and a look at what it found.
+  "count":give te(Inline("list_len",[te(Each("filter",xs,id,b),xs.ty,at)]),Int,at)
+  "find":give te(Inline("list_first",[te(Each("some",xs,id,b),xs.ty,at)]),Opt(of),at)
+  else
+   all=what=="all"
+   test=all?te(Not(b),Flag,at):b
+   many=te(Inline("list_len",[te(Each("some",xs,id,test),xs.ty,at)]),Int,at)
+   give te(Bin(all?"==":"!=",many,te(KInt(0),Int,at)),Flag,at)

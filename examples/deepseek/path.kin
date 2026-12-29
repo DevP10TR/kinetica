@@ -1,0 +1,85 @@
+start
+    maze = [
+        "##########",
+        "#S.......#",
+        "#.#####..#",
+        "#.#...#..#",
+        "#.#.#.#..#",
+        "#...#.#..#",
+        "#####.#..#",
+        "#.....#.E#",
+        "#.#####..#",
+        "##########"
+    ]
+
+    grid: [[text]] = []
+    each line in maze
+        grid.push(line.chars())
+
+    rows = grid.len()
+    cols = grid[0].len()
+
+    sr = 0
+    sc = 0
+    er = 0
+    ec = 0
+
+    each r in 0..rows
+        each c in 0..cols
+            if grid[r][c] == "S"
+                sr = r
+                sc = c
+            else if grid[r][c] == "E"
+                er = r
+                ec = c
+
+    pr: [[int]] = [[-1; cols]; rows]
+    pc: [[int]] = [[-1; cols]; rows]
+
+    qr = [sr]
+    qc = [sc]
+    head = 0
+    found = false
+    dr = [-1, 1, 0, 0]
+    dc = [0, 0, -1, 1]
+
+    while head < qr.len() and not found
+        r = qr[head]
+        c = qc[head]
+        head += 1
+
+        if r == er and c == ec
+            found = true
+        else
+            each k in 0..4
+                nr = r + dr[k]
+                nc = c + dc[k]
+                if nr >= 0 and nr < rows and nc >= 0 and nc < cols
+                    if grid[nr][nc] != "#" and pr[nr][nc] == -1
+                        if nr != sr or nc != sc
+                            pr[nr][nc] = r
+                            pc[nr][nc] = c
+                            qr.push(nr)
+                            qc.push(nc)
+
+    if not found
+        say "No path found"
+        give
+
+    steps = 0
+    r = er
+    c = ec
+
+    while r != sr or c != sc
+        if grid[r][c] != "E"
+            grid[r][c] = "*"
+        nr = pr[r][c]
+        nc = pc[r][c]
+        r = nr
+        c = nc
+        steps += 1
+
+    each row in grid
+        say row.join("")
+
+    say "Path length: {steps}"

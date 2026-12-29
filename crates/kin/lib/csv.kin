@@ -1,0 +1,55 @@
+# Tables as text, as spreadsheets save them. Quotes may hold separators and new lines.
+to read_csv(s:text,separator:text=",")->[[text]]
+ rows:[[text]]=[]
+ row:[text]=[]
+ field:[text]=[]
+ quoted=false
+ cs=s.replace("\r","").chars
+ i=0
+ while i<cs.len
+  c=cs[i]
+  if quoted
+   if c!="\"":field.push(c)
+   else if i+1<cs.len and cs[min(i+1,cs.len-1)]=="\""
+    field.push(c)
+    i+=1
+   else:quoted=false
+  else if c=="\"":quoted=true
+  else if c==separator
+   row.push(field.join(""))
+   field=[]
+  else if c=="\n"
+   row.push(field.join(""))
+   field=[]
+   rows.push(row)
+   row=[]
+  else:field.push(c)
+  i+=1
+ if field.len>0 or row.len>0
+  row.push(field.join(""))
+  rows.push(row)
+ give rows
+
+to write_csv(rows:[[text]],separator:text=",")->text
+ out:[text]=[]
+ each r in rows
+  line:[text]=[]
+  each f in r
+   if f.contains(separator) or f.contains("\"") or f.contains("\n")
+    line.push("\""+f.replace("\"","\"\"")+"\"")
+   else:line.push(f)
+  out.push(line.join(separator)+"\n")
+ give out.join("")
+
+# Settings: `[part]` and `name = value`; lines with `#` or `;` in front are comments.
+to read_ini(s:text)->{text:{text:text}}
+ out:{text:{text:text}}={}
+ part=""
+ each l in s.lines
+  t=l.trim
+  if t=="" or t.starts_with("#") or t.starts_with(";"):continue
+  if t.starts_with("[") and t.ends_with("]"):part=t[1..t.len-1]
+  else if let i=t.find("=")
+   if not out.contains(part):out[part]={}
+   out[part][t[..i].trim]=t[i+1..t.len].trim
+ give out

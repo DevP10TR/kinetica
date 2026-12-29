@@ -1,0 +1,10 @@
+[2, 3, 5, 7] 2.5 #.# [[2, 3, 5, 7], [1], [2, 3, 5, 7]] [0, 0, 0, 0]
+Level(name: "a", size: 1, next: none)
+Level(name: "b", size: 9, next: Level(name: "c", size: -3, next: none))
+[2, 3, 5, 7, 11, 1] [2, 3, 5, 7] 34
+changed b
+357 true
+["#", ".", "#"]
+[".", ".", "."]
+["#", ".", "#"]
+{"tea": 9.0, "milk": 1.0} {"tea": 2.5, "milk": 1.0}

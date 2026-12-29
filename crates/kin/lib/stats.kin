@@ -1,0 +1,59 @@
+# Statistics of a list of numbers.
+to mean(xs:[num])->num
+ if xs.len==0:give 0.0
+ give xs.sum/num(xs.len)
+
+to median(xs:[num])->num:give percentile(xs,50.0)
+
+# The value below which `p` percent of the others are.
+to percentile(xs:[num],p:num)->num
+ if xs.len==0:give 0.0
+ v=xs
+ v.sort()
+ at=p/100.0*num(v.len-1)
+ i=int(floor(at))
+ k=min(i+1,v.len-1)
+ give v[i]+(v[k]-v[i])*(at-floor(at))
+
+# Of a sample: divided by n - 1.
+to variance(xs:[num])->num
+ if xs.len<2:give 0.0
+ m=mean(xs)
+ give xs.map(to(x)(x-m)*(x-m)).sum/num(xs.len-1)
+
+to deviation(xs:[num])->num:give sqrt(variance(xs))
+
+# When some are equally common, the smallest of them.
+to most_common(xs:[T])->T?
+ v=xs
+ v.sort()
+ out=v.first
+ top=0
+ n=0
+ each i in 0..v.len
+  if i>0 and v[i]==v[max(i-1,0)]:n+=1
+  else:n=1
+  if n>top
+   top=n
+   out=v[i]
+ give out
+
+# From -1 to 1; 0 means that the two have nothing to do with each other.
+to correlation(xs:[num],ys:[num])->num
+ a=mean(xs)
+ b=mean(ys)
+ sum=0.0
+ each i in 0..min(xs.len,ys.len):sum+=(xs[i]-a)*(ys[i]-b)
+ give sum/(num(xs.len-1)*deviation(xs)*deviation(ys))
+
+# The line through the points: how much it rises, and its height at 0.
+to line_through(xs:[num],ys:[num])->(num,num)
+ a=mean(xs)
+ b=mean(ys)
+ up=0.0
+ down=0.0
+ each i in 0..min(xs.len,ys.len)
+  up+=(xs[i]-a)*(ys[i]-b)
+  down+=(xs[i]-a)*(xs[i]-a)
+ slope=up/down
+ give slope,b-slope*a

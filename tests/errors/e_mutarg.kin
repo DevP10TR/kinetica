@@ -1,0 +1,6 @@
+# expect: E303 FILE:6:7 `f` changes `xs`
+to f(mut xs: [int])
+    xs.push(1)
+start
+    a = [1]
+    f(a)

@@ -1,0 +1,220 @@
+# The documentation of Kinetica: a website written in Kinetica. `kin doc` runs it.
+# The home page, the moving logo and the themes were first written by an AI agent (DeepSeek in CMDAI Code).
+#   kin run docs/site.kin          visit it at http://127.0.0.1:8080
+#   kin run docs/site.kin write    makes docs/book.txt, which `kin doc` shows, and docs/llms.txt for AI models
+#   kin run docs/site.kin html     makes docs/index.html, for a host that cannot run programs
+
+const PAGES="docs/pages"
+const GUIDE="crates/kin/guide"
+
+thing Chapter(path:text,title:text,text:text)
+
+to read(path:text)->text
+ if let text=read_file(path):give text.replace("\r","")
+ say "cannot read {path}"
+ exit(1)
+ give ""
+
+to chapter(path:text,text:text)->Chapter
+ title=text.lines()[0]
+ give Chapter(path:path,title:title[2..title.len].split(":")[0],text:text)
+
+to files(folder:text)->[text]
+ names=(list_dir(folder)??[]).map(to(e) e.name).filter(to(n) n.ends_with(".md") and n!="AGENTS.md")
+ names.sort()
+ give names
+
+to lessons()->[Chapter]
+ out:[Chapter]=[]
+ each f in files(PAGES)
+  out.push(chapter("/"+f[3..f.len-3],read(join_path(PAGES,f))))
+ give out
+
+to reference()->[Chapter]
+ out:[Chapter]=[]
+ each f in files(GUIDE)
+  lines=read(join_path(GUIDE,f)).lines.filter(to(l) not l.starts_with("keys: "))
+  out.push(chapter("/ref/"+f[..f.len-3],lines.join("\n")))
+ errors="# errors: what every code means\n| Code | Meaning |\n|---|---|\n"
+ each line in read(join_path(GUIDE,"errors.txt")).lines
+  if let at=line.find(" "):errors+="| `{line.slice(0, at)}` | {line.slice(at + 1, line.len())} |\n"
+ out.push(chapter("/ref/errors",errors))
+ give out
+
+# The cells of a table row; `|` inside `code` does not divide.
+to cells(line:text)->[text]
+ out:[text]=[]
+ now=""
+ code=false
+ each c in line.trim.chars
+  if c=="`":code=not code
+  if c=="|" and not code
+   out.push(now.trim)
+   now=""
+  else:now+=c
+ give out[1..out.len]
+
+# Draws text with `# titles`, `- lists`, tables and ``` code.
+to show(text:text)
+ lines=text.lines
+ i=0
+ while i<lines.len
+  line=lines[i]
+  i+=1
+  if line.starts_with("```")
+   code:[text]=[]
+   while i<lines.len and lines[i]!="```"
+    code.push(lines[i])
+    i+=1
+   i+=1
+   web.code(code.join("\n"),line[3..line.len])
+  else if line.starts_with("# "):web.title(line[2..line.len])
+  else if line.starts_with("## "):web.heading(line[3..line.len])
+  else if line.starts_with("- ")
+   items=[line[2..line.len]]
+   while i<lines.len and lines[i].starts_with("- ")
+    items.push(lines[i][2..lines[i].len])
+    i+=1
+   web.list(items)
+  else if line.starts_with("|")
+   rows:[[text]]=[]
+   while i<lines.len and lines[i].starts_with("|")
+    if not lines[i].starts_with("|--"):rows.push(cells(lines[i]))
+    i+=1
+   web.table(cells(line),rows)
+  else if line.trim!="":web.text(line)
+
+to menu(title:text,chapters:[Chapter])
+ web.heading(title)
+ each c in chapters:web.link(c.title,c.path)
+
+# All chapters as one text, which is a part of `kin.exe`. A chapter starts with `=== PATH`.
+to whole_book()->text
+ out=""
+ each c in lessons():out+="=== {c.path}\n{c.text.trim()}\n"
+ each c in reference():out+="=== {c.path}\n{c.text.trim()}\n"
+ give out
+
+to chapters(book:text)->[Chapter]
+ out:[Chapter]=[]
+ each part in ("\n"+book.replace("\r","")).split("\n=== ")
+  if let end=part.find("\n"):if end>0:out.push(chapter(part[..end],part[end+1..part.len]))
+ give out
+
+test "a book is read back"
+ cs=chapters("=== /\n# One: more\ntext\n=== /ref/b\n# Two\n")
+ expect cs.map(to(c) c.title)==["One","Two"]
+ expect cs[1].path=="/ref/b"
+
+# The first sentence of a chapter, for its card.
+to excerpt(text:text)->text
+ code=false
+ each line in text.lines
+  if line.starts_with("```"):code=not code
+  else if not code and line!="" and not "#|-".contains(line[..1])
+   if let end=line.find(". "):give line[..end+1]
+   give line
+ give ""
+
+test "a card shows the first sentence"
+ expect excerpt("# One\n```kin\nsay 1\n```\nFirst one. Second.\n")=="First one."
+ expect excerpt("# One\n- list\n")==""
+
+to wave(ahead:num,color:text)
+ each i in 0..=60
+  x=4.0+num(i)*4.0
+  y=60.0-44.0*sin((num(i)*6.0+ahead)*0.0174533)
+  if i==0:draw.start(x,y)
+  else:draw.to(x,y)
+ draw.stroke(6,color)
+
+to home(lessons:[Chapter])
+ web.wide()
+ web.box("center pad 30")
+ web.motion("draw 1600 float")
+ draw.canvas(248,120,1)
+ wave(0.0,"#3b82f6")
+ wave(90.0,"#c084fc")
+ web.drawing(300)
+ web.end()
+ web.motion("rise blur 700 each 120")
+ web.title("Kinetica")
+ web.text("A small, fast language for people and AI models. One program makes everything: apps, websites, drawings, 3D worlds and commands.")
+ web.end()
+ web.end()
+ web.motion("rise 500 each 70 over lift")
+ web.columns(3)
+ each c in lessons
+  web.card()
+  web.heading(c.title)
+  web.text(excerpt(c.text))
+  web.link("Read","{c.path}")
+  web.end()
+ web.end()
+ web.end()
+
+# Colors of the light or the dark theme; the system decides until the reader does.
+to colors(theme:text)
+ web.theme(theme)
+ web.style("card","round 16 pad 24")
+ web.style("code","round 12")
+ web.accent(theme=="light"?"#2563eb":"#3b82f6")
+
+to visit()
+ all:[Chapter]=[]
+ live=args().len>1
+ if live:all=chapters(args()[1])
+ else
+  all=lessons()
+  each c in reference():all.push(c)
+ query=""
+ themes=["","light","dark"]
+ while web.show()
+  web.side()
+  web.row()
+  web.icon(28,"#3b82f6",["M3 12c3 -10 6 -10 9 0s6 10 9 0"])
+  web.link("Kinetica","/")
+  web.end()
+  found=all
+  if live
+   query=web.input("Search",query)
+   q=query.trim.lower
+   found=all.filter(to(c) c.text.lower.contains(q))
+  else:web.search("Search")
+  here=web.path()
+  if live
+   now=themes.index(web.kept("theme"))??0
+   picked=web.choose("Theme",["As the system","Light","Dark"],now)
+   web.keep("theme",themes[picked])
+   colors(themes[picked])
+  else:colors("")
+  menu("Learn",found.filter(to(c) not c.path.starts_with("/ref/")))
+  menu("Reference",found.filter(to(c) c.path.starts_with("/ref/")))
+  web.end()
+  open=all.filter(to(c) c.path==here)
+  if here=="/":home(all.filter(to(c) not c.path.starts_with("/ref/")))
+  else if open.len==0:web.title("There is no such page")
+  each c in open
+   web.name("{c.title} - Kinetica")
+   web.motion("rise 400")
+   show(c.text)
+   web.end()
+
+start
+ what=""
+ if args().len>0:what=args()[0]
+ if what=="write"
+  text=read(join_path(GUIDE,"AGENTS.md"))
+  each c in reference():text+="\n"+c.text+"\n"
+  if write_file("docs/book.txt",whole_book()) and write_file("docs/llms.txt",text)
+   say "OK docs/book.txt docs/llms.txt"
+  else
+   say "cannot write into docs"
+   exit(1)
+ else if what=="html":say web.write("docs/index.html",visit)
+ else
+  port=8080
+  if args().len>2:port=parse_int(args()[2])??8080
+  if not web.run(port,visit)
+   say "port {port} is busy"
+   exit(1)

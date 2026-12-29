@@ -1,0 +1,59 @@
+use lists
+thing Point(x:int,y:int=7)
+kind Shape(Dot,Circle(r:num))
+const NAME="kin"
+
+to sign(n:int)->text
+ if n<0:give "minus"
+ else if n==0:give "zero"
+ give "plus"
+
+to f(x:int)->int:give x*2
+
+to even(n:int)->flag:give n%2==0
+
+to size(s:Shape)->num
+ match s
+  Dot:give 0.0
+  Circle(r):give r*2.0
+
+to key()->text
+ say "called"
+ give "up"
+
+to nest(a:flag,b:flag)->text
+ if a:if b:give "both"
+ else:give "not a"
+ give "a"
+
+test "one line":expect f(2)==4
+
+start
+ say sign(-3),sign(0),sign(3),f(4)
+ x=3
+ p=Point(x)
+ q=Point(x,y:1)
+ say p,q
+ xs=[4,1,3]
+ say xs.len,xs.first??0,xs.empty,"".empty,"abc".upper,xs[1..],xs[..2],xs[0..=1],"hello"[1..3]
+ say xs.filter(it>2).map(it*10),xs.any(even(it)),xs.sorted(-it),xs.reduce(0,to(a,b) a+b)
+ say [[1,2],[3]].map(it.filter(it>1).len),["b","a"].map(it.upper+"!")
+ each i in 0..3:say i%2==0?"even":"odd"
+ w=x>2?"big":"small"
+ n:int?=x>5?x:none
+ say w,n??-1,x>2?1.5:2
+ if key() is "left" or "up":say "yes"
+ if key() is not "left" or "down":say "neither"
+ if w is "big" or "huge" and x is 3 or 4:say "and"
+ if w is "x" or x==3:say "or"
+ k=Shape.Dot
+ say k is Shape.Dot,size(k),size(Circle(2.0))
+ repeat 2:x+=1
+ while x>0:x-=2
+ say x,nest(true,true),nest(true,false),nest(false,false)
+ m={"a":1}
+ say m.keys,m.len,m.empty,"{x>0?"+":"-"}"
+ it=5
+ say it+1
+ xs.sort
+ say xs

@@ -1,0 +1,45 @@
+# Every part of a terminal app with colors of its own, and a floating box.
+# Run it: kin run styles.kin
+
+const STAR=["M12 3l2.8 5.7 6.2 .9 -4.5 4.4 1 6.2 -5.5 -2.9 -5.5 2.9 1 -6.2 -4.5 -4.4 6.2 -.9z"]
+start
+ kui.style("check","#3fb950 on #30363d")
+ kui.style("slider","orange on #30363d")
+ kui.style("progress","pink on #30363d")
+ kui.style("tabs chosen","bold orange")
+ kui.style("list chosen","bold white on #8957e5")
+ kui.style("line","purple")
+ kui.style("head","bold cyan")
+ kui.style("chart","yellow")
+ open=true
+ v=40.0
+ kui.terminal("Styles")
+ while kui.show()
+  kui.tabs(["One","Two","Three"],1)
+  kui.row()
+  kui.check("Sound",true)
+  kui.toggle("Dark",true)
+  kui.toggle("Off",false)
+  kui.end()
+  v=kui.slider("Volume",v,0,100)
+  kui.progress(0.6)
+  kui.table("t",["Name","Size"],[["main.kin","12"],["grid.kin","40"],["icons.kin","7"],["keys.kin","9"]],1,120)
+  kui.row()
+  kui.box("on #1f3a5f round 20 pad 20 gap 20")
+  kui.text("gap 20")
+  kui.end()
+  kui.box("on #3a1f5f round 20 pad 20")
+  kui.text("no gap")
+  kui.end()
+  kui.end()
+  kui.chart([1.0,5.0,3.0,8.0,2.0,9.0],100)
+  kui.text("abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz abcdefgh")
+  if open
+   kui.box("floating wide 440 on #161b22 to #2a1840 border #58a6ff round 30 pad 30")
+   kui.title(icon(STAR,"",1)+" Delete the file?")
+   kui.text("Only the round shape covers.")
+   kui.row()
+   if kui.button("Yes"):open=false
+   if kui.button("No"):open=false
+   kui.end()
+   kui.end()

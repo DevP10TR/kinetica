@@ -1,0 +1,7 @@
+start
+    plus = ["M4 12h16", "M12 4v16"]
+    say icon(plus, "+") + "|"
+    each line in icon(plus, "+", size: 3).lines()
+        say line + "|"
+    set_env("KIN_T", "a b")
+    say env("KIN_T") ?? "nothing", env("KIN_NOT_THERE") ?? "nothing"

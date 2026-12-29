@@ -1,0 +1,19 @@
+to count(n: int) -> int
+    composite = [false; n + 1]
+    found = 0
+    each i in 2..=n
+        if not composite[i]
+            found += 1
+            j = i * i
+            while j <= n
+                composite[j] = true
+                j += i
+    give found
+
+start
+    t = clock()
+    total = 0
+    each i in 0..10
+        total += count(5000000)
+    ms = clock() - t
+    say total, "{ms:.0}"

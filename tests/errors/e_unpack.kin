@@ -1,0 +1,6 @@
+# expect: E212 FILE:6:5 3 names for 2 values
+to f() -> (int, text)
+    give 1, "a"
+
+start
+    a, b, c = f()
