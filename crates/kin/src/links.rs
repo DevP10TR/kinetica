@@ -1,4 +1,4 @@
-//! Commands of the user: `link git`, `link cmdai code = E:\CMDAI CODE\cmdai code.bat`. Only Kinetica knows them; Windows and PATH stay as they are.
+//! Commands of the user: `link git`, `link my tool = D:\tools\my tool.bat`. Only Kinetica knows them; Windows and PATH stay as they are.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,7 @@ fn file() -> PathBuf {
         me.with_file_name("links.txt")
     })
 }
-/// Names and what they run; long names first, so that `cmdai code` wins over `cmdai`.
+/// Names and what they run; long names first, so that `my tool` wins over `my`.
 pub fn all() -> Vec<(String, String)> {
     let t = std::fs::read_to_string(file()).unwrap_or_default();
     let mut v: Vec<_> = t.lines().filter_map(|l| l.split_once(" = ")).map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).collect();

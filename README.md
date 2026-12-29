@@ -1,6 +1,87 @@
-# Kinetica
+<p align="center"><img src="docs/logo.svg" width="96" alt="The logo of Kinetica: two waves"></p>
+<h1 align="center">Kinetica</h1>
+<p align="center">A small, fast language for people and for AI models.<br>Terminal tools, apps, websites, drawings and 3D worlds, from one file.</p>
 
-A compiled language with its own short words, made first of all for AI models. It checks code while it is being written. One file, `kin.exe`, holds the compiler, the shell, the library and the guide. Early version: the language can still change.
+> [!WARNING]
+> **This is a demo, not a finished language.** It is version 0.1, for Windows x86-64 only. Words can still change, there will be bugs, and there is no download yet: you build it from the source. Please do not use it for anything important.
+>
+> This project is not connected with Kinetica, the database company.
+
+```kin
+to grade(points: int) -> text
+    if points > 90
+        give "great"
+    else
+        give "good"
+
+start
+    results = {"Ann": 96, "Bo": 72}
+    each name, points in results
+        say "{name}: {grade(points)}"
+```
+
+## What is in it
+
+- **One file.** `kin.exe` holds the compiler, the shell, the library, the guide and an editor.
+- **Machine code.** Programs become a standalone `.exe`. In our small tests they run about as fast as C++ and Rust.
+- **Errors with the repair.** An error has a line and a reason, and often a fix that `kin fix F1` puts in.
+- **Two ways to write.** `kin nice` makes a program easy to read, `kin short` gives it the fewest tokens for an AI model.
+- **Written in itself.** The [compiler](compiler/README.md), from text to register code, is written in Kinetica.
+
+Five modes, with the same few words everywhere:
+
+| Mode | For |
+|---|---|
+| `shell` | terminal programs and scripts |
+| `kui` | apps in the terminal or in a window |
+| `web` | websites and APIs, without HTML |
+| `draw` | graphics, icons and windows |
+| `world` | 3D |
+
+![A 3D scene with solids, light and shadows](docs/pictures/world.png)
+
+*3D: [examples/planets.kin](examples/planets.kin)*
+
+![A form with fields, switches, a slider and buttons](docs/pictures/parts.png)
+
+*Ready parts for apps: [examples/parts.kin](examples/parts.kin)*
+
+![The editor with a Kinetica program](docs/pictures/editor.png)
+
+*The editor, `kin code`. It is an early draft.*
+
+## Errors with the repair
+
+```text
+$ kin check shop.kin
+E216 shop.kin:5:15 unknown name `totl`
+  fix F1: total
+
+$ kin fix F1 shop.kin
+OK
+```
+
+## Try it
+
+Needs Rust (MSVC) and LLVM 23.1.7 for Windows unpacked in `third_party/llvm`; without LLVM everything but `kin build` works.
+
+```text
+cargo build --release
+cargo test -p kin
+```
+
+Then:
+
+```text
+target/release/kin.exe run examples/guess.kin
+target/release/kin.exe run examples/planets.kin
+target/release/kin.exe doc
+```
+
+Learn it from the [guide](docs/pages/01_start.md), or look into the [examples](examples).
+
+<details>
+<summary>All commands</summary>
 
 ```text
 kin                      open the shell; it also runs every program and command
@@ -25,54 +106,7 @@ kin do "COMMAND"         any command, for AI agents: short output, exit code, ne
 kin doc                  the documentation, a website written in Kinetica (docs/site.kin)
 ```
 
-Icons are written in the code with SVG paths: `examples/icons.kin`, `kin learn draw`. `terminal/` is a terminal with tabs, written in Kinetica.
-
-The documentation is written in `docs/pages`; `kin run docs/site.kin write` makes `docs/book.txt` for `kin doc` and `docs/llms.txt`; `kin run docs/site.kin html` makes `docs/index.html` for a web host.
-
-Five modes: the shell, `kui` (apps in the terminal or a window), `web` (sites and APIs), `draw` (graphics, icons, windows) and `world` (3D). `.kin` is code, `.kinx` is a script that a double click runs.
-
-Built in: JSON, dates, `https`, text patterns, websites without HTML, windows, 3D, tests. Examples: `examples/website.kin`, `examples/calculator.kin`, `examples/guess.kin`, `examples/parts.kin` (all ready parts, in the terminal or in a window), `examples/files.kin` (a file manager), `examples/todo_terminal.kin` (small icons in a terminal).
-
-## License
-
-Kinetica is free to use, also in a company, and your programs belong to you. The language itself belongs to its author. Everyone may fork it and send improvements without asking; publishing a changed Kinetica as a product of its own is not allowed. See `LICENSE` and, for LLVM, Cranelift and other parts, `THIRD_PARTY.md`.
-
-## The language in one look
-
-```kin
-use lib/shapes
-
-thing Item
-    name: text
-    price: num = 1.0
-
-kind State
-    Open
-    Closed(day: text)
-
-to total(items: [Item]) -> num
-    give items.map(to(i) i.price).sum()
-
-start
-    name = ask "Name? "
-    each i in 0..3
-        say i, name
-    repeat 2
-        say "again"
-    $ npm install
-```
-
-The same with fewer tokens, as an AI model should write it (`kin short`):
-
-```kin
-kind State(Open,Closed(day:text))
-
-to total(items:[Item])->num:give items.map(it.price).sum
-
-to size(n:int)->text:give n>9?"big":"small"
-```
-
-Everything else is common: `if else while match break continue and or not mut const test expect`.
+</details>
 
 ## Speed
 
@@ -100,19 +134,25 @@ Everything up to the machine code is written in Kinetica, in [compiler](compiler
 - Assignment copies. Inside, values are shared and copied only when one of them changes, so memory is freed exactly, without a garbage collector and without cycles.
 - `link` puts the compiled code into a small ready-made program, so building needs no linker or SDK.
 
-## Building kin itself
+## What is missing
 
-Needs Rust (MSVC) and LLVM 23.1.7 for Windows unpacked in `third_party/llvm`; without LLVM everything but `kin build` works.
+Until these are done, this stays a demo:
 
-```text
-cargo build --release
-cargo test -p kin
-```
+- a ready `kin.exe` to download, signed, and `kin update`
+- a promise that words stay the same (version 1.0) and a full description of the language
+- a debugger, and support in VS Code and other editors
+- packages: sharing code and using the code of others
+- calling libraries written in C
+- Linux and macOS
+- programs that run for weeks, tested under load, and a security review of `web`
+- a finished editor
 
-`bin/kin.exe` is the copy that PATH points to; replace it after a build.
+A `mut` list inside a list is checked on every access, so nested lists are slower than flat ones.
 
-Test switches: `KIN_LEAKS=1` counts objects that were not freed, `KIN_SCREEN="80x24 down print q"` drives a `kui` program without a terminal, `KIN_WINDOW` does the same for a window (`kin learn draw.window`).
+## Help
 
-## Not done yet
+Bug reports and ideas are welcome in the issues. You may fork the project and send a pull request without asking first.
 
-Libraries of C, and support in other editors. Everything is built and tested on Windows x86-64 only. A `mut` list inside a list is checked on every access, so nested lists are slower than flat ones.
+## License
+
+Kinetica is free to use, also in a company, and your programs belong to you: you may sell them. The language itself belongs to its author. Everyone may fork it and send improvements; publishing a changed Kinetica as a product of its own is not allowed. So the source is open to read, but this is not an "open source" license in the usual sense. See [LICENSE](LICENSE) (a draft) and, for LLVM, Cranelift and other parts, [THIRD_PARTY.md](THIRD_PARTY.md).
