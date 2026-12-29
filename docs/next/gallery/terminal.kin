@@ -1,7 +1,0 @@
-start
- name = ask "What is your name? "
- say "Hello, {name}!"
- drinks = shell.choose("What do you drink?", ["Tea", "Coffee"])
- if drinks >= 0
-  say shell.color("Good choice", "bold green")
-  shell.table(["Drink", "Price"], [["Tea", "2.50"], ["Coffee", "3.10"]])

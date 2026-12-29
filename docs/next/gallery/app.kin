@@ -1,7 +1,0 @@
-start
- kui.open("Counter", 320, 200)
- n = 0
- while kui.show()
-  kui.title("Clicked {n} times")
-  if kui.button("Click me"):n += 1
-  if kui.button("Reset"):n = 0

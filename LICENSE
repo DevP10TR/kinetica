@@ -16,19 +16,25 @@ guide, documentation, name and logo, as source code or as a program.
       into your programs and change them. The result is your program.
    e. Pass on official, unchanged releases of Kinetica together with this file,
       free of charge, also inside a project (as `kin into` does) or with your program.
-   f. Read the source code, and change a copy for your own use or to propose
-      a change to the author.
+   f. Read the source code, and change a copy for your own use.
+   g. Make a public fork, change it there, and send your changes to the official
+      project (for example as a pull request). You need not ask before.
+      The fork keeps this file and says at the top of its README that it is
+      a fork and not the official Kinetica.
 
 2. What you may not do without written permission of the author
-   a. Publish, sell or pass on a changed version of Kinetica.
+   a. Publish, sell or pass on a changed version of Kinetica as a product of its
+      own: with built programs to download, in a package manager, or under
+      another name. A fork as in 1g is not this.
    b. Publish a programming language or a compiler made from its source code.
    c. Sell Kinetica itself, or use its name or logo for another product.
       You may always say that your program is written in Kinetica.
    d. Remove this file or the notices of other authors.
 
 3. Changes that you propose
-   When you send a change to the author, it stays yours, and you allow the author
-   to use, change and publish it as a part of Kinetica under any license.
+   Anyone may propose a change. The author decides what becomes a part of the
+   official Kinetica. Your change stays yours, and by sending it you allow the
+   author to use, change and publish it as a part of Kinetica under any license.
 
 4. Parts of other authors
    Kinetica contains parts with their own licenses, listed in THIRD_PARTY.md.

@@ -3,7 +3,7 @@
 use crate::style::{ACCENT, Style};
 use std::fmt::Write;
 
-const WORDS: &str = "fade rise fall left right grow blur draw, N milliseconds, wait N, each N, over lift|grow|glow, float pulse spin flow (these never end)";
+const WORDS: &str = "fade rise fall left right grow blur draw, N milliseconds, wait N, each N, over lift|grow|glow, float pulse spin flow (these never end), still (nothing on the page moves)";
 
 /// The classes and variables of a group, or the word that is wrong.
 pub fn parse(t: &str) -> Result<(String, String), String> {
@@ -28,6 +28,7 @@ pub fn parse(t: &str) -> Result<(String, String), String> {
                     _ => "",
                 };
             }
+            "still" => class += " still",
             "draw" => {
                 time = "t";
                 class += " dr";
@@ -112,6 +113,9 @@ pub fn css(s: &Style, part: &str) -> String {
     }
     if let Some(c) = s.glow {
         let _ = write!(o, "box-shadow:0 0 90px -20px {};", color(c));
+    }
+    if s.mono == Some(true) {
+        o += "font-family:'Cascadia Code',Consolas,monospace;";
     }
     match s.bold {
         Some(true) => o += "font-weight:700;",

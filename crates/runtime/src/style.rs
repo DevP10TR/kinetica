@@ -32,8 +32,9 @@ pub struct Style {
     pub size: Option<f64>,
     pub into: Option<u32>,
     pub glow: Option<u32>,
+    pub mono: Option<bool>,
 }
-const WORDS: &str = "a color, `on` COLOR, `to` COLOR, bold, plain, hidden, shown, floating, left, center, right, round N, border COLOR, flat, pad N, gap N, wide N, high N, accent COLOR, and on websites size N, into COLOR, glow COLOR";
+const WORDS: &str = "a color, `on` COLOR, `to` COLOR, bold, plain, hidden, shown, floating, left, center, right, round N, border COLOR, flat, pad N, gap N, wide N, high N, accent COLOR, and on websites mono, size N, into COLOR, glow COLOR";
 
 /// Whether an app shows its light theme now.
 pub static LIGHT_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -65,6 +66,7 @@ pub fn parse(t: &str) -> Result<Style, String> {
             "border" => s.border = Some(need(it.next(), w)?),
             "accent" if it.clone().next().and_then(color).is_some() => s.accent = Some(need(it.next(), w)?),
             "flat" => s.border = Some(0),
+            "mono" => s.mono = Some(true),
             "bold" => s.bold = Some(true),
             "plain" => s.bold = Some(false),
             "hidden" => s.hidden = Some(true),
@@ -95,7 +97,7 @@ impl Style {
             self.back2 = None;
         }
         macro_rules! put { ($($f:ident)*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* } }
-        put!(color back back2 border accent bold hidden floating align round pad gap wide high size into glow);
+        put!(color back back2 border accent bold hidden floating align round pad gap wide high size into glow mono);
     }
 }
 

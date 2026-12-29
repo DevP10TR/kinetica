@@ -55,7 +55,7 @@ header,.tabs{scrollbar-width:none}.tabs{display:flex;gap:4px;border-bottom:1px s
 .cols{display:grid;gap:18px;margin:0 0 16px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(max(200px,calc(100%/var(--n) - 18px)),1fr))}.cols>*{margin:0}.cols>:is(.card,.tile),.cols>.cell:has(>:is(.card,.tile):only-child){align-self:stretch}.cell>:is(.card,.tile):only-child{height:100%}
 .bar{height:10px;border-radius:5px;background:var(--tint);overflow:hidden;margin:0 0 16px}.bar i{display:block;height:100%;background:var(--main);border-radius:5px;transition:width .3s}
 img{max-width:100%;height:auto;border-radius:8px;display:block;margin:0 0 14px}
-svg.i{display:block;flex:none;margin:0 0 14px}.row>svg.i{margin:0}
+svg.i{display:block;flex:none;margin:0 0 14px}.row>svg.i{margin:0}.row:has(>.box){align-items:flex-start}.row>.box:not([style*="width:"]){flex:1 1 0;min-width:min(100%,130px)}.row>.box[style*="width:"]{flex:none}
 #toast{position:fixed;left:50%;bottom:26px;translate:-50% 0;background:light-dark(#1c1d22,#e8e9ed);color:light-dark(#fff,#111114);padding:10px 18px;border-radius:9px;font:15px "Segoe UI",system-ui,sans-serif;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}#toast.on{opacity:1}
 i{font-style:normal}.k{color:light-dark(#8b2fc9,#c792ea)}.s{color:light-dark(#0f7b4b,#8fd3a4)}.t{color:light-dark(#b45309,#f0b26b)}.fn{color:light-dark(#1d5fd1,#7fb2ff)}.o{color:light-dark(#6b7280,#8b909c)}
 @media(max-width:760px){#k.sided{display:block}aside{position:static;height:auto;padding:8px 14px;border-right:0;border-bottom:1px solid var(--edge)}main{padding-top:26px}header{gap:10px;padding:0 14px;overflow-x:auto}.mb{display:block;width:100%;text-align:left;font:inherit;font-weight:600;color:var(--ink);background:none;border:0;padding:6px 8px;cursor:pointer}.mb::after{content:"+";float:right}aside.open .mb::after{content:"\2212"}aside:not(.open)>:not(.mb){display:none}header .row>.f{flex:0 0 110px}}
@@ -81,3 +81,5 @@ aside{view-transition-name:side}@keyframes k-out{to{opacity:0}}@keyframes k-new{
 ::view-transition-old(root){animation:k-out .12s both}::view-transition-new(root){animation:k-new .28s .06s both}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+#k:has(.still),#k:has(.still) *{animation:none!important;transition:none!important}html:has(.still)::view-transition-old(root),html:has(.still)::view-transition-new(root){animation:none!important}

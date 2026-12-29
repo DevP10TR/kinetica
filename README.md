@@ -35,7 +35,7 @@ Built in: JSON, dates, `https`, text patterns, websites without HTML, windows, 3
 
 ## License
 
-Kinetica is free to use, also in a company, and your programs belong to you. The language itself belongs to its author: changed versions may not be published. See `LICENSE` and, for LLVM, Cranelift and other parts, `THIRD_PARTY.md`.
+Kinetica is free to use, also in a company, and your programs belong to you. The language itself belongs to its author. Everyone may fork it and send improvements without asking; publishing a changed Kinetica as a product of its own is not allowed. See `LICENSE` and, for LLVM, Cranelift and other parts, `THIRD_PARTY.md`.
 
 ## The language in one look
 
