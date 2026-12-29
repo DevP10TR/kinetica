@@ -1,0 +1,262 @@
+# A spreadsheet: numbers, text and formulas such as =A1*2 or =sum(B1:B9)/2.
+#   kin run examples/sheet.kin prices.csv          in the terminal
+#   kin run examples/sheet.kin prices.csv window   in a window
+
+const COLUMNS=8
+const ROWS=20
+
+kind Value
+ Blank
+ Number(n:num)
+ Word(t:text)
+ Wrong(why:text)
+
+# `busy` holds the cells whose formulas are being worked out: one that needs itself is a circle.
+thing Sheet(cells:{text:text},done:{text:Value},busy:[text])
+
+thing Reader(cs:[text],at:int=0)
+
+to letter(column:int)->text:give chr(65+column)
+to cell(column:int,row:int)->text:give "{letter(column)}{row+1}"
+
+# "B12" is column 1 and row 11.
+thing Place(column:int,row:int)
+
+to place(name:text)->Place?
+ if name.len<2:give none
+ column=ord(name.upper[..1])-65
+ row=(parse_int(name[1..])?)-1
+ if column<0 or column>=COLUMNS or row<0 or row>=ROWS:give none
+ give Place(column,row)
+
+to show(v:Value)->text
+ match v
+  Blank:give ""
+  Number(n):give n==floor(n) and abs(n)<1e12?"{int(n)}":"{n:.2}"
+  Word(t):give t
+  Wrong(why):give "!{why}"
+
+# ---- formulas ----
+
+to peek(r:Reader)->text:give r.at<r.cs.len?r.cs[r.at]:""
+to skip(mut r:Reader)
+ while peek(r)==" ":r.at+=1
+to take(mut r:Reader,c:text)->flag
+ skip(mut r)
+ if peek(r)!=c:give false
+ r.at+=1
+ give true
+to word(mut r:Reader)->text
+ skip(mut r)
+ out=""
+ while peek(r)!="" and (peek(r).is_letters or peek(r).is_digits or peek(r)==".")
+  out+=peek(r)
+  r.at+=1
+ give out
+
+to both(a:Value,b:Value,sign:text)->Value
+ if wrong(a):give a
+ if wrong(b):give b
+ x=number(a)
+ y=number(b)
+ if x==none or y==none:give Wrong("not a number")
+ n=x??0.0
+ m=y??0.0
+ match sign
+  "+":give Number(n+m)
+  "-":give Number(n-m)
+  "*":give Number(n*m)
+  "/":give m==0.0?Wrong("divided by 0"):Number(n/m)
+  else:give Number(pow(n,m))
+
+to wrong(v:Value)->flag
+ match v
+  Wrong(why):give true
+  else:give false
+
+to number(v:Value)->num?
+ match v
+  Number(n):give n
+  Blank:give 0.0
+  else:give none
+
+to sum_of(mut s:Sheet,mut r:Reader)->Value
+ a=product(mut s,mut r)
+ while true
+  if take(mut r,"+"):a=both(a,product(mut s,mut r),"+")
+  else if take(mut r,"-"):a=both(a,product(mut s,mut r),"-")
+  else:give a
+
+to product(mut s:Sheet,mut r:Reader)->Value
+ a=power(mut s,mut r)
+ while true
+  if take(mut r,"*"):a=both(a,power(mut s,mut r),"*")
+  else if take(mut r,"/"):a=both(a,power(mut s,mut r),"/")
+  else:give a
+
+to power(mut s:Sheet,mut r:Reader)->Value
+ if take(mut r,"-"):give both(Number(0.0),power(mut s,mut r),"-")
+ a=single(mut s,mut r)
+ if take(mut r,"^"):give both(a,power(mut s,mut r),"^")
+ give a
+
+to single(mut s:Sheet,mut r:Reader)->Value
+ if take(mut r,"(")
+  v=sum_of(mut s,mut r)
+  if not take(mut r,")"):give Wrong("no )")
+  give v
+ w=word(mut r)
+ if w=="":give Wrong("incomplete")
+ if let n=parse_num(w):give Number(n)
+ if take(mut r,"("):give called(mut s,mut r,w.lower)
+ if place(w)==none:give Wrong("{w}?")
+ give value(mut s,w.upper)
+
+# sum(A1:B3, C1, 5): ranges and single values, in any number.
+to called(mut s:Sheet,mut r:Reader,name:text)->Value
+ all:[num]=[]
+ bad:Value=Blank
+ while not take(mut r,")")
+  start=r.at
+  a=word(mut r)
+  if take(mut r,":")
+   from=place(a)
+   until=place(word(mut r))
+   if from==none or until==none:give Wrong("range?")
+   p=from??Place(column:0,row:0)
+   q=until??Place(column:0,row:0)
+   each row in min(p.row,q.row)..=max(p.row,q.row)
+    each column in min(p.column,q.column)..=max(p.column,q.column)
+     v=value(mut s,cell(column,row))
+     # Text and blank cells do not count, so a column may have a title.
+     match v
+      Number(n):all.push(n)
+      Wrong(why):bad=v
+      else:continue
+  else
+   r.at=start
+   v=sum_of(mut s,mut r)
+   if wrong(v):give v
+   all.push(number(v)??0.0)
+  if not take(mut r,",") and peek(r)!=")":give Wrong("no )")
+ if wrong(bad):give bad
+ match name
+  "sum":give Number(all.sum)
+  "count":give Number(num(all.len))
+  "average":give all.empty?Wrong("empty"):Number(all.sum/num(all.len))
+  "min":give Number(all.min??0.0)
+  "max":give Number(all.max??0.0)
+  "round":give Number(round(all.first??0.0))
+  "sqrt":give (all.first??0.0)<0.0?Wrong("root of less than 0"):Number(sqrt(all.first??0.0))
+  else:give Wrong("{name}?")
+
+to value(mut s:Sheet,name:text)->Value
+ if let v=s.done.get(name):give v
+ if s.busy.contains(name):give Wrong("circle")
+ written=(s.cells.get(name)??"").trim
+ v:Value=Blank
+ if written.starts_with("=")
+  s.busy.push(name)
+  r=Reader(cs:written[1..].chars)
+  v=sum_of(mut s,mut r)
+  skip(mut r)
+  if r.at<r.cs.len and not wrong(v):v=Wrong("{peek(r)}?")
+  s.busy.pop()
+ else if let n=parse_num(written):v=Number(n)
+ else if written!="":v=Word(written)
+ s.done[name]=v
+ give v
+
+to write(mut s:Sheet,name:text,t:text)
+ if t=="":s.cells.remove(name)
+ else:s.cells[name]=t
+ s.done={}
+
+# ---- files ----
+
+to line(cells:[text])->text:give cells.map(to(c) c.contains(",") or c.contains("\"")?"\"{c.replace("\"","\"\"")}\"":c).join(",")
+
+to split(line:text)->[text]
+ out=[""]
+ quoted=false
+ cs=line.chars
+ i=0
+ while i<cs.len
+  c=cs[i]
+  if c=="\""
+   if quoted and i+1<cs.len and cs[i+1]=="\""
+    out[out.len-1]+=c
+    i+=1
+   else:quoted=not quoted
+  else if c=="," and not quoted:out.push("")
+  else:out[out.len-1]+=c
+  i+=1
+ give out
+
+to load(t:text)->Sheet
+ s=Sheet(cells:{},done:{},busy:[])
+ lines=t.lines
+ each row in 0..min(ROWS,lines.len)
+  parts=split(lines[row])
+  each column in 0..min(COLUMNS,parts.len)
+   if parts[column]!="":s.cells[cell(column,row)]=parts[column]
+ give s
+
+to save(s:Sheet)->text
+ out=""
+ each row in 0..ROWS
+  cells:[text]=[]
+  each column in 0..COLUMNS:cells.push(s.cells.get(cell(column,row))??"")
+  out+=line(cells)+"\n"
+ give out
+
+const FIRST="Thing,Price,Number,Together\nTea,2.5,4,=B2*C2\nMilk,1.25,2,=B3*C3\nBread,4.1,1,=B4*C4\n,,,\nAll,,=sum(C2:C4),=sum(D2:D4)\n"
+
+start
+ file=args().filter(it!="window").first??"sheet.csv"
+ s=load(read_file(file)??FIRST)
+ if args().contains("window"):kui.open("Sheet",980,720)
+ else:kui.terminal("Sheet")
+ row=0
+ column=0
+ letters:[text]=[]
+ each c in 0..COLUMNS:letters.push(letter(c))
+ while kui.show()
+  kui.title(file)
+  here=cell(column,row)
+  kui.row()
+  column=kui.choose("Column",letters,column)
+  old=s.cells.get(here)??""
+  new=kui.input("Cell {here}",old)
+  if new!=old:write(mut s,here,new)
+  if kui.button("Save"):kui.message(write_file(file,save(s))?"Saved {file}":error())
+  kui.end()
+  rows:[[text]]=[]
+  each r in 0..ROWS
+   cells=["{r+1}"]
+   each c in 0..COLUMNS:cells.push(show(value(mut s,cell(c,r))))
+   rows.push(cells)
+  row=kui.table("cells",[""]+letters,rows,row,460)
+
+to result(cells:{text:text},name:text)->text
+ s=Sheet(cells,done:{},busy:[])
+ give show(value(mut s,name))
+
+test "formulas"
+ expect result({"A1":"=1+2*3^2"},"A1")=="19"
+ expect result({"A1":"=-(2+3)*2"},"A1")=="-10"
+ expect result({"A1":"2","A2":"=A1/4"},"A2")=="0.50"
+ expect result({"A1":"2","A2":"3","B1":"tea","A3":"=sum(A1:B2, 5)"},"A3")=="10"
+ expect result({"A1":"=average(A2:A3)","A2":"4","A3":"6"},"A1")=="5"
+
+test "mistakes are told in the cell"
+ expect result({"A1":"=1/0"},"A1")=="!divided by 0"
+ expect result({"A1":"=A2","A2":"=A1"},"A1")=="!circle"
+ expect result({"A1":"=(1+2"},"A1")=="!no )"
+ expect result({"A1":"=what(1)"},"A1")=="!what?"
+ expect result({"A1":"tea","A2":"=A1*2"},"A2")=="!not a number"
+
+test "a file keeps commas and quotes"
+ s=load("\"a,b\",\"say \"\"hi\"\"\"\n")
+ expect (s.cells.get("A1")??"")=="a,b"
+ expect (load(save(s)).cells.get("B1")??"")=="say \"hi\""

@@ -50,6 +50,8 @@ Five modes, with the same few words everywhere:
 
 *The editor, `kin code`. It is an early draft.*
 
+Larger programs, each in one file: [chess against the computer](examples/chess.kin), [a spreadsheet with formulas](examples/sheet.kin) and [a board of tasks with accounts and a database](examples/board.kin).
+
 ## Errors with the repair
 
 ```text

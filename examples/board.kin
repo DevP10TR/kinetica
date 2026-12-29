@@ -1,0 +1,198 @@
+# A board of tasks for a team: a website with accounts, a database and search.
+#   kin run examples/board.kin             http://127.0.0.1:8080
+# Everything lies in board.db, next to where it was started.
+
+const PORT=8080
+const STATES=["To do","Doing","Done"]
+
+thing User(id:int,name:text,salt:text,secret:text)
+thing Task(id:int,title:text,about:text,state:int,owner:text)
+thing Note(author:text,words:text)
+
+to open_base(path:text)->int?
+ base=db.open(path)?
+ db.run(base,"pragma journal_mode=wal; pragma foreign_keys=on",[])
+ ready=db.run(base,"""
+  create table if not exists users (id integer primary key, name text unique collate nocase, salt text, secret text);
+  create table if not exists tasks (id integer primary key, title text, about text, state integer default 0, owner text);
+  create table if not exists notes (id integer primary key, task integer references tasks(id) on delete cascade, author text, words text)
+  """,[])
+ give ready?base:none
+
+# ---- accounts ----
+
+# Slow on purpose, so that stolen secrets cannot be tried by the million.
+to locked(password:text,salt:text)->text
+ out=password
+ repeat 20000:out=hash.sign(out,salt)
+ give out
+
+to same(a:text,b:text)->flag
+ x=a.bytes
+ y=b.bytes
+ if x.len!=y.len:give false
+ wrong=0
+ each i in 0..x.len:wrong+=x[i]==y[i]?0:1
+ give wrong==0
+
+# The text says what is wrong.
+to join(base:int,name:text,password:text)->text?
+ if name.trim.len<2 or name.len>30:give "A name has 2 to 30 letters"
+ if password.len<8:give "A password has at least 8 letters"
+ salt=hash.secret(16)
+ if not db.run(base,"insert into users (name, salt, secret) values (?, ?, ?)",[name.trim,salt,locked(password,salt)]):give "This name is taken"
+ give none
+
+to enter(base:int,name:text,password:text)->User?
+ found:[User]?=json.read(db.json(base,"select * from users where name = ?",[name.trim]))
+ u=(found?).first?
+ give same(locked(password,u.salt),u.secret)?u:none
+
+# ---- tasks ----
+
+to tasks(base:int,words:text)->[Task]
+ like="%{words.trim}%"
+ all:[Task]?=json.read(db.json(base,"select * from tasks where title like ? or about like ? or owner like ? order by id desc",[like,like,like]))
+ give all??[]
+
+to notes(base:int,task:int)->[Note]
+ all:[Note]?=json.read(db.json(base,"select author, words from notes where task = ? order by id",["{task}"]))
+ give all??[]
+
+to add(base:int,title:text,about:text,owner:text)->flag
+ if title.trim=="":give false
+ give db.run(base,"insert into tasks (title, about, owner) values (?, ?, ?)",[title.trim,about,owner])
+
+to move(base:int,task:int,state:int):db.run(base,"update tasks set state = ? where id = ?",["{state}","{task}"])
+
+# ---- pages ----
+
+to door(base:int)->User?
+ name=""
+ password=""
+ while web.show()
+  web.name("Board")
+  web.title("Board")
+  web.text("Tasks of a team. Enter, or make an account.")
+  name=web.input("Name",name)
+  password=web.password("Password",password)
+  web.row()
+  if web.button("Enter")
+   u=enter(base,name,password)
+   if u!=none:give u
+   web.message("Name or password is wrong")
+  if web.button("New account")
+   if let why=join(base,name,password):web.message(why)
+   else:give enter(base,name,password)
+  web.end()
+ give none
+
+to card(base:int,t:Task,user:User)
+ web.card()
+ web.link(t.title,"/task/{t.id}")
+ web.note(t.owner)
+ web.row()
+ if t.state>0 and web.button("Back {t.id}"):move(base,t.id,t.state-1)
+ if t.state+1<STATES.len and web.button("Next {t.id}"):move(base,t.id,t.state+1)
+ web.end()
+ web.end()
+
+to one(base:int,id:int,words:text,user:User)->text
+ found=tasks(base,"").filter(it.id==id)
+ out=words
+ if found.empty
+  web.title("There is no such task")
+  give out
+ t=found[0]
+ web.link("All tasks","/")
+ web.title(t.title)
+ web.note("{t.owner}, {STATES[t.state]}")
+ if t.about!="":web.text(t.about)
+ each n in notes(base,id)
+  web.card()
+  web.note(n.author)
+  web.text(n.words)
+  web.end()
+ out=web.area("Note",out,3)
+ web.row()
+ if web.button("Send") and out.trim!=""
+  db.run(base,"insert into notes (task, author, words) values (?, ?, ?)",["{id}",user.name,out.trim])
+  out=""
+ # Only the person who wrote it takes it away.
+ if t.owner==user.name and web.button("Remove")
+  db.run(base,"delete from tasks where id = ?",["{id}"])
+  web.go("/")
+ web.end()
+ give out
+
+to visit()
+ # Every visitor has a connection of their own.
+ opened=open_base("board.db")
+ if opened==none
+  while web.show():web.text("The database cannot be opened: {error()}")
+  give
+ base=opened??0
+ entered=door(base)
+ if entered==none
+  db.close(base)
+  give
+ user=entered??User(id:0,name:"",salt:"",secret:"")
+ title=""
+ about=""
+ search=""
+ words=""
+ while web.show()
+  web.wide()
+  web.refresh(5)
+  path=web.path()
+  if path.starts_with("/task/")
+   words=one(base,parse_int(path[6..])??0,words,user)
+   continue
+  web.row()
+  web.title("Board")
+  web.note(user.name)
+  if web.button("Leave"):break
+  web.end()
+  web.row()
+  title=web.input("New task",title)
+  about=web.input("About",about)
+  if web.button("Add")
+   if add(base,title,about,user.name)
+    title=""
+    about=""
+   else:web.message("A task needs a title")
+  web.end()
+  search=web.input("Find",search)
+  all=tasks(base,search)
+  web.columns(3)
+  each state in 0..STATES.len
+   web.card()
+   here=all.filter(it.state==state)
+   web.heading("{STATES[state]} {here.len}")
+   each t in here:card(base,t,user)
+   web.end()
+  web.end()
+ db.close(base)
+
+start
+ if not web.run(PORT,visit):say "port {PORT} is busy"
+
+test "accounts"
+ base=open_base(":memory:")??-1
+ expect base>=0
+ expect (join(base,"A","long enough")??"").contains("2 to 30")
+ expect (join(base,"Ann","short")??"").contains("8 letters")
+ expect join(base,"Ann","long enough")==none
+ expect (join(base,"ann","long enough")??"").contains("taken")
+ expect enter(base,"Ann","long enough")!=none
+ expect enter(base,"Ann","wrong password")==none
+ expect enter(base,"' or 1=1 --","x")==none
+
+test "tasks"
+ base=open_base(":memory:")??-1
+ expect add(base,"  ","","Ann")==false
+ expect add(base,"Buy '); drop table tasks; --","soon","Ann")
+ expect tasks(base,"soon").len==1
+ expect tasks(base,"never").len==0
+ move(base,1,2)
+ expect tasks(base,"")[0].state==2

@@ -65,11 +65,11 @@ jobs:
           cmp seed.new compiler/kin.seed
       - name: The program works alone in an empty folder
         run: |
-          mkdir "$RUNNER_TEMP/alone" && cp target/release/kin.exe "$RUNNER_TEMP/alone/" && cp examples/deepseek/primes.kin "$RUNNER_TEMP/alone/p.kin" && cd "$RUNNER_TEMP/alone"
+          mkdir "$RUNNER_TEMP/alone" && cp target/release/kin.exe "$RUNNER_TEMP/alone/" && cp examples/chess.kin "$RUNNER_TEMP/alone/p.kin" && cd "$RUNNER_TEMP/alone"
           ./kin.exe version
-          ./kin.exe run p.kin > run.txt
-          ./kin.exe build p.kin && ./p.exe > built.txt
-          cmp run.txt built.txt && head -5 run.txt
+          ./kin.exe run p.kin count 4 > run.txt
+          ./kin.exe build p.kin && ./p.exe count 4 > built.txt
+          cmp run.txt built.txt && grep 197281 run.txt
       - name: Files of the release
         run: |
           v=$(target/release/kin.exe version | cut -d' ' -f2)
