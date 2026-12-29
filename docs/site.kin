@@ -293,7 +293,7 @@ to home(all:[Chapter],mut t:Tried)
  web.text("A small, fast language for people and for AI models.")
  web.text("Terminal tools, apps, websites, drawings and 3D worlds, from one file.")
  web.end()
- web.text("Version 0.7, for Windows. Young: words can still change.")
+ web.text("Version 0.9, for Windows. The words of the language stay as they are.")
  web.space(10)
  t.who=web.tabs(["you","your AI agent"],t.who)
  if t.who==0:web.code("kin run hello.kin","")
@@ -307,7 +307,7 @@ to home(all:[Chapter],mut t:Tried)
  all_chapters(all)
  web.space(60)
  web.line()
- web.note("This site is a program in Kinetica: `docs/site.kin`. Source and downloads: [github.com/DevP10TR/kinetica](https://github.com/DevP10TR/kinetica).")
+ web.note("This site is a program in Kinetica: `docs/site.kin`. Source and downloads: [github.com/DevP10TR/Kinetica](https://github.com/DevP10TR/Kinetica).")
 
 # ---- the chapters ----
 

@@ -115,7 +115,7 @@ pub fn css(s: &Style, part: &str) -> String {
         let _ = write!(o, "box-shadow:0 0 90px -20px {};", color(c));
     }
     if s.mono == Some(true) {
-        o += "font-family:'Cascadia Code',Consolas,monospace;";
+        o += "font-family:'Cascadia Mono','Cascadia Code',Consolas,monospace;font-variant-ligatures:none;";
     }
     match s.bold {
         Some(true) => o += "font-weight:700;",

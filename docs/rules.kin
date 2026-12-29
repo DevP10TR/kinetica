@@ -1,0 +1,123 @@
+# The promises of docs/pages/17_rules.md, checked: kin test docs/rules.kin
+const NAMES=["a","b"]
+
+thing Spot(x:int,y:int=0)
+
+thing Bag(items:[int])
+
+kind Mark(Red,Mix(a:int))
+
+to grow(mut xs:[int]):xs.push(9)
+
+to first_of(xs:[T])->T?
+ if xs.empty:give none
+ give xs[0]
+
+to times(a:int,b:int=2)->int:give a*b
+
+to note(mut seen:[int],n:int)->int
+ seen.push(n)
+ give n
+
+to half(n:int)->int?
+ if n%2!=0:give none
+ give n/2
+
+to quarter(n:int)->int?:give half(half(n)?)
+
+to change_field(mut n:int):n+=1
+
+test "whole numbers"
+ expect -7/2==-3 and 7/-2==-3
+ expect -7%2==-1 and 7%-2==1
+ expect 0xff==255 and 0b11==3 and 1_000==1000
+ expect 1<<3==8 and -8>>1==-4 and ~5==-6
+ u:uint=18446744073709551615
+ expect u>9223372036854775807
+
+test "fractions"
+ z=0.0
+ expect 1.0/z>1e308 and z/z!=z/z
+ expect int(2.9)==2 and int(-2.9)==-2
+ expect round(2.5)==3.0 and round(-2.5)==-3.0 and floor(-2.5)==-3.0
+ a:num=5
+ expect a/2==2.5
+ expect "{a}"=="5.0" and "{0.1+0.2}"=="0.30000000000000004" and "{1/3.0:.2}"=="0.33"
+
+test "the order of operators"
+ expect 2+3*4-1==13
+ expect 6&3|8==10
+ expect (true or false and false)==true
+ expect not 1==2
+ x:int?=none
+ expect (x??1)==1
+
+test "values are computed from left to right, and only when needed"
+ seen:[int]=[]
+ n=note(mut seen,1)+note(mut seen,2)*note(mut seen,3)
+ expect n==7 and seen==[1,2,3]
+ no=false and note(mut seen,4)>0
+ yes=true or note(mut seen,5)>0
+ expect not no and yes and seen.len==3
+
+test "assignment copies"
+ xs=[1,2,3]
+ ys=xs
+ ys.push(4)
+ expect xs==[1,2,3] and ys.len==4
+ a=Bag(items:[1])
+ b=a
+ b.items.push(2)
+ expect a.items.len==1 and a!=b
+ grow(mut xs)
+ expect xs==[1,2,3,9]
+ change_field(mut xs[0])
+ expect xs[0]==2
+
+test "a loop goes over what was there at its beginning"
+ xs=[1,2,3]
+ each x in xs:xs.push(x)
+ expect xs==[1,2,3,1,2,3]
+ n=0
+ each i in 5..2:n+=i
+ expect n==0
+ each i in 0..=2:n+=i
+ expect n==3
+
+test "maps keep their order"
+ m={"b":1,"a":2}
+ m["c"]=3
+ m["b"]=9
+ expect m.keys==["b","a","c"] and m.get("x")==none
+
+test "text"
+ expect "żółć".len==4 and "żółć".bytes.len==8
+ expect "b">"a" and "ab"<"abc" and "a">"B"
+ expect "abc"[1..99]=="bc" and "abc"[2..1]==""
+ expect "{{}}"=="\{}"
+
+test "things and kinds are equal when all in them is equal"
+ expect Spot(x:1)==Spot(x:1,y:0) and Spot(x:1)!=Spot(x:2)
+ expect Mark.Mix(2)==Mark.Mix(2) and Mark.Red!=Mark.Mix(2)
+
+test "functions keep what they saw"
+ k=1
+ f=to(n:int) n+k
+ k=10
+ expect f(1)==2
+ expect times(3)==6 and times(b:3,a:1)==3 and times(2,b:5)==10
+
+test "any type"
+ expect first_of([3])==3 and first_of(["a"])=="a"
+ none_of:[int]=[]
+ expect first_of(none_of)==none
+
+test "missing values go up"
+ expect quarter(8)==2 and quarter(6)==none and quarter(3)==none
+
+test "several values"
+ a,b=1,2
+ a,b=b,a
+ expect a==2 and b==1 and NAMES.len==2
+
+start:say "kin test docs/rules.kin"

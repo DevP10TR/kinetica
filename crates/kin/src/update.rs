@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const LIST: &str = "https://api.github.com/repos/DevP10TR/kinetica/releases?per_page=20";
-const FILES: &str = "https://github.com/DevP10TR/kinetica/releases/download";
+const LIST: &str = "https://api.github.com/repos/DevP10TR/Kinetica/releases?per_page=20";
+const FILES: &str = "https://github.com/DevP10TR/Kinetica/releases/download";
 const MOST: usize = 400 << 20;
 
 type Done<T> = Result<T, String>;

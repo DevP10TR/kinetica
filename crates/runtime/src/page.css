@@ -24,7 +24,7 @@ p{margin:0 0 14px;max-width:70ch}
 .note{color:var(--soft);font-size:14.5px}
 hr{border:0;border-top:1px solid var(--edge);margin:22px 0}
 ul{margin:0 0 16px;padding-left:22px}li{margin:4px 0}
-code,pre{font-family:"Cascadia Code",Consolas,monospace;font-size:.9em}
+code,pre{font-family:"Cascadia Mono","Cascadia Code",Consolas,monospace;font-variant-ligatures:none;font-size:.9em}
 code{overflow-wrap:break-word;background:var(--tint);border-radius:4px;padding:1px 5px}
 pre{background:var(--tint);border:1px solid var(--edge);border-radius:9px;padding:14px 16px;overflow:auto;line-height:1.55;margin:0 0 18px}
 table{border-collapse:collapse;display:block;overflow:auto;margin:0 0 20px;font-size:15px}

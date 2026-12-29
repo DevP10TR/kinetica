@@ -1,6 +1,6 @@
 Kinetica, a demo for Windows 10 and 11 (x86-64)
 
-This is an early version. Words of the language can still change.
+This is an early version. There will be bugs.
 
   kin.exe                          open the shell
   kin.exe run examples\guess.kin   run a program
@@ -12,4 +12,4 @@ This is an early version. Words of the language can still change.
 kin.exe needs nothing else on the computer. It is not signed yet, so Windows
 may warn when you open it for the first time.
 
-https://github.com/DevP10TR/kinetica
+https://github.com/DevP10TR/Kinetica

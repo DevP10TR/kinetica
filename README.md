@@ -3,7 +3,7 @@
 <p align="center">A small, fast language for people and for AI models.<br>Terminal tools, apps, websites, drawings and 3D worlds, from one file.</p>
 
 > [!WARNING]
-> **This is a demo, not a finished language.** It is an early version, for Windows x86-64 only. Words can still change, there will be bugs. Please do not use it for anything important.
+> **This is a demo, not a finished language.** It is an early version, for Windows x86-64 only. The words of the language stay as they are from version 0.9 on, but there will be bugs. Please do not use it for anything important.
 >
 > This project is not connected with Kinetica, the database company.
 
@@ -65,7 +65,7 @@ OK
 
 ## Get it
 
-Download the zip from [Releases](https://github.com/DevP10TR/kinetica/releases), unpack it and open `kin.exe`. It needs nothing else. The file is not signed yet, so Windows may warn at the first start.
+Download the zip from [Releases](https://github.com/DevP10TR/Kinetica/releases), unpack it and open `kin.exe`. It needs nothing else. The file is not signed yet, so Windows may warn at the first start.
 
 ```text
 kin.exe run examples/guess.kin
@@ -149,14 +149,13 @@ Everything up to the machine code is written in Kinetica, in [compiler](compiler
 
 ## VS Code
 
-`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Its source is in [editors/vscode](editors/vscode). Other editors can use `kin check FILE --editor` and `kin debug-server` (Debug Adapter Protocol).
+`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/Kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Its source is in [editors/vscode](editors/vscode). Other editors can use `kin check FILE --editor` and `kin debug-server` (Debug Adapter Protocol).
 
 ## What is missing
 
 Until these are done, this stays a demo:
 
 - a signed `kin.exe`
-- a promise that words stay the same (version 1.0) and a full description of the language
 - Linux and macOS
 - programs that run for weeks, tested under load, and a security review of `web`
 - a finished editor

@@ -93,6 +93,15 @@ fn scratch(name: &str) -> PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     d
 }
+/// Windows may hold a file for a moment after its program has ended.
+fn gone(d: PathBuf) {
+    for _ in 0..100 {
+        if std::fs::remove_dir_all(&d).is_ok() || !d.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
 fn kin_in(dir: &PathBuf, args: &[&str]) -> (String, bool) {
     let o = Command::new(KIN).args(args).current_dir(dir).output().unwrap();
     (String::from_utf8(o.stdout).unwrap() + &String::from_utf8(o.stderr).unwrap(), o.status.success())
@@ -123,7 +132,7 @@ fn live_reports_before_the_file_is_finished() {
     assert!(!p.wait().unwrap().success());
     assert_eq!(kin_in(&d, &["fix", "F1"]), ("OK\n".into(), true));
     assert_eq!(kin_in(&d, &["check", "a.kin"]), ("OK\n".into(), true));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 #[test]
@@ -143,7 +152,7 @@ fn fixes_keep_their_numbers() {
     assert_eq!(kin_in(&d, &["fix", "b.kin"]), ("OK\n".into(), true));
     let want = "to add(mut xs: [int])\n    xs.push(1)\n\nstart\n    a = [1]\n    add(mut a)\n    say(a.len)\n";
     assert_eq!(std::fs::read_to_string(d.join("b.kin")).unwrap(), want);
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// `kin short` and `kin nice` give the same program, and `nice` gives back what was written.
@@ -172,7 +181,7 @@ fn both_forms_are_one_program() {
             }
         }
     }
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 #[test]
@@ -197,7 +206,7 @@ fn one_function_can_be_read_and_replaced() {
     let (out, _, ok) = kin(&["edit", f, "drop", "three"], "");
     assert!(!ok && out.contains("E219"), "{out}");
     assert!(!text().contains("three(x"));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// The short ways of writing give the same as the long ones, in both kinds of programs.
@@ -235,7 +244,7 @@ fn functions_are_values_and_errors_go_up() {
     assert!(!o.status.success());
     assert_eq!(String::from_utf8_lossy(&o.stdout).lines().collect::<Vec<_>>(), ["no file", "7"]);
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("R13 b.kin:5:9 there is no value: nofile"), "{}", String::from_utf8_lossy(&o.stderr));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 #[test]
@@ -261,7 +270,7 @@ fn short_notation_works() {
         let (out, ok) = kin_in(&d, &["check", "b.kin"]);
         assert!(!ok && out.starts_with(code), "{src}\n{out}");
     }
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 #[test]
@@ -277,7 +286,7 @@ fn hook_is_silent_when_fine() {
         assert_eq!(o.status.code(), Some(code));
         assert_eq!(o.stderr.is_empty(), code == 0);
     }
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Built programs must behave exactly like `kin run`, errors included.
@@ -309,7 +318,7 @@ fn built_programs_match_run() {
             });
         }
     });
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Drives the file manager through a script of keys and reads its frames.
@@ -373,7 +382,7 @@ fn file_manager_works() {
     // Any size of terminal is fine.
     let o = Command::new(&exe).arg(&w).env("KIN_SCREEN", "3x2 down n x esc wait30 q").output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// A window driven by a script gives the same in both engines.
@@ -402,7 +411,7 @@ fn windows_follow_a_script() {
     assert_eq!(lines[2], format!("{}{}{}", "k".repeat(20), "r".repeat(40), "k".repeat(20)));
     assert_eq!(&lines[lines.len() - 2..], ["key q", "50.0 200.0 100.0"]);
     assert!(go(&mut Command::new(&exe), "close").0.starts_with("0.0 "));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Commands of the system and of `kin` work between lines of code.
@@ -424,7 +433,7 @@ fn shell_runs_commands() {
     for (o, w) in out.iter().zip(want) {
         assert!(if w == "DIR" { o.ends_with("a b") } else if w == "NEW" { o.ends_with("new") } else if w == "BACK" { !o.ends_with("new") && o.contains(':') } else { o.starts_with(w) }, "{o} instead of {w}");
     }
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// The shell of a person has commands of its own, and only the programs that were added.
@@ -449,7 +458,7 @@ fn our_shell_is_its_own() {
     assert_eq!(out.iter().filter(|l| *l == "hello Ann").count(), 2, "{all}");
     assert!(all.contains("hello Bob"), "{all}");
     assert!(String::from_utf8_lossy(&o.stderr).is_empty());
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// KIN_WEB drives the web server with no sockets at all.
@@ -476,7 +485,7 @@ fn web_scripted_requests_work() {
     assert_eq!(out, want);
     assert!(o.status.success());
     assert_eq!(err, "live objects: 0\n");
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Reads one HTTP response; `with_body` is false for HEAD.
@@ -660,7 +669,7 @@ fn web_server_answers_real_clients() {
     assert!(o.status.success(), "{out}{err}");
     assert_eq!(out, "ready\nclosed\n");
     assert_eq!(err, "live objects: 0\n");
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// The parts of `app` react to typing, clicks and the keyboard.
@@ -673,7 +682,7 @@ fn apps_answer_clicks_and_keys() {
     let script = "400x400 wait2 @100,30 ż ó backspace x wait1 @100,75 wait1 enter tab space @60,190 wait2 close";
     let o = Command::new(KIN).args(["run", "a.kin"]).current_dir(&d).env("KIN_WINDOW", script).env("KIN_LEAKS", "1").output().unwrap();
     assert_eq!((String::from_utf8_lossy(&o.stdout).trim(), String::from_utf8_lossy(&o.stderr).trim()), ("żx 2 true 2", "live objects: 0"));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// `kin do` runs any command, keeps the exit code, and goes on in the background when it takes long.
@@ -705,7 +714,7 @@ fn agents_run_commands() {
     assert!(t.elapsed().as_secs() < 30);
     show(&["stop", "2"], "bg 2 has ended already\n", 1);
     show(&["out", "9"], "there is no bg 9\n", 1);
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// A website from parts: every visitor has their own values, shared ones are kept, an error ends only one visit.
@@ -757,7 +766,7 @@ fn websites_need_no_html() {
     assert!(get("/_kin/file?p=s.txt").starts_with("HTTP/1.1 404"));
     p.kill().unwrap();
     p.wait().unwrap();
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 #[test]
@@ -871,7 +880,7 @@ fn apps_have_styles() {
         let (out, ok) = kin_in(&d, &["check", "b.kin"]);
         assert!(!ok && out.contains("E234") && out.contains(want), "{out}");
     }
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Work goes on while the program does something else, and `bg.stop` ends it.
@@ -885,7 +894,7 @@ fn work_runs_in_the_background() {
     let (out, _) = kin_in(&d, &["run", "a.kin"]);
     let out = out.replace('\r', "");
     assert_eq!(out.trim(), "true\n10 true\n[\"sub\\\\x.txt\", \"2\", \"1\", \"needle here\"]\n[\"  a\", \"- b\", \"+ x\", \"  c\"] true", "{out}");
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// `--port 80` for programs, and commands of one's own.
@@ -906,7 +915,7 @@ fn programs_have_options_and_links() {
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(out.contains("7 false [\"y\"]"), "{out} {}", String::from_utf8_lossy(&o.stderr));
     assert!(!std::fs::read_to_string(&links).unwrap_or_default().contains("my app"));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// A floating box covers only its round shape, takes the clicks on it and gives none to what is under it.
@@ -923,7 +932,7 @@ fn boxes_float() {
     let wide = |l: &str| l.rfind('b').unwrap() - l.find('b').unwrap() + 1;
     // Its first line is shorter than the middle one: there the corners show what is under them.
     assert!(rows.len() > 2 && wide(rows[0]) < 14 && rows.iter().any(|l| wide(l) >= 17), "{out}");
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Panels, code, a search and commands of a bigger app, in a terminal and in a window.
@@ -972,7 +981,7 @@ fn editors_can_be_made() {
     std::fs::write(d.join("c.kin"), "start\n    kui.open(\"x\", 200, 200)\n    kui.pane(\"\")\n").unwrap();
     let o = Command::new(KIN).current_dir(&d).args(["run", "c.kin"]).env("KIN_WINDOW", "200x200 close").output().unwrap();
     assert!(String::from_utf8_lossy(&o.stderr).contains("R11 c.kin:3:"), "{}", String::from_utf8_lossy(&o.stderr));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Functions for any type, long texts, bits and joined lists, in both back ends.
@@ -1106,7 +1115,7 @@ usage: "x" {y}
         let o = run(&["run", "b.kin"]);
         assert!(o.contains(err), "{err}: {o}");
     }
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Runs kin in another folder.
@@ -1573,7 +1582,7 @@ fn shell_is_plain_text_for_a_program() {
     assert!(!new.contains("kui.") && new.contains("while shell.show()"), "{new}");
     assert_eq!(std::fs::read_to_string(d.join("c.kin")).unwrap(), old);
     assert_eq!(kin_at(&d, &["check", "b.kin"]), ("OK\n".to_string(), true));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 #[test]
@@ -1584,10 +1593,10 @@ fn pages_have_a_bar_contents_and_tiles() {
     let (out, ok) = kin_at(&d, &["run", "a.kin"]);
     assert!(ok && out.starts_with("true\n"), "{out}");
     let h = std::fs::read_to_string(d.join("a.html")).unwrap();
-    for part in ["<header><div class=row><a href=\"/\"", "</div></header>", "<h2 id=\"h:0\">One <code>a</code></h2>", "<h2>In a tile</h2></a>", "<button data-h=\"h:0\">One a</button><button data-h=\"h:1\">Two</button></nav>", "background-clip:text", "clamp(41.76px,6.55vw,72px)", "0 0 90px -20px #2563eb", "font-family:'Cascadia Code',Consolas,monospace", "background:light-dark(#ffffff,#0b0d12)", "#k{--ink:light-dark(#111111,#eeeeee);color:light-dark(#111111,#eeeeee);--bg:#222222;}", "data-p=\"/two\""] {
+    for part in ["<header><div class=row><a href=\"/\"", "</div></header>", "<h2 id=\"h:0\">One <code>a</code></h2>", "<h2>In a tile</h2></a>", "<button data-h=\"h:0\">One a</button><button data-h=\"h:1\">Two</button></nav>", "background-clip:text", "clamp(41.76px,6.55vw,72px)", "0 0 90px -20px #2563eb", "font-family:'Cascadia Mono','Cascadia Code',Consolas,monospace;font-variant-ligatures:none", "background:light-dark(#ffffff,#0b0d12)", "#k{--ink:light-dark(#111111,#eeeeee);color:light-dark(#111111,#eeeeee);--bg:#222222;}", "data-p=\"/two\""] {
         assert!(h.contains(part), "{part}\n{}", &h[h.find("<body").unwrap()..]);
     }
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// Round panels with room inside, gaps in place of borders, and panels in panels.
@@ -1603,7 +1612,7 @@ fn panels_can_be_round() {
     assert!(lines[1].starts_with(" LEFT") && lines[2].contains(" a.kin  ×") && lines[2].contains(" b.kin"), "{out}");
     let low = lines.iter().position(|l| l.contains(" LOW")).unwrap();
     assert!(lines[low + 1].contains(" below"), "{out}");
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 #[test]
@@ -1618,7 +1627,7 @@ fn a_label_keeps_the_colors_under_it() {
     // The line has a gap for the label, but over it is still the page and under it the field.
     let at = lines.iter().position(|l| l.contains("bbbbbbbb")).unwrap();
     assert_eq!((&lines[at - 1][8..10], &lines[at][8..10]), ("kk", "bb"), "{out}");
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 /// A program that asks for it ends itself, so it can save first.
@@ -1628,7 +1637,7 @@ fn an_app_can_ask_before_it_closes() {
     std::fs::write(d.join("a.kin"), "start\n n=0\n kui.terminal(\"T\")\n while kui.show()\n  if kui.quit():n+=1\n  if n==2:break\n say \"asked {n}\"\n").unwrap();
     let o = Command::new(KIN).current_dir(&d).args(["run", "a.kin"]).env("KIN_SCREEN", "20x4 wait1 ctrl+q wait2 ctrl+q wait2").output().unwrap();
     assert!(String::from_utf8_lossy(&o.stdout).contains("asked 2"), "{} {}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    std::fs::remove_dir_all(d).unwrap();
+    gone(d);
 }
 
 const SHOP: &str = "thing Item(name:text,price:num)\n\nto total(items:[Item],off:num)->num\n sum=0.0\n each item in items\n  sum+=item.price\n  if item.price>3:sum-=off\n give sum\n\nstart\n items=[Item(name:\"tea\",price:2.5),Item(name:\"cake\",price:4.0)]\n maybe:text?=none\n bill=total(items,0.5)\n say \"bill {bill}\"\n";
@@ -1723,4 +1732,46 @@ fn editors_can_debug() {
     assert!(e.contains("bill 6.0") && e.contains("\"exitCode\":0"), "{e}");
     ask("disconnect", "{}".into(), "\"disconnect\"");
     p.wait().unwrap();
+}
+
+/// What the page about the rules of the language promises.
+#[test]
+fn the_rules_hold() {
+    let f = root().join("docs/rules.kin");
+    let (out, err, ok) = kin(&["test", f.to_str().unwrap()], "");
+    assert!(ok && out.starts_with("OK"), "{out}{err}");
+    let d = scratch("rules");
+    // Programs that must stop or be refused, with the code of the error.
+    for (code, text) in [
+        ("R01", "start\n n=9223372036854775807\n say n+1\n"),
+        ("R01", "start\n u:uint=0\n say u-1\n"),
+        ("R02", "start\n n=0\n say 1/n\n"),
+        ("R03", "start\n xs=[1]\n say xs[-1]\n"),
+        ("R04", "start\n x=1e300\n say int(x)\n"),
+        ("R04", "start\n n=-1\n say uint(n)\n"),
+        ("R08", "start\n m={1:2}\n say m[3]\n"),
+        ("R12", "start\n n=64\n say 1<<n\n"),
+        ("R13", "start\n x:int?=none\n say x?\n"),
+        ("E120", "start\n x=1\n say 0<x<2\n"),
+        ("E202", "to f(a:int)->int:give 1\nto f(a:text)->int:give 2\nstart:say 1\n"),
+        ("E203", "thing T(t:T)\nstart:say 1\n"),
+        ("E204", "start\n x=1\n x=2.0\n"),
+        ("E204", "start\n n=1\n say n+1.0\n"),
+        ("E204", "start\n if 1:say 2\n"),
+        ("E206", "to f()->int\n if true:give 1\nstart:say f()\n"),
+        ("E207", "start\n 3+4\n"),
+        ("E209", "start\n xs=[]\n"),
+        ("E211", "start\n say [1]<[2]\n"),
+        ("E216", "start\n if true:y=1\n say y\n"),
+        ("E230", "kind K(A,B)\nstart\n k=K.A\n match k\n  A:say 1\n"),
+        ("E301", "to f(n:int)\n n=2\nstart:f(1)\n"),
+        ("E301", "start\n each i in 0..2:i=1\n"),
+        ("E303", "to f(mut xs:[int]):xs.push(1)\nstart\n xs=[1]\n f(xs)\n"),
+        ("E304", "to f(mut a:[int],mut b:[int]):a.push(b.len)\nstart\n xs=[1]\n f(mut xs,mut xs)\n"),
+    ] {
+        std::fs::write(d.join("a.kin"), text).unwrap();
+        let o = kin_in(&d, &["run", "a.kin"]);
+        assert!(!o.1 && o.0.starts_with(code), "{code}: {text}\n{}", o.0);
+    }
+    gone(d);
 }
