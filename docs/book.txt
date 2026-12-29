@@ -930,6 +930,21 @@ Then write `use shapes`. The files lie in the folder `packages`, and `packages.t
 
 Give `packages.txt` to others together with your program; they write `kin add` and have the same as you. If somebody put other files into the same version, you get an error and not the files.
 A package is a program of another person. Read it before you run it.
+
+## Functions of Windows and of other languages
+Windows and many programs keep their functions in `.dll` files. One line with `from` instead of a body makes such a function yours.
+```kin
+to screen(which: int) -> int from "user32.dll GetSystemMetrics"
+to nap(ms: int) from "kernel32.dll Sleep"
+
+start
+    say "the screen has {screen(0)} x {screen(1)} dots"
+    nap(10)
+```
+- After the name of the file stands the name of the function in it. You can leave it out when yours has the same name.
+- The file is looked for in Windows and next to your program.
+- The types must be those of its description: `int` for `int`, `DWORD` and `LONG`, `uint` for handles, addresses and sizes, `num` for `double`, `flag` for `BOOL`, `text` for text.
+- Kinetica cannot check a library. With wrong types it may stop your program or change its memory, so read its description first.
 === /short
 # Short and readable
 A program can be written with fewer signs. It means exactly the same, and an AI model pays for every sign it reads or writes, so this is the form it should use. You can turn one into the other at any time.
@@ -1150,6 +1165,28 @@ Commands may also come from input, one in a line, so an AI model asks everything
 printf 'go\nitems\ncalls\n' | kin debug main.kin 7
 ```
 An error also tells the calls that led to it. A program that reads input itself takes its lines from the same place. Other threads (`bg`, `parallel`, visitors of a website) stop only at lines you named.
+=== /ref/dll
+# dll: functions from .dll files, of Windows or written in C, C++, Rust...
+`from "FILE FUNCTION"` stands in the place of a body; without FUNCTION it has the same name:
+```kin
+to message(window:uint,words:text,title:text,kind_:int)->int from "user32.dll MessageBoxW"
+to GetTickCount64()->uint from "kernel32.dll"
+to GetComputerNameW(into:uint,size:uint)->flag from "kernel32.dll"
+
+start
+ say GetTickCount64()
+ name=dll.memory(64)
+ size=dll.memory(4)
+ dll.write(size,4,32)
+ if GetComputerNameW(name,size):say dll.read_text(name,true)
+ else:say "error {dll.error()}"
+ dll.free(name)
+ dll.free(size)
+```
+Types: int = int, DWORD, LONG (32 bits)   uint = handles, pointers, size_t, 64 bits   num = double   flag = BOOL, bool   text = `wchar_t*` when the function in the file ends with W, else `char*` in UTF-8; it is only lent for the call   no result: nothing after `)`.
+Not possible: float, structs by value, functions of yours that the library calls back. A struct or an array is memory: write its numbers at the right places.
+dll.memory(bytes) -> uint, full of zeros   dll.free(at)   dll.read(at, 1|2|4|8) -> int   dll.write(at, 1|2|4|8, value)   dll.read_text(at, wide) -> text   dll.error() -> int, GetLastError of the last call. The next field: `at + 8`.
+Files are looked for in Windows, then next to the program; also `"lib/x.dll f"`. Only 64-bit ones. Types are not checked against the library: a wrong one gives R14 or damages memory.
 === /ref/draw
 # draw: your own svg icons, shapes, curves and text; saves svg and png
 There are no ready icons: make each one as a function. The paths are the text of `d` in SVG, in a square of 24 units; lines are 2 wide with round ends.
@@ -2047,4 +2084,5 @@ Functions:
 | `R10` | A command after `$` ended with an error, so the program stopped. To go on after an error use `process.run`. |
 | `R11` | This part is made of cells: begin with `kui.terminal(title)` or `kui.window(title, w, h)`. See `kin learn editor`. |
 | `R13` | A `?` in `start` found no value; the reason stands behind it. To go on without the value use `??` or `if let`. |
+| `R14` | A .dll file or its function is missing, or it stopped inside. Compare names and types with its description; see `kin learn dll`. |
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |

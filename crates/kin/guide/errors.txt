@@ -74,4 +74,5 @@ R07 The program asked for more memory than there is.
 R10 A command after `$` ended with an error, so the program stopped. To go on after an error use `process.run`.
 R11 This part is made of cells: begin with `kui.terminal(title)` or `kui.window(title, w, h)`. See `kin learn editor`.
 R13 A `?` in `start` found no value; the reason stands behind it. To go on without the value use `??` or `if let`.
+R14 A .dll file or its function is missing, or it stopped inside. Compare names and types with its description; see `kin learn dll`.
 R12 `<<` and `>>` move bits by 0 to 63 places.

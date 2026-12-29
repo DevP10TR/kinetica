@@ -16,6 +16,8 @@ env:
   LLVM_SHA256: 3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0
 jobs:
   build:
+    # A commit of a release (`0.7.0: ...`) is built once, by its tag.
+    if: github.ref_type == 'tag' || !startsWith(github.event.head_commit.message, '0.')
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:

@@ -1652,6 +1652,41 @@ fn the_debugger_stops_and_shows() {
     assert!(run(&["99"], "").is_empty());
 }
 
+/// Whole numbers, fractions, texts and memory go to libraries and back; mistakes have a place.
+#[test]
+fn functions_of_a_dll_work() {
+    let d = scratch("dll");
+    std::fs::write(d.join("a.kin"), r#"to power(x:num,y:num)->num from "msvcrt.dll pow"
+to lstrlenW(s:text)->int from "kernel32.dll"
+to strlen(s:text)->uint from "msvcrt.dll"
+to upper(s:text)->text from "user32.dll CharUpperW"
+to print_into(into:uint,size:int,form:text,a:int,b:num,c:text,d:int,e:num)->int from "msvcrt.dll _snprintf"
+to nap(ms:int) from "kernel32.dll Sleep"
+to CloseHandle(h:uint)->flag from "kernel32.dll"
+
+start
+ say power(2.0,10.0),lstrlenW("zażółć"),strlen("zażółć"),upper("zażółć")
+ m=dll.memory(64)
+ say print_into(m,64,"%d %.2f %s %d %.1f",-5,2.5,"abc",7,0.5),dll.read_text(m,false)
+ dll.write(m,4,-7)
+ say dll.read(m,4),CloseHandle(12345),dll.error()
+ nap(1)
+ dll.free(m)
+"#).unwrap();
+    let good = "1024.0 6 10 ZAŻÓŁĆ\n17 -5 2.50 abc 7 0.5\n-7 false 6\nlive objects: 0\n";
+    assert_eq!(kin_at(&d, &["run", "a.kin"]).0, good);
+    let stops = |text: &str, with: &str| {
+        std::fs::write(d.join("b.kin"), text).unwrap();
+        let o = kin_in(&d, &["run", "b.kin"]);
+        assert!(!o.1 && o.0.starts_with(with), "{text}\n{}", o.0);
+    };
+    stops("to strlen(s:uint)->uint from \"msvcrt.dll\"\nstart\n say strlen(1000)\n", "R14 b.kin:1:");
+    stops("to nope(s:int)->int from \"kernel32.dll\"\nstart\n say nope(1)\n", "R14 b.kin:1:21 kernel32.dll has no function nope");
+    stops("to nope(s:int)->int from \"not here.dll\"\nstart\n say nope(1)\n", "R14 b.kin:1:21 not");
+    stops("to nope(s:[int])->int from \"a.dll\"\nstart:say 1\n", "E110 b.kin:1:9");
+    stops("start\n m=dll.memory(8)\n say dll.read(m+8,1)\n", "R14 b.kin:3:");
+}
+
 /// The same as VS Code asks for it.
 #[test]
 fn editors_can_debug() {

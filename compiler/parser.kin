@@ -294,8 +294,66 @@ to function(mut p:Parser)->Function
    f.gives=v[0]
    if v.len>1:f.gives=Several(of:v)
   else:f.gives=p.type()
- f.body=p.block()
+ if p.is_word("from"):f.body=p.from_dll(f)
+ else:f.body=p.block()
  give f
+
+to plain_name(t:Type?)->text
+ if let x=t
+  match x
+   Plain(n,a,z):give n
+   else:give ""
+ give ""
+
+# `from "user32.dll"` or `from "user32.dll MessageBoxW"` in the place of a body.
+to from_dll(mut p:Parser,f:Function)->[Stmt]
+ at=p.at_now()
+ end=p.end_now()
+ p.forward()
+ here=p.at_now()
+ t=p.t[p.i]
+ file=""
+ if t.sort==Quote and t.parts.len==1 and not t.parts[0].code:file=t.parts[0].s.trim
+ if file==""
+  p.refuse("E110",here,"`from` needs the name of a .dll file","to beep(tone:int,ms:int)->flag from \"kernel32.dll Beep\"")
+  give []
+ own=f.name
+ if let i=file.find(" ")
+  own=file[i+1..].trim
+  file=file[..i]
+ p.forward()
+ p.line_end()
+ v:[Expr]=[]
+ each a in f.params
+  x=Expr(k:Name(name:a.name),at:at,end:end)
+  if a.changes
+   p.refuse("E110",a.at,"a function of a .dll cannot change a variable","give it memory: `kin learn dll`")
+   give []
+  kind_=plain_name(a.of)
+  if kind_=="int":v.push(x)
+  else if kind_=="uint":v.push(dll_call("whole",[x],at,end))
+  else if kind_=="flag":v.push(Expr(k:Call(name:"int",args:[Arg(e:x)]),at:at,end:end))
+  else if kind_=="num":v.push(dll_call("whole",[Expr(k:Call(name:"num_bits",args:[Arg(e:x)]),at:at,end:end)],at,end))
+  else if kind_=="text":v.push(dll_call(own.ends_with("W")?"wide":"plain",[x],at,end))
+  else
+   p.refuse("E110",a.at,"a function of a .dll takes int, uint, num, flag and text","other things go through memory: `kin learn dll`")
+   give []
+ what="call"
+ if f.gives!=none
+  gives=plain_name(f.gives)
+  if gives is not "int" or "uint" or "num" or "flag" or "text"
+   p.refuse("E110",here,"a function of a .dll gives int, uint, num, flag, text or nothing","")
+   give []
+  what="call_"+gives
+ e=dll_call(what,[plain_text(file,at,end),plain_text(own,at,end),Expr(k:ListLit(items:v),at:at,end:end)],at,end)
+ if f.gives!=none:give [Stmt(k:Give(e:e),at:at)]
+ give [Stmt(k:Do(e:e),at:at)]
+
+to plain_text(s:text,at:int,end:int)->Expr:give Expr(k:TextLit(parts:[Piece(s:s)]),at:at,end:end)
+
+to dll_call(what:text,given:[Expr],at:int,end:int)->Expr
+ dll=Expr(k:Name(name:"dll"),at:at,end:end)
+ give Expr(k:Method(e:dll,name:what,name_at:at,args:given.map(Arg(e:it))),at:at,end:end)
 
 to type(mut p:Parser)->Type
  t=p.simple_type()

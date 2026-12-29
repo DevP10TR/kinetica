@@ -419,6 +419,22 @@ pub const BUILTINS: &[(&str, &str, &str, &str)] = &[
     ("cli.rest", "", "[text]", "cli_rest"),
     ("diff", "text,text", "[text]", "diff"),
     ("delete_folder", "text", "flag", "delete_folder"),
+    // `to f(a:int)->int from "x.dll"` becomes calls of these.
+    ("dll.wide", "text", "int", "dll_wide"),
+    ("dll.plain", "text", "int", "dll_plain"),
+    ("dll.whole", "uint", "int", "dll_whole"),
+    ("dll.call_int", "text,text,[int]", "int", "dll_int!"),
+    ("dll.call_uint", "text,text,[int]", "uint", "dll_uint!"),
+    ("dll.call_flag", "text,text,[int]", "flag", "dll_flag!"),
+    ("dll.call_num", "text,text,[int]", "num", "dll_num!"),
+    ("dll.call_text", "text,text,[int]", "text", "dll_text!"),
+    ("dll.call", "text,text,[int]", "", "dll_nothing!"),
+    ("dll.error", "", "int", "dll_error"),
+    ("dll.memory", "int", "uint", "dll_memory!"),
+    ("dll.free", "uint", "", "dll_free"),
+    ("dll.read", "uint,int", "int", "dll_read!"),
+    ("dll.write", "uint,int,int", "", "dll_write!"),
+    ("dll.read_text", "uint,flag", "text", "dll_read_text!"),
     ("process.run", "text", "text", "process_run"),
     ("process.code", "", "int", "process_code"),
     ("process.start", "text,int,int", "int?", "process_start"),
@@ -534,7 +550,7 @@ pub const BUILTINS: &[(&str, &str, &str, &str)] = &[
     ("shared.remove", "text,text", "flag", "shared_remove"),
 ];
 /// Names that stand before a dot: `draw.line`.
-pub const MODULES: &[&str] = &["shell", "kui", "web", "draw", "world", "json", "time", "shared", "process", "clipboard", "bg", "cli", "db", "hash", "net", "kin"];
+pub const MODULES: &[&str] = &["shell", "kui", "web", "draw", "world", "json", "time", "shared", "process", "clipboard", "bg", "cli", "db", "hash", "net", "kin", "dll"];
 pub const STR_METHODS: &[(&str, &str, &str, &str)] = &[
     ("len", "", "int", "str_len"),
     ("columns", "", "int", "str_columns"),

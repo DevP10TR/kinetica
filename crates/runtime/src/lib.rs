@@ -18,6 +18,7 @@ mod cli;
 pub mod draw;
 mod data;
 pub mod debug;
+mod dll;
 pub mod http;
 mod map;
 pub mod pattern;
@@ -48,6 +49,7 @@ use app::*;
 use bg::*;
 use cli::*;
 use data::*;
+use dll::*;
 use debug::{debug_enter, debug_leave, debug_line, debug_round, debug_var, debug_wait};
 use http::*;
 use map::*;
@@ -276,7 +278,7 @@ pub fn fail(code: &str, pos: i64, msg: &str) -> ! {
 mod stack {
     #[repr(C)]
     pub struct Pointers {
-        record: *const u32,
+        pub record: *const u32,
         context: *const u8,
     }
     unsafe extern "system" {
@@ -1607,7 +1609,7 @@ pub fn symbols() -> Vec<(&'static str, &'static str, usize)> {
         screen_move "ffi>f" screen_picture "iiii>" screen_icon "iiiiii>"
         chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" str_trim_start "i>i" str_trim_end "i>i" str_is_letters "i>i" str_is_digits "i>i" str_count "ii>i" str_find_last "ii>i"
         db_open "i>i" db_close "i>" db_run "iii>i" db_rows "iii>i" db_value "iii>i" db_json "iii>i" db_columns "ii>i" db_last_id "i>i" db_changes "i>i"
- host "ii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
+ host "ii>i" dll_wide "i>i" dll_plain "i>i" dll_whole "i>i" dll_uint "iiii>i" dll_int "iiii>i" dll_flag "iiii>i" dll_nothing "iiii>" dll_num "iiii>f" dll_text "iiii>i" dll_error ">i" dll_memory "ii>i" dll_free "i>" dll_read "iii>i" dll_write "iiii>" dll_read_text "iii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
         hash_text "iii>i" hash_file "iii>i" hash_sign "ii>i" hash_secret "i>i" to_base64 "i>i" from_base64 "i>i" from_url "i>i"
         net_open "ii>i" net_listen "i>i" net_accept "i>i" net_send "ii>i" net_line "i>i" net_close "i>" bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" str_columns "i>i"
         window_open_bare "iff>" window_drag_area "ffff>" window_minimize ">" window_maximize ">" window_maximized ">i"

@@ -11,7 +11,7 @@
         { "match": "^\\s*(to)\\s+([A-Za-z_]\\w*)", "captures": { "1": { "name": "storage.type.function.kinetica" }, "2": { "name": "entity.name.function.kinetica" } } },
         { "match": "^\\s*(thing|kind)\\s+([A-Za-z_]\\w*)", "captures": { "1": { "name": "storage.type.kinetica" }, "2": { "name": "entity.name.type.kinetica" } } },
         { "name": "keyword.control.kinetica", "match": "^\\s*(start|test|use)\\b" },
-        { "name": "keyword.control.kinetica", "match": "\\b(if|else|while|each|in|give|break|continue|match|expect)\\b" },
+        { "name": "keyword.control.kinetica", "match": "\\b(if|else|while|each|in|give|from(?=\\s*\")|break|continue|match|expect)\\b" },
         { "name": "keyword.operator.word.kinetica", "match": "\\b(and|or|not|is|bg|to)\\b" },
         { "name": "storage.modifier.kinetica", "match": "\\b(let|mut|const)\\b" },
         { "name": "constant.language.kinetica", "match": "\\b(true|false|none|it)\\b" },

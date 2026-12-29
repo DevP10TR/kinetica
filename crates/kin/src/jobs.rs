@@ -419,7 +419,9 @@ pub fn run(word: &str, a: &[String]) -> i32 {
             }
             // With everything that it started.
             let ok = Command::new("taskkill").args(["/T", "/F", "/PID", &pid]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-            if ok { 0 } else { say(format!("cannot stop bg {n}")) }
+            // It also complains when a part ended on its own meanwhile; what counts is whether it still runs.
+            let ended = || (0..40).any(|_| !running(n) || { std::thread::sleep(Duration::from_millis(50)); false });
+            if ok || ended() { 0 } else { say(format!("cannot stop bg {n}")) }
         }
     }
 }

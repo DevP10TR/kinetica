@@ -55,3 +55,18 @@ Then write `use shapes`. The files lie in the folder `packages`, and `packages.t
 
 Give `packages.txt` to others together with your program; they write `kin add` and have the same as you. If somebody put other files into the same version, you get an error and not the files.
 A package is a program of another person. Read it before you run it.
+
+## Functions of Windows and of other languages
+Windows and many programs keep their functions in `.dll` files. One line with `from` instead of a body makes such a function yours.
+```kin
+to screen(which: int) -> int from "user32.dll GetSystemMetrics"
+to nap(ms: int) from "kernel32.dll Sleep"
+
+start
+    say "the screen has {screen(0)} x {screen(1)} dots"
+    nap(10)
+```
+- After the name of the file stands the name of the function in it. You can leave it out when yours has the same name.
+- The file is looked for in Windows and next to your program.
+- The types must be those of its description: `int` for `int`, `DWORD` and `LONG`, `uint` for handles, addresses and sizes, `num` for `double`, `flag` for `BOOL`, `text` for text.
+- Kinetica cannot check a library. With wrong types it may stop your program or change its memory, so read its description first.

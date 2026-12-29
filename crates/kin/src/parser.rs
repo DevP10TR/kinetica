@@ -385,8 +385,53 @@ impl Parser {
         } else {
             Some(self.ty()?)
         };
+        if self.is_word("from") {
+            let body = self.from_dll(&name, &params, &ret)?;
+            return Ok(Func { name, pos, params, ret, body });
+        }
         let body = self.block()?;
         Ok(Func { name, pos, params, ret, body })
+    }
+
+    /// `from "user32.dll"` or `from "user32.dll MessageBoxW"` in the place of a body.
+    fn from_dll(&mut self, name: &str, params: &[Param], ret: &Option<TX>) -> R<Vec<Stmt>> {
+        let (pos, end) = (self.pos(), self.end());
+        self.next();
+        let at = self.pos();
+        let wrong = || Diag::new("E110", at, "`from` needs the name of a .dll file").hint("to beep(tone:int,ms:int)->flag from \"kernel32.dll Beep\"");
+        let Tok::Str(parts) = self.peek().clone() else { return Err(wrong()) };
+        let [Part::Lit(s)] = &parts[..] else { return Err(wrong()) };
+        let (file, own) = s.trim().split_once(' ').map_or((s.trim(), name), |(a, b)| (a, b.trim()));
+        if file.is_empty() {
+            return Err(wrong());
+        }
+        self.next();
+        self.newline()?;
+        let mk = |k| Expr { k, pos, end };
+        let arg = |e| Arg { name: None, is_mut: false, e };
+        let dll = |n: &str, v: Vec<Expr>| mk(EK::Method(Box::new(mk(EK::Var("dll".into()))), n.into(), pos, v.into_iter().map(arg).collect()));
+        let text = |s: &str| mk(EK::Str(vec![SPart::Lit(s.into())]));
+        let plain = |t: &TX| if let TX::Name(n, ..) = t { n.clone() } else { String::new() };
+        let mut v = vec![];
+        for p in params {
+            let x = mk(EK::Var(p.name.clone()));
+            v.push(match plain(&p.ty).as_str() {
+                _ if p.is_mut => return Err(Diag::new("E110", p.pos, "a function of a .dll cannot change a variable").hint("give it memory: `kin learn dll`")),
+                "int" => x,
+                "uint" => dll("whole", vec![x]),
+                "flag" => mk(EK::Call("int".into(), vec![arg(x)])),
+                "num" => dll("whole", vec![mk(EK::Call("num_bits".into(), vec![arg(x)]))]),
+                "text" => dll(if own.ends_with('W') { "wide" } else { "plain" }, vec![x]),
+                _ => return Err(Diag::new("E110", p.pos, "a function of a .dll takes int, uint, num, flag and text").hint("other things go through memory: `kin learn dll`")),
+            });
+        }
+        let call = match ret.as_ref().map(plain).as_deref() {
+            None => "call".to_string(),
+            Some(n @ ("int" | "uint" | "num" | "flag" | "text")) => format!("call_{n}"),
+            _ => return Err(Diag::new("E110", at, "a function of a .dll gives int, uint, num, flag, text or nothing")),
+        };
+        let e = dll(&call, vec![text(file), text(own), mk(EK::List(v))]);
+        Ok(vec![Stmt { k: if ret.is_some() { SK::Return(Some(e)) } else { SK::Expr(e) }, pos }])
     }
 
     fn ty(&mut self) -> R<TX> {

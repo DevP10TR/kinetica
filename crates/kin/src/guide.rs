@@ -31,6 +31,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("world", include_str!("../guide/world.md")),
     ("world.frames", include_str!("../guide/world_frames.md")),
     ("process", include_str!("../guide/process.md")),
+    ("dll", include_str!("../guide/dll.md")),
     ("bg", include_str!("../guide/bg.md")),
     ("editor", include_str!("../guide/editor.md")),
     ("style", include_str!("../guide/style.md")),
@@ -283,7 +284,7 @@ mod tests {
     /// Every function and method can be looked up, and the guide mentions it.
     #[test]
     fn names_are_found() {
-        for n in BUILTINS.iter().chain(STR_METHODS).map(|b| b.0).chain(LIST_METHODS.iter().copied()).filter(|n| !["kui.move", "kin.host"].contains(n)) {
+        for n in BUILTINS.iter().chain(STR_METHODS).map(|b| b.0).chain(LIST_METHODS.iter().copied()).filter(|n| !["kui.move", "kin.host", "dll.plain", "dll.whole"].contains(n) && !n.starts_with("dll.call")) {
             let s = learn(n);
             assert!(s.contains("more: ") || TOPICS.iter().any(|t| t.1.contains(n.rsplit('.').next().unwrap())), "{n} is not in the guide: {s}");
             assert!(s.len() < 1500, "{n}: {}", s.len());
