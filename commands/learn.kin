@@ -1,0 +1,162 @@
+# `kin learn` and `kin explain`: what a model needs to know, in small pieces, so that it
+# loads only what it uses.
+use ../compiler/names
+use ../compiler/desk
+
+thing Topic
+ name:text
+ body:text
+
+thing Guide
+ topics:[Topic]=[]
+ library:[Topic]=[]
+ errors:[text]=[]
+ names:{text:Builtin}={}
+ texts:{text:Builtin}={}
+
+thing Hit
+ points:num
+ topic:Topic
+
+const EMPTY_WORDS=["for","if","while","set","with","that","and","the","in","my","to","of","use"]
+
+# The topic without its search words.
+to shown_topic(t:Topic)->text:give t.body.lines.filter(not it.starts_with("keys: ")).map(it+"\n").join("")
+
+to topic_title(t:Topic)->text
+ s=t.body.lines[0]
+ while s.starts_with("# "):s=s[2..]
+ give s
+
+to topic_index(g:Guide)->text
+ s="Describe the task: kin learn \"a todo list in files\"\nOne function or method: kin learn sort      An error: kin learn E204\nOne topic: kin learn TOPIC\n"
+ each t in g.topics:s+="  {topic_title(t)}\n"
+ give s
+
+# 1 for the same word, less for another form of it (`plik` and `plików`).
+to alike(a:text,b:text)->num
+ if a==b:give 1.0
+ if a[..4]!=b[..4]:give 0.0
+ x=a.chars
+ y=b.chars
+ short=min(x.len,y.len)
+ same=0
+ while same<short and x[same]==y[same]:same+=1
+ give same>=4 and same+1>=short?0.6:0.0
+
+to search_words(q:text)->[text]
+ out:[text]=[]
+ s=""
+ each c in (q.lower+" ").chars
+  if c.is_letters or c.is_digits:s+=c
+  else
+   if s.bytes.len>1 and not EMPTY_WORDS.contains(s):out.push(s)
+   s=""
+ give out
+
+# Topics that fit a description, best first. A word that few topics have says more.
+to search_topics(g:Guide,q:text)->[Hit]
+ keys:[[text]]=[]
+ each t in g.topics
+  l=t.body.lines.find(it.starts_with("keys: "))??""
+  keys.push(l[6..].split(" ").filter(it!=""))
+ hits=g.topics.map(to(t) Hit(points:0.0,topic:t))
+ all=num(g.topics.len)
+ each w in search_words(q)
+  fit=keys.map(to(k) k.map(alike(w,it)).max()??0.0)
+  n=max(fit.count(it>0.0),1)
+  each i in 0..hits.len
+   # The name of the topic itself.
+   hits[i].points+=alike(w,hits[i].topic.name)
+   hits[i].points+=fit[i]*(0.3+log(all/num(n)))
+ hits=hits.filter(it.points>0.0)
+ hits.sort(0.0-it.points)
+ give hits
+
+# Whether a line calls `name`, and not a longer name that ends the same.
+to line_calls(l:text,name:text)->flag
+ if name=="say":give l.starts_with("say a, b")
+ if name=="ask":give l.starts_with("say a, b") or l.contains("= ask \"")
+ if not l.contains(name+"("):give false
+ parts=l.split(name+"(")
+ before=""
+ each i in 0..parts.len-1
+  before+=(i==0?"":name+"(")+parts[i]
+  if before=="":give true
+  c=before[before.len-1..]
+  if c=="."
+   if not MODULES.keys.any(before.ends_with(it+".")):give true
+  else if not (c.is_letters or c.is_digits or c=="_"):give true
+ give false
+
+to shown_types(b:Builtin)->text:give "({b.takes.replace(",",", ")})"+(b.gives==""?"":" -> "+b.gives)
+
+to topic_order(t:Topic)->int
+ # The list of functions explains best, the table of habits least.
+ if t.name=="functions":give 0
+ give t.name=="habits"?2:1
+
+# One function or method: its types from the compiler, and the lines of the guide that use it.
+to learn_name(g:Guide,asked:text)->text?
+ q=asked
+ while q.starts_with("."):q=q[1..]
+ while q.ends_with("()"):q=q[..q.len-2]
+ if q=="print":q="say"
+ if q=="input":q="ask"
+ if q.starts_with("app."):q="kui."+q[4..]
+ else
+  now=new_name(q)
+  if now!="":q=now
+ is_known=SPECIAL.contains(q) or LIST_METHODS.contains(q) or MAP_METHODS.contains(q) or TASK_METHODS.contains(q)
+ s=""
+ if let b=g.names.get(q)
+  is_known=true
+  s+="{q}{shown_types(b)}\n"
+ if let b=g.texts.get(q)
+  is_known=true
+  s+="text.{q}{shown_types(b)}\n"
+ if not is_known
+  each m in g.library
+   if let l=m.body.lines.find(it.starts_with("to "+q+"(")):give "use {m.name}\n  {l}\nmore: kin learn library\n"
+  give none
+ topics:[text]=[]
+ count=0
+ order=g.topics
+ order.sort(topic_order(it))
+ each t in order
+  # Most topics do not have the word at all.
+  if t.body.contains(q)
+   each raw in t.body.lines
+    l=raw.trim
+    if line_calls(l,q)
+     if count<6 and not s.contains(l)
+      s+="  {l}\n"
+      count+=1
+     if topics.len<3 and not topics.contains(t.name):topics.push(t.name)
+ if not topics.empty:s+="more: "+topics.map("kin learn {it}").join(", ")+"\n"
+ give s
+
+to explain_error(g:Guide,code:text)->text?
+ c=code.upper
+ give g.errors.find(it.split(" ")[0]==c)
+
+to learn_names(g:Guide,q:text)->text?
+ s=""
+ each w in q.split(" "):if w!="":s+=learn_name(g,w)?
+ give s
+
+to learn_text(g:Guide,asked:text)->text
+ q=asked.replace("\t"," ").replace("\n"," ").trim
+ if q=="":give topic_index(g)
+ if let t=g.topics.find(it.name==q or it.name==q+"s"):give shown_topic(t)
+ if let e=explain_error(g,q):give e+"\n"
+ if let s=learn_names(g,q):give s
+ hits=search_topics(g,q)
+ if hits.empty:give "nothing matches\n"+topic_index(g)
+ # The best topic in full, a second one only when it fits almost as well.
+ full=hits.len>1 and hits[1].points>=hits[0].points*0.6?2:1
+ s=hits[..full].map(shown_topic(it.topic)).join("\n")
+ if hits.len>full
+  s+="\nMaybe also, with kin learn TOPIC:\n"
+  each h in hits[full..full+3]:s+="  {topic_title(h.topic)}\n"
+ give s

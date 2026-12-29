@@ -142,7 +142,7 @@ How to read it: Kinetica checks integer overflow and list indexes in all of them
 
 words → tree → types and errors → register code (reference counts, loop optimization) → machine code by Cranelift (for `run` and the shell) or LLVM (for `build`).
 
-Everything up to the machine code is written in Kinetica, in [compiler](compiler/README.md), and compiles itself. Cranelift, LLVM, the linker and the library that programs run on are not.
+Everything up to the machine code is written in Kinetica, in [compiler](compiler/README.md), and compiles itself. The first [commands](commands/README.md) are too. Cranelift, LLVM, the linker and the library that programs run on are not.
 
 - Assignment copies. Inside, values are shared and copied only when one of them changes, so memory is freed exactly, without a garbage collector and without cycles.
 - `link` puts the compiled code into a small ready-made program, so building needs no linker or SDK.

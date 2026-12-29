@@ -232,7 +232,7 @@ pub fn repl(script: Option<Vec<String>>) -> i32 {
         // Without a person there is no prompt; the lines come from a file or a program.
         let mut read = |p: &str, sh: &Shell| -> Entry {
             if tty {
-                let known: Vec<String> = sh.vars.iter().map(|v| v.name.clone()).chain(crate::links::all().into_iter().map(|l| l.0)).chain(sh.defs.iter().map(|d| d.name.clone())).collect();
+                let known: Vec<String> = sh.vars.iter().map(|v| v.name.clone()).chain(crate::links::all()).chain(sh.defs.iter().map(|d| d.name.clone())).collect();
                 let place = if p == "~ " { here.as_str() } else { "" };
                 // Our own terminal has a list of the tasks at the top.
                 let show = p == "~ " && std::env::var_os("KIN_ICONS").is_none();
@@ -336,7 +336,7 @@ pub fn repl(script: Option<Vec<String>>) -> i32 {
             system::survive_ctrl_c(true);
             let (word, rest) = system::first(line.trim());
             let one = |ok: bool| !ok as i32;
-            let names = || sh.vars.iter().map(|v| v.name.clone()).chain(sh.defs.iter().map(|d| d.name.clone())).chain(crate::links::all().into_iter().map(|l| l.0));
+            let names = || sh.vars.iter().map(|v| v.name.clone()).chain(sh.defs.iter().map(|d| d.name.clone())).chain(crate::links::all());
             let strange = |w: &str| {
                 println!("{}", system::unknown(w, names()));
                 127

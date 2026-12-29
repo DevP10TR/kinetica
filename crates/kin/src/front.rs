@@ -10,17 +10,23 @@ use std::fmt::Write;
 use std::sync::OnceLock;
 
 const SECTION: char = '\u{1}';
-const FIELD: char = '\u{2}';
+pub const FIELD: char = '\u{2}';
+
+/// The functions and the methods of text that the runtime has.
+fn tables() -> String {
+    let mut o = String::new();
+    for (what, all) in [("names", BUILTINS), ("texts", STR_METHODS)] {
+        write!(o, "{SECTION}{what}{FIELD}").unwrap();
+        all.iter().for_each(|b| write!(o, "{}|{}|{}|{}\n", b.0, b.1, b.2, b.3).unwrap());
+    }
+    o
+}
 
 /// What every request begins with: the names of the language, which only the runtime knows.
 fn begin(mode: &str) -> String {
     static NAMES: OnceLock<String> = OnceLock::new();
     let names = NAMES.get_or_init(|| {
-        let mut o = String::new();
-        for (what, all) in [("names", BUILTINS), ("texts", STR_METHODS)] {
-            write!(o, "{SECTION}{what}{FIELD}").unwrap();
-            all.iter().for_each(|b| write!(o, "{}|{}|{}|{}\n", b.0, b.1, b.2, b.3).unwrap());
-        }
+        let mut o = tables();
         write!(o, "{SECTION}library{FIELD}").unwrap();
         for (m, t) in crate::packages::LIBRARY {
             for f in t.lines().filter_map(|l| l.strip_prefix("to ")?.split_once('(')) {
@@ -251,6 +257,29 @@ fn code() -> Result<usize, String> {
 pub fn ask(request: String) -> Result<Answer, String> {
     let t = kinrt::host::ask(request, code()?)?;
     read(&t).ok_or("the answer of the compiler cannot be read".into())
+}
+
+/// Runs a command of the folder `commands`: it writes to the screen itself and gives an answer
+/// for this program. `data` are more sections, with the letters between their fields.
+pub fn command(name: &str, words: &[&str], data: &str) -> String {
+    let mut r = format!("command{FIELD}{name}");
+    words.iter().for_each(|w| write!(r, "{FIELD}{}", clean(w)).unwrap());
+    r += data;
+    let a = code().and_then(|c| kinrt::host::ask(r, c));
+    kinrt::flush();
+    a.unwrap_or_else(|e| crate::die(&format!("`{name}` stopped: {e}\nthis is a mistake in Kinetica")))
+}
+/// What the help is made of: the guide, the errors, the library and the names of the language.
+pub fn guide() -> &'static str {
+    static GUIDE: OnceLock<String> = OnceLock::new();
+    GUIDE.get_or_init(|| {
+        let mut o = tables();
+        for (what, all) in [("topic", crate::guide::TOPICS), ("module", crate::packages::LIBRARY)] {
+            all.iter().for_each(|(n, t)| write!(o, "{SECTION}{what}{FIELD}{n}{FIELD}{}", t.replace('\r', "")).unwrap());
+        }
+        write!(o, "{SECTION}errors{FIELD}{}", crate::guide::ERRORS.replace('\r', "")).unwrap();
+        o
+    })
 }
 
 /// The same; without an answer nothing can go on.

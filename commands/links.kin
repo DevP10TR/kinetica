@@ -1,0 +1,109 @@
+# Commands of the user: `link git`, `link my tool = D:\tools\my tool.bat`.
+# Only Kinetica knows them; Windows and PATH stay as they are.
+use places
+
+thing Link
+ name:text
+ runs:text
+
+to links_file()->text:give env("KIN_LINKS")??join_path(parent_dir(program_path()),"links.txt")
+
+# Long names first, so that `my tool` wins over `my`.
+to all_links()->[Link]
+ out:[Link]=[]
+ each l in (read_file(links_file())??"").lines
+  if let i=l.find(" = "):out.push(Link(name:l[..i].trim,runs:l[i+3..].trim))
+ out.sort(it.name)
+ out.sort(0-it.name.len)
+ give out
+
+to save_links(links:[Link])->int
+ v=links
+ v.sort(it.name)
+ if write_file(links_file(),v.map("{it.name} = {it.runs}\n").join("")):give 0
+ say "cannot write {error()}"
+ give 1
+
+to bare_name(s:text)->text
+ t=s.trim
+ if t.len>1 and t.starts_with("\"") and t.ends_with("\"") and not t[1..t.len-1].contains("\""):give t[1..t.len-1]
+ give t
+
+to without_link(links:[Link],name:text)->[Link]:give links.filter(it.name.lower!=name.lower)
+
+# `link NAME = COMMAND`, `links`, `unlink NAME`. None if the line is something else.
+to link_command(whole_line:text,words:[text])->int?
+ l=whole_line.trim.replace("\t"," ")
+ word=l.split(" ")[0]
+ rest=l[word.len..].trim
+ if word is not "link" or "links" or "unlink":give none
+ links=all_links()
+ if rest=="" and word!="unlink"
+  if links.empty:say "no links yet; `link git` adds a program, `link NAME = FILE` anything else"
+  links.sort(it.name)
+  each k in links:say "{k.name} = {k.runs}"
+  give 0
+ if word=="link" and rest.contains("="):give link_file(links,rest,words)
+ if word=="link":give link_programs(links,rest,words)
+ if word=="links" or rest=="":give none
+ name=bare_name(rest)
+ left=without_link(links,name)
+ if left.len==links.len
+  say "there is no link `{name}`"
+  give 1
+ give save_links(left)
+
+# `link git python`: programs that Windows knows, under their own names.
+to link_programs(have:[Link],names:text,words:[text])->int
+ links=have
+ failed=0
+ each n in line_words(names)
+  p=n.contains("\\") or n.contains("/")?none:find_program(n)
+  if p==none
+   say "Windows knows no program `{n}`; write: link {n} = FILE"
+   failed=1
+  else if words.contains(n)
+   say "`{n}` is a command of Kinetica; give it another name: link my {n} = {n}"
+   failed=1
+  else
+   runs=full_path(p??"")
+   say "{n} = {runs}"
+   links=without_link(links,n)
+   links.push(Link(name:n,runs:runs))
+ give max(save_links(links),failed)
+
+to link_file(links:[Link],rest:text,words:[text])->int
+ i=rest.find("=")??0
+ name=bare_name(rest[..i]).split(" ").filter(it!="").join(" ")
+ runs=bare_name(rest[i+1..])
+ if name=="" or runs=="" or "\"|<>&([".chars.any(name.contains(it))
+  say "write: link NAME = FILE OR COMMAND"
+  give 1
+ head=name.split(" ")[0]
+ if words.contains(head)
+  say "`{head}` is a command of Kinetica; take another name"
+  give 1
+ # A file is kept with its full path, for the link works in every folder.
+ path=full_path(typed_path(runs))
+ if file_exists(path):runs=path
+ first=first_word(runs)
+ if not file_exists(runs) and "\\/.".chars.any(first.contains(it)) and find_program(first)==none
+  say "there is no file {runs}"
+  give 1
+ say "{name} = {runs}"
+ left=without_link(links,name)
+ left.push(Link(name:name,runs:runs))
+ give save_links(left)
+
+# What a line means that starts with the name of a link: `file`, its path and what follows it,
+# or `line` and the line to run. Nothing when there is no such link.
+to link_in(whole_line:text)->[text]
+ l=whole_line.trim
+ each k in all_links()
+  n=k.name.len
+  if n>0 and l[..n].lower==k.name.lower and l[n..n+1].trim==""
+   rest=l[n..]
+   # `code = 5` is a program, also when there is a link `code`.
+   if rest.trim_start.starts_with("= "):give []
+   give file_exists(k.runs)?["file",k.runs,rest]:["line",k.runs+rest]
+ give []

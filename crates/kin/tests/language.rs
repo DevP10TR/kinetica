@@ -1171,6 +1171,10 @@ fn packages_come_and_go() {
     std::fs::create_dir_all(d.join("empty")).unwrap();
     assert!(!kin_at(&app, &["add", "../empty"]).1);
     assert_eq!(std::fs::read_dir(app.join("packages")).unwrap().count(), 0);
+    // It can neither remove something outside, nor run a command.
+    std::fs::write(app.join("packages.txt"), "..\\..\\empty\t../empty\t\t\nev\thttps://x\"&echo.>hacked&\"\t\t\n").unwrap();
+    assert!(kin_at(&app, &["remove", "..\\..\\empty"]).1 && d.join("empty").exists());
+    assert!(!kin_at(&app, &["add"]).1 && !app.join("hacked").exists());
 }
 
 #[test]

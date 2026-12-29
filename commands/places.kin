@@ -1,0 +1,97 @@
+# Paths, programs and words of a line, for all commands.
+
+# Words of a command; quoted text is one word.
+to line_words(t:text)->[text]
+ out:[text]=[]
+ s=""
+ inside_quotes=false
+ some=false
+ each c in t.chars
+  if c=="\""
+   inside_quotes=not inside_quotes
+   some=true
+  else if (c==" " or c=="\t") and not inside_quotes
+   if some:out.push(s)
+   s=""
+   some=false
+  else
+   s+=c
+   some=true
+ if some:out.push(s)
+ give out
+
+# The first word of a command, and what follows it.
+to first_word(t:text)->text
+ if t.starts_with("\"")
+  if let i=t[1..].find("\""):give t[1..i+1]
+ out=""
+ each c in t.chars
+  if " \t|<>&".contains(c):give out
+  out+=c
+ give out
+
+# A path the way Explorer writes it.
+to tidy_path(p:text)->text:give p.replace("/","\\")
+
+to is_folder(p:text)->flag:give file_exists(p) and list_dir(p)!=none
+
+to is_drive_letter(s:text)->flag:give s.len==1 and "abcdefghijklmnopqrstuvwxyz".contains(s.lower)
+
+# The path that somebody typed: `~/x`, `E/work` and `E:/work` all work.
+to typed_path(t:text)->text
+ p=tidy_path(t)
+ while p.starts_with("\""):p=p[1..]
+ while p.ends_with("\""):p=p[..p.len-1]
+ home=env("USERPROFILE")??(env("HOME")??"")
+ if p=="~":give home
+ if p.starts_with("~\\"):give join_path(home,p[2..])
+ if p.len==2 and p.ends_with(":"):give p+"\\"
+ # `E/work` is on drive E, unless there is a folder `E` right here.
+ d=p.split("\\")[0]
+ if is_drive_letter(d) and not file_exists(d) and is_folder(d.upper+":\\"):give d.upper+":\\"+p[d.len+1..]
+ give p
+
+# The same place with a path that works in every folder.
+to full_path(t:text)->text
+ p=tidy_path(t)
+ if p=="" or p.starts_with("\\\\"):give p
+ if p[1..2]==":"
+  if p[2..3]!="\\":give p
+ else if p.starts_with("\\"):p=current_dir()[..2]+p
+ else:p=current_dir()+"\\"+p
+ if p.starts_with("\\\\"):give p
+ out:[text]=[]
+ each part in p[3..].split("\\")
+  if part=="..":out.pop()
+  else if part!="" and part!=".":out.push(part)
+ give p[..2]+"\\"+out.join("\\")
+
+# Whether Windows can start this file. It hides what its own store has put there, but lists it.
+to is_program_file(p:text)->flag
+ if file_exists(p):give not is_folder(p)
+ if not p.contains("\\WindowsApps\\"):give false
+ name=p.split("\\").last??""
+ give (list_dir(parent_dir(p))??[]).any(it.name.lower==name.lower)
+
+to program_at(p:text)->text?
+ if (p.split("\\").last??"")[1..].contains(".") and is_program_file(p):give p
+ each e in (env("PATHEXT")??".COM;.EXE;.BAT;.CMD").split(";")
+  if e!="" and is_program_file(p+e.lower):give p+e.lower
+ give none
+
+# A program in the folders of PATH, and not one that lies in this folder.
+to installed_program(word:text)->text?
+ each raw in (env("PATH")??"").split(";")
+  # A stray quotation mark in there must not hide the folders after it.
+  d=raw.replace("\"","").trim
+  if d!=""
+   if let p=program_at(tidy_path(join_path(d,word))):give p
+ give none
+
+# The file that a command would start, like Windows finds it.
+to find_program(word:text)->text?
+ if word=="" or "*?\"|<>".chars.any(word.contains(it)):give none
+ p=tidy_path(word)
+ if let here=program_at(p):give here
+ if p.contains("\\"):give none
+ give installed_program(word)

@@ -416,7 +416,6 @@ pub const BUILTINS: &[(&str, &str, &str, &str)] = &[
     ("shared.remove", "text,text", "flag", "shared_remove"),
 ];
 /// Names that stand before a dot: `draw.line`.
-pub const MODULES: &[&str] = &["shell", "kui", "web", "draw", "world", "json", "time", "shared", "process", "clipboard", "bg", "cli", "db", "hash", "net", "kin", "dll"];
 pub const STR_METHODS: &[(&str, &str, &str, &str)] = &[
     ("len", "", "int", "str_len"),
     ("columns", "", "int", "str_columns"),
@@ -447,11 +446,6 @@ pub const STR_METHODS: &[(&str, &str, &str, &str)] = &[
     ("pad_left", "int", "text", "str_pad_left"),
     ("pad_right", "int", "text", "str_pad_right"),
 ];
-pub const MAP_METHODS: &[&str] = &["len", "get", "contains", "remove", "keys", "values", "clear"];
-pub const LIST_METHODS: &[&str] =
-    &["len", "push", "pop", "insert", "remove", "clear", "sort", "reverse", "contains", "slice", "join", "map", "filter", "sum", "min", "max", "any", "all", "count", "find", "first", "last", "index", "unique"];
-pub const TASK_METHODS: &[&str] = &["done", "wait"];
-pub const SPECIAL: &[&str] = &["say", "text", "int", "uint", "num", "flag", "abs", "min", "max", "sqrt", "floor", "pow", "len", "parallel"];
 
 /// The closest known name, if it is close enough to be a typo.
 pub fn closest<'a>(name: &str, all: impl Iterator<Item = &'a str>) -> Option<String> {

@@ -1,0 +1,226 @@
+# Packages of other people: `kin add`, `kin remove`.
+# A package is a folder with NAME.kin (or main.kin) in `packages` next to the program;
+# `packages.txt` remembers where each came from, its exact version and the sum of its files.
+use places
+
+thing Package
+ name:text
+ source:text
+ commit:text=""
+ # SHA-256 of all its files; empty in lists of older versions.
+ sum:text=""
+
+thing Wanted
+ source:text
+ commit:text=""
+ sum:text=""
+ # Somebody has written it; the others are what a package needs.
+ asked:flag=false
+
+to packages_in(folder:text)->[Package]
+ out:[Package]=[]
+ each l in (read_file(join_path(folder,"packages.txt"))??"").lines
+  w=l.split("\t")
+  if w.len>1:out.push(Package(name:w[0],source:w[1],commit:w[2..3].join(""),sum:w[3..4].join("")))
+ give out
+
+# Every function that can fail gives the reason, or "".
+to save_packages(v:[Package])->text
+ if write_file("packages.txt",v.map("{it.name}\t{it.source}\t{it.commit}\t{it.sum}\n").join("")):give ""
+ give "cannot write {error()}"
+
+to is_package_name(n:text)->flag:give n!="" and n.chars.all(it.is_letters or it.is_digits or it=="_")
+
+to from_internet(source:text)->flag:give source.contains("://") or source.starts_with("git@")
+
+to only_letters_of(s:text,signs:text)->flag:give s.chars.all("abcdefghijklmnopqrstuvwxyz0123456789".contains(it.lower) or signs.contains(it))
+
+# Runs git in a folder: whether it went well, and what it wrote. Its words come from files of
+# other people, and Windows would run what stands in there after a `&`: so only plain letters pass.
+to run_git(folder:text,words:[text])->(flag,text)
+ each w in words:if not only_letters_of(w,"-._~:/@+="):give false,"`{w}` has letters that no address of a package has"
+ git=installed_program("git")??""
+ if git=="":give false,"packages from the internet need git: https://git-scm.com"
+ set_env("GIT_TERMINAL_PROMPT","0")
+ out=process.run("\"{git}\" -C \"{folder}\" {words.join(" ")}").trim
+ give process.code()==0,out
+
+# Copies what belongs to a package.
+to copy_package(from:text,place:text,depth:int)->text
+ if depth>40:give "{from}: the folders in it have no end"
+ entries=list_dir(from)
+ if entries==none or not make_dir(place):give error()
+ each e in entries??[]
+  if not (e.name.starts_with(".") or e.name=="packages" or e.name.ends_with(".exe"))
+   a=join_path(from,e.name)
+   b=join_path(place,e.name)
+   if e.is_dir
+    bad=copy_package(a,b,depth+1)
+    if bad!="":give bad
+   else if not copy_file(a,b):give error()
+ give ""
+
+# Removes `packages\NAME`. Of a folder that is only a link, Windows removes the link and not what is behind it.
+to clear_package(name:text)
+ if file_exists("packages\\"+name):process.run("rd /s /q \"packages\\{name}\"")
+
+to files_below(folder:text,before:text,mut out:[text])->flag
+ entries=list_dir(join_path(folder,before))
+ if entries==none:give false
+ each e in entries??[]
+  if e.is_dir
+   if not files_below(folder,before+e.name+"/",mut out):give false
+  else:out.push(before+e.name)
+ give true
+
+# The sum of all files with their names, the same on every computer: git may write other ends of lines.
+to package_sum(name:text)->text?
+ folder="packages\\"+name
+ names:[text]=[]
+ if not files_below(folder,"",mut names):give none
+ names.sort()
+ rows=""
+ each n in names
+  p=join_path(folder,n)
+  t=read_file(p)?
+  # A file that is no text has this sign after reading; a text may have one of its own.
+  if t.contains("\u{fffd}"):t=bytes_text(read_bytes(p)?)??""
+  sum=t==""?hash.file(p,"sha256")?:hash.text(t.replace("\r\n","\n"),"sha256")
+  rows+="{sum}  {n}\n"
+ give hash.text(rows,"sha256")
+
+# Brings the files of one version into the folder: the reason why not, and its exact version.
+to fetch_version(folder:text,source:text,commit:text)->(text,text)
+ ok,out=run_git(folder,["init","-q"])
+ if not ok:give out,""
+ take=["fetch","-q","--depth","1","--",source]
+ if commit=="":ok,out=run_git(folder,take+["HEAD"])
+ else if commit.len==40 and only_letters_of(commit,"")
+  ok,out=run_git(folder,take+[commit])
+ else
+  # A version has a tag, with or without the `v`.
+  tag=commit
+  while tag.starts_with("v"):tag=tag[1..]
+  ok,out=run_git(folder,take+["refs/tags/v"+tag])
+  if not ok:ok,out=run_git(folder,take+["refs/tags/"+tag])
+  if not ok:out="{source} has no version {commit}"
+ if not ok:give out,""
+ ok,out=run_git(folder,["-c","core.symlinks=false","-c","core.autocrlf=false","checkout","-q","FETCH_HEAD"])
+ if not ok:give out,""
+ ok,out=run_git(folder,["rev-parse","HEAD"])
+ give ok?"":out,ok?out:""
+
+# Puts one package into its place: the reason why not, its version and its sum.
+# With a sum in `want` it must be this one.
+to take_package(name:text,want:Wanted)->(text,text,text)
+ if not is_package_name(name):give "`{name}` is no name for a package","",""
+ mark=random(100000,999999999)
+ fresh=".new-{mark}"
+ if not make_dir("packages\\"+fresh):give "cannot create "+error(),"",""
+ bad,version,sum=fill_package(name,want,fresh,".out-{mark}")
+ clear_package(fresh)
+ clear_package(".out-{mark}")
+ give bad,version,sum
+
+to fill_package(name:text,want:Wanted,fresh:text,plain_copy:text)->(text,text,text)
+ source=want.source
+ ready=fresh
+ version=""
+ if from_internet(source)
+  bad,commit=fetch_version("packages\\"+fresh,source,want.commit)
+  if bad!="":give bad,"",""
+  version=commit
+  # Without the files of git.
+  ready=plain_copy
+  bad=copy_package("packages\\"+fresh,"packages\\"+ready,0)
+  if bad!="":give bad,"",""
+ else
+  bad=copy_package(source,"packages\\"+fresh,0)
+  if bad!="":give "cannot copy {source}: {bad}","",""
+ place="packages\\"+ready
+ if not file_exists("{place}\\{name}.kin") and not file_exists(place+"\\main.kin"):give "{source} is not a package: it has no {name}.kin and no main.kin","",""
+ sum=package_sum(ready)??""
+ if sum=="":give "cannot read "+error(),"",""
+ if want.sum!="" and want.sum!=sum:give "{name} is not what it was when it was added: {source} has other files now; `kin add {source}` takes them","",""
+ clear_package(name)
+ if not rename_file(place,"packages\\"+name):give "cannot write "+error(),"",""
+ give "",version,sum
+
+to package_name(source:text)->text
+ s=tidy_path(source)
+ while s.ends_with("\\"):s=s[..s.len-1]
+ s=s.replace(":","\\").split("\\").last??""
+ while s.ends_with(".git"):s=s[..s.len-4]
+ s=s.chars.map(it.is_letters or it.is_digits?it:"_").join("")
+ while s.starts_with("kin_"):s=s[4..]
+ give s
+
+# `kin add` alone: all that `packages.txt` names.
+to add_missing()->text
+ v=packages_in(".")
+ if v.empty:say "kin add FOLDER, kin add NAME/PROJECT, kin add NAME/PROJECT@1.2.0 or kin add https://github.com/NAME/PROJECT"
+ changed=false
+ each i in 0..v.len
+  p=v[i]
+  if not is_package_name(p.name):give "`{p.name}` is no name for a package"
+  if not file_exists("packages\\"+p.name)
+   bad,commit,sum=take_package(p.name,Wanted(source:p.source,commit:p.commit,sum:p.sum))
+   if bad!="":give bad
+   v[i].commit=commit
+   v[i].sum=sum
+   changed=true
+   say "{p.name} added"
+  else
+   sum=package_sum(p.name)??""
+   if sum=="":give "cannot read "+error()
+   if p.sum=="" or p.sum==sum:say "{p.name} is here"
+   else:say "{p.name} was changed here; remove packages/{p.name} and write `kin add` to get it back"
+ give changed?save_packages(v):""
+
+# What somebody wrote: a folder, NAME/PROJECT, both with @VERSION, or an address.
+to read_source(s:text)->Wanted
+ w=Wanted(source:s,asked:true)
+ if is_folder(s):give w
+ if let i=s.find_last("@")
+  version=s[i+1..]
+  if s[..i].contains("/") and not version.contains("/") and not version.contains(":")
+   w.source=s[..i]
+   w.commit=version
+ if not from_internet(w.source) and not is_folder(w.source) and not w.source.contains("\\") and w.source.split("/").count(it!="")==2:w.source="https://github.com/"+w.source
+ give w
+
+to add_packages(sources:[text])->text
+ if sources.empty:give add_missing()
+ each s in sources:if s.starts_with("-"):give "{s} is not a source"
+ v=packages_in(".")
+ todo=sources.map(read_source(it))
+ at=0
+ while at<todo.len
+  w=todo[at]
+  at+=1
+  name=package_name(w.source)
+  if name=="":give "{w.source} has no name for a package"
+  was=v.find(it.name==name)
+  # What a package needs is taken once.
+  if w.asked or was==none
+   bad,commit,sum=take_package(name,w)
+   if bad!="":give bad
+   how="added"
+   if let p=was:how=p.sum==sum?"is the same as before":"renewed"
+   say "{name} {how}; write `use {name}`"
+   v=v.filter(it.name!=name)
+   v.push(Package(name,source:w.source,commit,sum))
+   # With the exact version, for what this one needs.
+   each p in packages_in("packages\\"+name):if p.source.starts_with("https://"):todo.push(Wanted(source:p.source,commit:p.commit,sum:p.sum))
+   bad=save_packages(v)
+   if bad!="":give bad
+ give ""
+
+to remove_package(name:text)->text
+ v=packages_in(".")
+ if not v.any(it.name==name):give "no package `{name}`; here are: {v.map(it.name).join(" ")}"
+ # The list may come from somebody else and name a place outside.
+ if is_package_name(name):clear_package(name)
+ bad=save_packages(v.filter(it.name!=name))
+ if bad=="":say "{name} removed"
+ give bad
