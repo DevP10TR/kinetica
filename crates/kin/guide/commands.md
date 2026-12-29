@@ -15,4 +15,4 @@ start
 ```
 `{x}` puts a value in; `{{` and `}}` are plain braces. `$ cd` and `$ set` stay in force for the lines after them.
 A command that fails stops the program and names the line: `R10 start.kinx:4:9 exit 1: npm install`. When a failure is fine, or you need the output: `text = process.run("git status")`, then `process.code()`.
-Call the file `start.kinx`: after `kin install` a double click runs it and keeps the window open, like `kin open start.kinx`. A `.kin` file opens in the editor instead. The language is the same. `kin run start.kinx` runs it, `kin build start.kinx` makes `start.exe`.
+Call the file `start.kinx`: after `kin install` a double click runs it and keeps the window open, like `kin open start.kinx`. A `.kin` file opens in the program chosen in Windows; `kin code FILE` is the editor. The language is the same. `kin run start.kinx` runs it, `kin build start.kinx` makes `start.exe`.

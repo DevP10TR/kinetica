@@ -1282,7 +1282,10 @@ fn a_project_has_its_own_kinetica() {
     // Its own copy works, and does the same again.
     let own = |args: &[&str]| Command::new(d.join(".kin/kin.exe")).current_dir(&d).args(args).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&own(&["run", "a.kin"]).stdout).trim(), "here");
+    // The first versions put the logo on the folder; now it is an ordinary one.
+    std::fs::write(d.join(".kin/desktop.ini"), "[.ShellClassInfo]\r\nIconResource=kin.exe,0\r\n").unwrap();
     assert!(own(&["into"]).status.success());
+    assert!(!d.join(".kin/desktop.ini").exists());
     assert_eq!(std::fs::read_to_string(d.join("AGENTS.md")).unwrap(), first);
     let names: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(names.len(), 3, "{names:?}");
@@ -1312,7 +1315,12 @@ fn installing_can_be_undone() {
     let old = r"%SystemRoot%\x;C:\tools";
     assert!(Command::new("reg").args(["add", &format!(r"{base}\Environment"), "/v", "Path", "/t", "REG_EXPAND_SZ", "/d", old, "/f"]).output().unwrap().status.success());
     run(&["install"]);
+    // The first versions opened code in the editor with a double click.
+    let verb = format!(r"{base}\Software\Classes\Kinetica.File\shell\open\command");
+    assert!(Command::new("reg").args(["add", &verb, "/ve", "/d", "old", "/f"]).output().unwrap().status.success());
     run(&["install"]);
+    assert_eq!(value(r"Software\Classes\Kinetica.File\shell", ""), "");
+    assert!(value(r"Software\Classes\Kinetica.Script\shell\open\command", "").contains("open"));
     assert!(d.join("Kinetica/kin.exe").exists() && d.join("Kinetica/terminal.exe").exists());
     assert!(value(r"Software\Classes\Kinetica.File\DefaultIcon", "").contains("kin.exe\",0"));
     assert!(value(r"Software\Classes\Kinetica.Script\DefaultIcon", "").contains("kin.exe\",1"));
@@ -1456,13 +1464,29 @@ fn shell_is_plain_text_for_a_program() {
 #[test]
 fn pages_have_a_bar_contents_and_tiles() {
     let d = scratch("look2");
-    let src = "to visit()\n while web.show()\n  web.bar()\n  web.row()\n  web.link(\"Home\",\"/\")\n  web.end()\n  web.end()\n  web.contents()\n  web.style(\"title\",\"white into #6ba1ff size 72\")\n  web.box(\"glow #2563eb size 20\")\n  web.title(\"Hi\")\n  web.end()\n  web.heading(\"One `a`\")\n  web.tile(\"/two\")\n  web.heading(\"In a tile\")\n  web.end()\n  web.heading(\"Two\")\nstart:say web.write(\"a.html\",visit)\n";
+    let src = "to visit()\n while web.show()\n  web.bar()\n  web.row()\n  web.link(\"Home\",\"/\")\n  web.end()\n  web.end()\n  web.contents()\n  web.style(\"page\",\"#111111|#eeeeee on #222222\")\n  web.style(\"title\",\"white into #6ba1ff size 72\")\n  web.box(\"glow #2563eb size 20 on #ffffff|#0b0d12\")\n  web.title(\"Hi\")\n  web.end()\n  web.heading(\"One `a`\")\n  web.tile(\"/two\")\n  web.heading(\"In a tile\")\n  web.end()\n  web.heading(\"Two\")\nstart:say web.write(\"a.html\",visit)\n";
     std::fs::write(d.join("a.kin"), src).unwrap();
     let (out, ok) = kin_at(&d, &["run", "a.kin"]);
     assert!(ok && out.starts_with("true\n"), "{out}");
     let h = std::fs::read_to_string(d.join("a.html")).unwrap();
-    for part in ["<header><div class=row><a href=\"/\"", "</div></header>", "<h2 id=\"h:0\">One <code>a</code></h2>", "<h2>In a tile</h2></a>", "<button data-h=\"h:0\">One a</button><button data-h=\"h:1\">Two</button></nav>", "background-clip:text", "clamp(41.76px,6.55vw,72px)", "0 0 90px -20px #2563eb", "data-p=\"/two\""] {
+    for part in ["<header><div class=row><a href=\"/\"", "</div></header>", "<h2 id=\"h:0\">One <code>a</code></h2>", "<h2>In a tile</h2></a>", "<button data-h=\"h:0\">One a</button><button data-h=\"h:1\">Two</button></nav>", "background-clip:text", "clamp(41.76px,6.55vw,72px)", "0 0 90px -20px #2563eb", "background:light-dark(#ffffff,#0b0d12)", "#k{--ink:light-dark(#111111,#eeeeee);color:light-dark(#111111,#eeeeee);--bg:#222222;}", "data-p=\"/two\""] {
         assert!(h.contains(part), "{part}\n{}", &h[h.find("<body").unwrap()..]);
     }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Round panels with room inside, gaps in place of borders, and panels in panels.
+#[test]
+fn panels_can_be_round() {
+    let d = scratch("round");
+    let src = "start\n kui.style(\"split\",\"hidden\")\n kui.style(\"pane\",\"on #131822 round 14 pad 10\")\n kui.style(\"tab\",\"round 12\")\n kui.terminal(\"T\")\n while kui.show()\n  kui.columns(\"m\",[100,0])\n  kui.pane(\"LEFT\")\n  kui.end()\n  kui.stack(\"r\",[0,80])\n  kui.pane(\"\")\n  n=kui.files([\"a.kin\",\"b.kin\"],0)\n  if n==1:say \"second\"\n  kui.end()\n  kui.pane(\"LOW\")\n  kui.text(\"below\")\n  kui.end()\n  kui.end()\n  kui.end()\n";
+    std::fs::write(d.join("a.kin"), src).unwrap();
+    let o = Command::new(KIN).current_dir(&d).args(["run", "a.kin"]).env("KIN_SCREEN", "50x14 wait2 @24,2 print ctrl+q").output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).replace('\r', "");
+    let lines: Vec<&str> = out.lines().filter(|l| !l.contains("second")).collect();
+    assert!(out.contains("second") && !out.contains('│') && !out.contains('─'), "{out} {}", String::from_utf8_lossy(&o.stderr));
+    assert!(lines[1].starts_with(" LEFT") && lines[2].contains(" a.kin  ×") && lines[2].contains(" b.kin"), "{out}");
+    let low = lines.iter().position(|l| l.contains(" LOW")).unwrap();
+    assert!(lines[low + 1].contains(" below"), "{out}");
     std::fs::remove_dir_all(d).unwrap();
 }

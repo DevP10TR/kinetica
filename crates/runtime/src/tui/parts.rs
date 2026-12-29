@@ -117,6 +117,15 @@ fn screen_rect(s: &State, r: Rect) -> Rect {
 
 // ---- panels ----
 
+impl Split {
+    /// The room for the next panel, and its number.
+    fn next(&mut self) -> (Rect, usize) {
+        let i = self.at.min(self.sizes.len() - 1);
+        self.at += 1;
+        let from = self.sizes[..i].iter().sum::<i64>() + i as i64;
+        (if self.across { Rect { x: self.r.x + from, w: self.sizes[i], ..self.r } } else { Rect { y: self.r.y + from, h: self.sizes[i], ..self.r } }, i)
+    }
+}
 pub fn split(name: &str, sizes: &[f64], across: bool) {
     with(|s, c, l| {
         let n = sizes.len().max(1);
@@ -127,6 +136,8 @@ pub fn split(name: &str, sizes: &[f64], across: bool) {
                 s.full = true;
                 Rect { x: 0, y, w: c.w, h: c.h - (s.foot - (s.foot > 1) as i64).max(0) - y }
             }
+            // Panels inside of panels, without a panel around them.
+            (Kind::Split, _) if !s.split.is_empty() => s.split.last_mut().unwrap().next().0,
             (Kind::Pane, Some(k)) => Rect { x: k.r.x, y: b.at, w: k.r.w, h: k.r.y + k.r.h - b.at },
             _ => Rect { x: b.x, y: b.at, w: b.w, h: s.bottom(c) - b.at },
         };
@@ -200,8 +211,11 @@ pub fn split(name: &str, sizes: &[f64], across: bool) {
         let mut at = lo;
         for i in 0..n - 1 {
             at += v[i];
-            let k = ink(&s.style("split", name, if over == i { "over" } else { "" }), &l);
-            if across {
+            let look = s.style("split", name, if over == i { "over" } else { "" });
+            let k = ink(&look, &l);
+            // A hidden border is an empty gap until the mouse is on it.
+            if look.hidden == Some(true) && over != i {
+            } else if across {
                 (0..r.h).for_each(|y| put(s, c, at, r.y + y, "│", 1, k));
             } else {
                 put(s, c, r.x, at, &"─".repeat(r.w as usize), r.w, k);
@@ -219,12 +233,7 @@ pub fn pane(title: &str) {
     with(|s, c, l| {
         let in_split = s.boxes.last().unwrap().kind == Kind::Split;
         let (r, n) = match s.split.last_mut().filter(|_| in_split) {
-            Some(p) => {
-                let i = p.at.min(p.sizes.len() - 1);
-                p.at += 1;
-                let from = p.sizes[..i].iter().sum::<i64>() + i as i64;
-                (if p.across { Rect { x: p.r.x + from, w: p.sizes[i], ..p.r } } else { Rect { y: p.r.y + from, h: p.sizes[i], ..p.r } }, i)
-            }
+            Some(p) => p.next(),
             None => {
                 let b = s.boxes.last().unwrap();
                 let r = Rect { x: b.x, y: b.at, w: b.w, h: (s.bottom(c) - b.at).max(1) };
@@ -246,12 +255,19 @@ pub fn pane(title: &str) {
         }
         let edge = look.border.is_some_and(|b| b != 0) as i64;
         let mut inner = Rect { x: r.x + edge, y: r.y + edge, w: (r.w - 2 * edge).max(1), h: (r.h - 2 * edge).max(1) };
+        // Empty room inside of the panel, also around its title and its tabs.
+        if let Some(p) = look.pad {
+            let (x, y) = (cells(p, 10.0).min((inner.w - 1) / 2), cells(p, 20.0).min((inner.h - 1) / 2));
+            inner = Rect { x: inner.x + x, y: inner.y + y, w: inner.w - 2 * x, h: inner.h - 2 * y };
+            c.clip = (c.clip.0.max(inner.x), c.clip.1.max(inner.y), c.clip.2.min(inner.x + inner.w), c.clip.3.min(inner.y + inner.h));
+        }
         if !title.is_empty() {
             let k = s.style("pane", title, "head");
             if let Some(b) = k.back {
                 area(s, c, Rect { h: 1, ..inner }, st(l.text, b));
             }
-            put(s, c, inner.x + 1, inner.y, title, inner.w - 2, ink(&k, &l));
+            let one = look.pad.is_none() as i64;
+            put(s, c, inner.x + one, inner.y, title, inner.w - 2 * one, ink(&k, &l));
             inner.y += 1;
             inner.h = (inner.h - 1).max(1);
             c.clip.1 = c.clip.1.max(inner.y);
@@ -271,7 +287,7 @@ pub fn pane(title: &str) {
         }
         kept.r = inner;
         s.kept.push(kept);
-        let pad = look.pad.map_or((1, 0), |p| (cells(p, 10.0), cells(p, 20.0)));
+        let pad = if look.pad.is_some() { (0, 0) } else { (1, 0) };
         s.boxes.push(Box_ { kind: Kind::Pane, x: inner.x + pad.0, y: inner.y + pad.1, w: (inner.w - 2 * pad.0).max(1), at: inner.y + pad.1, n: 0, wide: vec![], col: 0, high: 0, top: inner.y, seq: 0, pad, least: 0, gap: (0, 0), floating: false });
     });
 }
@@ -689,7 +705,9 @@ pub fn question(name: &str, t: &str, buttons: &[String], start: Option<&str>) ->
 pub fn files(names: &[String], at: i64) -> i64 {
     with(|s, c, l| {
         s.closed = -1;
-        let mut r = s.room(1, None);
+        // Round tabs are as high as buttons, with a gap between them.
+        let tall = s.style("tab", "", "").round.is_some_and(|r| r >= 1.0);
+        let mut r = s.room(if tall { 3 } else { 1 }, None);
         if s.boxes.last().unwrap().kind == Kind::Pane {
             (r.x, r.w) = s.kept.last().map_or((r.x, r.w), |k| (k.r.x, k.r.w));
         }
@@ -701,13 +719,13 @@ pub fn files(names: &[String], at: i64) -> i64 {
         if n > 1 {
             at = (at + s.take(&["ctrl+pagedown", "ctrl+tab"]) as i64 + (n - 1) * s.take(&["ctrl+pageup", "ctrl+shift+tab"]) as i64) % n;
         }
-        let wide: Vec<i64> = names.iter().map(|t| screen::width(t) + 5).collect();
+        let wide: Vec<i64> = names.iter().map(|t| screen::width(t) + 5 + tall as i64).collect();
         // The chosen one is always in sight.
         let end: i64 = wide[..(at + 1).min(n) as usize].iter().sum();
         let mut x = r.x - (end - r.w).max(0);
         for (i, t) in names.iter().enumerate() {
-            let one = Rect { x: x.max(r.x), w: wide[i] - (r.x - x).max(0), ..r };
-            let cross = Rect { x: x + wide[i] - 3, w: 3, ..r };
+            let one = Rect { x: x.max(r.x), w: wide[i] - tall as i64 - (r.x - x).max(0), ..r };
+            let cross = Rect { x: x + wide[i] - 3 - tall as i64, w: 3, ..r };
             let over = s.over(one);
             if s.over(cross) && s.clicked(cross) {
                 s.closed = i as i64;
@@ -715,14 +733,16 @@ pub fn files(names: &[String], at: i64) -> i64 {
                 at = i as i64;
             }
             let look = s.style("tab", t, if i as i64 == at { "chosen" } else if over { "over" } else { "" });
-            if let Some(b) = look.back {
+            if tall {
+                panel(s, c, Rect { w: one.w.min(r.x + r.w - one.x), ..one }, &look, true, "", &l);
+            } else if let Some(b) = look.back {
                 area(s, c, Rect { w: one.w.min(r.x + r.w - one.x), ..one }, st(l.text, b));
             }
             if x >= r.x {
-                put(s, c, x + 1, r.y, t, (r.x + r.w - x - 1).max(0), ink(&look, &l));
+                put(s, c, x + 1, r.y + tall as i64, t, (r.x + r.w - x - 1).max(0), ink(&look, &l));
             }
             if (over || i as i64 == at) && cross.x + 2 < r.x + r.w {
-                put(s, c, cross.x + 1, r.y, "×", 1, if s.over(cross) { bold(l.accent, KEEP) } else { st(l.weak, KEEP) });
+                put(s, c, cross.x + 1, r.y + tall as i64, "×", 1, if s.over(cross) { bold(l.accent, KEEP) } else { st(l.weak, KEEP) });
             }
             x += wide[i];
         }

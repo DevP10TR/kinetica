@@ -46,4 +46,5 @@ web.drawing(width): each visitor has a picture of their own, so draw it in every
 web.bar(): a line at the top that stays, until `web.end()`; put one `web.row()` in it   web.contents(): "On this page" at the right, made of the headings
 web.tile("/path"), until `web.end()`: a card that is a link as a whole, for `web.columns`
 Only on websites, words of a style: `size 72` letters (smaller on a phone), `white into #6ba1ff` letters that change color, `glow #2563eb` light around
+A color can be two, for the light and the dark theme: `web.style("page", "#0f172a|#e6edf3 on #ffffff|#0b0d12")`; also in web.box, web.icon and web.accent
 Blocks of `web.code` have a button that copies them.

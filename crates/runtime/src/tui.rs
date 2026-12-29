@@ -550,7 +550,7 @@ pub fn show() -> bool {
 
 pub fn theme(light: bool) {
     with(|s, _, _| {
-        s.light = light;
+        s.light = light;        crate::style::LIGHT_NOW.store(light, std::sync::atomic::Ordering::Relaxed);
         s.look = None;
     });
 }

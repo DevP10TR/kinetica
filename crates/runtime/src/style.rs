@@ -35,6 +35,13 @@ pub struct Style {
 }
 const WORDS: &str = "a color, `on` COLOR, `to` COLOR, bold, plain, hidden, shown, floating, left, center, right, round N, border COLOR, flat, pad N, gap N, wide N, high N, accent COLOR, and on websites size N, into COLOR, glow COLOR";
 
+/// Whether an app shows its light theme now.
+pub static LIGHT_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `#0f172a|#e6edf3`: a color for the light theme and one for the dark theme.
+pub fn now(c: &str) -> &str {
+    c.split_once('|').map_or(c, |(a, b)| if LIGHT_NOW.load(std::sync::atomic::Ordering::Relaxed) { a } else { b })
+}
+
 /// Reads a style, or tells the word that is wrong.
 pub fn parse(t: &str) -> Result<Style, String> {
     let mut s = Style::default();
@@ -43,7 +50,7 @@ pub fn parse(t: &str) -> Result<Style, String> {
     let color = |w: &str| match w {
         "accent" => Some(ACCENT),
         "readable" => Some(READABLE),
-        _ => crate::draw::rgb_of(w).map(|c| c | 0x100_0000),
+        _ => crate::draw::rgb_of(now(w)).map(|c| c | 0x100_0000),
     };
     let need = |w: Option<&str>, after: &str| w.and_then(color).ok_or(format!("`{after}` needs a color after it"));
     while let Some(w) = it.next() {

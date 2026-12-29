@@ -76,7 +76,7 @@ pub fn into(folder: Option<&str>) -> Done<()> {
     write(&own.join("version.txt"), format!("{VERSION}\n"))?;
     // Git leaves this folder out; a project needs no file of its own for that.
     write(&own.join(".gitignore"), "*\n")?;
-    folder_icon(&own)?;
+    plain_folder(&own);
     let a = d.join("AGENTS.md");
     let old = match std::fs::read(&a) {
         Ok(b) => Some(String::from_utf8(b).map_err(|_| format!("{} is not UTF-8 text; it stays as it is", a.display()))?),
@@ -88,16 +88,14 @@ pub fn into(folder: Option<&str>) -> Done<()> {
     Ok(())
 }
 
-/// Windows shows the logo on the folder, also where Kinetica is not installed.
-fn folder_icon(d: &Path) -> Done<()> {
+/// The first versions put the logo on the folder. It is an ordinary folder now.
+fn plain_folder(d: &Path) {
     let ini = d.join("desktop.ini");
-    // A hidden file cannot be written over.
-    win::attributes(&ini, win::NORMAL);
-    write(&ini, "[.ShellClassInfo]\r\nIconResource=kin.exe,0\r\n")?;
-    win::attributes(&ini, win::HIDDEN | win::SYSTEM);
-    // This is how Windows knows that there is a desktop.ini; the folder can still be written.
-    win::attributes(d, win::READ_ONLY);
-    Ok(())
+    if std::fs::read_to_string(&ini).is_ok_and(|t| t.contains("IconResource=kin.exe,0")) {
+        win::attributes(&ini, win::NORMAL);
+        let _ = std::fs::remove_file(&ini);
+        win::attributes(d, win::NORMAL);
+    }
 }
 
 // ---- Windows ----
@@ -152,19 +150,16 @@ pub fn install() -> Done<()> {
     let classes = format!(r"{}Software\Classes", p.base);
     let exe = kin.display();
     let set = |key: &str, value: &str| win::set(&format!(r"{classes}\{key}"), "", value, false);
-    // Icon 1 is the logo, icon 2 has the sign for "run".
+    // Icon 1 is the logo, icon 2 is green, for scripts. Code opens in the program that a person
+    // chooses in Windows; the editor of Kinetica is the command `kin code`.
+    win::delete(&format!(r"{classes}\{FILE}\shell"));
+    win::delete(&format!(r"{classes}\{SCRIPT}\shell"));
     set(FILE, "Kinetica code")?;
     set(&format!(r"{FILE}\DefaultIcon"), &format!("\"{exe}\",0"))?;
-    set(&format!(r"{FILE}\shell"), "open")?;
-    set(&format!(r"{FILE}\shell\open\command"), &format!("\"{exe}\" code --window \"%1\""))?;
-    set(&format!(r"{FILE}\shell\run"), "Run")?;
-    set(&format!(r"{FILE}\shell\run\command"), &format!("\"{exe}\" open \"%1\" %*"))?;
     set(SCRIPT, "Kinetica script")?;
     set(&format!(r"{SCRIPT}\DefaultIcon"), &format!("\"{exe}\",1"))?;
     set(&format!(r"{SCRIPT}\shell"), "open")?;
     set(&format!(r"{SCRIPT}\shell\open\command"), &format!("\"{exe}\" open \"%1\" %*"))?;
-    set(&format!(r"{SCRIPT}\shell\edit"), "Edit")?;
-    set(&format!(r"{SCRIPT}\shell\edit\command"), &format!("\"{exe}\" code --window \"%1\""))?;
     set(".kin", FILE)?;
     set(".kinx", SCRIPT)?;
 
@@ -287,9 +282,6 @@ mod win {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
-    pub const READ_ONLY: u32 = 1;
-    pub const HIDDEN: u32 = 2;
-    pub const SYSTEM: u32 = 4;
     pub const NORMAL: u32 = 0x80;
     const USER: isize = 0x8000_0001u32 as i32 as isize;
 

@@ -33,6 +33,10 @@ Five modes: the shell, `kui` (apps in the terminal or a window), `web` (sites an
 
 Built in: JSON, dates, `https`, text patterns, websites without HTML, windows, 3D, tests. Examples: `examples/website.kin`, `examples/calculator.kin`, `examples/guess.kin`, `examples/parts.kin` (all ready parts, in the terminal or in a window), `examples/files.kin` (a file manager), `examples/todo_terminal.kin` (small icons in a terminal).
 
+## License
+
+Kinetica is free to use, also in a company, and your programs belong to you. The language itself belongs to its author: changed versions may not be published. See `LICENSE` and, for LLVM, Cranelift and other parts, `THIRD_PARTY.md`.
+
 ## The language in one look
 
 ```kin

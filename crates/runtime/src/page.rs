@@ -689,6 +689,10 @@ pub extern "C" fn page_theme(t: P) {
     draw(|v| v.page.theme = if t == "dark" || t == "light" { t.into() } else { String::new() });
 }
 fn css(c: &str) -> Option<([f32; 4], String)> {
+    if let Some((a, b)) = c.split_once('|') {
+        let (a, b) = (css(a)?, css(b)?);
+        return Some((a.0, format!("light-dark({},{})", a.1, b.1)));
+    }
     let c = crate::draw::color(c)?;
     let b = |x: f32| (x * 255.0).round() as u8;
     Some((c, format!("#{:02x}{:02x}{:02x}{:02x}", b(c[0]), b(c[1]), b(c[2]), b(c[3]))))
@@ -698,8 +702,11 @@ fn on(c: [f32; 4]) -> &'static str {
     if 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 0.58 { "#111114" } else { "#ffffff" }
 }
 pub extern "C" fn page_accent(c: P) {
-    if let Some((c, s)) = css(unsafe { st(c) }) {
-        draw(|v| v.page.style += &format!("--main:{s};--on:{};", on(c)));
+    let c = unsafe { st(c) };
+    if let Some((_, s)) = css(c) {
+        let (a, b) = c.split_once('|').unwrap_or((c, c));
+        let on = |c| css(c).map_or("#ffffff", |c| on(c.0));
+        draw(|v| v.page.style += &format!("--main:{s};--on:light-dark({},{});", on(a), on(b)));
     }
 }
 pub extern "C" fn page_back(c: P) {
@@ -735,7 +742,7 @@ pub extern "C" fn page_heading(t: P) {
     let t = unsafe { st(t) };
     draw(|v| {
         v.tell(&format!("## {t}"));
-        let id = if v.page.in_side || v.page.in_bar || !v.page.open.iter().all(|o| *o == "motion") {
+        let id = if v.page.in_side || v.page.in_bar || v.page.open.iter().any(|o| matches!(*o, "card" | "tile" | "columns")) {
             String::new()
         } else {
             v.page.heads.push(esc(&t.replace(['`', '*'], "")));
@@ -970,17 +977,16 @@ pub extern "C" fn page_motion(t: P, pos: i64) {
 }
 /// A box with a look of its own, in the words of `kui.box`.
 pub extern "C" fn page_box(t: P, pos: i64) {
-    match crate::style::parse(unsafe { st(t) }) {
-        Ok(s) => open(&format!("<div class=box style=\"{}\">", crate::motion::css(&s, "")), "box"),
+    match crate::motion::both(unsafe { st(t) }, |s| crate::motion::css(s, "")) {
+        Ok(s) => open(&format!("<div class=box style=\"{s}\">"), "box"),
         Err(e) => crate::fail("R09", pos, &e),
     }
 }
 pub extern "C" fn page_style(name: P, t: P, pos: i64) {
     let name = unsafe { st(name) };
-    let s = crate::style::bad_part(name).map_or_else(|| crate::style::parse(unsafe { st(t) }), Err);
+    let s = crate::style::bad_part(name).map_or_else(|| crate::motion::both(unsafe { st(t) }, |s| crate::motion::rule(name, s)), Err);
     match s {
-        Ok(s) => draw(|v| {
-            let r = crate::motion::rule(name, &s);
+        Ok(r) => draw(|v| {
             v.page.rules.push((name.into(), r));
         }),
         Err(e) => crate::fail("R09", pos, &e),

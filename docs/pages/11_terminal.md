@@ -69,7 +69,7 @@ start
 ```
 - A command that fails stops the program and names the line.
 - `kin run start.kinx` runs it, `kin build start.kinx` makes `start.exe`.
-- After `kin install` a double click runs `.kinx` files. The window stays open until you press Enter, so you can read what happened. A `.kin` file opens in the editor.
+- After `kin install` a double click runs `.kinx` files. The window stays open until you press Enter, so you can read what happened. A `.kin` file opens in the program that you choose in Windows; the editor of Kinetica is the command `kin code FILE`.
 
 ## For AI agents
 An agent uses one command instead of bash and PowerShell:

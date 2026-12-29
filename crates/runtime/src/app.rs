@@ -1578,9 +1578,9 @@ pub extern "C" fn app_theme(name: P) {
     let s = text_of(name);
     with_app(|st| {
         if s == "light" {
-            st.light = true;
+            st.light = true;            crate::style::LIGHT_NOW.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if s == "dark" {
-            st.light = false;
+            st.light = false;            crate::style::LIGHT_NOW.store(false, std::sync::atomic::Ordering::Relaxed);
         }
     });
 }

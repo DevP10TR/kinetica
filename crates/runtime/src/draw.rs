@@ -79,6 +79,7 @@ pub const COLORS: &[(&str, u32)] = &[
     ("bright_magenta", 0xe879f9), ("bright_cyan", 0x67e8f9), ("bright_white", 0xffffff), ("bright_black", 0x60646c),
 ];
 pub fn color(w: &str) -> Option<Rgba> {
+    let w = crate::style::now(w);
     let f = |v: u32, a: f32| [(v >> 16 & 255) as f32 / 255.0, (v >> 8 & 255) as f32 / 255.0, (v & 255) as f32 / 255.0, a];
     if let Some(h) = w.strip_prefix('#') {
         let v = u32::from_str_radix(h, 16).ok()?;
@@ -96,6 +97,9 @@ pub fn color(w: &str) -> Option<Rgba> {
 }
 /// The first word of a style that means nothing, for the checker.
 pub fn bad_word(s: &str) -> Option<&str> {
+    if let Some((a, b)) = s.split_once('|') {
+        return bad_word(a).or_else(|| bad_word(b));
+    }
     s.split_whitespace().find(|w| !["bold", "italic", "mono", "to"].contains(w) && color(w).is_none())
 }
 fn paint(s: &str) -> Paint {
@@ -982,7 +986,7 @@ mod font {
 /// the place of the error in letters and what is wrong.
 /// A line of a ready icon can have a color of its own: `#ffffff M4 12h16`.
 pub fn own_color<'a>(t: &'a str, c: &'a str) -> (&'a str, &'a str) {
-    t.split_once(' ').filter(|x| x.0.len() == 7 && x.0.starts_with('#')).unwrap_or((c, t))
+    t.split_once(' ').filter(|x| x.0.len() >= 7 && x.0.starts_with('#')).unwrap_or((c, t))
 }
 pub fn svg_path(d: &str) -> (Vec<Seg>, Option<(usize, String)>) {
     let b: Vec<char> = d.chars().collect();

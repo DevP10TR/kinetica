@@ -136,6 +136,26 @@ pub fn css(s: &Style, part: &str) -> String {
     o
 }
 
+/// A style where a color can be two, `#0f172a|#e6edf3`: for the light and for the dark theme.
+pub fn both(t: &str, f: impl Fn(&Style) -> String) -> Result<String, String> {
+    if !t.contains('|') {
+        return Ok(f(&crate::style::parse(t)?));
+    }
+    let side = |n: usize| t.split_whitespace().map(|w| w.split('|').nth(n).unwrap_or(w)).collect::<Vec<_>>().join(" ");
+    let one = |n: usize| crate::style::parse(&side(n)).map(|s| f(&s).replace("color-scheme:dark;", "").replace("color-scheme:light;", ""));
+    let (light, dark) = (one(0)?, one(1)?);
+    // Both texts differ only in the colors.
+    let (mut a, mut b, mut o) = (light.as_str(), dark.as_str(), String::new());
+    while let (Some(i), Some(j)) = (a.find('#'), b.find('#')) {
+        o += &a[..i];
+        (a, b) = (&a[i..], &b[j..]);
+        let hex = |t: &str| t[1..].find(|c: char| !c.is_ascii_hexdigit()).map_or(t.len(), |n| n + 1);
+        let (x, y) = (hex(a), hex(b));
+        if a[..x] == b[..y] { o += &a[..x] } else { let _ = write!(o, "light-dark({},{})", &a[..x], &b[..y]); }
+        (a, b) = (&a[x..], &b[y..]);
+    }
+    Ok(o + a)
+}
 /// The rule for `button`, `button over` or `button Send`; "" for a part that websites do not have.
 pub fn rule(name: &str, s: &Style) -> String {
     let (part, rest) = name.split_once(' ').unwrap_or((name, ""));

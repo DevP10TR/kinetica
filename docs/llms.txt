@@ -130,7 +130,7 @@ start
 ```
 `{x}` puts a value in; `{{` and `}}` are plain braces. `$ cd` and `$ set` stay in force for the lines after them.
 A command that fails stops the program and names the line: `R10 start.kinx:4:9 exit 1: npm install`. When a failure is fine, or you need the output: `text = process.run("git status")`, then `process.code()`.
-Call the file `start.kinx`: after `kin install` a double click runs it and keeps the window open, like `kin open start.kinx`. A `.kin` file opens in the editor instead. The language is the same. `kin run start.kinx` runs it, `kin build start.kinx` makes `start.exe`.
+Call the file `start.kinx`: after `kin install` a double click runs it and keeps the window open, like `kin open start.kinx`. A `.kin` file opens in the program chosen in Windows; `kin code FILE` is the editor. The language is the same. `kin run start.kinx` runs it, `kin build start.kinx` makes `start.exe`.
 
 # data: JSON, dates and time
 ```kin
@@ -278,7 +278,7 @@ start
   if pick>=0:kui.message("chosen {pick}")
   kui.status("line {kui.line_at("main.kin")}","ctrl+k all commands")
 ```
-Panels: kui.columns(name, sizes)  kui.stack(name, sizes) (one above another), in them a kui.pane(title) for each size. Each until kui.end(). Borders move with the mouse, a panel scrolls.
+Panels: kui.columns(name, sizes)  kui.stack(name, sizes) (one above another), in them a kui.pane(title) for each size. One of them can lie in the other without a pane. Each until kui.end(). Borders move with the mouse, a panel scrolls.
 These give the number of the line chosen in this frame, else -1. Two spaces: a detail or keys on the right, `-`: a line.
 kui.commands(items): the keys work, ctrl+k opens a search   kui.menu(label, items)   kui.context(name, items): right click on the part before
 kui.palette(name, hint, items): search   kui.results(name, hint, items): you search by kui.typed(name)   kui.confirm(name, text, buttons)
@@ -705,6 +705,7 @@ start
 ```
 Words: COLOR   on COLOR   to COLOR   border COLOR   flat (no border)   hidden   shown   floating   accent COLOR   bold   plain   left   center   right   round N   pad N   gap N (empty around a box)   wide N   high N
 A terminal app has no line at the top; `kui.style("bar", "shown")` adds one with the title. ctrl+q closes.
+For apps with panels: `kui.style("split", "hidden")` leaves an empty gap in place of the line, `pane "on #131822 round 14 pad 10"` round panels with room inside, `tab "round 12"` round file tabs.
 Sizes are points: in a terminal a letter is 10 wide and 20 high.
 `kui.box("floating wide 400 on #222222 round 20 pad 20")` lies in the middle above everything; only its round shape covers. Draw it last, while it is open.
 Parts: page bar title text weak link button input list head (of a table) card tabs check slider progress chart scroll line bubble name steps prompt status code plus minus menu message
@@ -880,6 +881,7 @@ web.drawing(width): each visitor has a picture of their own, so draw it in every
 web.bar(): a line at the top that stays, until `web.end()`; put one `web.row()` in it   web.contents(): "On this page" at the right, made of the headings
 web.tile("/path"), until `web.end()`: a card that is a link as a whole, for `web.columns`
 Only on websites, words of a style: `size 72` letters (smaller on a phone), `white into #6ba1ff` letters that change color, `glow #2563eb` light around
+A color can be two, for the light and the dark theme: `web.style("page", "#0f172a|#e6edf3 on #ffffff|#0b0d12")`; also in web.box, web.icon and web.accent
 Blocks of `web.code` have a button that copies them.
 
 # web.server: APIs, answers in your own HTML, asking other sites (websites from ready parts: `web`)

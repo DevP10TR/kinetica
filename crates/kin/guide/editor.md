@@ -23,7 +23,7 @@ start
   if pick>=0:kui.message("chosen {pick}")
   kui.status("line {kui.line_at("main.kin")}","ctrl+k all commands")
 ```
-Panels: kui.columns(name, sizes)  kui.stack(name, sizes) (one above another), in them a kui.pane(title) for each size. Each until kui.end(). Borders move with the mouse, a panel scrolls.
+Panels: kui.columns(name, sizes)  kui.stack(name, sizes) (one above another), in them a kui.pane(title) for each size. One of them can lie in the other without a pane. Each until kui.end(). Borders move with the mouse, a panel scrolls.
 These give the number of the line chosen in this frame, else -1. Two spaces: a detail or keys on the right, `-`: a line.
 kui.commands(items): the keys work, ctrl+k opens a search   kui.menu(label, items)   kui.context(name, items): right click on the part before
 kui.palette(name, hint, items): search   kui.results(name, hint, items): you search by kui.typed(name)   kui.confirm(name, text, buttons)

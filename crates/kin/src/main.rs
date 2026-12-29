@@ -299,7 +299,7 @@ fn open(args: &[String]) -> i32 {
 fn code_editor(mut args: Vec<String>) {
     const EDITOR: &str = include_str!("../../../examples/editor.kin");
     if args.first().is_some_and(|a| a == "--window") && std::env::var_os("KIN_WINDOW").is_none() && std::env::var_os("KIN_CODE").is_none() {
-        // A double click also makes a console; the editor goes on without one.
+        // The window goes on without the console it was started from.
         let mut c = std::process::Command::new(std::env::current_exe().unwrap());
         c.arg("code").args(&args).env("KIN_CODE", "1").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         #[cfg(windows)]
@@ -528,7 +528,7 @@ fn main() {
         }
         .unwrap_or_else(|e| die(&e)),
         Some("new") => die("a project is made with `kin into NAME`"),
-        Some("doubleclick") => die("`kin install` does this now: .kinx runs, .kin opens the code"),
+        Some("doubleclick") => die("`kin install` does this now: a double click runs .kinx"),
         Some("learn") => print!("{}", guide::learn(&args[1..].join(" "))),
         Some("explain") => {
             let c = args.get(1).unwrap_or_else(|| die("which error? for example: kin explain E204"));

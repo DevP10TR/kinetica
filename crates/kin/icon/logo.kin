@@ -1,5 +1,5 @@
 # The logo of Kinetica: one full turn of sine (white) and cosine (blue).
-# `python make.py` turns it into .ico files: kinetica.ico, and script.ico with a sign for "run".
+# `python make.py` turns it into .ico files: kinetica.ico, and script.ico with green in place of blue.
 
 # From 0 to 360 degrees; `ahead` 90 turns sine into cosine.
 to wave(ahead:num,width:num,color:text)
@@ -11,28 +11,14 @@ to wave(ahead:num,width:num,color:text)
   else:draw.to(x,y)
  draw.stroke(width,color)
 
-# The sign covers the lower right part, larger in small pictures.
-to run_sign(size:num)
- r=6.6
- if size<40.0:r=8.2
- c=24.0-r
- draw.circle(c,c,r+1.3,"#18181b")
- draw.circle(c,c,r,"#22c55e")
- draw.start(c-r*0.34,c-r*0.52)
- draw.to(c+r*0.58,c)
- draw.to(c-r*0.34,c+r*0.52)
- draw.close()
- draw.fill("white")
-
 to logo(size:num,script:flag)
  draw.push()
  draw.scale(size/24.0)
  draw.round(0,0,24,24,6.75,"#18181b")
- wave(90.0,1.9,"#3b82f6")
+ wave(90.0,1.9,script?"#22c55e":"#3b82f6")
  # Sine passes in front of cosine.
  if size>=40.0:wave(0.0,2.9,"#18181b")
  wave(0.0,1.9,"white")
- if script:run_sign(size)
  draw.pop()
 
 start
