@@ -50,7 +50,15 @@ jobs:
       - name: Build
         run: cargo build --release --locked
       - name: Test
-        run: cargo test --release --locked -p kin
+        run: |
+          cargo test --release --locked -p kin --no-fail-fast > test.txt 2>&1 && bad=0 || bad=1
+          cat test.txt
+          # Failures as notes on the page of the run, readable without signing in.
+          if [ $bad = 1 ]; then
+            grep -E "FAILED|panicked at|^error" -A6 test.txt | cut -c1-700 | head -c 24000 | split -C 3500 - part.
+            for f in part.*; do echo "::error title=tests::$(sed 's/%/%25/g' $f | awk '{printf "%s%%0A",$0}')"; done
+          fi
+          exit $bad
       - name: The compiler in Kinetica makes itself again
         run: |
           target/release/kin.exe parts seed compiler/seed.kin seed.new
