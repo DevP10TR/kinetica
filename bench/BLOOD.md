@@ -1,8 +1,8 @@
 # Kinetica and Blood
 
-Kinetica (after 0.10.3, with faster loops, maps, sorting and JSON) against Blood 0.0.28 for Windows (`--release`), on one core of one computer, in turns for 50 seconds, 30 December 2026. Milliseconds, the best run of each. Less is better. Both check whole numbers for overflow and lists for their ends. All answers were the same.
+Kinetica 0.11.0 (with faster loops, maps, sorting and JSON) against Blood 0.0.28 for Windows (`--release`), on one core of one computer, in turns for 50 seconds, 30 December 2026. Milliseconds, the best run of each. Less is better. Both check whole numbers for overflow and lists for their ends. All answers were the same.
 
-| task | Kinetica after 0.10.3 | Blood | faster |
+| task | Kinetica 0.11.0 | Blood | faster |
 |---|---:|---:|---|
 | fib | 266 | 804 | Kinetica 3x |
 | search: a word in 49 MB | 1.04 | 2.04 | Kinetica 2x |
