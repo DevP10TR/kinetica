@@ -124,9 +124,21 @@ to call_named(mut l:Low,n:text,v:[TE],ret:int)
     have[i].own=true
  k=0
  regs:[int]=[]
+ # Things in flat lists get an object for the call, which is copied back.
+ back:[[int]]=[]
+ of:[Ty]=[]
  each a in v
   match a.k
    MutArg(x)
+    if l.is_flat(x)
+     row=l.row_place(x)
+     at_=l.new_reg("i")
+     l.emit(ISlot(at_,l.new_slot(1)))
+     l.emit(IStore("Var",at_,0,l.object_from(row,l.flat_in(x.ty))))
+     regs.push(at_)
+     back.push([row,at_])
+     of.push(x.ty)
+     continue
     match l.place_of(x)
      PMem(m,b,o)
       if o==0:regs.push(b)
@@ -136,6 +148,7 @@ to call_named(mut l:Low,n:text,v:[TE],ret:int)
     regs.push(have[k].r)
     k+=1
  l.emit(ICall(ret,n,regs))
+ each i in 0..back.len:l.put_row(back[i][0],Laid(fields:[],object:l.fetch_from("Var","i",back[i][1],0)),of[i])
  each i in gone:have[i].own=false
  l.let_all_go(have,plain_)
 
@@ -304,8 +317,12 @@ to lower_each(mut l:Low,what:text,xs:TE,id:int,x:TE)->int
  ty=l.vars[id].ty
  made=keeps?ty:x.ty
  o=l.whole(0)
- stride=l.whole(size_of(made))
- out=l.hold(l.rt("new_list",[o,stride]),List(made))
+ rows=l.flat_in(ty)
+ usual=l.vars[id]
+ near=rows>0 and reads_fields(id,all_in(x))
+ stride=l.whole(l.stride(made))
+ # What `map` makes has as many elements.
+ out=l.hold(l.rt("new_list",[keeps?o:l.head_of(list,8),stride]),List(made))
  i=l.new_reg("i")
  l.emit(IMov(i,o))
  head=l.open_block
@@ -316,22 +333,33 @@ to lower_each(mut l:Low,what:text,xs:TE,id:int,x:TE)->int
  n=l.head_of(list,8)
  l.branch(l.bin("SLt",i,n),body,end)
  l.cur=body
- a=l.elem_at(l.head_of(list,24),i,size_of(ty))
- l.next_value(l.fetch_from(mem_of(ty),sort_of(ty),a,0),id,ty)
+ a=l.spot_at(l.head_of(list,24),i,ty)
+ if near:l.vars[id]=Spot(loc:InReg(a),ty:Int)
+ else if rows>0:l.next_object(a,id,ty)
+ else:l.next_value(l.fetch_from(mem_of(ty),sort_of(ty),a,0),id,ty)
  if keeps
   c=l.compute(x)
   z=l.when(c.r,false)
-  y=l.fetch(l.var_place(id),ty)
-  l.retain(y,ty)
-  l.push_to(out,y,ty)
+  if rows>0
+   n=l.room_for_one(out)
+   l.copy_fields(l.spot_at(l.head_of(out,24),n,ty),a,rows)
+   l.emit(IStore("Head",out,8,l.bin("Add",n,l.whole(1))))
+  else
+   y=l.fetch(l.var_place(id),ty)
+   l.retain(y,ty)
+   l.push_to(out,y,ty)
   if what=="some"
    l.jump(end)
    l.cur=l.open_block
   l.done(z)
+ else if l.flat_in(made)>0
+  y=l.row_value(x)
+  l.push_row(out,y,made)
  else:l.push_to(out,l.own(x),made)
  l.one_more(i)
  l.jump(head)
  l.cur=end
+ l.vars[id]=usual
  o=l.whole(0)
  if ty.is_heap
   p=l.var_place(id)
@@ -383,16 +411,25 @@ to list_op(mut l:Low,n:text,v:[TE],e:TE)->int
    one=l.whole(1)
    k=l.bin("Sub",n_,one)
    l.emit(IStore("Head",list,8,k))
-   a=l.elem_at(l.head_of(list,24),k,size_of(elem))
-   y=l.fetch_from(mem_of(elem),"i",a,0)
+   a=l.spot_at(l.head_of(list,24),k,elem)
+   y=-1
+   if l.flat_in(elem)>0:y=l.object_from(a,l.flat_in(elem))
+   else:y=l.fetch_from(mem_of(elem),"i",a,0)
    if elem.boxed:y=l.box_it(y)
    l.emit(IMov(out,y))
    l.done(z)
    give out
   "remove"
+   if l.flat_in(elem)>0
+    y=l.object_from(l.checked_elem(list,x[0],e.at,elem),l.flat_in(elem))
+    l.rt_do("list_remove",[list,x[0],x[1]])
+    give y
    r=l.rt("list_remove",[list,x[0],x[1]])
    give e.ty==Num?l.un("BitsF",r):r
-  "insert":l.rt_do("list_insert",[list,x[0],l.as_bits(x[1]),x[2]])
+  "insert"
+   l.rt_do("list_insert",[list,x[0],l.as_bits(x[1]),x[2]])
+   # The list has a copy.
+   if l.flat_in(elem)>0:l.release(x[1],elem)
   "reverse":l.rt_do("list_reverse",[list])
   else:l.rt_do(n=="sort"?"list_sort":"list_clear",[list,l.type_id(l.flat_in(elem)>0?Int:elem)])
  give 0
@@ -416,6 +453,11 @@ to field_of_row(mut l:Low,e:TE,k:text,i:int)->int
    l.let_go(v[0],b.ty)
    give r
   else:give 0
+
+to all_in(e:TE)->[TE]
+ o:[TE]=[]
+ flat(e,mut o)
+ give o
 
 to compute(mut l:Low,e:TE)->Val
  heap=e.ty.is_heap
@@ -457,9 +499,9 @@ to compute(mut l:Low,e:TE)->Val
   KFill(x,n)
    v=l.compute_all([x,n])
    b=l.as_bits(v[0].r)
-   h=l.whole(int(x.ty.is_heap))
+   h=l.whole(int(x.ty.is_heap and l.flat_in(x.ty)==0))
    p=l.whole(e.at)
-   size=l.whole(size_of(x.ty))
+   size=l.whole(l.stride(x.ty))
    r=l.rt("list_fill",[b,v[1].r,h,size,p])
    l.let_go(v[0],x.ty)
    give val(r,true)

@@ -133,6 +133,18 @@ thing Laid(fields:[int],object:int)
 to row_value(mut l:Low,e:TE)->Laid
  match e.k
   KThing(v):give Laid(fields:l.own_all(v),object:-1)
+  Index(b,i,id)
+   if not l.is_flat(e):give Laid(fields:[],object:l.own(e))
+   v:[int]=[]
+   if let p=l.pin_of(b)
+    a=l.pinned_elem(p,e,i,id)
+    each j in 0..l.flat_in(e.ty):v.push(l.fetch_from("Field","i",a,8+8*j))
+    give Laid(fields:v,object:-1)
+   h=l.compute_all([b,i])
+   a=l.checked_elem(h[0].r,h[1].r,e.at,e.ty)
+   each j in 0..l.flat_in(e.ty):v.push(l.fetch_from("Field","i",a,8+8*j))
+   l.let_go(h[0],b.ty)
+   give Laid(fields:v,object:-1)
   else:give Laid(fields:[],object:l.own(e))
 
 to put_row(mut l:Low,a:int,r:Laid,ty:Ty)
@@ -1111,6 +1123,12 @@ to lower_texts(mut l:Low,id:int,n:text,args_:[TE],b:[TS])
   z=l.whole(0)
   l.emit(IMov(r,z))
 
+# The same with an object made from what lies at `a` in a list.
+to next_object(mut l:Low,a:int,id:int,ty:Ty)
+ p=l.var_place(id)
+ l.release(l.fetch(p,ty),ty)
+ l.save_to(p,l.object_from(a,l.flat_in(ty)))
+
 # Puts the next element into the variable of a loop.
 to next_value(mut l:Low,x:int,id:int,ty:Ty)
  l.retain(x,ty)
@@ -1191,10 +1209,7 @@ to lower_list(mut l:Low,id:int,e:TE,b:[TS])
   r=l.new_reg("i")
   l.emit(IMov(r,a))
   l.vars[id]=Spot(loc:InReg(r),ty:Int)
- else
-  p=l.var_place(id)
-  l.release(l.fetch(p,ty),ty)
-  l.save_to(p,l.object_from(a,rows))
+ else:l.next_object(a,id,ty)
  l.loop_lines(b,end,next)
  l.vars[id]=usual
  l.done(next)

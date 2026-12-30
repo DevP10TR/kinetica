@@ -398,6 +398,9 @@ to same_at(p:uint,q:uint,t:int)->flag
 
 to same_elements(p:uint,q:uint,n:int,size:int,t:int)->int
  if size==1:give int(mem.compare(p,q,n)==0)
+ if size>8
+  each j in 0..n:if rt_eq(int(p)+j*size-8,int(q)+j*size-8,t)==0:give 0
+  give 1
  k=mem.get(shape(t),0)
  z=uint(n*8)
  i:uint=0

@@ -21,6 +21,33 @@ test "built programs match run"
   expect "{files[i]}: {done(made[i])}"=="{files[i]}: {done(runs[i])}"
  gone(d)
 
+# Builds programs with a text of so many letters, all at once.
+to padded(d:text,sizes:[int])->[text]
+ builds:[Job]=[]
+ each n in sizes
+  write_file(join_path(d,"{n}.kin"),"start\n t=\"{"a".repeat(n)}\"\n say t.len\n")
+  builds.push(begin(d,program_path(),["build","{n}.kin","-o","{n}.exe"],"",[]))
+ each b in builds:expect done(b).code==0
+ give sizes.map(join_path(d,"{it}.exe"))
+
+# The size of the third section, `.kin`, as the header of the file says.
+to code_size(exe:text)->int
+ b=read_bytes(exe)??[]
+ pe=b[60]+b[61]*256
+ q=pe+24+b[pe+20]+b[pe+21]*256+80+8
+ give b[q]+b[q+1]*256+b[q+2]*65536
+
+# The steps behind the program once ran into its table, when it ended just before a new page.
+test "programs of every size start"
+ d=scratch("size")
+ # Around the place where the program needs another page.
+ n=1000+4096-code_size(padded(d,[1000])[0])%4096
+ sizes:[int]=[]
+ each i in 0..14:sizes.push(n-40+6*i)
+ exe=padded(d,sizes)
+ each i in 0..sizes.len:expect done(begin(d,exe[i],[],"",[]))==Ran(out:"{sizes[i]}\n",err:"",code:0)
+ gone(d)
+
 test "the library gives right answers"
  want=must_have("tests/library.out")
  each how in ["run","build"]

@@ -1,0 +1,72 @@
+# What programs do with lists of things that have only numbers and flags.
+thing Item(id:int,price:num,count:int,sold:flag)
+
+to made(n:int)->[Item]
+ o:[Item]=[]
+ x=12345
+ each i in 0..n
+  x=(x*1103515245+12345)&0x7fffffff
+  o.push(Item(id:i,price:num(x>>8&0xffff)*0.01,count:x>>4&63,sold:x>>9&3==0))
+ give o
+
+# The best of some rounds in milliseconds.
+to best(name:text,times:[num])
+ ms=times.min??0.0
+ say name,"{ms:.1}"
+
+start
+ n=200000
+ r=9
+ t:[num]=[]
+ xs:[Item]=[]
+ repeat r
+  a=clock()
+  xs=made(n)
+  t.push(clock()-a)
+ best("push",t)
+ t=[]
+ total=0.0
+ repeat r
+  a=clock()
+  each x in xs:if not x.sold:total+=x.price*num(x.count)
+  t.push(clock()-a)
+ best("each",t)
+ t=[]
+ repeat r
+  a=clock()
+  ys=xs.filter(it.count>31)
+  total+=num(ys.len)
+  t.push(clock()-a)
+ best("filter",t)
+ t=[]
+ repeat r
+  a=clock()
+  ys=xs.map(Item(id:it.id,price:it.price*0.9,count:it.count,sold:false))
+  total+=ys[7].price
+  t.push(clock()-a)
+ best("map",t)
+ t=[]
+ sorted=xs
+ repeat r
+  sorted=xs
+  a=clock()
+  sorted.sort(it.price)
+  t.push(clock()-a)
+ best("sort",t)
+ t=[]
+ repeat r
+  a=clock()
+  each x in sorted:if not x.sold:total+=x.price*num(x.count)
+  t.push(clock()-a)
+ best("sorted",t)
+ # Whole things: each one is copied out of the list and back.
+ t=[]
+ repeat r
+  a=clock()
+  each i in 0..n/2
+   x=xs[i]
+   xs[i]=xs[n-1-i]
+   xs[n-1-i]=x
+  t.push(clock()-a)
+ best("swap",t)
+ say "{total:.0}"

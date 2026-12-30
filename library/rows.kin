@@ -6,10 +6,25 @@ use objects
 use sorting
 
 to element(p:uint,i:int)->uint:give uint(mem.get(p,24)+i*mem.get(p,32))
-to element_value(p:uint,i:int)->int:give mem.get(p,32)==1?mem.get1(uint(mem.get(p,24)+i),0):mem.get(uint(mem.get(p,24)+i*8),0)
+# A thing that lies in the list itself is told by the address where its object would begin. Nobody
+# may hold it: `kept_element` makes an object of it.
+to element_value(p:uint,i:int)->int
+ size=mem.get(p,32)
+ if size==8:give mem.get(uint(mem.get(p,24)+i*8),0)
+ if size==1:give mem.get1(uint(mem.get(p,24)+i),0)
+ give mem.get(p,24)+i*size-8
+
+to kept_element(p:uint,i:int,t:int)->int
+ v=element_value(p,i)
+ if mem.get(p,32)>8:give int(copy_words(uint(v),mem.get(p,32)/8+1))
+ if is_counted(t):keep_one(v)
+ give v
+
 to set_element(p:uint,i:int,v:int)
- if mem.get(p,32)==1:mem.put1(uint(mem.get(p,24)+i),0,v)
- else:mem.put(uint(mem.get(p,24)+i*8),0,v)
+ size=mem.get(p,32)
+ if size==8:mem.put(uint(mem.get(p,24)+i*8),0,v)
+ else if size==1:mem.put1(uint(mem.get(p,24)+i),0,v)
+ else:copy_bytes(element(p,i),uint(v+8),size)
 
 to words_for(n:int,size:int)->int:give size==8?n:(n*size+7)/8
 
@@ -76,6 +91,7 @@ to rt_list_fill(v:int,n:int,counted:int,size:int,pos:int)->uint
   mem.put(p,24,int(at))
   if v==0 and words>SMALL:give p
   if size==1:mem.fill(at,v,n)
+  else if size>8:each i in 0..n:set_element(p,i,v)
   else
    z=at+uint(n*8)
    while at<z
@@ -111,7 +127,7 @@ to rt_list_remove(p:uint,i:int,pos:int)->int
  give v
 
 to rt_list_clear(p:uint,t:int)
- if is_counted(t)
+ if is_counted(t) and mem.get(p,32)==8
   w=mem.thread()
   v=uint(mem.get(p,24))
   z=v+uint(mem.get(p,8)*8)
@@ -132,6 +148,18 @@ to rt_list_reverse(p:uint)
    b-=1
   give
  at=uint(mem.get(p,24))
+ size=mem.get(p,32)
+ if size>8
+  while a<b
+   j=0
+   while j<size
+    x=mem.get(at+uint(a*size+j),0)
+    mem.put(at+uint(a*size+j),0,mem.get(at+uint(b*size+j),0))
+    mem.put(at+uint(b*size+j),0,x)
+    j+=8
+   a+=1
+   b-=1
+  give
  while a<b
   x=mem.get(at+uint(a*8),0)
   mem.put(at+uint(a*8),0,mem.get(at+uint(b*8),0))
@@ -251,6 +279,9 @@ to element_place(p:uint,v:int,t:int)->int
  if mem.get(p,32)==1
   each j in 0..n:if element_value(p,j)==v:give j
   give -1
+ if mem.get(p,32)>8
+  each j in 0..n:if rt_eq(element_value(p,j),v,t)!=0:give j
+  give -1
  at=uint(mem.get(p,24))
  if k==4
   while i<n
@@ -289,8 +320,7 @@ to rt_list_index(p:uint,v:int,t:int)->uint
 to rt_list_end(p:uint,t:int,last_:int)->uint
  n=mem.get(p,8)
  if n==0:give 0
- v=element_value(p,last_!=0?n-1:0)
- if is_counted(t):keep_one(v)
+ v=kept_element(p,last_!=0?n-1:0,t)
  give is_boxed(t)?boxed_value(v):uint(v)
 
 # The first of all equal elements.
@@ -335,6 +365,7 @@ to add_any(p:uint,v:int)
  mem.put(p,8,n+1)
 
 to keep_elements(p:uint,from_:int)
+ if mem.get(p,32)!=8:give
  v=uint(mem.get(p,24)+from_*8)
  z=uint(mem.get(p,24)+mem.get(p,8)*8)
  while v<z

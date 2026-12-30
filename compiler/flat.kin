@@ -66,21 +66,12 @@ to keep_all_old(mut d:Flats,e:TE)
  d.keep_old(e.ty)
  each x in e.parts:d.keep_old(x.ty)
 
+const KNOWN=["list_len","list_first","list_last","list_unique","list_contains","list_index","list_slice","json_write","map_has","map_get"]
+
 to look_at(mut d:Flats,e:TE)
  match e.k
-  Rt,Parallel,Const,ToStr,Concat,Captured:d.keep_all_old(e)
-  Inline(n,v):if n!="list_len":d.keep_all_old(e)
-  Bin(op,a,b):if op!="+":d.keep_all_old(e)
-  Each(how,xs,i,x)
-   d.fit.remove(row_thing(xs.ty))
-   d.fit.remove(row_thing(e.ty))
-  KFill:d.fit.remove(row_thing(e.ty))
-  ListOp(n,v):if n!="push" and n!="clear":d.fit.remove(row_thing(v[0].ty))
-  MutArg(x)
-   # It would be the address of something that is no object.
-   match x.k
-    Index(b,i,id):d.fit.remove(row_thing(b.ty))
-    else:give
+  Rt,Parallel:d.keep_all_old(e)
+  Inline(n,v):if not KNOWN.contains(n):d.keep_all_old(e)
   else:give
 
 to flat_things(things:{text:[Slot]},kinds:{text:[Choice]},funs:[TFunc])->{text:int}
@@ -97,6 +88,9 @@ to flat_things(things:{text:[Slot]},kinds:{text:[Choice]},funs:[TFunc])->{text:i
 to only_fields(v:int,b:[TS])->flag
  all:[TE]=[]
  flat_lines(b,mut all)
+ give reads_fields(v,all) and not changes(v,b)
+
+to reads_fields(v:int,all:[TE])->flag
  n=0
  m=0
  each e in all
@@ -104,7 +98,7 @@ to only_fields(v:int,b:[TS])->flag
   match e.k
    Field(x,i):if local_is(x,v):m+=1
    else:continue
- give n==m and not changes(v,b)
+ give n==m
 
 to local_is(e:TE,v:int)->flag
  match e.k

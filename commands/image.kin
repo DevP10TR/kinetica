@@ -11,6 +11,8 @@
 
 const HEADER=64
 const TABLE_ALIGN=4096
+# `make_exe` puts two steps into the library behind a program, before its table begins.
+const STEPS_BEHIND=48
 # The library has its variables behind the table; see `library/start.kin`.
 const ROOM_BEHIND=4352
 # These work before anything else does: they are looked for when the file is loaded.
@@ -159,7 +161,7 @@ to make_image(o:text,types:text,first:text,is_library:flag,numbers:{text:int})->
  size+=size_in(text_)
  # ---- all together ----
  out=blank(size)
- table_at=up_to(size,TABLE_ALIGN)
+ table_at=up_to(up_to(size,16)+STEPS_BEHIND,TABLE_ALIGN)
  each p in kept_:if p.at>=0:copy_part(out,p.at,o,p.from_,p.size)
  # jmp [entry]
  each k in steps.keys
@@ -241,7 +243,7 @@ to make_exe(lib_:text,program:Image,icon_file:text,windowed:flag)->text
  # The program, and two steps into the library behind it.
  at=up_to(table_at+table_size,PAGE)
  n=up_to(size_in(program.bytes),16)
- code=blank(n+48)
+ code=blank(n+STEPS_BEHIND)
  put_all(code,0,program.bytes)
  enter=lib_at+get4(lib_,0)
  # sub rsp, 40; mov ecx, 2; lea rdx, [program]; call the library
@@ -257,6 +259,7 @@ to make_exe(lib_:text,program:Image,icon_file:text,windowed:flag)->text
  put1_(code,n+37,0xe9)
  put4(code,n+38,enter-at-n-42)
  own_table=at+program.table_at
+ if n+STEPS_BEHIND>program.table_at:stop_with("cannot build: no room for the steps into the library")
  extra=up_to(own_table+max(8,8*program.table.len),PAGE)
  # ---- what Windows looks up: functions of two files, and the step for threads ----
  files:[text]=[]
