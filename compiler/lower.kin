@@ -11,6 +11,7 @@ use code
 use uses
 use last
 use flat
+use sole
 
 # Where a variable lives. A `mut` parameter has the address in a register.
 kind Loc(InReg(r:int),InSlot(i:int),AtReg(r:int))
@@ -55,6 +56,8 @@ thing Whole_
  takes:{text:int}={}
  # Things that lie side by side in lists, with their number of fields.
  flat:{text:int}={}
+ # List variables that alone hold their list, by function.
+ soles:{text:{int:flag}}={}
 
 thing Low
  p:Whole_
@@ -79,6 +82,8 @@ thing Low
  # For `kin debug`: all variables, and those that a line can see.
  names:[Var]=[]
  shown:[int]=[]
+ # The list variables that alone hold their list.
+ sole:{int:flag}={}
 
 to sort_of(t:Ty)->text:give t==Num?"f":"i"
 
@@ -160,7 +165,7 @@ to row_place(mut l:Low,e:TE)->int
   Index(b,i,id)
    if let p=l.pin_of(b):if p.only:give l.pinned_elem(p,e,i,id)
    x=l.compute(i)
-   list=l.alone(l.place_of(b),b.ty)
+   list=l.own_list(b)
    give l.checked_elem(list,x.r,e.at,e.ty)
   else:give 0
 
@@ -171,6 +176,7 @@ to lower_all(mut p:Whole_,funs:[TFunc])
  if not p.debug and not p.bare and p.globals==0
   marked,takes=mark_all(funs)
   p.takes=takes
+  p.soles=sole_lists(marked)
  each f in marked
   b=lower_one(mut p,f)
   p.names[b.name]=true
@@ -189,7 +195,7 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
    else:continue
  # Block 0 is the set-up, 1 the exit, 2 the first real one.
  b=Body_(name:f.name,gives:f.gives==Nothing?"-":sort_of(f.gives),blocks:[[],[],[]])
- l=Low(p:p,f:b,params:f.params,takes:p.takes.get(f.name)??0,names:p.debug?f.vars:[])
+ l=Low(p:p,f:b,params:f.params,takes:p.takes.get(f.name)??0,names:p.debug?f.vars:[],sole:p.soles.get(f.name)??{})
  p=Whole_()
  # Parameters that the function takes over: its variable, and the register they come in.
  given:[int]=[]
@@ -449,6 +455,12 @@ to save_to(mut l:Low,p:Place,v:int)
   PReg(r):l.emit(IMov(r,v))
   PMem(m,b,o):l.emit(IStore(m,b,o,v))
 
+# The list `e`, ready to be changed.
+to own_list(mut l:Low,e:TE)->int
+ p=l.place_of(e)
+ if l.sole.contains(local_of(e)):give l.fetch(p,e.ty)
+ give l.alone(p,e.ty)
+
 # The object in a place, copied first if it is shared.
 to alone(mut l:Low,p:Place,ty:Ty)->int
  v=l.fetch(p,ty)
@@ -496,8 +508,7 @@ to place_of(mut l:Low,e:TE)->Place
    m=mem_of(e.ty)
    if let p=l.pin_of(b):if p.only:give PMem(m,l.pinned_elem(p,e,i,id),0)
    x=l.compute(i)
-   p=l.place_of(b)
-   list=l.alone(p,b.ty)
+   list=l.own_list(b)
    give PMem(m,l.checked_elem(list,x.r,e.at,e.ty),0)
   else:give PReg(0)
 
@@ -603,7 +614,7 @@ to pin_lists(mut l:Low,u:Uses)->int
   at=l.place_at(s.loc)
   only=u.changed.contains(v)
   p=0
-  if only:p=l.alone(at,s.ty)
+  if only and not l.sole.contains(v):p=l.alone(at,s.ty)
   else:p=l.fetch(at,s.ty)
   n=l.head_of(p,8)
   l.pins.push(Pin(v:v,len:n,data:l.head_of(p,24),only:only))

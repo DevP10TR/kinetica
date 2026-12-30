@@ -1,0 +1,83 @@
+# Lists that only one variable holds are changed without looking whether somebody else has them.
+# Here it matters who has them.
+thing P(x: num, y: num)
+
+thing Box(items: [int])
+
+to grow(mut xs: [int], n: int)
+    each i in 0..n
+        xs.push(i)
+
+to twice(mut xs: [int])
+    grow(mut xs, 2)
+    xs[0] = 100
+
+to keep(mut xs: [int], mut b: Box)
+    b.items = xs
+    xs[0] = -1
+
+to replaced(mut xs: [int])
+    ys = [7, 8]
+    xs = ys
+    ys[0] = 1
+    xs[1] = 2
+    say ys, xs
+
+to move_all(mut ps: [P], by: num)
+    each i in 0..ps.len
+        ps[i].x += by
+        each j in i + 1..ps.len
+            ps[j].y -= ps[i].x
+
+to changed_by(f: to([int]) -> int, xs: [int]) -> int
+    give f(xs)
+
+start
+    a = [1, 2, 3]
+    twice(mut a)
+    b = a
+    twice(mut a)
+    say a, b
+    c = [5; 3]
+    c[1] = 6
+    grow(mut c, 1)
+    box = Box(items: [])
+    keep(mut c, mut box)
+    say c, box
+    d = [1, 2]
+    replaced(mut d)
+    d[0] = 9
+    say d
+    rows = [[1, 2], [3, 4]]
+    row = rows[0]
+    rows[0][0] = 50
+    row[1] = 60
+    grow(mut rows[1], 2)
+    say rows, row
+    ps = [P(x: 1, y: 2), P(x: 3, y: 4), P(x: 5, y: 6)]
+    each i in 0..3
+        move_all(mut ps, 0.5)
+    old = ps[1]
+    ps[1] = ps[2]
+    ps[2] = old
+    say ps
+    e = [3, 1, 2]
+    each x in e
+        e[0] += x
+        e.push(x)
+    say e
+    f = [1, 2, 3]
+    g = to(i: int) f[i] * 10
+    f[1] = 20
+    say g(1), f
+    h = [4, 5]
+    say changed_by(to(v) v[0] + v.len, h)
+    h[0] = 8
+    h = h + [1]
+    h[1] = 9
+    say h, h.map(it * 2), h.sum
+    k = [1]
+    repeat 3
+        k = [k[0] + 1, k.len]
+        k.push(k[0])
+    say k, [k, k]

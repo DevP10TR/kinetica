@@ -59,9 +59,12 @@ fn make(ir: &str) -> Result<Vec<u8>, String> {
         if LLVMGetTargetFromTriple(triple, &mut t, &mut err) != 0 {
             return Err(text(err));
         }
+        // The second round keeps in registers what the first one, by unrolling loops, showed to be
+        // the same place at every turn, and puts equal steps side by side.
+        const PASSES: &std::ffi::CStr = c"default<O3>,function(loop-mssa(licm),sroa,gvn,instcombine,slp-vectorizer,instcombine)";
         // Aggressive optimization, position independent, small code model.
         let tm = LLVMCreateTargetMachine(t, triple, c"x86-64-v2".as_ptr(), c"".as_ptr(), 3, 2, 3);
-        let e = LLVMRunPasses(m, c"default<O3>".as_ptr(), tm, LLVMCreatePassBuilderOptions());
+        let e = LLVMRunPasses(m, PASSES.as_ptr(), tm, LLVMCreatePassBuilderOptions());
         if !e.is_null() {
             return Err(text(LLVMGetErrorMessage(e)));
         }

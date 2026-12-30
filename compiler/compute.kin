@@ -396,11 +396,11 @@ to list_op(mut l:Low,n:text,v:[TE],e:TE)->int
  elem=lt.inside
  if n=="push" and l.flat_in(elem)>0
   y=l.row_value(v[1])
-  list=l.alone(l.place_of(v[0]),lt)
+  list=l.own_list(v[0])
   l.push_row(list,y,elem)
   give 0
  x=l.own_all(v[1..])
- list=l.alone(l.place_of(v[0]),lt)
+ list=l.own_list(v[0])
  match n
   "push":l.push_to(list,x[0],elem)
   "pop"
@@ -483,9 +483,10 @@ to compute(mut l:Low,e:TE)->Val
   KList(v)
    if l.flat_in(e.ty.inside)>0
     rows=l.rt("new_list",[l.whole(v.len),l.whole(l.stride(e.ty.inside))])
-    each x in v
-     y=l.row_value(x)
-     l.push_row(rows,y,e.ty.inside)
+    each j in 0..v.len
+     y=l.row_value(v[j])
+     l.put_row(l.bin("Add",l.head_of(rows,24),l.whole(l.stride(e.ty.inside)*j-8)),y,e.ty.inside)
+    l.emit(IStore("Head",rows,8,l.whole(v.len)))
     give val(rows,true)
    regs=l.own_all(v)
    n=l.whole(v.len)

@@ -1,0 +1,131 @@
+# Lists that nobody but one variable ever holds: made there, and afterwards only read and changed
+# by their places, resized, or lent to functions that do no more with them. Such a list needs no
+# look at how many hold it, and then nothing stands between a loop and its numbers.
+use types
+use typed
+use uses
+
+# A list variable that a function gets as `mut`.
+thing Lent(from:text,v:int,to_:text,arg:int)
+
+thing Soles
+ # By function: the variables that somebody else may hold too.
+ shared_:{text:{int:flag}}={}
+ lent:[Lent]=[]
+ name:text=""
+
+to mark_shared(mut d:Soles,name:text,v:int)
+ m=d.shared_.get(name)??{}
+ m[v]=true
+ d.shared_[name]=m
+
+to is_shared(d:Soles,name:text,v:int)->flag:give (d.shared_.get(name)??{}).contains(v)
+
+# A list that is made here has one holder.
+to is_new_list(e:TE)->flag
+ match e.k
+  KList,KFill:give true
+  else:give false
+
+to sole_value(mut d:Soles,e:TE)
+ match e.k
+  Local(i):mark_shared(mut d,d.name,i)
+  Index(b,i,id)
+   if local_of(b)<0 or not b.ty.is_list:sole_value(mut d,b)
+   sole_value(mut d,i)
+  Inline(n,v):if n!="list_len" or local_of(v[0])<0:each x in v:sole_value(mut d,x)
+  ListOp(n,v):each j in 0..v.len:if j>0 or local_of(v[0])<0:sole_value(mut d,v[j])
+  Call(name,v)
+   each j in 0..v.len
+    match v[j].k
+     MutArg(x)
+      d.lent.push(Lent(from:d.name,v:local_of(x),to_:name,arg:j))
+      if local_of(x)<0:sole_value(mut d,x)
+     else:sole_value(mut d,v[j])
+  # Whoever calls these is not known.
+  FnRef(name):mark_all_shared(mut d,name)
+  Closure(name,v)
+   mark_all_shared(mut d,name)
+   each x in v:sole_value(mut d,x)
+  Parallel(name,v)
+   mark_all_shared(mut d,name)
+   each x in v:sole_value(mut d,x)
+  Each(how,xs,i,x)
+   mark_shared(mut d,d.name,i)
+   sole_value(mut d,xs)
+   sole_value(mut d,x)
+  else:each x in e.parts:sole_value(mut d,x)
+
+to mark_all_shared(mut d:Soles,name:text):mark_shared(mut d,name,-1)
+
+to sole_lines(mut d:Soles,b:[TS])
+ each s in b
+  match s
+   Set(t,op,e)
+    v=local_of(t)
+    if v<0:sole_value(mut d,t)
+    else if op!="" or not is_new_list(e):mark_shared(mut d,d.name,v)
+    sole_value(mut d,e)
+   If(c,x,y)
+    sole_value(mut d,c)
+    sole_lines(mut d,x)
+    sole_lines(mut d,y)
+   IfLet(i,e,x,y)
+    mark_shared(mut d,d.name,i)
+    sole_value(mut d,e)
+    sole_lines(mut d,x)
+    sole_lines(mut d,y)
+   While(c,x)
+    sole_value(mut d,c)
+    sole_lines(mut d,x)
+   ForRange(i,a,z,all,x)
+    sole_value(mut d,a)
+    sole_value(mut d,z)
+    sole_lines(mut d,x)
+   ForList(i,e,x)
+    mark_shared(mut d,d.name,i)
+    sole_value(mut d,e)
+    sole_lines(mut d,x)
+   ForMap(k,v,e,x)
+    mark_shared(mut d,d.name,k)
+    if v>=0:mark_shared(mut d,d.name,v)
+    sole_value(mut d,e)
+    sole_lines(mut d,x)
+   Return(e):if let x=e:sole_value(mut d,x)
+   Do(e):sole_value(mut d,e)
+   Break,Continue,Drop:continue
+
+# For every function the list variables that alone hold their list.
+to sole_lists(funs:[TFunc])->{text:{int:flag}}
+ d=Soles()
+ known:{text:flag}={}
+ each f in funs
+  known[f.name]=true
+  d.name=f.name
+  each i in 0..f.vars.len
+   v=f.vars[i]
+   if not v.ty.is_list or i<f.params and not v.mut_param:mark_shared(mut d,f.name,i)
+  sole_lines(mut d,f.body)
+ # What a function does with a list, its caller's list goes through as well.
+ more_=true
+ while more_
+  more_=false
+  each l in d.lent
+   if l.v>=0 and not d.is_shared(l.from,l.v) and (d.is_shared(l.to_,l.arg) or not known.contains(l.to_))
+    mark_shared(mut d,l.from,l.v)
+    more_=true
+ # A parameter is only alone when every caller gives it such a list.
+ more_=true
+ while more_
+  more_=false
+  each l in d.lent
+   if not d.is_shared(l.to_,l.arg) and (l.v<0 or d.is_shared(l.from,l.v) or d.is_shared(l.to_,-1))
+    mark_shared(mut d,l.to_,l.arg)
+    more_=true
+ out:{text:{int:flag}}={}
+ each f in funs
+  m:{int:flag}={}
+  each i in 0..f.vars.len
+   if not d.is_shared(f.name,i) and (i>=f.params or not d.is_shared(f.name,-1)):m[i]=true
+  if m.len>0:out[f.name]=m
+ give out
