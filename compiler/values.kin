@@ -139,9 +139,10 @@ to is_fn_place(t:Ty?)->flag
  if let x=t:give x.is_fn
  give true
 
-to name_value(mut c:Check,n:text,e:Expr,inner:Ty?,expect:Ty?)->TE
+to name_value(mut c:Check,written:text,e:Expr,inner:Ty?,expect:Ty?)->TE
  at=e.at
- if let t=c.find_name(n,at):give t
+ if let t=c.find_name(written,at):give t
+ n=c.env.mine(written,at)
  if let t=c.env.built.get(n)
   if c.shell or c.name=="":give t
   # A hidden variable, which the function fills when it starts.
@@ -307,9 +308,16 @@ to bin_value(mut c:Check,op:text,a:Expr,b:Expr,at:int,inner:Ty?)->TE
   give te(Bin(op,x,c.want(b,Flag)),Flag,at)
  if op=="??"
   l=c.value(a)
+  # `f() ?? error("why")`: the value, or the end of the function with this reason.
+  if l.ty.is_opt:if let why=c.reason_in(b)
+   other=c.no_value_because(why,l.ty,b.at)
+   give c.or_end(te(Bin(op,l,other),l.ty,at),at)
   if l.ty.is_opt
    t=l.ty.inside
-   give te(Bin(op,l,c.want(b,t)),t,at)
+   r=c.value(b,t)
+   # `find(x) ?? find(y)` may still be `none`.
+   if r.ty==l.ty:t=l.ty
+   give te(Bin(op,l,c.fit(r,t,b)),t,at)
   if l.ty!=Bad:c.err_fix("E204",at,"`??` needs an optional on the left, got {l.ty.show}",a.end,b.end,"")
   give bad(at)
  if not is_compare(op)
@@ -361,17 +369,37 @@ to tuple_value(mut c:Check,xs:[Expr],at:int,inner:Ty?)->TE
  c.err("E204",at,"only one value fits here",SEVERAL)
  give bad(at)
 
+# What `error("why")` says, when `e` is that; `error()` is the last reason instead.
+to reason_in(c:Check,e:Expr)->Expr?
+ match e.k
+  Call(n,given):if n=="error" and given.len==1 and given[0].name=="" and not c.env.fns.contains(c.env.mine(n,e.at)) and c.find_name(n,e.at)==none:give given[0].e
+  else:give none
+ give none
+
+# `none` or `false`, after the reason was kept for `error()`.
+to no_value_because(mut c:Check,why:Expr,ty:Ty,at:int)->TE
+ keep=te(Rt("fail_why",[c.want(why,Text)]),Flag,at)
+ if ty==Flag:give keep
+ give te(Pick(keep,te(KNone,ty,at),te(KNone,ty,at)),ty,at)
+
+to is_top(c:Check)->flag:give c.shell or c.name=="main" or c.name.starts_with("test ")
+
 to try_value(mut c:Check,x:Expr,at:int)->TE
  t=c.value(x)
  if t.ty==Bad:give bad(at)
+ # `write_file(p, t)?` goes on when it worked.
+ if t.ty==Flag:t=te(Pick(t,te(KSome(te(KFlag(true),Flag,at)),Opt(Flag),at),te(KNone,Opt(Flag),at)),Opt(Flag),at)
+ give c.or_end(t,at)
+
+# The value of an optional; without one the function ends.
+to or_end(mut c:Check,t:TE,at:int)->TE
  if not t.ty.is_opt
   c.err("E204",at,"`?` needs an optional, got {t.ty.show}","the value is always there; leave `?` out")
   give bad(at)
- top=c.shell or c.name=="main" or c.name.starts_with("test ")
- if c.short>0 or not top and not (c.gives.is_opt or c.gives==Bad)
+ if c.short>0 or not c.is_top and not (c.gives.is_opt or c.gives==Flag or c.gives==Bad)
   if c.short>0 or c.name.starts_with("<fn "):c.err("E236",at,"`?` cannot end a short function","`??` gives another value; or use a loop")
   else
-   r=c.gives==Nothing?"flag?":"{c.gives.show}?"
+   r=c.gives==Nothing?"flag":"{c.gives.show}?"
    c.err("E236",at,"`?` ends `{c.name}` with `none`, but it gives {c.gives.show}","make it `-> {r}`, or use `??` or `if let`")
   give bad(at)
  c.tries=true
@@ -381,13 +409,14 @@ to field_value(mut c:Check,b:Expr,n:text,n_at:int,e:Expr,expect:Ty?)->TE
  at=e.at
  m=b.name_in
  if m!=""
-  if c.env.modules.contains(m) and not c.has_name(m):give c.value(Expr(k:Name(n),at:at,end:e.end),expect)
-  if c.env.kinds.contains(m)
-   if let w=c.which_case(n,n_at,m,none):give c.make_case(w,[],at)
-   give bad(at)
+  if c.env.modules.contains(m) and not c.has_name(m):give c.value(Expr(k:Name(c.env.mine_from(m,n,n_at)),at:at,end:e.end),expect)
+ kind_=c.kind_before(b)
+ if kind_!=""
+  if let w=c.which_case(n,n_at,kind_,none):give c.make_case(w,[],at)
+  give bad(at)
  x=c.value(b)
  # `xs.len` is `xs.len()`; a field of a thing with this name comes first.
- way=c.env.fns.contains(n)
+ way=c.env.meanings(n,n_at).any(c.env.fns.contains(it))
  fs:[Slot]=[]
  match x.ty
   Bad:give bad(at)
@@ -415,6 +444,17 @@ to field_value(mut c:Check,b:Expr,n:text,n_at:int,e:Expr,expect:Ty?)->TE
 # ---- cases of a kind ----
 
 thing Which(of:text,tag:int)
+
+# The kind that `b` names, as in `State.On` or `rooms.State.On`; or "".
+to kind_before(c:Check,b:Expr)->text
+ n=""
+ match b.k
+  Name(x):n=c.env.mine(x,b.at)
+  Field(m,x,at)
+   from_=m.name_in
+   if from_!="" and c.env.modules.contains(from_) and not c.has_name(from_):n=c.env.mine(c.env.mine_from(from_,x,at),at)
+  else:n=""
+ give c.env.kinds.contains(n)?n:""
 
 to case_index(v:[Choice],n:text)->int
  each i in 0..v.len:if v[i].name==n:give i

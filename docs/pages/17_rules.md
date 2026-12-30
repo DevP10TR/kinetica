@@ -21,7 +21,7 @@ The other pages teach. This one says exactly what is true, for the moments when 
 | `start` | here the program begins |
 | `test "adds"` | runs with `kin test` |
 
-Their order does not matter: a function may use one that stands below. Every name exists once in the whole program, with all its files.
+Their order does not matter: a function may use one that stands below. A name exists once in its file. When several files have it, the one of the same file is meant, then the one of a file that this file uses; if there are two, `shapes.area` says which. A name that begins with `_` can only be used in its own file.
 
 ## Types
 | Type | Values |
@@ -102,7 +102,7 @@ From the strongest to the weakest. In one row they go from left to right.
 There are no exceptions.
 
 - A mistake that the checker sees has a code with E. Such a program does not start at all.
-- What can fail in a good program gives `T?`: reading a file, finding, `parse_int`. `f()?` takes the value, or ends the function with `none`. After a built-in function `error()` tells the reason.
+- What can fail in a good program gives `T?`: reading a file, finding, `parse_int`. `f()?` takes the value, or ends the function with `none`. `x ?? error("why")` takes the value or ends the function with a reason, `give error("why")` ends it; `error()` tells the last reason.
 - A mistake that shows only while the program runs has a code with R. The program stops, tells the file, the line and the column, and ends with exit code 1. It cannot be caught. In a website it ends only the visitor who caused it.
 
 ## Several things at once

@@ -57,6 +57,8 @@ start
 - In `start` a `?` without a value stops the program and prints the line and the reason.
 - When `-`, `(` or `[` comes after it, put brackets round it: `(parse_int(a)?) - 1`.
 
+A function that says yes or no works too: `write_file(path, text)?` goes on only when it worked.
+
 ## Why did it fail?
 `error()` tells the reason of the last failure:
 ```kin
@@ -64,3 +66,22 @@ start
     if read_file("nothing.txt") == none
         say error()
 ```
+Your own functions give a reason with `error("...")`:
+```kin
+to age(t: text) -> int?
+    n = parse_int(t) ?? error("`{t}` is not a number")
+    if n < 0
+        give error("nobody is {n} years old")
+    give n
+
+start
+    each t in ["7", "x", "-3"]
+        if let n = age(t)
+            say n
+        else
+            say error()
+```
+- `value ?? error("why")` takes the value, or ends the function with this reason.
+- `give error("why")` ends it at once. The function gives `none`, or `false` when its result is a `flag`.
+- `age(t) ?? error("line 3: {error()}")` puts something before the reason of another function.
+- In `start` the program stops and prints the line and the reason.

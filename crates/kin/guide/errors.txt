@@ -24,7 +24,7 @@ E123 The words are `true`, `false` and `none`.
 E125 This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file.
 E124 The imported file does not exist. `use shapes` reads shapes.kin from the same directory.
 E201 Types: int uint num flag text [T] {K: V} T? and your things.
-E202 The name is taken by a function, thing, constant or variable.
+E202 The name is taken by a function, thing, constant or variable of this file.
 E203 A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`.
 E204 The value has another type than its place. Types never convert by themselves: use num(n), int(x), text(x), parse_int(s) ?? 0, or `if let` for T?.
 E205 `start` has no parameters and no result.
@@ -56,7 +56,9 @@ E231 Two kinds have a case with this name; write `Order.New`.
 E232 The pattern is wrong at this place: `kin learn pattern`. Write it as `r"..."`.
 E235 A letter like T in the parameters means any type: `to first(xs: [T]) -> T?`. Each call must make clear what T is.
 E234 A style has words like `white on blue to purple bold round 10 border gray pad 20`: `kin learn style`.
-E236 `f()?` ends the function with `none` when there is no value, so the function gives `T?`. In `start` it stops the program with the reason. Elsewhere: `??` or `if let`.
+E236 `f()?` ends the function with `none` when there is no value, so the function gives `T?` (or `flag`, then it gives `false`). In `start` it stops the program with the reason. Elsewhere: `??` or `if let`.
+E237 A name that begins with `_` can only be used in its own file. Call it without the `_` to share it.
+E238 Two files that you `use` have this name. Say which one: `shapes.area(x)`, `shapes.Box`. A name of your own file comes first.
 E301 Parameters, loop variables and `if let` names are read-only. Copy the value, or mark the parameter `mut`.
 E302 Only a variable, a field or a list element can be changed.
 E303 The function changes this argument, so the call says it too: `f(mut x)`.
@@ -73,6 +75,6 @@ T01 An `expect` in a test was not so: `kin learn test`.
 R07 The program asked for more memory than there is.
 R10 A command after `$` ended with an error, so the program stopped. To go on after an error use `process.run`.
 R11 This part is made of cells: begin with `kui.terminal(title)` or `kui.window(title, w, h)`. See `kin learn editor`.
-R13 A `?` in `start` found no value; the reason stands behind it. To go on without the value use `??` or `if let`.
+R13 A `?` or `error("why")` in `start` found no value; this is the reason. To go on without the value use `??` or `if let`.
 R14 A .dll file or its function is missing, or it stopped inside. Compare names and types with its description; see `kin learn dll`.
 R12 `<<` and `>>` move bits by 0 to 63 places.

@@ -32,7 +32,7 @@ to collect(mut env:Names,items:[Item])->[Problem]
  each it in items
   match it
    IsThing(r):collect_thing(mut env,r,mut out)
-   IsFunction(f):collect_function(mut env,f,items,mut out)
+   IsFunction(f):collect_function(mut env,f,mut out)
    IsKind(name,at,cases)
     v:[Choice]=[]
     each x in cases
@@ -109,7 +109,7 @@ to in_itself(env:Names,n:text,e:Expr)->flag
  seen:{text:flag}={}
  todo=[e]
  while let x=todo.pop()
-  name=x.name_in
+  name=env.mine(x.name_in,x.at)
   if name==n:give true
   if name!="" and not seen.contains(name)
    seen[name]=true
@@ -136,7 +136,7 @@ to simple_const(e:Expr)->Ty
   else:give Bad
 
 to check_default(env:Names,e:Expr,ty:Ty,mut out:[Problem])
- if not e.plain or env.fns.contains(e.name_in)
+ if not e.plain or env.fns.contains(env.mine(e.name_in,e.at))
   out.push(Problem(code:"E204",at:e.at,msg:"a default value is a number, string, flag, none, or a list, map or thing of them"))
   give
  c=checker(env,"")
@@ -155,18 +155,10 @@ to collect_thing(mut env:Names,r:Record,mut out:[Problem])
  env.things[r.name]=fs
  if r.fields.any(it.start!=none):env.defaults[r.name]=r.fields.map(it.start)
 
-to collect_function(mut env:Names,f:Function,items:[Item],mut out:[Problem])
+to collect_function(mut env:Names,f:Function,mut out:[Problem])
  n=f.name
  if env.known(n) or OURS.contains(n) or env.fns.contains(n) or env.things.contains(n) or env.kinds.contains(n)
-  # Of a name that is also in a file that is used, the program itself can be changed.
-  mine=-1
-  if f.at>>52>0
-   each it in items
-    match it
-     IsFunction(x):if mine<0 and x.name==n and x.at>>52==0:mine=x.at
-     else:continue
-  if mine>=0:out.push(twice("`{n}`",mine,"a file that you `use` has a function with this name: choose another name, or use that one"))
-  else:out.push(twice("`{n}`",f.at,"choose another name"))
+  out.push(twice("`{n}`",f.at,"choose another name"))
   give
  ls=env.letters_of(f)
  if ls.len>0:env.any[n]=f

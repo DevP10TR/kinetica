@@ -293,7 +293,7 @@ to type_lines(mut ts:Types,things:{text:[Slot]},kinds:{text:[Choice]})->[text]
    List(of):w=["5",text(ts.id_of(of))]
    Opt(of):w=["6",text(ts.id_of(of))]
    Thing(name)
-    w=["7",name]
+    w=["7",shown_names(name)]
     each f in things.get(name)??[]
      w.push(f.name)
      w.push(text(ts.id_of(f.ty)))
@@ -301,7 +301,7 @@ to type_lines(mut ts:Types,things:{text:[Slot]},kinds:{text:[Choice]})->[text]
     w=["8",text(ts.id_of(k))]
     w.push(text(ts.id_of(v)))
    Kind(name)
-    w=["9",name]
+    w=["9",shown_names(name)]
     each c in kinds.get(name)??[]
      w.push(c.name)
      w.push(text(c.slots.len))

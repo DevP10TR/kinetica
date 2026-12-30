@@ -311,6 +311,8 @@ start
 ## Several files
 - `use shapes` at the top of a file reads `shapes.kin` from the same folder. Then you can call its functions.
 - `use lib/shapes` reads it from the folder `lib`, `use ../shapes` from the folder above.
+- Two files may use the same names. A name means the one of its own file first; `shapes.area(x)` says which one you want.
+- A name that begins with `_`, like `to _step(n: int)`, belongs to its own file; no other file can use it.
 
 ## Functions for any type
 
@@ -513,6 +515,8 @@ start
 - In `start` a `?` without a value stops the program and prints the line and the reason.
 - When `-`, `(` or `[` comes after it, put brackets round it: `(parse_int(a)?) - 1`.
 
+A function that says yes or no works too: `write_file(path, text)?` goes on only when it worked.
+
 ## Why did it fail?
 `error()` tells the reason of the last failure:
 ```kin
@@ -520,6 +524,25 @@ start
     if read_file("nothing.txt") == none
         say error()
 ```
+Your own functions give a reason with `error("...")`:
+```kin
+to age(t: text) -> int?
+    n = parse_int(t) ?? error("`{t}` is not a number")
+    if n < 0
+        give error("nobody is {n} years old")
+    give n
+
+start
+    each t in ["7", "x", "-3"]
+        if let n = age(t)
+            say n
+        else
+            say error()
+```
+- `value ?? error("why")` takes the value, or ends the function with this reason.
+- `give error("why")` ends it at once. The function gives `none`, or `false` when its result is a `flag`.
+- `age(t) ?? error("line 3: {error()}")` puts something before the reason of another function.
+- In `start` the program stops and prints the line and the reason.
 === /programs
 # Windows, websites, 3D
 All of this is built in. Try the examples with `kin run`, and read more with the topic in the last column.
@@ -1028,7 +1051,7 @@ The other pages teach. This one says exactly what is true, for the moments when 
 | `start` | here the program begins |
 | `test "adds"` | runs with `kin test` |
 
-Their order does not matter: a function may use one that stands below. Every name exists once in the whole program, with all its files.
+Their order does not matter: a function may use one that stands below. A name exists once in its file. When several files have it, the one of the same file is meant, then the one of a file that this file uses; if there are two, `shapes.area` says which. A name that begins with `_` can only be used in its own file.
 
 ## Types
 | Type | Values |
@@ -1109,7 +1132,7 @@ From the strongest to the weakest. In one row they go from left to right.
 There are no exceptions.
 
 - A mistake that the checker sees has a code with E. Such a program does not start at all.
-- What can fail in a good program gives `T?`: reading a file, finding, `parse_int`. `f()?` takes the value, or ends the function with `none`. After a built-in function `error()` tells the reason.
+- What can fail in a good program gives `T?`: reading a file, finding, `parse_int`. `f()?` takes the value, or ends the function with `none`. `x ?? error("why")` takes the value or ends the function with a reason, `give error("why")` ends it; `error()` tells the last reason.
 - A mistake that shows only while the program runs has a code with R. The program stops, tells the file, the line and the column, and ends with exit code 1. It cannot be caught. In a website it ends only the visitor who caused it.
 
 ## Several things at once
@@ -1658,7 +1681,9 @@ Keys: text, int, uint or flag. For a set use `{text: flag}`.
 # modules: a program in several files
 `use shapes` at the top of a file reads `shapes.kin` from the same directory. Its functions, things and constants can then be used as `area(s)` or `shapes.area(s)`, `shapes.Shape`.
 `use lib/shapes` reads it from a folder, `use ../shapes` from the one above; the name is `shapes` in both.
-Names must be unique in the whole program. `main` of an imported file is ignored, so a module can have one for trying it out. Files may import each other.
+Two files may have the same names. In its own file a name means that file's own; elsewhere say which one: `shapes.area(s)`, `rooms.area(r)`. `x.area()` finds the right one by the type of x.
+A name that begins with `_` is private to its file: `to _step(n:int)->int`, `const _MAX=9`.
+`start` of an imported file is ignored, so a module can have one for trying it out. Files may import each other.
 Ready modules and packages: `kin learn library`.
 `kin check main.kin` checks every imported file too.
 === /ref/optional
@@ -1685,7 +1710,19 @@ start
  say sum("no.txt")??0,error()
 ```
 Put `?` in brackets when `-`, `(` or `[` follows: `(f()?) - 1`. Not in the function of `map`, `filter`.
-There are no exceptions. A function that can fail returns `T?`, or a `text?` with the error text, or both: `-> (int, text)`. After a built-in function `error()` tells the reason.
+There are no exceptions. A function that can fail returns `T?` or `flag` and says why; `error()` tells the caller the last reason, also of built-in functions and of a `bg` task after `t.wait`.
+```kin
+to age(t:text)->int?
+ n=parse_int(t)??error("`{t}` is no number") # takes the value or ends with this reason
+ if n<0:give error("below 0: {n}")
+ give n
+
+start
+ if let n=age("x"):say n
+ else:say error()
+ write_file("a.txt","hi")? # a flag: goes on only when it worked
+```
+`f(x) ?? error("page 3: {error()}")` adds to a reason. In `start` a reason stops the program: `R13 a.kin:3:9 page 3: ...`. `f(x) ?? g(x)` may be `none` too.
 === /ref/parallel
 # parallel: use all processor cores
 ```kin
@@ -2153,7 +2190,7 @@ Functions:
 | `E125` | This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file. |
 | `E124` | The imported file does not exist. `use shapes` reads shapes.kin from the same directory. |
 | `E201` | Types: int uint num flag text [T] {K: V} T? and your things. |
-| `E202` | The name is taken by a function, thing, constant or variable. |
+| `E202` | The name is taken by a function, thing, constant or variable of this file. |
 | `E203` | A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`. |
 | `E204` | The value has another type than its place. Types never convert by themselves: use num(n), int(x), text(x), parse_int(s) ?? 0, or `if let` for T?. |
 | `E205` | `start` has no parameters and no result. |
@@ -2185,7 +2222,9 @@ Functions:
 | `E232` | The pattern is wrong at this place: `kin learn pattern`. Write it as `r"..."`. |
 | `E235` | A letter like T in the parameters means any type: `to first(xs: [T]) -> T?`. Each call must make clear what T is. |
 | `E234` | A style has words like `white on blue to purple bold round 10 border gray pad 20`: `kin learn style`. |
-| `E236` | `f()?` ends the function with `none` when there is no value, so the function gives `T?`. In `start` it stops the program with the reason. Elsewhere: `??` or `if let`. |
+| `E236` | `f()?` ends the function with `none` when there is no value, so the function gives `T?` (or `flag`, then it gives `false`). In `start` it stops the program with the reason. Elsewhere: `??` or `if let`. |
+| `E237` | A name that begins with `_` can only be used in its own file. Call it without the `_` to share it. |
+| `E238` | Two files that you `use` have this name. Say which one: `shapes.area(x)`, `shapes.Box`. A name of your own file comes first. |
 | `E301` | Parameters, loop variables and `if let` names are read-only. Copy the value, or mark the parameter `mut`. |
 | `E302` | Only a variable, a field or a list element can be changed. |
 | `E303` | The function changes this argument, so the call says it too: `f(mut x)`. |
@@ -2202,6 +2241,6 @@ Functions:
 | `R07` | The program asked for more memory than there is. |
 | `R10` | A command after `$` ended with an error, so the program stopped. To go on after an error use `process.run`. |
 | `R11` | This part is made of cells: begin with `kui.terminal(title)` or `kui.window(title, w, h)`. See `kin learn editor`. |
-| `R13` | A `?` in `start` found no value; the reason stands behind it. To go on without the value use `??` or `if let`. |
+| `R13` | A `?` or `error("why")` in `start` found no value; this is the reason. To go on without the value use `??` or `if let`. |
 | `R14` | A .dll file or its function is missing, or it stopped inside. Compare names and types with its description; see `kin learn dll`. |
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |

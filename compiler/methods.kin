@@ -17,14 +17,15 @@ const LOOSE={"draw":true,"shell":true,"kui":true,"world":true}
 
 to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?)->TE
  at=e.at
+ kind_=c.kind_before(b)
+ if kind_!=""
+  if let w=c.which_case(n,n_at,kind_,none):give c.make_case(w,given,at)
+  give bad(at)
  m=b.name_in
  if m!=""
-  if c.env.kinds.contains(m)
-   if let w=c.which_case(n,n_at,m,none):give c.make_case(w,given,at)
-   give bad(at)
   if not c.has_name(m)
    # `shapes.area(x)` is the same as `area(x)`.
-   if c.env.modules.contains(m):give c.call(n,given,Expr(k:NoneLit,at:n_at,end:e.end),expect)
+   if c.env.modules.contains(m):give c.call(c.env.mine_from(m,n,n_at),given,Expr(k:NoneLit,at:n_at,end:e.end),expect)
    # `app` is the first name of `kui`.
    if m=="app":m="kui"
    if MODULES.contains(m):give c.module_call(m,n,n_at,given,at,expect)
@@ -62,7 +63,7 @@ to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)
 
 # `dll.entry(f)`: the address with which Windows and other libraries can call a function.
 to entry_address(mut c:Check,given:[Arg],at:int)->TE
- n=given.len==1?given[0].e.name_in:""
+ n=given.len==1?c.env.mine(given[0].e.name_in,given[0].e.at):""
  if n=="" or c.env.any.contains(n) or not c.env.fns.contains(n)
   c.err("E227",at,"`dll.entry` needs the name of a function","dll.entry(answer)")
   give bad(at)
@@ -71,6 +72,14 @@ to entry_address(mut c:Check,given:[Arg],at:int)->TE
   c.err("E204",given[0].e.at,"a library can only call a function with int, uint and num")
   give bad(at)
  give te(Inline("=entry",[te(FnRef(n),Fn(types_in(s),s.gives),at)]),Uint,at)
+
+# Whether a function can stand behind the dot of a value of this type.
+to takes_first(env:Names,n:text,ty:Ty)->flag
+ if let s=env.fns.get(n)
+  if s.params.empty:give false
+  p=s.params[0].ty
+  give p==ty or p.is_opt and p.inside==ty or p.has_any and fits_any(p,ty)
+ give false
 
 to types_in(s:Sig)->[Ty]:give s.params.map(it.ty)
 
@@ -178,12 +187,15 @@ to method(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr)->TE
    able=c.env.builtins.get("{s}.{n}")
   else:own=false
  if not own and recv.ty!=Bad
-  if let s=c.env.fns.get(n)
-   if s.params.len>0
-    p=s.params[0]
-    if p.ty==recv.ty or p.ty.is_opt and p.ty.inside==recv.ty or p.ty.has_any and fits_any(p.ty,recv.ty)
-     c.ready=recv
-     give c.call(n,[Arg(changes:p.changes,e:b)]+given,Expr(k:NoneLit,at:n_at,end:e.end),none)
+  # Of several files with a function of this name the type of the value tells which one it is.
+  good=c.env.meanings(n,n_at).filter(c.env.takes_first(it,recv.ty))
+  if good.empty:if let m=c.env.own.get(n):if not is_private(n):good=m.values.filter(c.env.takes_first(it,recv.ty))
+  if good.len==1
+   c.ready=recv
+   give c.call(good[0],[Arg(changes:c.env.fns[good[0]].params[0].changes,e:b)]+given,Expr(k:NoneLit,at:n_at,end:e.end),none)
+  if good.len>1
+   if let d=c.env.unclear(n,n_at):c.out.push(d)
+   give bad(at)
  # `ball.jump(2, 900)`: what the language itself can do with a built-in thing.
  if let b2=able
   c.loose=true

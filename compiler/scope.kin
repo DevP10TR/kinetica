@@ -87,8 +87,9 @@ to seen_names(c:Check)->[text]
  each s in c.scopes:o+=s.keys
  give o
 
-to check_name(mut c:Check,n:text,at:int)
+to check_name(mut c:Check,written:text,at:int)
  e=c.env
+ n=e.mine(written,at)
  if e.known(n) or e.things.contains(n) or e.kinds.contains(n) or e.consts.contains(n)
   c.out.push(twice("`{n}`",at,"choose another name, like `my_{n}`"))
 
@@ -119,6 +120,10 @@ to changeable(mut c:Check,t:TE,src:Expr)->flag
  give false
 
 to unknown(mut c:Check,code:text,what:text,n:text,at:int,all:[text])->TE
+ if what=="name" or what=="function"
+  if let d=c.env.unclear(n,at)
+   c.out.push(d)
+   give bad(at)
  d=Problem(code:code,at:at,msg:"unknown {what} `{n}`")
  near=closest(n,all)
  if near!="":d=d.repaired(at,at+n.len,near)

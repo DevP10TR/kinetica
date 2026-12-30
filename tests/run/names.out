@@ -1,0 +1,8 @@
+600 2001 600 2001
+Box(w: 2, h: 3) Room(box: Box(name: "hall"), inner: Box(w: 2, h: 10)) Box(name: "hall")
+2 100 -4
+10 [1, 2] ["red"]
+late
+Full(n: 3) true
+[2, 4] [20, 40]
+10 [20, 40]

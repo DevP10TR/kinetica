@@ -224,7 +224,7 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
  l.cur=2
  if l.p.debug
   each i in 0..f.params:l.shown.push(i)
-  l.rt_do("debug_enter",[l.text_reg(f.name=="main"?"start":without_marks(f.name))])
+  l.rt_do("debug_enter",[l.text_reg(f.name=="main"?"start":shown_names(without_marks(f.name)))])
  l.lower_lines(f.body)
  l.jump(1)
  l.cur=1

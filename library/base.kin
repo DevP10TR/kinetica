@@ -257,6 +257,11 @@ to drop_text(p:uint)
  t:text=mem.take(p)
  if t=="":give
 
+# `error("why")` in a program.
+to rt_fail_why(t:text)->int
+ why(t)
+ give 0
+
 to rt_error()->text
  p=uint(mem.get(mem.thread()+T_WHY,0))
  if p==0:give ""

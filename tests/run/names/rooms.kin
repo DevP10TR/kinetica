@@ -1,0 +1,26 @@
+use shapes
+
+const SIZE = [1, 2]
+
+thing Box
+    name: text
+
+thing Room
+    box: Box
+    inner: shapes.Box
+
+kind State
+    Empty
+    Full(n: int)
+
+to make_room(n: text) -> Room
+    give Room(box: Box(name: n), inner: shapes.Box(w: SIZE.len))
+
+to area(r: Room) -> int
+    give r.inner.area() + 1
+
+to room_state() -> State
+    give Full(3)
+
+to double(x: int) -> int
+    give x * 20

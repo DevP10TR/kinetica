@@ -100,6 +100,8 @@ start
 ## Several files
 - `use shapes` at the top of a file reads `shapes.kin` from the same folder. Then you can call its functions.
 - `use lib/shapes` reads it from the folder `lib`, `use ../shapes` from the folder above.
+- Two files may use the same names. A name means the one of its own file first; `shapes.area(x)` says which one you want.
+- A name that begins with `_`, like `to _step(n: int)`, belongs to its own file; no other file can use it.
 
 ## Functions for any type
 

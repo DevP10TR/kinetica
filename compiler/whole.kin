@@ -7,6 +7,7 @@ use typed
 use names
 use scope
 use collect
+use own
 use lines
 use calls
 
@@ -48,6 +49,7 @@ to check_all(start_env:Names,chunks:[Chunk])->Program
    n=name_of_chunk(c.text)
    if n!="":broken.push(n)
   else:items.push(r.item)
+ items=separate(mut p.env,items)
  p.out+=collect(mut p.env,items)
  each it in items
   match it
@@ -60,6 +62,7 @@ to check_all(start_env:Names,chunks:[Chunk])->Program
  p.out+=misuse(p.funs)
  # A broken function must not make its callers look wrong.
  if broken.len>0:p.out=p.out.filter(not (["E201","E216","E219","E227"].contains(it.code) and names_one(it.msg,broken)))
+ if p.env.own.len>0:p.out=p.out.map(p.env.shown_problem_names(it))
  give p
 
 to names_one(msg:text,names:[text])->flag:give names.any(msg.contains("`{it}`"))

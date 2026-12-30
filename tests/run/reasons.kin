@@ -1,0 +1,42 @@
+to age(t: text) -> int?
+    n = parse_int(t) ?? error("`{t}` is no age")
+    if n < 0: give error("an age is not below 0: {n}")
+    give n
+
+to both(a: text, b: text) -> int?
+    give age(a)? + (age(b) ?? error("second: {error()}"))
+
+to save(p: text) -> flag
+    write_file(p, "x")?
+    n = age("7")?
+    give n == 7 or error("odd")
+
+to pick(n: int) -> text?
+    give n > 0 ? "yes" : error("not above 0")
+
+start
+    each t in ["5", "x", "-3"]
+        if let n = age(t): say n
+        else: say error()
+    say both("1", "2"), both("1", "q"), error()
+    say save("no/where"), error()
+    say pick(1), pick(0), error()
+    j = bg age("zz")
+    say j.wait, error()
+    k = bg age("3")
+    say k.wait
+    chains()
+
+to word(m: {text: text}, k: text) -> text?
+    give m.get(k) ?? m.get("else")
+
+to chains()
+    m = {"a": "one"}
+    say word(m, "a") == "one" and word(m, "b") == none
+    m["else"] = "two"
+    say word(m, "b") == "two"
+    x = word(m, "b") ?? word(m, "a") ?? "three"
+    say x == "two"
+    xs = [parse_int("5"), none]
+    y = xs[1] ?? xs[0]
+    say y == 5

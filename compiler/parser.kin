@@ -395,11 +395,13 @@ to simple_type(mut p:Parser)->Type
   give Table(key:k,value:v)
  end=p.end_now()
  n=p.name("a type")
- # `shapes.Point` is the same as `Point`.
+ name=n.name
+ # `shapes.Point` is `Point` of that file.
  if p.sign_here(".")
   end=p.end_now()
   n=p.name("a type")
- give Plain(name:n.name,at:n.at,end:end)
+  name+="."+n.name
+ give Plain(name:name,at:n.at,end:end)
 
 # ---- statements ----
 

@@ -1,0 +1,28 @@
+use names/shapes
+use names/rooms
+
+to _help(x: int) -> int
+    give x + 1
+
+to flat(x: int) -> int
+    give -x
+
+kind State
+    On
+    Off(why: text)
+
+start
+    b = shapes.Box(w: 2, h: 3)
+    r = make_room("hall")
+    say shapes.area(b), rooms.area(r), b.area(), r.area()
+    say b, r, r.box
+    say _help(1), use_help(), flat(4)
+    say shapes.SIZE, rooms.SIZE, COLORS
+    s = State.Off("late")
+    match s
+        On: say "on"
+        Off(why): say why
+    say room_state(), room_state() == rooms.State.Full(3)
+    say parallel(shapes.double, [1, 2]), parallel(rooms.double, [1, 2])
+    f = shapes.double
+    say f(5), [1, 2].map(rooms.double(it))

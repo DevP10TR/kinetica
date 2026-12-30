@@ -35,6 +35,12 @@ thing Names
  texts:{text:Builtin}={}
  # The module of the library that has a function.
  library:{text:text}={}
+ # Names that several files define or that are private: what each file calls so (see `own.kin`).
+ own:{text:{int:text}}={}
+ # For every file the files that it uses, by the names they have there.
+ links:{int:{text:int}}={}
+ # What the files are called, by their numbers.
+ module_names:{int:text}={}
 
 # Things that exist in every program.
 const PRELUDE="thing DirEntry\n    name: text\n    is_dir: flag\n    size: int\nthing WebReply\n    status: int\n    text: text\nthing Solid\n    id: int\n"
@@ -119,7 +125,7 @@ to add_letters(t:Type,mut o:[text])
 to letters_of(env:Names,f:Function)->[text]
  o:[text]=[]
  each p in f.params:add_letters(p.of,mut o)
- give o.filter(not (env.things.contains(it) or env.kinds.contains(it)))
+ give o.filter(not (env.things.contains(it) or env.kinds.contains(it) or env.own.contains(it)))
 
 to tuple_name(v:[Ty])->text:give "({show_types(v)})"
 
@@ -151,11 +157,16 @@ to resolve(env:Names,t:Type,mut out:[Problem])->Ty
      else:p=p
     out.push(Problem(code:"E225",at:p,msg:"{key.show} cannot be a map key",hint:KEYS_ARE))
    give Map(key,env.resolve(v,mut out))
-  Plain(n,at,end)
-   if let x=plain_type(n):give x
+  Plain(written,at,end)
+   if let x=plain_type(written):give x
+   n=env.mine(written,at)
+   if let i=written.find("."):n=env.mine(env.mine_from(written[..i],written[i+1..],at),at)
    if env.things.contains(n):give Ty.Thing(n)
    if env.kinds.contains(n):give Ty.Kind(n)
    if let x=env.letters.get(n):give x
+   if let d=env.unclear(n,at)
+    out.push(d)
+    give Bad
    d=Problem(code:"E201",at:at,msg:"unknown type `{n}`")
    near=ALIAS.get(n)??closest(n,env.things.keys+env.kinds.keys+["int","uint","num","flag","text"])
    if near!="":d=d.repaired(at,end,near)

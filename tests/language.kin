@@ -307,7 +307,37 @@ test "functions are values and errors go up"
  r=run_in(d,["run","b.kin"])
  expect r.code!=0
  expect r.out=="no file\n7\n"
- expect r.err.starts_with("R13 b.kin:5:9 there is no value: nofile")
+ expect r.err.starts_with("R13 b.kin:5:9 nofile: ")
+ gone(d)
+
+test "names of several files and reasons are told exactly"
+ d=scratch("several")
+ put(d,"one.kin","thing Box(w:int)\nto twice(n:int)->int:give n*2\nto _own()->int:give 1\n")
+ put(d,"two.kin","thing Box(h:int)\nto twice(n:int)->int:give n*4\n")
+ cases=[
+  Case(error_:"E237 b.kin:5:6 `_own` is private to one",code:"say _own()"),
+  Case(error_:"E237 b.kin:5:10 `_own` is private to one",code:"say one._own()"),
+  Case(error_:"E238 b.kin:5:6 `twice` is in one and in two",code:"say twice(1)"),
+  Case(error_:"E238 b.kin:5:9 `Box` is in one and in two",code:"to f(b:Box):say b"),
+  Case(error_:"E204 b.kin:5:12 expected two.Box, got one.Box",code:"x:two.Box=one.Box(w:1)"),
+  Case(error_:"E204 b.kin:5:2 `error(...)` alone does nothing",code:"error(\"x\")"),
+  Case(error_:"E204 b.kin:5:8 `error(...)` is `none` or `false`, but int is needed here",code:"x:int=error(\"x\")"),
+  Case(error_:"R13 b.kin:5:7 too few",code:"give error(\"too few\")"),
+  Case(error_:"R13 b.kin:5:6 no number",code:"say parse_int(\"x\") ?? error(\"no number\")"),
+  Case(error_:"R13 b.kin:5:2 no/x/y: ",code:"write_file(\"no/x/y\",\"\")?")
+ ]
+ each x in cases
+  put(d,"b.kin","use one\nuse two\n\nstart\n {x.code}\n")
+  got=all_of(run_in(d,["run","b.kin"])).lines.first??""
+  expect got.starts_with(x.error_)
+ # The program itself has its own name first, and the same name twice in one file is refused.
+ put(d,"b.kin","use one\nto twice(n:int)->int:give n*3\nstart:say twice(1),one.twice(1)\n")
+ expect run_in(d,["run","b.kin"]).out=="3 2\n"
+ # A module of the library keeps its function when the program has one of the same name.
+ put(d,"b.kin","use lists\nto flat(n:int)->int:give -n\nstart:say flat(4),lists.flat([[1],[2]]),[[3]].flat\n")
+ expect run_in(d,["run","b.kin"]).out=="-4 [1, 2] [3]\n"
+ put(d,"b.kin","use one\nto a():say 1\nto a():say 2\nstart:a()\n")
+ expect all_of(run_in(d,["run","b.kin"])).starts_with("E202 b.kin:3:4")
  gone(d)
 
 test "the short notation works"

@@ -341,7 +341,10 @@ const B_WITH=72
 const B_WITH_T=80
 const B_RUN=88
 const B_NEXT=96
-const BG_SIZE=104
+# Why it failed, for `error()` of the one who waits: the letters and how many.
+const B_WHY=104
+const B_WHY_N=112
+const BG_SIZE=120
 
 # The lock, what wakes a thread, the first and the last task that waits for one, and how many
 # threads have nothing to do. Starting one is slow, so they stay.
@@ -388,6 +391,8 @@ to task_thread(x:uint)->int
 
 to run_task(b:uint)
  mem.put(mem.thread(),T_RUN,mem.get(b,B_RUN))
+ # The reason of the task before is not of this one.
+ if rt_error()!="":why("")
  c=uint(mem.get(b,B_WITH))
  mem.call(uint(mem.get(b,B_FUN)),c,int(b+B_VALUE),0)
  rt_release(c,mem.get(b,B_WITH_T))
@@ -397,6 +402,12 @@ to run_task(b:uint)
   freeze_all(uint(mem.get(b,B_VALUE)),ret,mut s)
   mem.put(b,B_SAVED,int(s.p))
   mem.put(b,B_SAVED_N,s.n)
+ reason=rt_error()
+ if reason!=""
+  s=buffer()
+  s.put_text(reason)
+  mem.put(b,B_WHY,int(s.p))
+  mem.put(b,B_WHY_N,s.n)
  # This thread is free from here on; whoever waits often has the next task at once.
  lock(S_IDLE)
  share(S_IDLE_N,shared_at(S_IDLE_N)+1)
@@ -414,6 +425,7 @@ to forget_task(b:uint)
  mem.put(b,B_HOLD,n)
  ReleaseSRWLockExclusive(b)
  if n>0:give
+ if mem.get(b,B_WHY)!=0:mem.free(uint(mem.get(b,B_WHY)))
  if mem.get(b,B_SAVED)!=0
   s=Buffer(p:uint(mem.get(b,B_SAVED)),n:mem.get(b,B_SAVED_N),most:0)
   thaw(s)
@@ -440,6 +452,7 @@ to rt_task_join(p:uint)
  AcquireSRWLockExclusive(b)
  while mem.get(b,B_DONE)==0:SleepConditionVariableSRW(b+BG_WAKE,b,0xffffffff,0)
  ReleaseSRWLockExclusive(b)
+ if mem.get(b,B_WHY)!=0:why(piece(uint(mem.get(b,B_WHY)),mem.get(b,B_WHY_N)))
 
 to rt_task_wait(p:uint)->int
  rt_task_join(p)
@@ -452,4 +465,4 @@ to rt_task_wait(p:uint)->int
 # `f()?` outside of a function that can give `none`.
 to rt_none_failed(pos:int)
  t=rt_error()
- mem.fail("R13",pos,t==""?"there is no value":"there is no value: {t}")
+ mem.fail("R13",pos,t==""?"there is no value":t)

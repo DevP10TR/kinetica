@@ -1,0 +1,119 @@
+# Names that belong to one file. When several files of a program define the same name, or when it
+# begins with `_`, each of them gets a name of its own inside of the compiler: `area` in file 3 is
+# `area·3` there. Every other name keeps its place in the one table that all files share.
+use tokens
+use tree
+use types
+use names
+
+const MARK="\u{b7}"
+
+to file_of(at:int)->int:give at>>52
+
+to is_private(n:text)->flag:give n.len>1 and n[..1]=="_"
+
+# The same text with the names as the program writes them.
+to shown_names(s:text)->text:give s.contains(MARK)?s.replace_all(r"·\d+",""):s
+
+to shown_problem_names(env:Names,d:Problem)->Problem
+ x=d
+ x.msg=shown_names(env.told_apart(d.msg))
+ x.hint=shown_names(d.hint)
+ x.cause=shown_names(d.cause)
+ x.label=shown_names(d.label)
+ each i in 0..x.fix.len:x.fix[i].text=shown_names(x.fix[i].text)
+ give x
+
+# `expected Box, got Box` helps nobody: two of the same name are told with their files.
+to told_apart(env:Names,s:text)->text
+ if not s.contains(MARK):give s
+ v=s.find_all(r"\w+·\d+").unique
+ o=s
+ each x in v
+  n=x[..x.find(MARK)??0]
+  if v.count(it.starts_with(n+MARK))>1:o=o.replace(x,"{env.module_names.get(parse_int(x[n.len+1..])??0)??"program"}.{n}")
+ give o
+
+to name_and_place(it_:Item)->(text,int)
+ match it_
+  IsFunction(f):give f.name,f.at
+  IsThing(r):give r.name,r.at
+  IsKind(name,at,cases):give name,at
+  IsConst(name,at,e):give name,at
+  else:give "",0
+
+to with_name(it_:Item,n:text)->Item
+ match it_
+  IsFunction(f)
+   x=f
+   x.name=n
+   give IsFunction(x)
+  IsThing(r)
+   x=r
+   x.name=n
+   give IsThing(x)
+  IsKind(name,at,cases):give IsKind(n,at,cases)
+  IsConst(name,at,e):give IsConst(n,at,e)
+  else:give it_
+
+# Gives the names that need it a name for each file.
+to separate(mut env:Names,items:[Item])->[Item]
+ several=false
+ each x in items
+  n,at=name_and_place(x)
+  if file_of(at)>0:several=true
+ if not several:give items
+ by:{text:{int:text}}={}
+ each x in items
+  n,at=name_and_place(x)
+  # Tests are not called by anybody.
+  if n=="" or n.starts_with("test "):continue
+  m=by.get(n)??{}
+  i=file_of(at)
+  # The program itself begins with its own `main`.
+  m[i]=n=="main" and i==0?n:"{n}{MARK}{i}"
+  by[n]=m
+ each n,m in by:if m.len>1 or is_private(n):env.own[n]=m
+ if env.own.len==0:give items
+ give items.map(to(x) with_name(x,env.name_there(x)))
+
+to name_there(env:Names,x:Item)->text
+ n,at=name_and_place(x)
+ if let m=env.own.get(n):give m.get(file_of(at))??n
+ give n
+
+# What the name `n` at this place means, for every file that may mean it: the file itself, then
+# the files that it uses, then all others. More than one when it is not clear.
+to meanings(env:Names,n:text,at:int)->[text]
+ if env.own.len==0:give [n]
+ m:{int:text}={}
+ if let x=env.own.get(n):m=x
+ else:give [n]
+ i=file_of(at)
+ if let x=m.get(i):give [x]
+ if is_private(n):give []
+ near:[text]=[]
+ each name,file in env.links.get(i)??{}:if let x=m.get(file):if not near.contains(x):near.push(x)
+ give near.empty?m.values:near
+
+# The name inside of the compiler; a name that is not clear or not to be seen stays as it is.
+to mine(env:Names,n:text,at:int)->text
+ if env.own.len==0:give n
+ v=env.meanings(n,at)
+ give v.len==1?v[0]:n
+
+# `shapes.area`: the name in just that file.
+to mine_from(env:Names,module_:text,n:text,at:int)->text
+ if let m=env.own.get(n):if let i=(env.links.get(file_of(at))??{}).get(module_):if let x=m.get(i):if i==file_of(at) or not is_private(n):give x
+ give n
+
+# Why a name that some file defines means nothing here.
+to unclear(env:Names,n:text,at:int)->Problem?
+ m=env.own.get(n)?
+ files=m.keys
+ files.sort()
+ where_=files.map(env.module_names.get(it)??"the program")
+ if is_private(n)
+  give Problem(code:"E237",at:at,msg:"`{n}` is private to {where_.join(" and ")}",hint:"a name that begins with `_` is only for its own file; call it without the `_` to share it")
+ d=Problem(code:"E238",at:at,msg:"`{n}` is in {where_.join(" and in ")}",hint:"say which one: `{where_[0]}.{n}`")
+ give d

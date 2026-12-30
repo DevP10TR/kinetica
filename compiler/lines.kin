@@ -91,6 +91,12 @@ to give_line(mut c:Check,e:Expr?,at:int,mut v:[TS])
   if gives!=Nothing
    v.push(Return(c.want(x,gives)))
    give
+  # In `start` the program stops with the reason.
+  if c.is_top:if let why=c.reason_in(x)
+   v.push(Do(c.no_value_because(why,Flag,x.at)))
+   v.push(Do(te(Rt("none_failed",[te(KInt(x.at),Int,x.at)]),Nothing,x.at)))
+   v.push(Return(none))
+   give
   t=c.value(x)
   if t.ty!=Bad:c.err("E204",x.at,"`{c.name}` returns nothing, got {t.ty.show}","add `-> {t.ty.show}` to the function")
  else if gives!=Nothing and gives!=Bad:c.err("E204",at,"expected {gives.show} after `give`")
@@ -355,11 +361,11 @@ to case_test(mut c:Check,me:TE,kind_name:text,s:Span,many:flag,mut seen:{text:fl
     n=x
     given=v
    Field(b,x,x_at)
-    if b.name_in==kind_name
+    if c.kind_before(b)==kind_name
      n=x
      n_at=x_at
    Method(b,x,x_at,v)
-    if b.name_in==kind_name
+    if c.kind_before(b)==kind_name
      n=x
      n_at=x_at
      given=v

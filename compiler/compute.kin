@@ -682,7 +682,7 @@ to compute_two(mut l:Low,op:text,a:TE,b:TE,e:TE)->Val
   give borrowed(out)
  if op=="??"
   match a.k
-   Inline(n,v):if n=="map_get":give l.look_up(v[0],v[1],b,e.ty)
+   Inline(n,v):if n=="map_get" and e.ty!=a.ty:give l.look_up(v[0],v[1],b,e.ty)
    else:heap=heap
   out=l.new_reg(k)
   v=l.compute(a)
@@ -691,7 +691,11 @@ to compute_two(mut l:Low,op:text,a:TE,b:TE,e:TE)->Val
   end=l.open_block
   l.branch(v.r,yes,no)
   l.cur=yes
-  l.emit(IMov(out,l.unwrap(v,a.ty)))
+  # `find(x) ?? find(y)` may still be `none`.
+  if e.ty==a.ty
+   if not v.own:l.retain(v.r,a.ty)
+   l.emit(IMov(out,v.r))
+  else:l.emit(IMov(out,l.unwrap(v,a.ty)))
   l.jump(end)
   l.cur=no
   l.emit(IMov(out,l.own(b)))

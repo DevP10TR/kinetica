@@ -1,0 +1,18 @@
+const SIZE = 10
+const COLORS = ["red"]
+
+thing Box
+    w: int
+    h: int = SIZE
+
+to area(b: Box) -> int
+    give _help(b.w * b.h)
+
+to _help(x: int) -> int
+    give x * 100
+
+to use_help() -> int
+    give _help(1)
+
+to double(x: int) -> int
+    give x * 2

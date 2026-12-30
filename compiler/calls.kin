@@ -155,7 +155,7 @@ to lifted(mut c:Check,body:[TS])->[TS]
 to with_it(c:Check,e:Expr)->Expr?
  match e.k
   Lambda:give none
-  else:if c.env.fns.contains("it") or not c.has_it(e):give none
+  else:if c.env.fns.contains(c.env.mine("it",e.at)) or not c.has_it(e):give none
  # A variable of the program keeps its name; the `it` of an outer function gives way.
  if let t=c.find_name("it",0)
   i=t.id_in
@@ -163,12 +163,12 @@ to with_it(c:Check,e:Expr)->Expr?
  give Expr(k:Lambda([Naming(name:"it",at:e.at)],e),at:e.at,end:e.end)
 
 # Whether parameter `i` of a function takes a function.
-to takes_fn(c:Check,n:text,i:int)->flag
- if let s=c.env.fns.get(n):if i<s.params.len:give s.params[i].ty.is_fn
+to takes_fn(c:Check,n:text,i:int,at:int)->flag
+ if let s=c.env.fns.get(c.env.mine(n,at)):if i<s.params.len:give s.params[i].ty.is_fn
  give false
 
-to args_have_it(c:Check,n:text,given:[Arg],first:int)->flag
- each i in 0..given.len:if not c.takes_fn(n,i+first) and c.has_it(given[i].e):give true
+to args_have_it(c:Check,n:text,given:[Arg],first:int,at:int)->flag
+ each i in 0..given.len:if not c.takes_fn(n,i+first,at) and c.has_it(given[i].e):give true
  give false
 
 # Whether `it` is meant for this function, and not for one deeper in it.
@@ -196,14 +196,15 @@ to has_it(c:Check,e:Expr)->flag
    if c.has_it(f):give true
    each a in given:if c.has_it(a.e):give true
   Lambda(v,b):give v.empty and c.has_it(b)
-  Call(n,given):give c.args_have_it(n,given,0)
-  Method(b,n,at,given):give c.has_it(b) or not EACH.contains(n) and c.args_have_it(n,given,1)
+  Call(n,given):give c.args_have_it(n,given,0,e.at)
+  Method(b,n,at,given):give c.has_it(b) or not EACH.contains(n) and c.args_have_it(n,given,1,at)
  give false
 
 # ---- calls by name ----
 
-to call(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?)->TE
+to call(mut c:Check,written:text,given:[Arg],e:Expr,expect:Ty?)->TE
  at=e.at
+ n=c.env.mine(written,at)
  ready=c.ready
  c.ready=none
  if let fs=c.env.things.get(n):give c.make_thing(n,fs,given,at)
@@ -216,13 +217,20 @@ to call(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?)->TE
       Fn(ps,r):give te(Inline("bg",[f]),Task(r),at)
       else:give bad(at)
    else:at=e.at
- if let f=c.find_name(n,at)
+ if let f=c.find_name(written,at)
   match f.ty
    Fn(ps,r):give te(CallPtr(f,c.call_args(n,ps,given,at)),r,at)
    else:at=at
  mine=c.env.fns.contains(n)
  builtin=c.env.known(n)
  if not mine and not builtin and not c.env.builtins.contains(n):if let w=c.which_case(n,at,"",expect):give c.make_case(w,given,at)
+ if let why=c.reason_in(e)
+  if let t=expect:if t.is_opt or t==Flag:give c.no_value_because(why,t,at)
+  c.value(why)
+  if let t=expect
+   if t!=Bad:c.err("E204",at,"`error(...)` is `none` or `false`, but {t.show} is needed here","make the function `-> {t.show}?`")
+  else:c.err("E204",at,"`error(...)` alone does nothing","write `give error(...)`, or `x ?? error(...)`")
+  give bad(at)
  if builtin
   each a in given
    if a.name!=""
@@ -516,6 +524,7 @@ to convert(mut c:Check,n:text,t:TE,at:int)->TE
 to parallel_value(mut c:Check,given:[Arg],e:Expr)->TE
  at=e.at
  f=""
+ module_=""
  a_value=false
  if given.len>1
   match given[0].e.k
@@ -525,13 +534,17 @@ to parallel_value(mut c:Check,given:[Arg],e:Expr)->TE
    Lambda,Apply,Call,Index,Method:a_value=given.len==2
    Field(b,n,n_at)
     m=b.name_in
-    if m!="" and c.env.modules.contains(m):f=n
+    if m!="" and c.env.modules.contains(m)
+     f=n
+     module_=m
    else:f=""
  if a_value:give c.parallel_with(given,at)
  if f==""
   c.err("E227",at,"`parallel` needs a function name and a list",PARALLEL_USE)
   give bad(at)
  f_at=given[0].e.at
+ if module_!="":f=c.env.mine_from(module_,f,f_at)
+ f=c.env.mine(f,f_at)
  if let sig=c.env.fns.get(f)
   if c.env.any.contains(f)
    c.err("E235",f_at,"`{f}` is for any type; `parallel` needs a function with exact types")

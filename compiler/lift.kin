@@ -25,6 +25,7 @@ to simple(e:TE)->flag
 
 to no_value(l:Lift,at:int)->TS
  if l.gives.is_opt:give Return(te(KNone,l.gives,at))
+ if l.gives==Flag:give Return(te(KFlag(false),Flag,at))
  give Do(te(Rt("none_failed",[te(KInt(at),Int,at)]),Nothing,at))
 
 # A hidden variable. In a loop it may still have the value of the round before.
