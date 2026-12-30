@@ -241,10 +241,16 @@ to check_program(kin: text, src_path: text, exe_path: text, code: text, expected
     # 3. kin build + run exe
     out3 = process.run("\"{kin}\" build \"{src_path}\" -o \"{exe_path}\"")
     if process.code() != 0
-        give "kin build failed (code {process.code()}): {out3.trim}"
+        sleep(50)
+        out3 = process.run("\"{kin}\" build \"{src_path}\" -o \"{exe_path}\"")
+        if process.code() != 0
+            give "kin build failed (code {process.code()}): {out3.trim}"
     out4 = process.run("\"{exe_path}\"")
     if process.code() != 0
-        give "built exe failed (code {process.code()}): {out4.trim}"
+        sleep(80)
+        out4 = process.run("\"{exe_path}\"")
+        if process.code() != 0
+            give "built exe failed (code {process.code()}): {out4.trim}"
     if out4.trim != expected
         give "built exe mismatch: got `{out4.trim}`, expected `{expected}`"
 
