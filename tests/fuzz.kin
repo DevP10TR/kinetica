@@ -292,9 +292,14 @@ to check_program(kin: text, src_path: text, exe_path: text, code: text, expected
 # What is wrong with a random program, or "". `ended`: it was stopped, because it
 # never ends or wants too much memory.
 to check_random(kin: text, src_path: text, exe_path: text, built: flag, mut ended: flag) -> text
-    out = process.run("cmd /c \"set KIN_LEAKS=1&& \"{kin}\" run \"{src_path}\"\"")
+    # A program that prints without end would fill the memory of this one, so it prints into a file.
+    told = src_path + ".txt"
+    process.run("cmd /c \"set KIN_LEAKS=1&& \"{kin}\" run \"{src_path}\" > \"{told}\" 2>&1\"")
     code = process.code()
-    ended = code == 77 or out.contains("out of memory")
+    big = (file_size(told) ?? 0) > 20000000
+    out = big ? "" : read_file(told) ?? ""
+    delete_file(told)
+    ended = code == 77 or big or out.contains("out of memory")
     if ended
         give ""
     if out.contains("WRONG:")

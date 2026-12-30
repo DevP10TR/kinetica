@@ -11,23 +11,17 @@
   <b><a href="https://github.com/DevP10TR/kinetica/releases">Download</a></b> ·
   <a href="docs/pages/01_start.md">Guide</a> ·
   <a href="examples">Examples</a> ·
+  <a href="#speed">Speed</a> ·
   <a href="#community">Community</a> ·
   <a href="CONTRIBUTING.md">Help with it</a>
 </p>
 
-Terminal tools, apps, websites, drawings and 3D worlds, from one file.
-
-> [!WARNING]
-> **This is a demo, not a finished language.** It is an early version, for Windows x86-64 only. The words of the language stay as they are from version 0.9 on, but there will be bugs. Please do not use it for anything important.
->
-> This project is not connected with Kinetica, the database company.
+<p align="center">Terminal tools, apps, websites, drawings and 3D worlds. One file, nothing to set up.</p>
 
 ```kin
 to grade(points: int) -> text
-    if points > 90
-        give "great"
-    else
-        give "good"
+    if points > 90: give "great"
+    give "good"
 
 start
     results = {"Ann": 96, "Bo": 72}
@@ -35,77 +29,43 @@ start
         say "{name}: {grade(points)}"
 ```
 
-## What is in it
+> [!NOTE]
+> **An early version, for Windows x86-64 only.** The words of the language stay as they are from version 0.9 on, but there will be bugs, so please do not use it for anything important yet. Not connected with Kinetica, the database company.
 
-- **One file.** `kin.exe` holds the compiler, the shell, the library, the guide and an editor.
-- **Machine code.** Programs become a standalone `.exe`. In our small tests they run about as fast as C++ and Rust.
-- **Errors with the repair.** An error has a line and a reason, and often a fix that `kin fix F1` puts in.
-- **Two ways to write.** `kin nice` makes a program easy to read, `kin short` gives it the fewest tokens for an AI model.
-- **Written in itself.** The [compiler](compiler/README.md), from text to register code, is written in Kinetica.
+## Why Kinetica
 
-Five modes, with the same few words everywhere:
-
-| Mode | For |
+| | |
 |---|---|
-| `shell` | terminal programs and scripts |
-| `kui` | apps in the terminal or in a window |
-| `web` | websites and APIs, without HTML |
-| `draw` | graphics, icons and windows |
-| `world` | 3D |
+| **One file** | `kin.exe` holds the compiler, the shell, the library, the guide and an editor. |
+| **Fast** | Programs become machine code in a standalone `.exe`, about as fast as C++ and Rust or faster in our [small tests](#speed). |
+| **Safe by default** | No pointers, no null, no wrapped numbers. Lists are checked, memory is freed at once, without a garbage collector. |
+| **Errors with the repair** | A line, a reason, and often a fix that `kin fix F1` puts in. |
+| **Made for AI models** | A guide of 2 KB in `AGENTS.md`, `kin learn "TASK"` for the rest, and `kin short` for the fewest tokens. |
+| **Written in itself** | About 95% of this repository is Kinetica: [compiler](compiler/README.md), [library](library/README.md), [commands](commands/README.md). |
 
-![A 3D scene with solids, light and shadows](docs/pictures/world.png)
+## What you can make
 
-*3D: [examples/planets.kin](examples/planets.kin)*
+<table>
+<tr>
+<td width="50%"><img src="docs/pictures/world.png" alt="A 3D scene with solids, light and shadows"><br><b>3D</b>: <a href="examples/planets.kin">planets.kin</a></td>
+<td width="50%"><img src="docs/pictures/editor.png" alt="The editor with a Kinetica program"><br><b>Apps</b>: the editor, <code>kin code</code> (an early draft)</td>
+</tr>
+</table>
 
-![A form with fields, switches, a slider and buttons](docs/pictures/parts.png)
+The same few words work everywhere: `shell` for terminal programs and scripts, `kui` for apps in the terminal or in a window, `web` for websites and APIs without HTML, `draw` for graphics and icons, `world` for 3D.
 
-*Ready parts for apps: [examples/parts.kin](examples/parts.kin)*
-
-![The editor with a Kinetica program](docs/pictures/editor.png)
-
-*The editor, `kin code`. It is an early draft.*
-
-Larger programs, each in one file: [chess against the computer](examples/chess.kin), [a spreadsheet with formulas](examples/sheet.kin) and [a board of tasks with accounts and a database](examples/board.kin).
-
-## Errors with the repair
-
-```text
-$ kin check shop.kin
-E216 shop.kin:5:15 unknown name `totl`
-  fix F1: total
-
-$ kin fix F1 shop.kin
-OK
-```
+Larger programs, each in one file: [chess against the computer](examples/chess.kin), [a spreadsheet with formulas](examples/sheet.kin), [a board of tasks with accounts and a database](examples/board.kin).
 
 ## Get it
 
-Download the zip from [Releases](https://github.com/DevP10TR/kinetica/releases), unpack it and open `kin.exe`. It needs nothing else. The file is not signed yet, so Windows may warn at the first start.
+Download the zip from [Releases](https://github.com/DevP10TR/kinetica/releases), unpack it and open `kin.exe`. The file is not signed yet, so Windows may warn at the first start.
 
 ```text
-kin.exe run examples/guess.kin
-kin.exe doc
-kin.exe install
+kin.exe run examples/guess.kin     run a program
+kin.exe build examples/guess.kin   make a program that needs nothing else
+kin.exe doc                        the documentation
+kin.exe install                    the command `kin` everywhere, icons and the terminal
 ```
-
-## Build it yourself
-
-Needs Rust (MSVC) and LLVM 23.1.7 for Windows unpacked in `third_party/llvm`; without LLVM everything but `kin build` works.
-
-```text
-cargo build --release
-target/release/kin.exe run tests/all.kin
-```
-
-Then:
-
-```text
-target/release/kin.exe run examples/guess.kin
-target/release/kin.exe run examples/planets.kin
-target/release/kin.exe doc
-```
-
-Learn it from the [guide](docs/pages/01_start.md), or look into the [examples](examples).
 
 <details>
 <summary>All commands</summary>
@@ -136,46 +96,82 @@ kin doc                  the documentation, a website written in Kinetica (docs/
 
 </details>
 
+## Errors with the repair
+
+```text
+$ kin check shop.kin
+E216 shop.kin:5:15 unknown name `totl`
+  fix F1: total
+
+$ kin fix F1 shop.kin
+OK
+```
+
+## New in 0.12.0
+
+- **Large programs:** every file has names of its own, `_name` is private, and errors carry a reason: `x ?? error("why")`.
+- **Full types:** sets `{T}`, several values as one `(int, text)`, things and kinds for any type such as `Stack(int)`, and almost any value as the key of a map.
+- **Faster:** counting in maps by about 40%, nested lists by about 25%, JSON by about 10%.
+
 ## Speed
 
-Best of 5 runs in ms, on one core of one computer; the programs are in `bench`. C++ is clang 23 `-O3 -std=c++20`, "native" adds `-march=native`; Rust is 1.99 `opt-level=3`.
+![The speed of Kinetica 0.9, 0.10, 0.11 and 0.12 in nine small programs](docs/pictures/speed.png)
+
+Every row has its own scale. `fib`, `sieve` and `matmul` stayed about the same since 0.9. [All numbers](bench/VERSIONS.md).
+
+<details>
+<summary>Beside C++ and Rust</summary>
+
+Best of 5 runs in ms. C++ is clang 23 `-O3 -std=c++20`, "native" adds `-march=native`; Rust is 1.99 `opt-level=3`.
 
 | program | C++ | C++ native | Rust | `kin build` | `kin run` |
 |---|---|---|---|---|---|
-| sieve | 74 | 78 | 74 | 72 | 83 |
-| nbody | 200 | 190 | 178 | 189 | 205 |
-| fib | 490 | 493 | 488 | 281 | 364 |
-| matmul | 84 | 47 | 89 | 46 | 286 |
-| text | 31 | 33 | 22 | 24 | 24 |
-| map | 140 | 132 | 95 | 92 | 98 |
+| sieve | 74 | 76 | 75 | **69** | 85 |
+| nbody | 197 | 187 | 176 | **129** | 201 |
+| fib | 484 | 482 | 473 | **271** | 353 |
+| matmul | 82 | 48 | 90 | **44** | 287 |
+| text | 32 | 32 | 22 | **15** | 18 |
+| map | 150 | 160 | 98 | **44** | 55 |
 
-How to read it: Kinetica checks integer overflow and list indexes in all of them. `fib` wins because the compiler copies a recursive function into itself a few times. `matmul` wins over the plain builds because every program also contains a version for processors with AVX2; C++ with `-march=native` is as fast. `map` uses each language's standard hash map; special libraries for C++ and Rust are faster than those. Small programs like these do not show that every program will be faster.
+`fib` wins because the compiler copies a recursive function into itself a few times. `matmul` wins over the plain builds because every program also contains a version for processors with AVX2. `map` uses the standard hash map of each language; special libraries for C++ and Rust are faster than those. Small programs like these do not show that every program will be faster.
 
-`parallel(f, xs)` uses all cores: `bench/cores.kin` needs 464 ms on one core and 24 ms on 24 threads.
+</details>
+
+`parallel(f, xs)` uses all cores.
 
 ## How it works
 
-words → tree → types and errors → register code (reference counts, loop optimization) → machine code by Cranelift (for `run` and the shell) or LLVM (for `build`).
+```mermaid
+flowchart LR
+    A[words] --> B[tree] --> C[types and errors] --> D[register code]
+    D -->|kin run| E[Cranelift]
+    D -->|kin build| F[LLVM] --> G[linker] --> H[.exe]
+```
 
-Everything up to the machine code is written in Kinetica, in [compiler](compiler/README.md), and compiles itself. So is everything that the command `kin` does, the shell and the debugger for editors, in [commands](commands/README.md), and the library that programs run on, in [library](library/README.md): memory, lists, texts, threads, windows, 3D, and the linker that writes `.exe` files. Only Cranelift, LLVM and about 600 lines of Rust around them are not.
+All but the two boxes Cranelift and LLVM, and about 600 lines of Rust around them, is written in Kinetica and compiles itself. Assignment copies: inside, values are shared and copied only when one of them changes. So memory is freed exactly, without pauses and without cycles.
 
-- Assignment copies. Inside, values are shared and copied only when one of them changes, so memory is freed exactly, without a garbage collector and without cycles.
-- The linker is a part of the commands, so building needs no other program or SDK, and what comes out has no code but that of Kinetica and yours.
+<details>
+<summary>Build it yourself</summary>
+
+Needs Rust (MSVC) and LLVM 23.1.7 for Windows unpacked in `third_party/llvm`; without LLVM everything but `kin build` works.
+
+```text
+cargo build --release
+target/release/kin.exe run tests/all.kin
+```
+
+</details>
 
 ## VS Code
 
-`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Its source is in [editors/vscode](editors/vscode). Other editors can use `kin check FILE --editor` and `kin debug-server` (Debug Adapter Protocol).
+`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Other editors can use `kin check FILE --editor` and `kin debug-server` (Debug Adapter Protocol).
 
 ## What is missing
-
-Until these are done, this stays a demo:
 
 - a signed `kin.exe`
 - Linux and macOS
 - programs that run for weeks, tested under load, and a security review of `web`
 - a finished editor
-
-A `mut` list inside a list is checked on every access, so nested lists are slower than flat ones.
 
 ## Community
 

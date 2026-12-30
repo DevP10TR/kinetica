@@ -10,4 +10,5 @@ bench/*.cpp
 bench/*.rs
 bench/baseline_*.json
 bench/blood/
+bench/BLOOD.md
 terminal/*.ps1

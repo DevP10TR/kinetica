@@ -1,0 +1,48 @@
+# The picture docs/pictures/speed.png in the README: how fast programs are in every version,
+# from bench/VERSIONS.md.
+
+const BACK="#0e0f13"
+const PANEL="#17181d"
+const EDGE="#2a2c34"
+const PALE="#9ca3af"
+const VERSIONS=["0.9","0.10","0.11","0.12"]
+const COLORS=["#374151","#4b5563","#1e5fbf","#3b82f6"]
+
+thing Row(name:text,ms:[num])
+
+const ROWS=[
+ Row(name:"JSON",ms:[260.9,33.57,9.6,8.35]),
+ Row(name:"counting words",ms:[5.58,3.36,1.52,0.9]),
+ Row(name:"sorting",ms:[20.4,14.0,7.0,7.1]),
+ Row(name:"search in a text",ms:[2.96,13.79,1.09,1.07]),
+ Row(name:"particles",ms:[28.23,30.62,13.83,13.33]),
+ Row(name:"maps",ms:[90.35,71.81,49.01,42.86]),
+ Row(name:"short texts",ms:[22.4,17.27,15.44,15.24]),
+ Row(name:"n-body",ms:[188.1,188.0,128.6,128.5]),
+ Row(name:"nested lists",ms:[7.04,7.09,7.1,5.32]),
+]
+
+to shown(x:num)->text:give x<100.0?(x<10.0?"{x:.2}":"{x:.1}"):"{x:.0}"
+
+start
+ high=150+ROWS.len*62+24
+ draw.canvas(1280,high,1)
+ draw.clear(BACK)
+ draw.round(24,24,1232,num(high)-48.0,18,EDGE)
+ draw.round(25.5,25.5,1229,num(high)-51.0,17,PANEL)
+ draw.text(60,46,"Speed of the versions",26,"bold white")
+ draw.text(60,84,"Time in ms, less is better",17,PALE)
+ each i in 0..VERSIONS.len
+  x=760.0+num(i)*115.0
+  draw.round(x,58,16,16,4,COLORS[i])
+  draw.text(x+24.0,55,VERSIONS[i],18,"#e5e7eb")
+ y=132.0
+ each r in ROWS
+  # Every row has its own scale: its slowest version is full.
+  most=r.ms.max()??1.0
+  draw.text(60,y+13.0,r.name,19,"#e5e7eb")
+  each i in 0..r.ms.len:draw.round(250,y+num(i)*12.0,max(700.0*r.ms[i]/most,6.0),9,3,COLORS[i])
+  draw.text(980,y+12.0,"{shown(r.ms[0])}  to  {shown(r.ms[3])}",18,PALE)
+  draw.text(1150,y+8.0,"{r.ms[0]/r.ms[3]:.1}x",24,"bold white")
+  y+=62.0
+ say draw.save("docs/pictures/speed.png")
