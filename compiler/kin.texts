@@ -60,7 +60,7 @@ session session 2576
 hot hot 81357
 editor editor 50946
 site site 13414
-book book 140173
+book book 140495
 icon icon 14257
 version version 6
 
@@ -12928,7 +12928,7 @@ kin run hello.kin
 | `kin live hello.kin` | checks again every time you save |
 | `kin into shop` | puts Kinetica into the folder `shop`: `AGENTS.md` for AI models and the language itself in `.kin`. Without a name: into this folder |
 | `kin install` | the command `kin`, icons for `.kin` and `.kinx`, a double click and the terminal; `kin install off` undoes it |
-| `kin update` | the newest version from GitHub, checked by its sum; `kin update back` returns to the one before |
+| `kin update` | the newest version from GitHub, checked by its sum; `kin update back` returns to the one before. An installed Kinetica looks once a day by itself when you open its shell, and the next window has the new version; `kin update off` stops that, `kin update on` begins it again |
 | `kin learn "a todo list"` | shows how to write what you describe |
 | `kin explain E204` | says more about one error |
 
@@ -14435,7 +14435,7 @@ start
 
 ## Not promised
 - Nobody outside has examined Kinetica yet. Do not build a bank with it.
-- An update is compared with a sum that lies next to it. That finds broken files, not a stolen account.
+- An update is compared with a sum that lies next to it. That finds broken files, not a stolen account. An installed Kinetica updates by itself; `kin update off` stops that. GitHub gets only the question for the list of releases, nothing about you.
 - An endless loop is not stopped, and a program may use all the memory there is.
 === /python
 # Coming from Python

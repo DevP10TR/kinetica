@@ -1,7 +1,14 @@
 # `kin update`: the newest release from GitHub in the place of this program. `kin update back`
-# returns to the one before. Nothing asks the internet before a person writes this command.
+# returns to the one before.
+#
+# An installed Kinetica also looks once a day by itself, when a person opens the shell. A process
+# without a window downloads and checks the new program; the next shell that opens puts it in its
+# place, so nothing changes under work that goes on. `kin update off` ends that. GitHub learns
+# nothing but that somebody asked for the list of releases.
 use setup
+use session
 
+const DAY_SECONDS=86400
 const RELEASES="https://api.github.com/repos/DevP10TR/Kinetica/releases?per_page=20"
 const RELEASE_FILES="https://github.com/DevP10TR/Kinetica/releases/download"
 
@@ -38,9 +45,91 @@ to version_of(exe:text)->text
  out=process.run("\"{exe}\" version").trim
  give process.code()==0 and out.starts_with("kin ")?out[4..]:""
 
+# Three lines next to the program: "off" or "", when it last looked, a version that was sent back.
+to update_notes(dir:text)->[text]
+ v=(read_file(join_path(dir,"update.txt"))??"").lines
+ while v.len<3:v.push("")
+ give v
+
+to note_update(dir:text,i:int,t:text)->text
+ v=update_notes(dir)
+ v[i]=t
+ give write_new(join_path(dir,"update.txt"),v.join("\n")+"\n")
+
+# The folder of the installed Kinetica if this is its program. Copies in projects and elsewhere
+# keep their version.
+to updates_here()->text?
+ p=setup_place()
+ if (p.test or is_installed()) and same_place(parent_dir(program_path()),p.dir):give p.dir
+ give none
+
+# What a person sees when the shell opens: a new version that is in its place now, or "".
+to update_at_start(version:text)->text
+ dir=updates_here()??""
+ if dir=="":give ""
+ notes=update_notes(dir)
+ if notes[0]=="off":give ""
+ next=join_path(dir,"kin-next.exe")
+ if is_there(next)
+  # Only one of two shells that open now gets the file.
+  part=join_path(dir,"kin-{GetCurrentProcessId()}.exe")
+  delete_file(part)
+  if not rename_file(next,part):give ""
+  fresh=version_of(part)
+  bad="old"
+  if version_number(fresh)>version_number(version) and fresh!=notes[2]:bad=put_in_place(part,program_path())
+  delete_file(part)
+  if bad!="":give ""
+  in_background("update renew")
+  give "Kinetica {fresh} is here; the next window uses it. Undo: kin update back"
+ if windows_now()-(parse_int(notes[1])??0)<DAY_SECONDS*SECOND:give ""
+ # Before it looks: without internet it waits for a day too.
+ if note_update(dir,1,text(windows_now()))=="":in_background("update look")
+ give ""
+
+to in_background(words:text)
+ log=empty_input()
+ h=start_self(words,log)
+ CloseHandle(log)
+ if h!=0:CloseHandle(h)
+
+# The present program stays as `kin.before`.
+to put_in_place(part:text,exe:text)->text
+ before=other_end(exe,"before")
+ delete_file(before)
+ give copy_file(exe,before)?replace_program(part,exe):"cannot keep the present version: {error()}"
+
 to update_kinetica(words:[text],version:text)->text
- if words==["back"]:give update_back()
- if not words.empty:give "kin update   or   kin update back"
+ if words.empty:give update_now(version)
+ dir=parent_dir(program_path())
+ match words.join(" ")
+  "back":give update_back(version)
+  "off"
+   delete_file(join_path(dir,"kin-next.exe"))
+   bad=note_update(dir,0,"off")
+   if bad=="":say "Kinetica does not update by itself any more; `kin update` still works"
+   give bad
+  "on"
+   bad=note_update(dir,0,"")
+   if bad=="":say "Kinetica looks for a new version once a day"
+   give bad
+  # What `update_at_start` runs without a window.
+  "look"
+   place=updates_here()??""
+   if place=="":give ""
+   part,fresh,bad=new_program(version,update_notes(place)[2],false)
+   if bad=="" and part!="" and not rename_file(part,join_path(place,"kin-next.exe")):delete_file(part)
+   give fresh==""?"":bad
+  "renew":give renew_installed(program_path())
+  "start"
+   told=update_at_start(version)
+   if told!="":say told
+   give ""
+  else:give "kin update   or   kin update back, off, on"
+
+# The newest program, downloaded and checked: its file or "" when there is none, its version, and
+# why not. `not_this`: a version that a person sent back.
+to new_program(version:text,not_this:text,tell:flag)->(text,text,text)
  list_url=RELEASES
  files=RELEASE_FILES
  # The tests have a server of their own, on this computer.
@@ -49,34 +138,38 @@ to update_kinetica(words:[text],version:text)->text
    list_url=u+"/list"
    files=u
  list,bad=page_text(list_url)
- if bad!="":give bad
+ if bad!="":give "","",bad
  fresh=newest_version(list)
- if fresh=="":give "there is no release yet"
- if version_number(fresh)<=version_number(version)
-  say "Kinetica {version} is the newest"
-  give ""
- say "Downloading Kinetica {fresh}..."
+ if fresh=="":give "","","there is no release yet"
+ if version_number(fresh)<=version_number(version) or fresh==not_this:give "",fresh,""
+ if tell:say "Downloading Kinetica {fresh}..."
  sums,why=page_text("{files}/v{fresh}/SHA256SUMS.txt")
- if why!="":give why
+ if why!="":give "",fresh,why
  should=""
  each l in sums.lines:if should=="" and l.ends_with("kin.exe") and l.split(" ")[0].len==64:should=l.split(" ")[0]
- if should=="":give "the release has no sum for kin.exe"
- exe=program_path()
- part=join_path(parent_dir(exe),"kin-{GetCurrentProcessId()}.exe")
+ if should=="":give "",fresh,"the release has no sum for kin.exe"
+ part=join_path(parent_dir(program_path()),"kin-{GetCurrentProcessId()}.exe")
  delete_file(part)
  bad=fetch_file("{files}/v{fresh}/kin.exe",part)
  if bad=="" and (hash.file(part,"sha256")??"")!=should.lower:bad="the file is damaged: its SHA-256 is not the one of the release. Nothing was changed"
  if bad=="" and version_of(part)!=fresh:bad="the new program does not start here. Nothing was changed"
- if bad==""
-  before=other_end(exe,"before")
-  delete_file(before)
-  bad=copy_file(exe,before)?replace_program(part,exe):"cannot keep the present version: {error()}"
+ if bad!="":delete_file(part)
+ give bad==""?part:"",fresh,bad
+
+to update_now(version:text)->text
+ part,fresh,why=new_program(version,"",true)
+ if why!="":give why
+ if part==""
+  say "Kinetica {version} is the newest"
+  give ""
+ exe=program_path()
+ bad=put_in_place(part,exe)
  delete_file(part)
  if bad=="":bad=renew_installed(exe)
  if bad=="":say "Updated Kinetica {version} to {fresh}\nUndo: kin update back"
  give bad
 
-to update_back()->text
+to update_back(version:text)->text
  exe=program_path()
  old=other_end(exe,"before")
  if not is_there(old):give "there is no version from before"
@@ -88,6 +181,9 @@ to update_back()->text
   rename_file(part,old)
   give bad
  delete_file(part)
+ delete_file(join_path(parent_dir(exe),"kin-next.exe"))
+ # Tomorrow it would come again by itself.
+ if updates_here()!=none:note_update(parent_dir(exe),2,version)
  bad=renew_installed(exe)
  if bad=="":say "Kinetica {v} is back"
  give bad

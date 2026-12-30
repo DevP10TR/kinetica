@@ -67,7 +67,7 @@ kin.exe install                    the command `kin` everywhere, icons and the t
 kin                      open the shell; it also runs every program and command
 kin into [FOLDER]        put the language into a project: AGENTS.md and `.kin` with kin.exe
 kin install              the command `kin`, icons, a double click, the terminal (`install off` undoes it)
-kin update               the newest release; `kin update back` returns to the one before
+kin update               the newest release (`update back` undoes it); once installed, it looks once a day (`update off`)
 kin run FILE             run at once
 kin build FILE           make a fast standalone .exe
 kin check FILE           OK, or up to three exact errors

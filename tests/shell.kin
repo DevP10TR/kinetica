@@ -446,6 +446,35 @@ test "an update is checked and can be undone"
  r=done(begin(d,join_path(d,"again.exe"),["update","back"],"",[from_]))
  expect "{r.code}"=="0"
  expect lacks(all_of(r),["9.9.9 is back"])==""
+ # The installed one looks by itself: the first shell downloads, the next one has it.
+ with=["KIN_INSTALL_TEST="+d,from_+"good"]
+ home=join_path(d,"Kinetica")
+ expect make_dir(home)
+ mine=join_path(home,"kin.exe")
+ expect copy_file(program_path(),mine)
+ next=join_path(home,"kin-next.exe")
+ # Not when it is off, and never for a copy in another folder.
+ expect done(begin(d,mine,["update","off"],"",with)).code==0
+ expect all_of(done(begin(d,mine,["update","start"],"",with))).trim==""
+ expect copy_file(program_path(),join_path(d,"copy.exe"))
+ expect all_of(done(begin(d,join_path(d,"copy.exe"),["update","start"],"",with))).trim==""
+ expect (read_file(join_path(home,"update.txt"))??"").lines[1]==""
+ expect done(begin(d,mine,["update","on"],"",with)).code==0
+ # A damaged file is not kept.
+ done(begin(d,mine,["update","look"],"",["KIN_INSTALL_TEST="+d,from_+"bad"]))
+ expect not file_exists(next)
+ expect all_of(done(begin(d,mine,["update","start"],"",with))).trim==""
+ t=clock()
+ while not file_exists(next) and clock()-t<60000:sleep(20)
+ expect all_of(done(begin(d,mine,["version"],"",[])))==own
+ expect lacks(all_of(done(begin(d,mine,["update","start"],"",with))),["9.9.9 is here"])==""
+ expect all_of(done(begin(d,mine,["version"],"",[]))).trim=="kin 9.9.9"
+ expect file_exists(join_path(home,"kin.before")) and not file_exists(next)
+ # A version that was sent back does not come again.
+ write_file(join_path(home,"update.txt"),"\n\n9.9.9\n")
+ expect delete_file(mine) and copy_file(program_path(),mine)
+ done(begin(d,mine,["update","look"],"",with))
+ expect not file_exists(next)
  stopped(server)
  gone(d)
 

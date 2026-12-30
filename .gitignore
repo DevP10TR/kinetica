@@ -12,3 +12,5 @@ bench/baseline_*.json
 bench/blood/
 bench/BLOOD.md
 terminal/*.ps1
+bin/update.txt
+bin/kin.before
