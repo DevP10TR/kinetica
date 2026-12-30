@@ -57,7 +57,7 @@ jobs:
           cmp seed.new compiler/kin.seed
       - name: The program works alone in an empty folder
         run: |
-          mkdir "$RUNNER_TEMP/alone" && cp target/release/kin.exe "$RUNNER_TEMP/alone/" && cp examples/deepseek/primes.kin "$RUNNER_TEMP/alone/p.kin" && cd "$RUNNER_TEMP/alone"
+          mkdir "$RUNNER_TEMP/alone" && cp target/release/kin.exe "$RUNNER_TEMP/alone/" && cp examples/deepseek/roman.kin "$RUNNER_TEMP/alone/p.kin" && cd "$RUNNER_TEMP/alone"
           ./kin.exe version
           ./kin.exe run p.kin > run.txt
           ./kin.exe build p.kin && ./p.exe > built.txt
