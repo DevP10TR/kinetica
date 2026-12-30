@@ -1,0 +1,347 @@
+# Random program generator and oracle for memory/CoW/ownership verification.
+# Usage: kin run tests/fuzz.kin SEED COUNT [path_to_kin_exe] [--self-test]
+
+thing Rng
+    s: int
+
+to next_u(mut r: Rng) -> int
+    r.s = (r.s * 1103515245 + 12345) & 0x7fffffff
+    give r.s
+
+to pick(mut r: Rng, lo: int, hi: int) -> int
+    n = next_u(mut r)
+    give lo + (n % (hi - lo + 1))
+
+thing GenResult
+    code: text
+    expected: int
+    stmts: [text]
+    header: text
+    footer: text
+
+to list_sum(xs: [int]) -> int
+    s = 0
+    each x in xs
+        s += x
+    give s
+
+to map_sum(m: {text: int}) -> int
+    s = 0
+    each k, v in m
+        s += v
+    give s
+
+to tweak_model(xs: [int], v: int) -> [int]
+    out: [int] = []
+    each x in xs
+        out.push(x)
+    if out.len > 0
+        out[0] = out[0] + v
+    out.push(v)
+    give out
+
+to mix2_model(a: [int], b: [int]) -> int
+    give list_sum(a) + list_sum(b) * 2
+
+to early_loop_model(xs: [int], stop_at: int) -> int
+    s = 0
+    each i in 0..xs.len
+        if i == stop_at
+            give s + 7
+        if xs[i] % 2 == 0
+            continue
+        s += xs[i]
+        if s > 50
+            break
+    give s
+
+to par_fn_model(x: int, k: int) -> int
+    give (x * 3 + k) % 97
+
+to bg_fn_model(xs: [int], k: int) -> int
+    give list_sum(xs) + k
+
+to make_program(seed: int) -> GenResult
+    r = Rng(s: seed * 2654435761 & 0x7fffffff)
+    if r.s == 0
+        r.s = 12345
+
+    header = "thing Box\n"
+    header += "    items: [int]\n"
+    header += "    tag: text\n\n"
+    header += "to tweak(xs: [int], v: int) -> [int]\n"
+    header += "    out = xs\n"
+    header += "    if out.len > 0\n"
+    header += "        out[0] = out[0] + v\n"
+    header += "    out.push(v)\n"
+    header += "    give out\n\n"
+    header += "to add_mut(mut xs: [int], v: int)\n"
+    header += "    xs.push(v)\n\n"
+    header += "to mut_box(mut b: Box, v: int)\n"
+    header += "    b.items.push(v)\n"
+    header += "    b.tag = b.tag + \"!\"\n\n"
+    header += "to mix2(a: [int], b: [int]) -> int\n"
+    header += "    sa = 0\n"
+    header += "    each x in a\n"
+    header += "        sa += x\n"
+    header += "    sb = 0\n"
+    header += "    each x in b\n"
+    header += "        sb += x\n"
+    header += "    give sa + sb * 2\n\n"
+    header += "to mix_box(a: [int], b: Box) -> int\n"
+    header += "    give mix2(a, b.items)\n\n"
+    header += "to early_loop(xs: [int], stop_at: int) -> int\n"
+    header += "    s = 0\n"
+    header += "    each i in 0..xs.len\n"
+    header += "        if i == stop_at\n"
+    header += "            give s + 7\n"
+    header += "        if xs[i] % 2 == 0\n"
+    header += "            continue\n"
+    header += "        s += xs[i]\n"
+    header += "        if s > 50\n"
+    header += "            break\n"
+    header += "    give s\n\n"
+    header += "to par_fn(x: int, k: int) -> int\n"
+    header += "    give (x * 3 + k) % 97\n\n"
+    header += "to bg_fn(xs: [int], k: int) -> int\n"
+    header += "    s = 0\n"
+    header += "    each x in xs\n"
+    header += "        s += x\n"
+    header += "    give s + k\n\n"
+    header += "start\n"
+
+    # Model state
+    a0 = pick(mut r, 1, 9)
+    a1 = pick(mut r, 1, 9)
+    a2 = pick(mut r, 1, 9)
+    a = [a0, a1, a2]
+    b = [a0, a1, a2]
+    bx_items = [a1, a2]
+    bx_tag = "hi"
+    grid = [[a0, a1], [a2, a0]]
+    mp = {"k1": a0, "k2": a1}
+    acc = 0
+
+    stmts: [text] = []
+    stmts.push("    a = [{a0}, {a1}, {a2}]\n")
+    stmts.push("    b = a\n")
+    stmts.push("    bx = Box(items: [{a1}, {a2}], tag: \"hi\")\n")
+    stmts.push("    grid = [[{a0}, {a1}], [{a2}, {a0}]]\n")
+    stmts.push("    mp = \{\"k1\": {a0}, \"k2\": {a1}\}\n")
+    stmts.push("    acc = 0\n")
+
+    n_ops = pick(mut r, 6, 12)
+    each step in 0..n_ops
+        op = pick(mut r, 0, 12)
+        v = pick(mut r, 1, 9)
+        if op == 0
+            # Alias and mutate copy (CoW check)
+            b = a
+            b[0] = b[0] + v
+            acc += list_sum(a) + list_sum(b)
+            stmts.push("    b = a\n    b[0] = b[0] + {v}\n    each _x in a\n        acc += _x\n    each _x in b\n        acc += _x\n")
+        else if op == 1
+            # x = f(x)
+            a = tweak_model(a, v)
+            stmts.push("    a = tweak(a, {v})\n")
+        else if op == 2
+            # s.items = f(s.items)
+            bx_items = tweak_model(bx_items, v)
+            stmts.push("    bx.items = tweak(bx.items, {v})\n")
+        else if op == 3
+            # f(x, x)
+            acc += mix2_model(a, a)
+            stmts.push("    acc += mix2(a, a)\n")
+        else if op == 4
+            # f(x.items, x)
+            acc += mix2_model(bx_items, bx_items)
+            stmts.push("    acc += mix_box(bx.items, bx)\n")
+        else if op == 5
+            # mut param on list
+            a.push(v)
+            stmts.push("    add_mut(mut a, {v})\n")
+        else if op == 6
+            # mut param on thing
+            bx_items.push(v)
+            bx_tag = bx_tag + "!"
+            stmts.push("    mut_box(mut bx, {v})\n")
+        else if op == 7
+            # nested list mutation + copy
+            g2 = grid
+            g2[0][1] = g2[0][1] + v
+            acc += grid[0][1] + g2[0][1]
+            stmts.push("    g2 = grid\n    g2[0][1] = g2[0][1] + {v}\n    acc += grid[0][1] + g2[0][1]\n")
+        else if op == 8
+            # map copy + mutation
+            m2 = mp
+            m2["k1"] = m2["k1"] + v
+            acc += map_sum(mp) + map_sum(m2)
+            stmts.push("    m2 = mp\n    m2[\"k1\"] = m2[\"k1\"] + {v}\n    each _k, _v in mp\n        acc += _v\n    each _k, _v in m2\n        acc += _v\n")
+        else if op == 9
+            # match + early give/break/continue
+            stop_at = pick(mut r, 0, 5)
+            r1 = early_loop_model(a, stop_at)
+            if v % 3 == 0
+                acc += r1 + 1
+            else if v % 3 == 1
+                acc += r1 + 2
+            else
+                acc += r1 + 3
+            stmts.push("    r1 = early_loop(a, {stop_at})\n    match {v % 3}\n        0: acc += r1 + 1\n        1: acc += r1 + 2\n        else: acc += r1 + 3\n")
+        else if op == 10
+            # function value
+            acc += (v * 2) + bx_tag.len
+            stmts.push("    fn_v = to(z: int) z * 2 + bx.tag.len\n    acc += fn_v({v})\n")
+        else if op == 11
+            # parallel
+            ps = 0
+            each x in a
+                ps += par_fn_model(x, v)
+            acc += ps
+            stmts.push("    each _p in parallel(par_fn, a, {v})\n        acc += _p\n")
+        else
+            # bg
+            acc += bg_fn_model(bx_items, v)
+            stmts.push("    _t = bg bg_fn(bx.items, {v})\n    acc += _t.wait\n")
+
+    expected = acc + list_sum(a) + list_sum(bx_items) + bx_tag.len + grid[0][0] + map_sum(mp)
+    footer = "    each _x in a\n        acc += _x\n"
+    footer += "    each _x in bx.items\n        acc += _x\n"
+    footer += "    acc += bx.tag.len + grid[0][0]\n"
+    footer += "    each _k, _v in mp\n        acc += _v\n"
+    footer += "    say acc\n"
+
+    code = header
+    each st in stmts
+        code += st
+    code += footer
+    give GenResult(code: code, expected: expected, stmts: stmts, header: header, footer: footer)
+
+to check_program(kin: text, src_path: text, exe_path: text, code: text, expected: text) -> text
+    if not write_file(src_path, code)
+        give "cannot write temp file"
+
+    # 1. kin run
+    out1 = process.run("\"{kin}\" run \"{src_path}\"")
+    if process.code() != 0
+        give "kin run failed (code {process.code()}): {out1.trim}"
+    if out1.trim != expected
+        give "kin run mismatch: got `{out1.trim}`, expected `{expected}`"
+
+    # 2. kin run with KIN_LEAKS=1
+    out2 = process.run("cmd /c \"set KIN_LEAKS=1 && \"{kin}\" run \"{src_path}\"\"")
+    if process.code() != 0
+        give "kin run (leaks) failed (code {process.code()}): {out2.trim}"
+    if not out2.contains("live objects: 0")
+        give "memory leak detected: {out2.trim}"
+    lines2 = out2.trim.lines
+    if lines2.len == 0 or lines2[0].trim != expected
+        give "kin run (leaks) mismatch: got `{out2.trim}`, expected `{expected}`"
+
+    # 3. kin build + run exe
+    out3 = process.run("\"{kin}\" build \"{src_path}\" -o \"{exe_path}\"")
+    if process.code() != 0
+        give "kin build failed (code {process.code()}): {out3.trim}"
+    out4 = process.run("\"{exe_path}\"")
+    if process.code() != 0
+        give "built exe failed (code {process.code()}): {out4.trim}"
+    if out4.trim != expected
+        give "built exe mismatch: got `{out4.trim}`, expected `{expected}`"
+
+    give ""
+
+to shrink_failure(kin: text, src_path: text, exe_path: text, g: GenResult) -> text
+    # Try removing optional statements (after the 6 init lines) while preserving failure
+    cur = g.stmts
+    changed = true
+    while changed
+        changed = false
+        i = 6
+        while i < cur.len
+            cand: [text] = []
+            each j in 0..cur.len
+                if j != i
+                    cand.push(cur[j])
+            code = g.header
+            each st in cand
+                code += st
+            code += g.footer
+            # Check if it still fails (crash, leak, or run vs build mismatch)
+            if write_file(src_path, code)
+                o_run = process.run("cmd /c \"set KIN_LEAKS=1 && \"{kin}\" run \"{src_path}\"\"")
+                c_run = process.code()
+                still_bad = c_run != 0 or not o_run.contains("live objects: 0")
+                if not still_bad
+                    o_bld = process.run("\"{kin}\" build \"{src_path}\" -o \"{exe_path}\"")
+                    if process.code() != 0
+                        still_bad = true
+                    else
+                        o_exe = process.run("\"{exe_path}\"")
+                        r_lines = o_run.trim.lines
+                        if process.code() != 0 or r_lines.len == 0 or o_exe.trim != r_lines[0].trim
+                            still_bad = true
+                if still_bad
+                    cur = cand
+                    changed = true
+                    break
+            i += 1
+    out = g.header
+    each st in cur
+        out += st
+    out += g.footer
+    give out
+
+start
+    av = args()
+    if av.len < 2
+        say "Usage: kin run tests/fuzz.kin SEED COUNT [kin.exe] [--self-test]"
+        exit(1)
+
+    seed0 = parse_int(av[0]) ?? 1
+    count = parse_int(av[1]) ?? 10
+    kin = "kin-0.10.0.exe"
+    self_test = false
+    each i in 2..av.len
+        if av[i] == "--self-test"
+            self_test = true
+        else
+            kin = av[i]
+
+    tmp_src = join_path(current_dir(), "fuzz_tmp_{seed0}.kin")
+    tmp_exe = join_path(current_dir(), "fuzz_tmp_{seed0}.exe")
+
+    if self_test
+        g = make_program(seed0)
+        bad_expected = text(g.expected + 1)
+        err = check_program(kin, tmp_src, tmp_exe, g.code, bad_expected)
+        delete_file(tmp_src)
+        delete_file(tmp_exe)
+        if not err.contains("mismatch")
+            say "SELF-TEST FAILED: expected mismatch error, got: {err}"
+            exit(1)
+        say "SELF-TEST PASSED: caught intentional mismatch ({err})"
+        exit(0)
+
+    t0 = clock()
+    each i in 0..count
+        sd = seed0 + i
+        g = make_program(sd)
+        err = check_program(kin, tmp_src, tmp_exe, g.code, text(g.expected))
+        if err != ""
+            say "FAIL seed={sd}: {err}"
+            min_code = shrink_failure(kin, tmp_src, tmp_exe, g)
+            fail_path = join_path(current_dir(), "tests/fuzz_fail_{sd}.kin")
+            write_file(fail_path, min_code)
+            say "Saved minimal reproducer to {fail_path}"
+            delete_file(tmp_src)
+            delete_file(tmp_exe)
+            exit(1)
+        if (i + 1) % 50 == 0
+            secs = (clock() - t0) / 1000.0
+            say "Passed {i + 1}/{count} ({secs:.1}s)"
+
+    delete_file(tmp_src)
+    delete_file(tmp_exe)
+    secs = (clock() - t0) / 1000.0
+    seed_end = seed0 + count - 1
+    say "OK: {count} programs passed (seed {seed0}-{seed_end}) in {secs:.1}s"
