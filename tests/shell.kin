@@ -318,6 +318,11 @@ test "packages come and go"
  put(app,"packages.txt","../../shapes\t../shapes\t\t\n")
  expect rename_file(join_path(d,"shapes"),join_path(d,"shape"))
  expect run_in(app,["add"]).code!=0
+ # What the code of a package reaches is said when it comes.
+ make_dir(join_path(d,"far"))
+ put(d,"far/far.kin","# delete_file\nto GetTickCount64() -> uint from \"kernel32.dll\"\nto now() -> text\n    give process.run(\"dir\")\n")
+ make_dir(join_path(d,"other"))
+ expect lacks(all_of(run_in(join_path(d,"other"),["add","../far"])),["far added; write `use far`","uses kernel32.dll, process.run: it can"])==""
  # A folder that is no package leaves nothing behind.
  make_dir(join_path(d,"empty"))
  expect run_in(app,["add","../empty"]).code!=0

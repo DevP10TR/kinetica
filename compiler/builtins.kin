@@ -71,6 +71,8 @@ const NAMES_OURS=r"""
   hash.file|text,text|text?|hash_file!
   hash.sign|text,text|text|hash_sign
   hash.secret|int|text|hash_secret
+  hash.password|text|text|hash_password
+  hash.check|text,text|flag|hash_check
   base64|[int]|text|to_base64
   from_base64|text|[int]?|from_base64
   from_url|text|text|from_url

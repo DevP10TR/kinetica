@@ -170,7 +170,7 @@ to is_like(m:text,w:text)->flag:give m!="" and (m[..1]==w[..1] or m[1..2]==w[..1
 to unknown_word(w:text,names:[text])->text
  if let h=HABITS.get(w.lower):give "no command `{w}`; here it is `{h}`"
  if not w.contains("\\") and not w.contains("/") and find_program(w)!=none:give "`{w}` is not added here; type: link {w}"
- m=closest(w,names+all_our_words())
+ m=closest(w,names+all_our_words()+["kin"])
  give is_like(m,w)?"no command `{w}`; did you mean `{m}`?":"no command `{w}`; `help` shows them all"
 
 # What a mistyped command could be where the commands of Windows work too, or "".

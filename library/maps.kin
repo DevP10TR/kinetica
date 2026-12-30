@@ -33,8 +33,20 @@ to keep_one(v:int)
   n=mem.get(uint(v),0)
   if n>0:mem.put(uint(v),0,n+1)
 
+# Every start of a program mixes in another number, so that nobody can send keys that all fall on
+# the same place and make a map slow. The order of a map is that of adding, whatever the hash is.
+const S_HASH=1600
+
+to begin_hashes()
+ # Nothing can take memory yet, so the numbers lie where the result will be.
+ w=mem.shared()+uint(S_HASH)
+ QueryPerformanceCounter(w)
+ GetSystemTimePreciseAsFileTime(w+8)
+ h=uint(mem.get(w,0))*0x9E3779B97F4A7C15^uint(mem.get(w,8))*0xBF58476D1CE4E5B9^w^mem.shared()<<20
+ share(S_HASH,int(h^h>>29&0x7ffffffff))
+
 to mixed(h:uint)->uint
- a=h^0x9E3779B97F4A7C15
+ a=h^uint(shared_at(S_HASH))^0x9E3779B97F4A7C15
  give (a*0xD6E8FEB86659FD93^mem.high(a,0xD6E8FEB86659FD93))|0x8000000000000000
 
 to hash_of(k:int,words:flag)->uint

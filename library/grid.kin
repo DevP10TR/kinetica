@@ -177,7 +177,8 @@ to rt_screen_restore()
   share(S_CELLS,0)
   rt_window_close()
  else if kind_==IN_TERMINAL
-  tell_out("\e[0m\e[?25h\e[?1049l")
+  behind=paint_behind(0)
+  tell_out("\e[0m\e[?25h\e[?1049l{behind==""?"":behind+"\e]111\e\\"}")
   SetConsoleMode(console_in(),uint(shared_at(S_OLD_MODE)|7))
  p=uint(shared_at(S_GRID_AT))
  share(S_GRID_AT,0)
@@ -993,6 +994,8 @@ to show_terminal(mut c:Grid)
    mem.free(px)
  mem.free(again)
  c.covers=covers
+ # The rest is widest below, so the last cell gives the color.
+ o.put_text(paint_behind(mem.get4(c.cell_at(c.w-1,c.h-1),C_BACK)))
  o.put_text("\e[?2026l")
  write_out(o.p,o.n)
  mem.free(o.p)

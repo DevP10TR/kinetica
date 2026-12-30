@@ -291,3 +291,31 @@ test "sorting by a value keeps equal ones in their places"
     expect xs[i-1].k<xs[i].k or xs[i-1].k==xs[i].k and xs[i-1].at<xs[i].at
     expect ns[i-1].k<ns[i].k or ns[i-1].k==ns[i].k and ns[i-1].at<ns[i].at
     expect us[i-1].k<us[i].k or us[i-1].k==us[i].k and us[i-1].at<us[i].at
+
+test "passwords"
+ k=hash.password("Zażółć")
+ expect k.starts_with("pbkdf2-sha256 600000 ")
+ expect not k.contains("Zażółć")
+ expect k!=hash.password("Zażółć")
+ expect hash.check("Zażółć",k)
+ expect not hash.check("zażółć",k)
+ # The published answer for `password` with `salt`; what is broken is never right.
+ good="120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+ expect hash.check("password","pbkdf2-sha256 1 salt "+good)
+ each bad in ["","pbkdf2-sha256","pbkdf2-sha256 0 salt "+good,"pbkdf2-sha256 -1 salt "+good,"pbkdf2-sha256 1 salt ","md5 1 salt "+good,"pbkdf2-sha256 99999999999 salt "+good]
+  expect not hash.check("password",bad)
+
+# Texts that were good once: they give a value or none, and never stop the program.
+test "broken json, dates and addresses"
+ good=r"""
+  {"a":[1,-2.5e3,true,null,"x\u0105\n"],"b":{"c":"2024-02-29T10:20:30","d":[[],{}]}}
+  """
+ dirt=["","\"","\\","\\u","\\ud800","[","]","\{","}",",",":","e","-","1e999","99999999999999999999","\u{0}","ż"]
+ each i in 0..4000
+  a=random(0,good.len-1)
+  b=min(good.len,a+random(0,6))
+  t=good[..a]+dirt[random(0,dirt.len-1)]+good[b..]
+  each path in ["a.4","b.c","b.d.1","a.-1",""]:_=json.get(t,path)
+  expect from_url(t).len<=t.len
+  expect (from_base64(t)??[]).len<=t.len
+ expect json.get(good,"b.c")=="2024-02-29T10:20:30"

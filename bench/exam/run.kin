@@ -74,7 +74,7 @@ to answers(kin:text,only:[text])->int
  say bad==0?"OK":"{bad} wrong"
  give bad==0?0:1
 
-const ABOUT="Write the program main.kin in the language Kinetica. Read AGENTS.md first; the command `kin` is .kin/kin.exe. Work only in this folder, write no other files than the program needs, and check the program before you finish. The task: "
+const ABOUT="Write the program main.kin in the language Kinetica. Read AGENTS.md first; the command `kin` is .kin/kin.exe. Work only in this folder, write no other files than the program needs, and check the program before you finish. Never stop programs by their name (no taskkill /IM): others run here too. The task: "
 
 to model(root:text,kin:text,only:[text])->int
  make_dir(root)

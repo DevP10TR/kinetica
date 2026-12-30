@@ -43,6 +43,7 @@ const TEXTS="""
         topic functions crates/kin/guide/functions.md
         topic modules crates/kin/guide/modules.md
         topic traps crates/kin/guide/traps.md
+        topic safety crates/kin/guide/safety.md
         topic parallel crates/kin/guide/parallel.md
         topic agents crates/kin/guide/hook.md
         module lists crates/kin/lib/lists.kin

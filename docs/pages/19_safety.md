@@ -1,0 +1,70 @@
+# Safety
+What the language guards by itself, what you have to do, and what it does not promise.
+
+## What cannot go wrong
+| Mistake | What happens instead |
+|---|---|
+| reading past the end of a list | the program stops with R03 and the line |
+| a number too large for its type | the program stops with R01 |
+| using a value that is missing | the compiler does not allow it: `T?` has to be handled |
+| using memory that was freed | there are no pointers and no `free` in the language |
+| two threads changing one variable | `bg` gets copies; common values go through `shared` |
+
+These checks stay in programs made with `kin build`.
+
+## Passwords
+```kin
+start
+    kept = hash.password("blue horse")
+    say hash.check("blue horse", kept), hash.check("Blue horse", kept)
+    say kept.split(" ")[0..2]
+```
+```out
+true false
+["pbkdf2-sha256", "600000"]
+```
+- Keep the text that `hash.password` gives, for example in a database. The password itself is not in it.
+- Two people with the same password get different texts, because each has random letters of its own in it.
+- One check takes about 0.15 s on purpose: whoever steals the texts needs as long for every guess.
+- `hash.text(word, "sha256")` is not for passwords: it is so fast that millions can be tried in a second.
+
+## Random letters
+| Function | For |
+|---|---|
+| `random(1, 6)` | games, samples, tests |
+| `hash.secret(16)` | names of sessions, codes in links, keys |
+
+`random` begins with a number that Windows gives, but who sees enough of its numbers can compute the next ones.
+
+## Databases
+Values go through `?`, never into the text of the command:
+```kin
+start
+    id = db.open(":memory:") ?? 0
+    db.run(id, "create table t(name text)", [])
+    evil = "x'); drop table t; --"
+    db.run(id, "insert into t values(?)", [evil])
+    say db.value(id, "select count(*) from t", []) ?? "gone"
+```
+```out
+1
+```
+
+## Websites
+- Pages made with KUI escape every text, so nobody can put a script into a name.
+- With `web.send` you write the HTML yourself: put texts of others through `web.escape`.
+- Cookies are `HttpOnly` and `SameSite=Lax`; behind a server with https also `Secure`.
+- A request may have 10 MB, its header 32 KB; more is refused.
+- Keys of maps fall on other places in every run, so that a visitor cannot easily choose keys that make a map slow.
+- `web.open` and `web.run` speak http. On the internet put a server with https before it, such as Caddy or nginx.
+
+## Packages and other programs
+- `packages.txt` keeps the exact version and the sum of all files. Changed files are not taken.
+- `kin add` says when the code of a package uses a `.dll`, other programs, the internet or deletes files. It is a hint, not a wall: a package can do all that you can.
+- `process.run` gives its text to Windows. Never put text of others into it.
+- Functions from a `.dll` work without the checks of the language.
+
+## Not promised
+- Nobody outside has examined Kinetica yet. Do not build a bank with it.
+- An update is compared with a sum that lies next to it. That finds broken files, not a stolen account.
+- An endless loop is not stopped, and a program may use all the memory there is.

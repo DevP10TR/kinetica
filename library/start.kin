@@ -53,7 +53,9 @@ const THREAD_ROOM=2048
 # Called for the program and for each of its threads: 1 the program begins, 2 a thread begins,
 # 3 one ends. In the first call nothing works yet but the functions of kernel32.dll.
 to rt_thread_changes(why:int)
- if why==1:find_places()
+ if why==1
+  find_places()
+  begin_hashes()
  v=mem.image()+names_table(mem.image())+uint(8*mem.get4(mem.image(),24))
  i=uint(mem.get(v,S_SLOT))
  if why is 1 or 2:TlsSetValue(i,HeapAlloc(GetProcessHeap(),8,THREAD_ROOM))

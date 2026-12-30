@@ -369,9 +369,9 @@ to rt_page_visited()->int
  share(S_VISITED,0)
  give n
 
-to cookie_lines(a:Answer)->text
+to cookie_lines(a:Answer,r:Request)->text
  t=""
- each c in a.cookies:t+=header_line("Set-Cookie","kin_{to_percent(c.k)}={to_percent(c.v)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
+ each c in a.cookies:t+=header_line("Set-Cookie","kin_{to_percent(c.k)}={to_percent(c.v)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax{safe_way(r)}")
  give t
 
 to page_response(s:uint,r:Request)->Response
@@ -389,7 +389,7 @@ to page_response(s:uint,r:Request)->Response
   got=ask_visitor(b,values_,pair_value(r.form,"c"),pair_value(r.form,"p"))
   drop_box(b)
   if let a=got
-   more_=cookie_lines(a)+header_line("X-Path",to_percent(a.path))+header_line("X-Title",to_percent(a.title))+header_line("X-Say",to_percent(a.say_))+header_line("X-Every",to_percent(short(a.every)))
+   more_=cookie_lines(a,r)+header_line("X-Path",to_percent(a.path))+header_line("X-Title",to_percent(a.title))+header_line("X-Say",to_percent(a.say_))+header_line("X-Every",to_percent(short(a.every)))
    give new_response(a.broken?500:200,HTML,more_,a.html)
   give new_response(410,PLAIN,"","gone")
  if r.path=="/_kin/file"
@@ -412,7 +412,7 @@ to page_response(s:uint,r:Request)->Response
   if a.broken:give new_response(500,PLAIN,"",a.html)
   script="const SID={in_script(id)},EVERY={short(a.every)},SAY={in_script(a.say_)};{page_js()}{live_js()}"
   # Another website may not show this one inside of it and catch the clicks.
-  give new_response(200,HTML,cookie_lines(a)+"Cache-Control: no-store\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: same-origin\r\n",whole_page(a.html,a.title,script))
+  give new_response(200,HTML,cookie_lines(a,r)+"Cache-Control: no-store\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: same-origin\r\n",whole_page(a.html,a.title,script))
  give new_response(504,PLAIN,"","the page takes too long")
 
 # `KIN_WEB="/ ; input Name=Ann ; click Add"`: a visit without a browser, printed as an outline.

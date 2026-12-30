@@ -142,6 +142,24 @@ test "a server answers real clients"
  expect a.head.lines.filter(it.starts_with("set-cookie:"))==["set-cookie: seen=yesset-cookie: bad=1; path=/; httponly; samesite=lax"]
  expect not a.head.lines.any(it.starts_with("bad=1"))
 
+ # Behind a server with https the cookie stays with https.
+ s=connected(port)
+ send_to(s,"GET /cookie HTTP/1.1\r\nHost: localhost\r\nCookie: sid=42\r\nX-Token: abc\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n\r\n")
+ rest=""
+ expect lacks(one_answer(s,mut rest,true).head,["samesite=lax; secure"])==""
+ socket_close(s)
+
+ # Broken requests, each different: after them the server still answers (the test asks more below).
+ good="POST /cookie?a=%41&b=1 HTTP/1.1\r\nHost: localhost\r\nCookie: a=b; c\r\nContent-Length: 5\r\nContent-Type: application/x-www-form-urlencoded\r\nConnection: close\r\n\r\na=%zz"
+ dirt=["","%","%f","\r\n","\r\n\r\n",":","-1","99999999999999999999","\t","ż","=","&",";"," ","HTTP/9.9","Transfer-Encoding: chunked\r\n"]
+ each i in 0..150
+  from=random(0,good.len-1)
+  on=min(good.len,from+random(0,12))
+  s=connected(port)
+  send_to(s,good[..from]+dirt[random(0,dirt.len-1)]+good[on..])
+  # The other side is gone before the answer, or in the middle of the request.
+  socket_close(s)
+
  # Files stay inside the program folder.
  s=connected(port)
  send_to(s,"GET /f/data.txt HTTP/1.1\r\nHost: localhost\r\n\r\n")

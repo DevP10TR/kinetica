@@ -129,7 +129,7 @@ to checked(mut b:Buffer)->text
 # ---- checksums, from the part of Windows that is made for it ----
 
 to BCryptHash(id:uint,key:uint,keys:int,data:uint,n:int,out_:uint,m:int)->int from "bcrypt.dll"
-to BCryptGenRandom(id:uint,out_:uint,n:int,how:int)->int from "bcrypt.dll"
+to BCryptDeriveKeyPBKDF2(id:uint,word:uint,n:int,salt:uint,salts:int,rounds:int,out_:uint,m:int,how:int)->int from "bcrypt.dll"
 
 const DIGITS="0123456789abcdef"
 
@@ -201,6 +201,35 @@ to rt_hash_secret(n:int)->text
  t=hex_text(p,k)
  mem.free(p)
  give t
+
+# ---- passwords ----
+
+# So many rounds that a guess costs a tenth of a second, for a thief too.
+const ROUNDS=600000
+
+# PBKDF2 with HMAC-SHA256; `salt` is a text of its own for every password.
+to stretched(word:text,salt:text,rounds:int)->text
+ p=mem.make(32)
+ r=BCryptDeriveKeyPBKDF2(0xb1,mem.at(word)+16,size_of(word),mem.at(salt)+16,size_of(salt),rounds,p,32,0)
+ t=r==0?hex_text(p,32):""
+ mem.free(p)
+ if t=="":mem.fail("R09",0,"Windows cannot protect a password")
+ give t
+
+to rt_hash_password(word:text)->text
+ salt=rt_hash_secret(16)
+ give "pbkdf2-sha256 {ROUNDS} {salt} {stretched(word,salt,ROUNDS)}"
+
+# It takes as long for a wrong password as for the right one, wherever they differ.
+to rt_hash_check(word:text,kept:text)->int
+ v=kept.split(" ")
+ if v.len!=4 or v[0]!="pbkdf2-sha256":give 0
+ rounds=parse_int(v[1])??0
+ if rounds<1 or rounds>100000000 or size_of(v[3])!=64:give 0
+ a=stretched(word,v[2],rounds)
+ bad=0
+ each i in 0..64:bad|=byte_of(a,i)^byte_of(v[3],i)
+ give int(bad==0)
 
 # ---- text ----
 

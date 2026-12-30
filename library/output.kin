@@ -13,6 +13,7 @@ use windows
 
 to SetThreadStackGuarantee(p:uint)->int from "kernel32.dll"
 to AddVectoredExceptionHandler(first:uint,f:uint)->uint from "kernel32.dll"
+to BCryptGenRandom(id:uint,out_:uint,n:int,how:int)->int from "bcrypt.dll"
 to QueryPerformanceCounter(p:uint)->int from "kernel32.dll"
 to QueryPerformanceFrequency(p:uint)->int from "kernel32.dll"
 to GetSystemTimePreciseAsFileTime(p:uint) from "kernel32.dll"
@@ -309,8 +310,9 @@ to rt_random(a:int,b:int,pos:int)->int
  x=uint(shared_at(S_CHANCE))
  if x==0
   w=mem.make(8)
-  GetSystemTimePreciseAsFileTime(w)
-  x=uint(mem.get(w,0)*100)
+  # What Windows gives nobody can guess; the clock is only for the case that it gives nothing.
+  if BCryptGenRandom(0,w,8,2)!=0:GetSystemTimePreciseAsFileTime(w)
+  x=uint(mem.get(w,0))|1
   mem.free(w)
  x+=0x9E3779B97F4A7C15
  share(S_CHANCE,int(x))

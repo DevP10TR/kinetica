@@ -609,6 +609,9 @@ to keep_web(w:Web)
  if w.server!=0:share(S_WEB_AT,int(mem.give(w)))
  unlock(S_WEB)
 
+# Behind a server that speaks https a cookie never travels without it.
+to safe_way(r:Request)->text:give pair_value(r.headers,"x-forwarded-proto").lower=="https"?"; Secure":""
+
 to respond(mut w:Web,status:int,kind_:text,extra:text,p:uint,n:int)->flag
  if not w.has or w.answered
   mem.free(p)
@@ -616,7 +619,7 @@ to respond(mut w:Web,status:int,kind_:text,extra:text,p:uint,n:int)->flag
  all=extra
  each c in w.cookies
   name=no_marks(c.k,true)
-  if name!="":all+=header_line("Set-Cookie","{name}={no_marks(c.v,false)}; Path=/; HttpOnly; SameSite=Lax")
+  if name!="":all+=header_line("Set-Cookie","{name}={no_marks(c.v,false)}; Path=/; HttpOnly; SameSite=Lax{safe_way(w.r)}")
  w.cookies=[]
  w.answered=true
  w.status=200

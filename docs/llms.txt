@@ -180,7 +180,8 @@ Values always go in through `?`, never into the text of the command: so nobody c
 db.open(path) -> int?   db.run(id, sql, values) -> flag; several commands with `;` are fine   db.rows(id, sql, values) -> [[text]]?   db.value(...) -> text?: the first one
 db.json(id, sql, values) -> text for json.read into things; `flag` columns give true and false   db.columns(id, sql) -> [text]   db.last_id(id)   db.changes(id)   db.close(id)
 Many changes are 100 times faster between `begin` and `commit`.
-hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens
+hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens (never `random`)
+Passwords: keep `hash.password(word) -> text`, never the password; at sign in `hash.check(word, kept) -> flag`
 base64(bytes) -> text   from_base64(s) -> [int]?   `base64(s.bytes())`, `bytes_text(b)`   from_url(s) undoes web.url
 net.open(host, port) -> int?   net.listen(port) -> int? on this computer   net.accept(id) -> int? waits   net.send(id, text) -> flag   net.line(id) -> text?: `none` at the end   net.close(id). For the web use `kin learn web`.
 
@@ -693,6 +694,29 @@ process.write(id, text)   types into the program: "\r" is enter, "\u{3}" is ctrl
 process.resize(id, columns, rows)
 env(name) -> text?   set_env(name, value)   environment variables; programs that start later get them
 `stop` also closes a program that still runs. An unknown id does nothing.
+
+# safety: passwords, input of others, what the language guards
+```kin
+thing User(name:text,kept:text)
+
+to sign_in(users:[User],name:text,word:text)->flag
+ if let u=users.find(it.name==name):give hash.check(word,u.kept)
+ give false
+
+start
+ users=[User(name:"Ann",kept:hash.password("blue horse"))]
+ say sign_in(users,"Ann","blue horse"),sign_in(users,"Ann","x")
+ say hash.secret(16).len
+```
+- Passwords: `hash.password`, `hash.check`. Never keep them as they are, nor as `hash.text`.
+- Tokens, codes, names of sessions: `hash.secret(16)`, never `random`.
+- Databases: values only through `?`: `db.rows(id,"select * from t where name=?",[name])`.
+- Pages of KUI escape every text themselves. In `web.send(html)` do it with `web.escape(s)`.
+- A path from a visitor: never `read_file(web.query("f"))`; allow names from a list.
+- `process.run(words)` with text of others: do not; `&` in it starts another program.
+- `json.read` gives `none` for broken data: handle it, do not `!` it away.
+- Guarded always: places in lists (R03), numbers too large (R01), missing values (types), no shared variables between threads.
+- Not guarded: functions from a `.dll`, packages of others (they can do all that you can), endless loops.
 
 # shell: programs in the ordinary terminal, line by line: colors, tables, questions, progress
 ```kin

@@ -189,6 +189,21 @@ to read_source(s:text)->Wanted
  if not from_internet(w.source) and not is_folder(w.source) and not w.source.contains("\\") and w.source.split("/").count(it!="")==2:w.source="https://github.com/"+w.source
  give w
 
+# What the code of a package reaches beyond its own work. Code of others can do all that you can.
+to reaches(name:text)->[text]
+ folder="packages\\"+name
+ names:[text]=[]
+ out:[text]=[]
+ _=files_below(folder,"",mut names)
+ each n in names
+  if n.lower.ends_with(".dll"):out.push(n)
+  if not n.ends_with(".kin") and not n.ends_with(".kinx"):continue
+  each l in (read_file(join_path(folder,n))??"").lines
+   if l.trim.starts_with("#"):continue
+   if l.starts_with("to ") and l.contains(" from \""):out.push(l.split(" from \"")[1].split("\"")[0].split(" ")[0])
+   each w in ["process.run","process.start","delete_file","web.get","web.ask","web.download","net.open"]:if l.contains(w):out.push(w.replace("(",""))
+ give out.unique
+
 to add_packages(sources:[text])->text
  if sources.empty:give add_missing()
  each s in sources:if s.starts_with("-"):give "{s} is not a source"
@@ -208,6 +223,8 @@ to add_packages(sources:[text])->text
    how="added"
    if let p=was:how=p.sum==sum?"is the same as before":"renewed"
    say "{name} {how}; write `use {name}`"
+   far=reaches(name)
+   if not far.empty:say "  its code uses {far.join(", ")}: it can do all that you can, so add only what you trust"
    v=v.filter(it.name!=name)
    v.push(Package(name,source:w.source,commit,sum))
    # With the exact version, for what this one needs.
