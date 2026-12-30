@@ -1,0 +1,74 @@
+# Values that are handed over at the last use of a variable: nobody else may see the change,
+# nothing may leak, and no copy may be made.
+thing Box(items:[int],name:text)
+
+to more(xs:[int],v:int)->[int]
+ ys=xs
+ ys.push(v)
+ give ys
+
+# Used as a value too, so it is called by others, who keep what they give.
+to as_value(xs:[int],v:int)->[int]
+ ys=xs
+ ys.push(v)
+ give ys
+
+to through(xs:[int],v:int)->[int]:give more(xs,v)
+
+to next(b:Box)->Box
+ c=b
+ c.items[0]+=1
+ give c
+
+to two(a:[int],b:Box)->int
+ c=b
+ c.items.push(9)
+ give a.len*10+c.items.len
+
+to sometimes(xs:[int],keep:flag)->[int]
+ if keep:give xs
+ give [xs.len]
+
+to skips(m:{text:[int]})->int
+ n=0
+ each i in 0..5
+  if let v=m.get("a")
+   if i%2==0:continue
+   n+=v.len
+ give n
+
+to collect_(t:text)->[text]
+ out:[text]=[]
+ each c in t.chars
+  if c=="b":continue
+  out.push(c)
+ give out
+
+start
+ a=[1,2]
+ b=a
+ a=more(a,3)
+ say a,b
+ a=through(a,4)
+ c=through(a,5)
+ say a,c
+ x=Box(items:[1],name:"x")
+ y=x
+ x=next(x)
+ x.items=more(x.items,7)
+ say x,y
+ say two(x.items,x),x
+ say sometimes(a,true),sometimes(a,false),a
+ f=as_value
+ say f(a,6),a
+ say [[1],[2]].map(more(it,0))
+ say skips({"a":[1,2]}),collect_("abcb")
+ # Copying would take thousands of times longer than the same with `mut`.
+ big:[int]=[]
+ t=clock()
+ each i in 0..60000:big=through(big,i)
+ s=Box(items:big,name:"s")
+ each i in 0..60000
+  s=next(s)
+  s.items=more(s.items,i)
+ say s.items.len,clock()-t<1500.0

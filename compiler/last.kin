@@ -1,0 +1,331 @@
+# The last use of a variable. There its value can be handed over instead of shared, so that what
+# gets it may change it in place: in `ys=xs`, where nothing reads `xs` later, no copy is made.
+#
+# Such a place is marked with `=last`. The mark says nothing about who takes the value: the code
+# generator hands it over where a value is owned, and reads it as usual everywhere else.
+use types
+use typed
+use uses
+
+# A parameter that is handed over as an argument of another function.
+thing Passed(from:text,param:int,to_:text,arg:int)
+
+# Sets of variables are whole numbers with a bit for each; only the first 62 that hold something
+# on the heap take part.
+thing Ends
+ bits:{int:int}={}
+ name:text=""
+ params:int=0
+ # The variables needed after the present place, after the loop, and in its next round.
+ live:int=0
+ out:int=0
+ round:int=0
+ # Those mentioned in the present statement, and those mentioned more than once.
+ once:int=0
+ many:int=0
+ # Only finding out what is needed, without marks.
+ dry:flag=false
+ # Parameters that are kept, as a set of their numbers, and those that go to other functions.
+ kept:int=0
+ passed:[Passed]=[]
+
+const LAST="=last"
+
+to without(a:int,b:int)->int:give a^(a&b)
+
+to bit_of(d:Ends,v:int)->int:give d.bits.get(v)??0
+
+# The variable of a marked place, or -1.
+to last_of(e:TE)->int
+ match e.k
+  Inline(n,v):if n==LAST:give local_of(v[0])
+  else:give -1
+ give -1
+
+# A field that is given a new value made from the old one, as in `s.items=more(s.items,1)`.
+to is_moved_field(e:TE)->flag
+ match e.k
+  Inline(n,v):if n==LAST:give local_of(v[0])<0
+  else:give false
+ give false
+
+to mentions(e:TE,v:int)->int
+ if local_of(e)==v:give 1
+ n=0
+ each x in e.parts:n+=mentions(x,v)
+ give n
+
+to same_field(a:TE,b:TE)->flag
+ match a.k
+  Local(i):give local_of(b)==i
+  Field(x,i)
+   match b.k
+    Field(y,j):give i==j and same_field(x,y)
+    else:give false
+  else:give false
+
+# The old value goes to the function that makes the new one, if nothing else there reads the thing.
+to end_field(t:TE,e:TE)->TE
+ match t.k
+  Field(b,i):if not t.ty.is_heap:give e
+  else:give e
+ match e.k
+  Call(name,v):if not v.any(same_field(t,it)):give e
+  else:give e
+ if let r=t.root_of
+  i=local_of(r)
+  if i<0 or mentions(e,i)!=1:give e
+ else:give e
+ match e.k
+  Call(name,v):give te(Call(name,v.map(same_field(t,it)?te(Inline(LAST,[it]),it.ty,it.at):it)),e.ty,e.at)
+  else:give e
+
+# Whether a function works with addresses, which last only as long as the variable does.
+to has_addresses(all:[TE])->flag
+ each e in all
+  match e.k
+   Inline(n,v):if n is "=at" or "=give" or "=take" or "=look":give true
+   else:continue
+ give false
+
+# Marks the last uses in a function, and says what becomes of its parameters.
+to mark_last(f:TFunc)->(TFunc,Ends)
+ d=Ends(name:f.name,params:f.params)
+ all:[TE]=[]
+ flat_lines(f.body,mut all)
+ if has_addresses(all):give f,d
+ # What others change through its address stays where it is.
+ fixed:{int:flag}={}
+ each e in all
+  match e.k
+   MutArg(a):fixed[local_of(a)]=true
+   else:continue
+ n=0
+ each i in 0..f.vars.len
+  v=f.vars[i]
+  if n>=62 or not v.ty.is_heap or v.mut_param or fixed.contains(i):continue
+  d.bits[i]=1<<n
+  n+=1
+ r=f
+ r.body=d.end_lines(f.body)
+ give r,d
+
+to note_all(mut d:Ends,e:TE)
+ match e.k
+  KInt,KNum,KFlag,KText,KNone,Global,FnRef,Captured:give
+  Local(i)
+   b=d.bit_of(i)
+   d.many|=d.once&b
+   d.once|=b
+  Each(how,xs,i,x)
+   d.note_all(xs)
+   # It runs many times.
+   d.note_all(x)
+   d.note_all(x)
+  else:each x in e.parts:d.note_all(x)
+
+# The values of a statement, computed when `d.live` is needed afterwards. Gives the variables that
+# end here: only those with a single mention, so the order inside of the statement does not matter.
+to note_row(mut d:Ends,v:[TE])->int
+ d.once=0
+ d.many=0
+ each e in v:d.note_all(e)
+ ends=without(without(d.once,d.many),d.live)
+ d.live|=d.once
+ give d.dry?0:ends
+
+to end_row(mut d:Ends,v:[TE],ends:int,own:flag)->[TE]
+ o:[TE]=[]
+ each e in v:o.push(d.end_value(e,ends,own))
+ give o
+
+# The value with its last uses marked. `own`: who gets it, keeps it.
+to end_value(mut d:Ends,e:TE,ends:int,own:flag)->TE
+ if ends==0:give e
+ k=e.k
+ match e.k
+  Local(i)
+   if not own or d.bit_of(i)&ends==0:give e
+   if i<d.params:d.kept|=1<<i
+   k=Inline(LAST,[e])
+  Call(name,v)
+   o:[TE]=[]
+   each j in 0..v.len
+    a=v[j]
+    i=local_of(a)
+    if i<0:o.push(d.end_value(a,ends,false))
+    else if d.bit_of(i)&ends==0:o.push(a)
+    else
+     if i<d.params:d.passed.push(Passed(from:d.name,param:i,to_:name,arg:j))
+     o.push(te(Inline(LAST,[a]),a.ty,a.at))
+   k=Call(name,o)
+  ListOp(name,v)
+   if not v[0].ty.is_list:give e
+   k=ListOp(name,[v[0]]+d.end_row(v[1..],ends,true))
+  Each(how,xs,i,x)
+   if how=="sort":give e
+   k=Each(how,d.end_value(xs,ends,true),i,x)
+  Pick(c,a,b)
+   x=d.end_value(c,ends,false)
+   y=d.end_value(a,ends,true)
+   k=Pick(x,y,d.end_value(b,ends,true))
+  Bin(op,a,b)
+   x=d.end_value(a,ends,false)
+   k=Bin(op,x,d.end_value(b,ends,op=="??"))
+  KMap(v)
+   o:[TE]=[]
+   each j in 0..v.len:o.push(d.end_value(v[j],ends,j%2==1))
+   k=KMap(o)
+  KSome(x):k=KSome(d.end_value(x,ends,true))
+  KList(v):k=KList(d.end_row(v,ends,true))
+  KThing(v):k=KThing(d.end_row(v,ends,true))
+  KCase(tag,v,size):k=KCase(tag,d.end_row(v,ends,true),size)
+  Closure(name,v):k=Closure(name,d.end_row(v,ends,true))
+  Rt(name,v):k=Rt(name,d.end_row(v,ends,false))
+  Inline(name,v):k=Inline(name,d.end_row(v,ends,false))
+  Concat(v):k=Concat(d.end_row(v,ends,false))
+  Field(x,i):k=Field(d.end_value(x,ends,false),i)
+  Index(a,b,id)
+   x=d.end_value(a,ends,false)
+   k=Index(x,d.end_value(b,ends,false),id)
+  ToStr(x,digits,quote):k=ToStr(d.end_value(x,ends,false),digits,quote)
+  Not(x):k=Not(d.end_value(x,ends,false))
+  Neg(x):k=Neg(d.end_value(x,ends,false))
+  else:give e
+ give te(k,e.ty,e.at)
+
+# A block, from its end to its start: `d.live` is what is needed after it, then before it.
+to end_lines(mut d:Ends,b:[TS])->[TS]
+ o:[TS]=[]
+ i=b.len-1
+ while i>=0
+  s=d.end_line(b[i])
+  if not d.dry:o.push(s)
+  i-=1
+ o.reverse()
+ give o
+
+# The body of a loop that gives the variables `sets` in each round. Afterwards `d.live` is what
+# is needed before the loop.
+to end_loop(mut d:Ends,b:[TS],sets:int,test:int)->[TS]
+ out=d.out
+ round=d.round
+ after_it=d.live
+ dry=d.dry
+ d.out=after_it
+ # Once to see what a round needs from the one before it.
+ d.dry=true
+ d.live=after_it|test
+ d.round=d.live
+ d.end_lines(b)
+ need=after_it|test|without(d.live,sets)
+ d.dry=dry
+ o=b
+ if not dry
+  d.live=need
+  d.round=need
+  o=d.end_lines(b)
+ d.live=need
+ d.out=out
+ d.round=round
+ give o
+
+to end_line(mut d:Ends,s:TS)->TS
+ match s
+  Set(t,op,e)
+   v=local_of(t)
+   plain_=v>=0 and op==""
+   if plain_:d.live=without(d.live,d.bit_of(v))
+   ends=d.note_row(plain_?[e]:[t,e])
+   x=d.end_value(e,ends,op=="")
+   if op=="" and v<0 and not d.dry:x=end_field(t,x)
+   give Set(t,op,x)
+  Do(e)
+   ends=d.note_row([e])
+   if ends==0:give s
+   give Do(d.end_value(e,ends,false))
+  Return(e)
+   d.live=0
+   if let x=e
+    ends=d.note_row([x])
+    if ends==0:give s
+    give Return(d.end_value(x,ends,true))
+   give s
+  Break
+   d.live=d.out
+   give s
+  Continue
+   d.live=d.round
+   give s
+  Drop(ids)
+   each i in ids:d.live=without(d.live,d.bit_of(i))
+   give s
+  If(c,a,b)
+   after_it=d.live
+   x=d.end_lines(a)
+   first=d.live
+   d.live=after_it
+   y=d.end_lines(b)
+   d.live|=first
+   ends=d.note_row([c])
+   give If(d.end_value(c,ends,false),x,y)
+  IfLet(i,e,a,b)
+   after_it=d.live
+   x=d.end_lines(a)
+   first=without(d.live,d.bit_of(i))
+   d.live=after_it
+   y=d.end_lines(b)
+   d.live|=first
+   ends=d.note_row([e])
+   give IfLet(i,d.end_value(e,ends,true),x,y)
+  While(c,b)
+   # The test runs again after each round, so nothing ends in it.
+   d.once=0
+   d.note_all(c)
+   give While(c,d.end_loop(b,0,d.once))
+  ForRange(i,a,z,all,b)
+   x=d.end_loop(b,0,0)
+   ends=d.note_row([a,z])
+   y=d.end_value(a,ends,false)
+   give ForRange(i,y,d.end_value(z,ends,false),all,x)
+  ForList(i,e,b)
+   x=d.end_loop(b,d.bit_of(i),0)
+   ends=d.note_row([e])
+   give ForList(i,d.end_value(e,ends,true),x)
+  ForMap(k,v,e,b)
+   x=d.end_loop(b,d.bit_of(k)|d.bit_of(v),0)
+   ends=d.note_row([e])
+   give ForMap(k,v,d.end_value(e,ends,true),x)
+
+# Marks all functions, and says which parameters each of them takes over, as a set of their
+# numbers. A function that is also used as a value is called by others, who keep theirs.
+to mark_all(funs:[TFunc])->([TFunc],{text:int})
+ o:[TFunc]=[]
+ values_:{text:flag}={}
+ takes:{text:int}={}
+ passed:[Passed]=[]
+ each f in funs
+  all:[TE]=[]
+  flat_lines(f.body,mut all)
+  each e in all
+   match e.k
+    FnRef(n):values_[n]=true
+    Closure(n,v):values_[n]=true
+    Parallel(n,v):values_[n]=true
+    else:continue
+  r,d=mark_last(f)
+  o.push(r)
+  if d.kept!=0:takes[f.name]=d.kept
+  passed+=d.passed
+ each n in values_.keys:takes.remove(n)
+ more_=true
+ while more_
+  more_=false
+  each p in passed
+   n=p.from
+   if values_.contains(n) or p.arg>62 or (takes.get(p.to_)??0)&(1<<p.arg)==0:continue
+   have=takes.get(n)??0
+   if have&(1<<p.param)!=0:continue
+   takes[n]=have|1<<p.param
+   more_=true
+ give o,takes

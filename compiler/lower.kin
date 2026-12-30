@@ -9,6 +9,7 @@ use typed
 use names
 use code
 use uses
+use last
 
 # Where a variable lives. A `mut` parameter has the address in a register.
 kind Loc(InReg(r:int),InSlot(i:int),AtReg(r:int))
@@ -49,10 +50,15 @@ thing Whole_
  debug:flag=false
  # The library itself: whole numbers go around at their ends, and nothing stops a loop.
  bare:flag=false
+ # The parameters that functions take over from their callers, as sets of their numbers.
+ takes:{text:int}={}
 
 thing Low
  p:Whole_
  f:Body_
+ # The first variable that belongs to the function, and the parameters that do.
+ params:int=0
+ takes:int=0
  cur:int=0
  # How each block ends: 0 it goes on, 1 with a jump, 2 with something else that leaves it.
  ended:[int]=[0,0,0]
@@ -85,7 +91,13 @@ to boxed(t:Ty)->flag
   else:give true
 
 to lower_all(mut p:Whole_,funs:[TFunc])
- each f in funs
+ marked=funs
+ # In the shell and in the debugger a variable keeps its value to its end, and the library
+ # counts for itself.
+ if not p.debug and not p.bare and p.globals==0
+  marked,takes=mark_all(funs)
+  p.takes=takes
+ each f in marked
   b=lower_one(mut p,f)
   p.names[b.name]=true
   p.funs.push(unrolled(b))
@@ -103,13 +115,23 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
    else:continue
  # Block 0 is the set-up, 1 the exit, 2 the first real one.
  b=Body_(name:f.name,gives:f.gives==Nothing?"-":sort_of(f.gives),blocks:[[],[],[]])
- l=Low(p:p,f:b,names:p.debug?f.vars:[])
+ l=Low(p:p,f:b,params:f.params,takes:p.takes.get(f.name)??0,names:p.debug?f.vars:[])
  p=Whole_()
+ # Parameters that the function takes over: its variable, and the register they come in.
+ given:[int]=[]
+ arrived:[int]=[]
  each i in 0..f.vars.len
   v=f.vars[i]
   r=l.new_reg(v.mut_param?"i":sort_of(v.ty))
   if i<f.params
    l.f.params.push(r)
+   if l.owns(i)
+    q=l.new_reg("i")
+    given.push(q)
+    arrived.push(r)
+    l.vars.push(Spot(loc:InReg(q),ty:v.ty))
+    l.held.push(Spot(loc:InReg(q),ty:v.ty))
+    continue
    l.vars.push(Spot(loc:v.mut_param?AtReg(r):InReg(r),ty:v.ty))
    continue
   loc=InReg(r)
@@ -139,6 +161,7 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
  if l.ret>=0
   z=l.zero(l.f.regs[l.ret])
   l.emit(IMov(l.ret,z))
+ each i in 0..given.len:l.emit(IMov(given[i],arrived[i]))
  l.jump(2)
  p=l.p
  give l.f
@@ -284,8 +307,24 @@ to let_go(mut l:Low,v:Val,ty:Ty):if v.own:l.release(v.r,ty)
 
 to let_all_go(mut l:Low,v:[Val],from:[TE]):each i in 0..v.len:l.let_go(v[i],from[i].ty)
 
+# Whether a variable's value is the function's own, so that it can be handed over.
+to owns(l:Low,i:int)->flag:give i>=l.params or (i<=62 and l.takes&(1<<i)!=0)
+
+to ends_here(l:Low,e:TE)->flag
+ i=last_of(e)
+ give i>=0 and l.owns(i) or e.is_moved_field
+
+# Takes the value out of a variable that nothing reads any more.
+to move_out(mut l:Low,e:TE)->int
+ at=l.place_of(e.parts[0])
+ r=l.new_reg("i")
+ l.emit(IMov(r,l.fetch(at,e.ty)))
+ l.save_to(at,l.whole(0))
+ give r
+
 # Computes a value into a register that owns its reference.
 to own(mut l:Low,e:TE)->int
+ if l.ends_here(e):give l.move_out(e)
  v=l.compute(e)
  if not v.own:l.retain(v.r,e.ty)
  give v.r
@@ -654,7 +693,7 @@ to lower_line(mut l:Low,s:TS)
    l.lower_lines(b)
    l.done(end)
   IfLet(id,o,a,b)
-   v=l.compute(o)
+   v=l.ends_here(o)?val(l.move_out(o),true):l.compute(o)
    yes=l.open_block
    no=l.open_block
    end=l.open_block
@@ -662,6 +701,10 @@ to lower_line(mut l:Low,s:TS)
    l.cur=yes
    x=l.unwrap(v,o.ty)
    at=l.var_place(id)
+   if l.vars[id].ty.is_heap and l.loops.len>0 and may_leave(a)
+    # `continue` can leave the value of the round before behind.
+    old=l.fetch(at,l.vars[id].ty)
+    l.release(old,l.vars[id].ty)
    l.save_to(at,x)
    outside=l.shown
    l.see(id)
@@ -714,6 +757,16 @@ to lower_line(mut l:Low,s:TS)
     l.release(r,ty)
     z=l.whole(0)
     l.save_to(at,z)
+
+# Whether `break` or `continue` is among these lines.
+to may_leave(b:[TS])->flag
+ each s in b
+  match s
+   Break,Continue:give true
+   If(c,x,y):if may_leave(x) or may_leave(y):give true
+   IfLet(i,e,x,y):if may_leave(x) or may_leave(y):give true
+   else:continue
+ give false
 
 to loop_lines(mut l:Low,b:[TS],out:int,next:int)
  l.loops.push(Loop(out:out,next:next))
