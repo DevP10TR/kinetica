@@ -19,4 +19,4 @@ Kinetica 0.11.0 (with faster loops, maps, sorting and JSON) against Blood 0.0.28
 
 `fib` wins because the compiler copies a recursive function into itself; it says little about other programs. `sort` uses `Vec.sort_u64`; the general `Vec.sort` of Blood needs about 480.
 
-The programs are `*.kin` here and [blood/kinbench.blood](blood/kinbench.blood). To repeat it, build them and run `python bench/blood/compare.py`.
+The programs are `*.kin` here; the same ones in Blood are not a part of this repository.

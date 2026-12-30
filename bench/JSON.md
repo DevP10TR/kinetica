@@ -31,7 +31,7 @@ errors as 0.10.0.
    it again, and `whole_number` does so twice more, once to check and once to make the value.
 3. Names of fields that come in the order of the type need no search in `row_named`.
 
-## The comparison with C++ and Rust in `suite.py`
+## The comparison with C++ and Rust
 
 It is not a fair one: those readers are written for this one text. They find no
 mistakes, know no `\` in texts, no numbers below zero and no other fields. `json.read` checks

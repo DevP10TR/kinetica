@@ -138,7 +138,7 @@ kin doc                  the documentation, a website written in Kinetica (docs/
 
 ## Speed
 
-Best of 5 runs in ms, on one core of one computer (`python bench/run.py`). C++ is clang 23 `-O3 -std=c++20`, "native" adds `-march=native`; Rust is 1.99 `opt-level=3`.
+Best of 5 runs in ms, on one core of one computer; the programs are in `bench`. C++ is clang 23 `-O3 -std=c++20`, "native" adds `-march=native`; Rust is 1.99 `opt-level=3`.
 
 | program | C++ | C++ native | Rust | `kin build` | `kin run` |
 |---|---|---|---|---|---|

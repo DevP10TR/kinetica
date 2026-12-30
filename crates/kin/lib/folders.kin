@@ -25,11 +25,14 @@ to file_kind(path:text)->text
  give ""
 
 # A zip of a folder, and back. Windows has the program that does it.
+# By its whole path, for a `tar` of others, which knows no zip, may come first.
+to _tar()->text:give join_path(env("SystemRoot")??"C:\\Windows","System32\\tar.exe")
+
 to zip_folder(folder:text,zip:text)->flag
- process.run("tar -a -c -f \"{zip}\" -C \"{folder}\" .")
+ process.run("{_tar()} -a -c -f \"{zip}\" -C \"{folder}\" .")
  give process.code()==0
 
 to unzip(zip:text,folder:text)->flag
  make_dir(folder)
- process.run("tar -x -f \"{zip}\" -C \"{folder}\"")
+ process.run("{_tar()} -x -f \"{zip}\" -C \"{folder}\"")
  give process.code()==0

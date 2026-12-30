@@ -1,5 +1,5 @@
 # The logo of Kinetica: one full turn of sine (white) and cosine (blue).
-# `python make.py` turns it into .ico files: kinetica.ico, and script.ico with green in place of blue.
+# The .ico files are made from it: kinetica.ico, and script.ico with green in place of blue.
 
 # From 0 to 360 degrees; `ahead` 90 turns sine into cosine.
 to wave(ahead:num,width:num,color:text)

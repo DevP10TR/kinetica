@@ -1,4 +1,4 @@
-# Memory Layout Experiment (`bench/layout.cpp`)
+# Memory Layout Experiment, in C++
 
 Comparison of three memory layouts for a list of 8-field `Particle` structs (`x, y, z, vx, vy, vz, mass, life` as `double`), compiled with `clang++ -O3 -march=native -std=c++20`, 15 alternating runs on Windows x86-64:
 

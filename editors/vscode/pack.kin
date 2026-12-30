@@ -1,0 +1,59 @@
+# Makes kinetica.vsix: `kin run editors/vscode/pack.kin out/kinetica.vsix`, from the folder of the
+# project. A .vsix is a zip with two lists; nothing else is needed.
+const HERE="editors/vscode/"
+const FILES=["package.json","extension.js","answers.js","language.json","kinetica.tmLanguage.json","README.md","LICENSE"]
+const KINDS={"json":"application/json","js":"application/javascript","md":"text/markdown","vsixmanifest":"text/xml"}
+
+thing Engines(vscode:text)
+thing About(name:text,version:text,publisher:text,displayName:text,description:text,categories:[text],engines:Engines)
+
+to safe(s:text)->text:give s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
+
+to manifest(p:About)->text:give r"""
+  <?xml version="1.0" encoding="utf-8"?>
+  <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata><Identity Language="en-US" Id="NAME" Version="VERSION" Publisher="PUBLISHER"/>
+  <DisplayName>TITLE</DisplayName><Description xml:space="preserve">ABOUT</Description>
+  <Categories>CATEGORIES</Categories>
+  <Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="ENGINE"/></Properties></Metadata>
+  <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation><Dependencies/>
+  <Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+  <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/></Assets>
+  </PackageManifest>
+  """.replace("NAME",safe(p.name)).replace("VERSION",safe(p.version)).replace("PUBLISHER",safe(p.publisher)).replace("TITLE",safe(p.displayName)).replace("CATEGORIES",safe(p.categories.join(","))).replace("ENGINE",safe(p.engines.vscode)).replace("ABOUT",safe(p.description))
+
+to types()->text
+ s="<?xml version=\"1.0\" encoding=\"utf-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+ each e,t in KINDS:s+="<Default Extension=\"{e}\" ContentType=\"{t}\"/>"
+ give s+"<Override PartName=\"/extension/LICENSE\" ContentType=\"text/plain\"/></Types>"
+
+to need(ok:flag)
+ if ok:give
+ say error()
+ exit(1)
+
+start
+ if args().len!=1
+  say "where to? kin run editors/vscode/pack.kin out/kinetica.vsix"
+  exit(1)
+ about:About?=json.read(read_file(HERE+"package.json")??"")
+ if let p=about
+  d=args()[0]+".files"
+  need(make_dir(d))
+  need(make_dir(d+"/extension"))
+  need(write_file(d+"/[Content_Types].xml",types()))
+  need(write_file(d+"/extension.vsixmanifest",manifest(p)))
+  each f in FILES:need(copy_file(HERE+f,d+"/extension/"+f))
+  # The tar of Windows; `--format zip`, for the end of the name says nothing to it.
+  tar=join_path(env("SystemRoot")??"C:\\Windows","System32\\tar.exe")
+  told=process.run("{tar} -c --format zip -f \"{args()[0]}\" -C \"{d}\" [Content_Types].xml extension.vsixmanifest {FILES.map(to(f) "extension/"+f).join(" ")}")
+  if process.code()!=0
+   say told
+   exit(1)
+  each f in FILES:delete_file(d+"/extension/"+f)
+  each f in ["[Content_Types].xml","extension.vsixmanifest","extension"]:delete_file(d+"/"+f)
+  delete_file(d)
+  say "OK "+args()[0]
+ else
+  say error()
+  exit(1)

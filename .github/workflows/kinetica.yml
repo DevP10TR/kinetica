@@ -79,7 +79,7 @@ jobs:
           cp -r examples out/kinetica-$v/examples
           (cd out && 7z a -mx=9 kinetica-$v-windows-x64.zip kinetica-$v > /dev/null && rm -r kinetica-$v)
           cp target/release/kin.exe out/kin.exe
-          python editors/vscode/pack.py out/kinetica.vsix
+          target/release/kin.exe run editors/vscode/pack.kin out/kinetica.vsix
           (cd out && sha256sum kin.exe *.zip *.vsix | sed 's/ \*/  /' | tee SHA256SUMS.txt)
           # What is new stands in the message of the tag.
           : > notes.md

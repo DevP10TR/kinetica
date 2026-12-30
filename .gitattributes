@@ -1,1 +1,4 @@
 * -text
+# The bar of languages on GitHub: these two belong to VS Code and PowerShell, which take nothing else.
+editors/vscode/*.js linguist-detectable=false
+commands/session.ps1 linguist-detectable=false

@@ -1,5 +1,0 @@
-Package {
-    name: "kinbench"
-    version: "0.1.0"
-    entry: "kinbench.main"
-}

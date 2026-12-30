@@ -2,3 +2,12 @@ target/
 third_party/
 .kin/
 *.exe
+
+# Tools of the author, only on this computer: comparisons with other languages and old scripts.
+*.py
+__pycache__/
+bench/*.cpp
+bench/*.rs
+bench/baseline_*.json
+bench/blood/
+terminal/*.ps1
