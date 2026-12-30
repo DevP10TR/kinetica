@@ -1,0 +1,64 @@
+# Types that are made of others: `Stack(int)` from `thing Stack(items:[T])`, and `(int, text)`.
+# Inside of the compiler such a type is a thing or a kind whose name holds its types: `Stack<i>`,
+# `(<it>`. What fields it has follows from the name, so nobody has to write it down anywhere.
+use types
+use names
+
+to made_name(base:text,v:[Ty])->text:give "{base}<{v.map(it.code_of).join("")}>"
+
+to is_made(n:text)->flag:give n.ends_with(">") and n.contains("<")
+
+to base_of(n:text)->text:give is_made(n)?n[..n.find("<")??0]:n
+
+to types_within(n:text)->[Ty]
+ if not is_made(n):give []
+ cs=n[(n.find("<")??0)+1..n.len-1].chars
+ v:[Ty]=[]
+ i=0
+ while i<cs.len:v.push(read_from(cs,mut i))
+ give v
+
+# The same name with something else in the place of its types.
+to made_with(n:text,m:{text:Ty})->text:give is_made(n)?made_name(base_of(n),types_within(n).map(it.with(m))):n
+
+# As a program writes it.
+to show_made(n:text)->text
+ if not is_made(n):give n
+ b=base_of(n)
+ give "{b=="("?"":b}({show_types(types_within(n))})"
+
+to is_tuple(n:text)->flag:give n.starts_with("(<")
+
+to letters_for(env:Names,n:text)->{text:Ty}
+ m:{text:Ty}={}
+ v=types_within(n)
+ ls=env.letters_in_things.get(base_of(n))??[]
+ each i in 0..min(v.len,ls.len):m[ls[i]]=v[i]
+ give m
+
+to with_types(fs:[Slot],m:{text:Ty})->[Slot]:give m.len==0?fs:fs.map(to(f) Slot(name:f.name,ty:f.ty.with(m),changes:f.changes))
+
+# The fields of a thing.
+to fields(env:Names,n:text)->[Slot]?
+ if not is_made(n):give env.things.get(n)
+ if is_tuple(n)
+  fs:[Slot]=[]
+  each t in types_within(n):fs.push(Slot(name:text(fs.len+1),ty:t))
+  give fs
+ if let fs=env.things.get(base_of(n)):give with_types(fs,env.letters_for(n))
+ give none
+
+# The cases of a kind.
+to cases_of(env:Names,n:text)->[Choice]?
+ if not is_made(n):give env.kinds.get(n)
+ m=env.letters_for(n)
+ if let v=env.kinds.get(base_of(n)):give v.map(to(x) Choice(name:x.name,slots:with_types(x.slots,m)))
+ give none
+
+to known_cases(env:Names,n:text)->[Choice]:give env.cases_of(n)??[]
+to known_fields(env:Names,n:text)->[Slot]:give env.fields(n)??[]
+
+# `Stack(T)`, with its own letters.
+to general_name(env:Names,n:text)->text
+ if let ls=env.letters_in_things.get(n):give made_name(n,ls.map(Any(it)))
+ give n

@@ -1,0 +1,7 @@
+Tom: meow, Tom: meow
+dog 3, dog 3
+["number 1", "number 2"] number 5
+Dog(age: 2) Box(v: 2, next: Box(v: 2, next: none)) 2
+{3} {3, 4} false true
+["number 1, number 1", "number 2, number 2"]
+[(1, "a")] {(1, "a"): {1, 2}}

@@ -27,6 +27,8 @@ kind Ex
  Field(e:Expr,name:text,name_at:int)
  Lambda(names:[Naming],body:Expr)
  Tuple(items:[Expr])
+ # `{1, 2}`
+ SetLit(items:[Expr])
 
 # Letters of a text, or a value in it.
 thing Piece(s:text="",e:Expr?=none,digits:int=-1)
@@ -47,6 +49,10 @@ kind Type
  # `bg int`
  Later(of:Type?)
  Several(of:[Type])
+ # `{int}`, a set.
+ Unique(of:Type)
+ # `Stack(int)`.
+ Made(name:text,at:int,end:int,of:[Type])
 
 # `if x`, or `if let name = x`.
 thing Cond(name:text="",at:int=0,e:Expr)

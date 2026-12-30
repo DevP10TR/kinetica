@@ -43,3 +43,41 @@ start
     say ola.about()
 ```
 There are no classes, and there is nothing to inherit. `ola.pay(20.0)` is a shorter way to write `pay(mut ola, 20.0)`.
+
+## Things for any type
+A capital letter stands for any type. One stack works for numbers, texts and everything else:
+```kin
+thing Stack(items: [T] = [])
+
+to push(mut s: Stack(T), x: T)
+    s.items.push(x)
+
+to pop(mut s: Stack(T)) -> T?
+    give s.items.pop()
+
+start
+    s: Stack(int) = Stack()
+    s.push(1)
+    s.push(2)
+    say s.pop() ?? 0
+```
+
+## The same word for different things
+```kin
+thing Cat(name: text)
+thing Dog(age: int)
+
+to noise(c: Cat) -> text
+    give "{c.name} says meow"
+
+to noise(d: Dog) -> text
+    give "a dog of {d.age} years barks"
+
+to twice(x: T)
+    say x.noise, x.noise
+
+start
+    twice(Cat(name: "Tom"))
+    twice(Dog(age: 3))
+```
+The type of the first value says which `noise` is meant. `twice` works for everything that has a `noise`.

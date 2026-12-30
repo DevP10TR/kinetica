@@ -678,6 +678,7 @@ to show_value(mut b:Buffer,v:int,t:int,quote:flag)
     if not first_:b.put_text(", ")
     first_=false
     show_value(mut b,mem.get(e,8),mem.get(k,K_A),true)
+    if mem.get(shape(mem.get(k,K_B)),0)==IS_NOTHING:continue
     b.put_text(": ")
     show_value(mut b,mem.get(e,16),mem.get(k,K_B),true)
    b.add_byte(125)

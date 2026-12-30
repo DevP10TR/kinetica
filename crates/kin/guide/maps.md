@@ -1,5 +1,5 @@
-# maps: {K: V}, values found by a key
-keys: map maps dict dictionary hashmap set count counter word words frequency inventory phone contacts lookup group słownik licznik zlicz słowa kontakty
+# maps: {K: V}, values found by a key; sets {T}
+keys: unique visited distinct tuple zbiór map maps dict dictionary hashmap set count counter word words frequency inventory phone contacts lookup group słownik licznik zlicz słowa kontakty
 ```kin
 start
  ages={"Ola":30,"Jan":25}
@@ -21,4 +21,16 @@ start
  groups["x"].push(1)
  ages.clear()
 ```
-Keys: text, int, uint or flag. For a set use `{text: flag}`.
+Keys: text, int, uint, flag, a thing, a kind, a list, or several values: `grid:{(int,int):text}={}`, `grid[(x,y)]="#"`.
+A set `{T}` has each value once, in the order of insertion:
+```kin
+start
+ seen:{(int,int)}={} # an empty set needs a type
+ if seen.add((1,2)):say "new" # true when it was not there
+ a={1,2,3}
+ b={3,4}
+ say a+b,a-b,a&b,a.contains(2),a.remove(2),a.len
+ each x in a:say x
+ xs=a.list # [int]
+ say xs
+```

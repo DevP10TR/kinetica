@@ -24,7 +24,7 @@ E123 The words are `true`, `false` and `none`.
 E125 This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file.
 E124 The imported file does not exist. `use shapes` reads shapes.kin from the same directory.
 E201 Types: int uint num flag text [T] {K: V} T? and your things.
-E202 The name is taken by a function, thing, constant or variable of this file.
+E202 The name is taken by a function, thing, constant or variable of this file. Functions may share a name when their first parameters have different types.
 E203 A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`.
 E204 The value has another type than its place. Types never convert by themselves: use num(n), int(x), text(x), parse_int(s) ?? 0, or `if let` for T?.
 E205 `start` has no parameters and no result.
@@ -46,7 +46,7 @@ E220 Name the fields of a thing: `Point(x: 1.0, y: 2.0)`. In a function call the
 E221 Write `x.len()`.
 E222 Unknown method: `kin learn text`, `kin learn lists`. Your own `to f(x: T)` can be called as `x.f()`.
 E223 A program starts in `start`.
-E225 Map keys are text, int, uint or flag.
+E225 A map key, or a value in a set, is a text, int, uint, flag, thing, kind, list, or several values like `(int, int)`; not a num.
 E226 `each key, value in m` needs a map. For a list, loop over `0..xs.len()`.
 E227 `parallel(f, xs)` needs a function that changes no arguments and uses no screen, window, drawing or input.
 E228 A color is a name (`kin learn draw` lists them), `#rrggbb`, `#rrggbbaa` or `none`. A style may add `bold italic mono`.
@@ -59,6 +59,7 @@ E234 A style has words like `white on blue to purple bold round 10 border gray p
 E236 `f()?` ends the function with `none` when there is no value, so the function gives `T?` (or `flag`, then it gives `false`). In `start` it stops the program with the reason. Elsewhere: `??` or `if let`.
 E237 A name that begins with `_` can only be used in its own file. Call it without the `_` to share it.
 E238 Two files that you `use` have this name. Say which one: `shapes.area(x)`, `shapes.Box`. A name of your own file comes first.
+E239 A thing or kind for any type needs its types: `Stack(int)`. Other types take none.
 E301 Parameters, loop variables and `if let` names are read-only. Copy the value, or mark the parameter `mut`.
 E302 Only a variable, a field or a list element can be changed.
 E303 The function changes this argument, so the call says it too: `f(mut x)`.

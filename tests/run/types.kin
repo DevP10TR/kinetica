@@ -1,0 +1,71 @@
+thing Spot(x: int, y: int)
+
+kind Way
+    Up
+    To(at: Spot)
+
+thing Stack(items: [T] = [])
+
+thing Pair(a: A, b: B)
+
+kind Result
+    Good(value: T)
+    Wrong(why: text)
+
+to push(mut s: Stack(T), x: T)
+    s.items.push(x)
+
+to pop(mut s: Stack(T)) -> T?
+    give s.items.pop()
+
+to swap(p: Pair(A, B)) -> Pair(B, A)
+    give Pair(a: p.b, b: p.a)
+
+to half(n: int) -> Result(int)
+    if n % 2 == 1: give Wrong("{n} is odd")
+    give Good(n / 2)
+
+to or_else(r: Result(T), other: T) -> T
+    match r
+        Good(v): give v
+        Wrong: give other
+
+to both(x: T) -> (T, [T])
+    give x, [x, x]
+
+start
+    m = {Spot(x: 1, y: 2): "a"}
+    m[Spot(x: 3, y: 4)] = "b"
+    m[Spot(x: 1, y: 2)] = "c"
+    say m, m.len, m[Spot(x: 3, y: 4)], m.get(Spot(x: 9, y: 9))
+    seen: {(int, int)} = {}
+    each i in 0..5: say seen.add((i % 3, 0))
+    say seen, seen.contains((2, 0)), seen.contains((2, 1))
+    s = {1, 2, 3}
+    t = {3, 4}
+    say s + t, s - t, s & t, s == {3, 2, 1}, s.remove(1), s, s.len
+    each x in s: say x
+    w: {Way: int} = {Up: 1}
+    w[To(Spot(x: 1, y: 1))] = 2
+    say w, w.get(To(Spot(x: 1, y: 1)))
+    l: {[text]} = {}
+    l.add(["a", "b"])
+    say l.contains(["a", "b"]), l.contains(["a"])
+    st: Stack(text) = Stack()
+    st.push("one")
+    st.push("two")
+    say st, st.pop(), st.items.len
+    say swap(Pair(a: 1, b: "x")), swap(swap(Pair(a: 1, b: 2.5)))
+    say half(3), half(4), half(8).or_else(0), half(7).or_else(-1)
+    a, b = both("q")
+    say a, b, both(1)
+    p = (1, "z")
+    n, z = p
+    say p, n, z
+    ps = [(1, 2), (3, 4)]
+    each u, v in ps: say u + v
+    big: {(int, int): int} = {}
+    each i in 0..1000: big[(i % 10, i % 7)] = (big.get((i % 10, i % 7)) ?? 0) + 1
+    say big.len, big[(3, 3)]
+    big.remove((3, 3))
+    say big.len, s.empty, s.list

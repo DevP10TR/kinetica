@@ -2,11 +2,11 @@ topic basics 892
 topic habits 1982
 topic optional 1370
 topic lists 1114
-topic maps 868
+topic maps 1274
 topic icons 1525
 topic commands 1174
-topic things 791
-topic kinds 858
+topic things 966
+topic kinds 951
 topic text 1351
 topic files 1156
 topic data 1748
@@ -34,7 +34,7 @@ topic web.look 2993
 topic web.server 2228
 topic web 2820
 topic terminal 2066
-topic functions 2287
+topic functions 2512
 topic modules 910
 topic parallel 1190
 topic agents 1446
@@ -52,12 +52,12 @@ terminal icons.kin 1679
 terminal keys.kin 1201
 terminal look.kin 6402
 agents agents 1895
-errors errors 6010
+errors errors 6264
 session session 2576
-hot hot 75997
+hot hot 76237
 editor editor 48475
 site site 13396
-book book 110127
+book book 113376
 icon icon 14257
 version version 6
 
@@ -179,8 +179,8 @@ start
 ```
 For lookups by key use a map: `kin learn maps`. There are no comprehensions: use `filter` and `map`.
 `a + b` joins two lists into a new one; `xs += ys` adds all of ys to xs.
-# maps: {K: V}, values found by a key
-keys: map maps dict dictionary hashmap set count counter word words frequency inventory phone contacts lookup group słownik licznik zlicz słowa kontakty
+# maps: {K: V}, values found by a key; sets {T}
+keys: unique visited distinct tuple zbiór map maps dict dictionary hashmap set count counter word words frequency inventory phone contacts lookup group słownik licznik zlicz słowa kontakty
 ```kin
 start
  ages={"Ola":30,"Jan":25}
@@ -202,7 +202,19 @@ start
  groups["x"].push(1)
  ages.clear()
 ```
-Keys: text, int, uint or flag. For a set use `{text: flag}`.
+Keys: text, int, uint, flag, a thing, a kind, a list, or several values: `grid:{(int,int):text}={}`, `grid[(x,y)]="#"`.
+A set `{T}` has each value once, in the order of insertion:
+```kin
+start
+ seen:{(int,int)}={} # an empty set needs a type
+ if seen.add((1,2)):say "new" # true when it was not there
+ a={1,2,3}
+ b={3,4}
+ say a+b,a-b,a&b,a.contains(2),a.remove(2),a.len
+ each x in a:say x
+ xs=a.list # [int]
+ say xs
+```
 # icons: your own small icons in a terminal, as large as you say
 keys: icon icons terminal tui screen small size symbol button ikona ikony terminal mała rozmiar przycisk
 An icon is one line high, like a letter, and two cells wide, which makes a square. Never use blocks, braille or `shell.paint` for icons: they need many cells. Write SVG paths in a square of 24 units; one path can have a color of its own, `"#ffffff M4 12h16"`:
@@ -262,6 +274,7 @@ start
  say tasks[0].done,a.done,b==a
  say b
 ```
+For any type: `thing Stack(items:[T]=[])`, a value `s:Stack(int)=Stack()`, a function `to push(mut s:Stack(T),x:T):s.items.push(x)`. `Pair(a:1,b:"x")` finds its types itself.
 `b.finish()` is the same as `finish(mut b)`: a method is a function whose first parameter has this type. On one line: `thing Point(x: int, y: int = 0)`. `Point(x, y)` takes the variables x and y. A field may have a default value: `tags: [text] = []`. Loop variables are read-only: to change elements, use `each i in 0..tasks.len()` and `tasks[i]`.
 # kinds: one of several cases, and `match`
 keys: enum enums match case switch variant state kinds stan przypadek rodzaj wybór
@@ -284,6 +297,7 @@ start
   3..10:say "some"
   else:say "many"
 ```
+`kind Result(Good(value:T),Wrong(why:text))` is for any type: `to half(n:int)->Result(int)`.
 A `match` on a kind needs every case or `else`; the checker names the missing ones. Numbers and text always need `else`. `match` is a statement, not a value. On one line: `kind Color(Red, Green, Mix(a: int))`; a case with one action: `Red: give 1`. A case may hold its own kind: `Add(a: Expr, b: Expr)`.
 # text: working with text
 keys: text string strings str format parse split words tekst napis słowa formatowanie calculator kalkulator parser tokenizer lexer json evaluator expression
@@ -1020,12 +1034,12 @@ sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own nam
 random(from, to) -> int, both ends included   clock() -> num in ms   sleep(ms)
 parallel(f, xs, more...) -> [result], on all cores; `t = bg f(x)`, `t.wait`: `kin learn parallel`
 A function is a value too: `f = double`, a parameter `f: to(int) -> int`, a thing field `action: to()`; call it as `f(3)`. It cannot change its arguments. `to(x) x * 2` is a function without a name; `to(x: int) x * 2` where the type is not known. Where a function of one value is needed, `it * 2` is enough. A function can stand in lists, maps and things: `fs[0](3)`, `m["add"](1, 2)`, and be a result: `to adder(n: int) -> to(int) -> int`. It sees the variables around it, with the values they had when it was made, and cannot change them. A longer one stands inside of a function: `to add(x: int) -> int` and its block; it may call itself.
-Any type: a capital letter, `to keep(xs: [T], ok: to(T) -> flag) -> [T]`, `to change(xs: [T], f: to(T) -> R) -> [R]`. Each call finds out what T is; what the body does must work for it.
+Any type: a capital letter, `to keep(xs: [T], ok: to(T) -> flag) -> [T]`, `to change(xs: [T], f: to(T) -> R) -> [R]`. Each call finds out what T is; what the body does must work for it. One name for several types: `to noise(c:Cat)`, `to noise(d:Dog)`; a call goes by the type of the first value, also inside of a function for any T.
 Bits of int and uint: `a & b`  `a | b`  `a ^ b`  `~a`  `a << n`  `a >> n`, also `&=`, `<<=`. `num_bits(x)`, `bits_num(n)`: the bits of a num. Numbers: 0xff  0b1010  1_000_000
 Windows and drawing: `kin learn draw`, `kin learn draw.window`. Other programs: `kin learn process`.
 Default values and names: `to box(w: int, h: int = 1)`, then `box(3)` or `box(h: 2, w: 3)`.
 Methods: `x.f(a)` is `f(x, a)` for any function of yours whose first parameter has the type of x; with `mut` it changes x.
-Several results: `to f() -> (int, text)`, `give 1, "a"`, `n, s = f()`; `_` leaves one out. Swap: `a, b = b, a`.
+Several results: `to f() -> (int, text)`, `give 1, "a"`, `n, s = f()`; `_` leaves one out. A value too: `p=(1,"a")`, `each x,y in [(1,2),(3,4)]`, the type `(int,text)`. Swap: `a, b = b, a`.
 Files: `kin learn files`. Text and list methods: `kin learn text`, `kin learn lists`.
 # modules: a program in several files
 keys: module modules import imports file package project split moduł moduły importuj
@@ -3130,7 +3144,7 @@ E123 The words are `true`, `false` and `none`.
 E125 This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file.
 E124 The imported file does not exist. `use shapes` reads shapes.kin from the same directory.
 E201 Types: int uint num flag text [T] {K: V} T? and your things.
-E202 The name is taken by a function, thing, constant or variable of this file.
+E202 The name is taken by a function, thing, constant or variable of this file. Functions may share a name when their first parameters have different types.
 E203 A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`.
 E204 The value has another type than its place. Types never convert by themselves: use num(n), int(x), text(x), parse_int(s) ?? 0, or `if let` for T?.
 E205 `start` has no parameters and no result.
@@ -3152,7 +3166,7 @@ E220 Name the fields of a thing: `Point(x: 1.0, y: 2.0)`. In a function call the
 E221 Write `x.len()`.
 E222 Unknown method: `kin learn text`, `kin learn lists`. Your own `to f(x: T)` can be called as `x.f()`.
 E223 A program starts in `start`.
-E225 Map keys are text, int, uint or flag.
+E225 A map key, or a value in a set, is a text, int, uint, flag, thing, kind, list, or several values like `(int, int)`; not a num.
 E226 `each key, value in m` needs a map. For a list, loop over `0..xs.len()`.
 E227 `parallel(f, xs)` needs a function that changes no arguments and uses no screen, window, drawing or input.
 E228 A color is a name (`kin learn draw` lists them), `#rrggbb`, `#rrggbbaa` or `none`. A style may add `bold italic mono`.
@@ -3165,6 +3179,7 @@ E234 A style has words like `white on blue to purple bold round 10 border gray p
 E236 `f()?` ends the function with `none` when there is no value, so the function gives `T?` (or `flag`, then it gives `false`). In `start` it stops the program with the reason. Elsewhere: `??` or `if let`.
 E237 A name that begins with `_` can only be used in its own file. Call it without the `_` to share it.
 E238 Two files that you `use` have this name. Say which one: `shapes.area(x)`, `shapes.Box`. A name of your own file comes first.
+E239 A thing or kind for any type needs its types: `Stack(int)`. Other types take none.
 E301 Parameters, loop variables and `if let` names are read-only. Copy the value, or mark the parameter `mut`.
 E302 Only a variable, a field or a list element can be changed.
 E303 The function changes this argument, so the call says it too: `f(mut x)`.
@@ -3251,15 +3266,15 @@ bin AShr 5 0 4
 int 6 8
 bin Mul 7 5 6
 bin Add 8 3 7
-int 9 4503732771356726
+int 9 4503741361291318
 int 10 0
 bin Add 11 2 8
 load Raw 12 11 0
-int 13 4503732771356700
+int 13 4503741361291292
 int 14 0
 int 15 1048575
 bin And 16 0 15
-int 17 4503732771356754
+int 17 4503741361291346
 int 18 0
 int 19 64
 bin Mul 20 16 19
@@ -3338,7 +3353,7 @@ ret 1
 block
 call 2 0 : *shape
 load Raw 3 2 48
-int 4 4504209512726562
+int 4 4504218102661154
 int 5 0
 mov 1 3
 jmp 1
@@ -3548,7 +3563,7 @@ int 2 0
 bin Ne 3 0 2
 br 3 3 4 0
 block
-int 4 13510932026097677
+int 4 13510940616032269
 int 5 0
 load Raw 6 0 0
 mov 1 6
@@ -3560,7 +3575,7 @@ jmp 5
 block
 jmp 1
 block
-int 9 13510936321064978
+int 9 13510944910999570
 int 10 0
 int 11 1
 bin Add 12 1 11
@@ -3622,7 +3637,7 @@ int 8 1
 bin Xor 9 1 8
 br 9 3 4 0
 block
-int 11 13510966385836058
+int 11 13510974975770650
 int 12 0
 call 10 0 : *mixed
 mov 7 10
@@ -3630,12 +3645,12 @@ jmp 1
 block
 jmp 5
 block
-int 13 13510970680803332
+int 13 13510979270737924
 int 14 0
 mov 2 0
 load Raw 15 2 8
 mov 3 15
-int 16 13510979270737924
+int 16 13510987860672516
 int 17 0
 mov 4 3
 int 18 16
@@ -3650,7 +3665,7 @@ bin SLe 21 20 3
 br 21 8 9 0
 block
 load Raw 23 5 0
-int 24 13510992155639821
+int 24 13511000745574413
 int 25 0
 bin Xor 26 4 23
 call 22 26 : *mixed
@@ -3670,14 +3685,14 @@ bin SLt 33 32 3
 br 33 10 11 0
 block
 load Raw 34 5 0
-int 35 13511009335509006
+int 35 13511017925443598
 int 36 0
 int 37 1
-int 38 13511009335509028
+int 38 13511017925443620
 int 39 0
 int 40 8
 bin Mul 41 3 40
-int 42 13511009335509037
+int 42 13511017925443629
 int 43 0
 bin Shl 44 37 41
 int 45 1
@@ -3720,10 +3735,10 @@ jmp 1
 block
 jmp 5
 block
-int 8 13511035105312772
+int 8 13511043695247364
 int 9 0
 mov 2 0
-int 10 13511039400280068
+int 10 13511047990214660
 int 11 0
 mov 3 1
 load Raw 12 2 8
@@ -3791,13 +3806,13 @@ block
 load Raw 35 2 0
 load Raw 36 3 0
 bin Xor 37 35 36
-int 38 13511086644920327
+int 38 13511095234854919
 int 39 0
 int 40 64
 int 41 8
 bin Mul 42 4 41
 bin Sub 43 40 42
-int 44 13511086644920360
+int 44 13511095234854952
 int 45 0
 bin Shl 46 37 43
 int 47 0
@@ -3820,11 +3835,11 @@ block
 ret 2
 block
 load Raw 3 0 16
-int 4 13511095234854950
+int 4 13511103824789542
 int 5 0
 load Raw 6 0 56
 bin Mul 7 1 6
-int 8 13511095234854975
+int 8 13511103824789567
 int 9 0
 bin Add 10 3 7
 mov 2 10
@@ -3854,13 +3869,13 @@ block
 jmp 5
 block
 load Raw 7 0 64
-int 8 13511112414724111
+int 8 13511121004658703
 int 9 0
 int 10 64
 bin SDiv 11 1 10
 int 12 8
 bin Mul 13 11 12
-int 14 13511112414724136
+int 14 13511121004658728
 int 15 0
 bin Add 16 7 13
 load Raw 17 16 0
@@ -3891,7 +3906,7 @@ block
 ret 2
 block
 load Raw 3 0 16
-int 4 13511129594593284
+int 4 13511138184527876
 int 5 0
 mov 1 3
 int 7 0
@@ -3905,7 +3920,7 @@ block
 int 10 24
 load Raw 11 0 56
 bin Sub 12 10 11
-int 13 13511133889560592
+int 13 13511142479495184
 int 14 0
 bin Add 15 1 12
 mov 6 15
@@ -3931,11 +3946,11 @@ block
 ret 4
 block
 load Raw4 5 0 0
-int 6 13511168249298952
+int 6 13511194019102728
 int 7 0
 bin Xor 8 5 1
 load Raw4 9 0 4
-int 10 13511168249298977
+int 10 13511194019102753
 int 11 0
 bin Xor 12 9 1
 mov 13 8
@@ -3947,11 +3962,11 @@ jmp 4
 block
 mov 2 13
 load Raw4 15 0 8
-int 16 13511172544266248
+int 16 13511198314070024
 int 17 0
 bin Xor 18 15 1
 load Raw4 19 0 12
-int 20 13511172544266273
+int 20 13511198314070049
 int 21 0
 bin Xor 22 19 1
 mov 23 18
@@ -4007,7 +4022,7 @@ block
 ret 14
 block
 load Raw 15 0 40
-int 16 13511189724135431
+int 16 13511215493939207
 int 17 0
 mov 3 15
 int 18 0
@@ -4021,11 +4036,11 @@ block
 jmp 5
 block
 load Raw 21 0 32
-int 22 13511198314070024
+int 22 13511224083873800
 int 23 0
 mov 4 21
 load Raw 24 0 16
-int 25 13511202609037318
+int 25 13511228378841094
 int 26 0
 int 27 16
 bin Sub 28 24 27
@@ -4075,7 +4090,7 @@ int 44 4
 bin Mul 45 8 44
 bin Add 46 4 45
 load Raw4 47 46 0
-int 48 13511241263742981
+int 48 13511267033546757
 int 49 0
 mov 11 47
 int 50 0
@@ -4155,7 +4170,7 @@ block
 ret 12
 block
 load Raw 13 0 40
-int 14 13511284213415943
+int 14 13511309983219719
 int 15 0
 mov 3 13
 int 16 0
@@ -4169,11 +4184,11 @@ block
 jmp 5
 block
 load Raw 19 0 32
-int 20 13511292803350536
+int 20 13511318573154312
 int 21 0
 mov 4 19
 load Raw 22 0 16
-int 23 13511297098317830
+int 23 13511322868121606
 int 24 0
 int 25 24
 bin Sub 26 22 25
@@ -4196,7 +4211,7 @@ int 32 4
 bin Mul 33 8 32
 bin Add 34 4 33
 load Raw4 35 34 0
-int 36 13511318573154309
+int 36 13511344342958085
 int 37 0
 mov 9 35
 int 38 0
@@ -4225,7 +4240,7 @@ bin Mul 44 10 43
 bin Add 45 5 44
 mov 11 45
 load Raw 47 11 0
-int 48 13511340047990791
+int 48 13511365817794567
 int 49 0
 bin Eq 50 47 1
 mov 46 50
@@ -4296,7 +4311,7 @@ block
 ret 4
 block
 load Raw 5 0 48
-int 6 13511387292631047
+int 6 13511413062434823
 int 7 0
 mov 2 5
 int 8 0
@@ -4309,7 +4324,7 @@ br 11 6 7 0
 block
 jmp 5
 block
-int 14 13511395882565656
+int 14 13511421652369432
 int 15 0
 call 13 1 : *mixed
 call 12 0 13 1 : *find_number
@@ -4336,7 +4351,7 @@ jmp 11
 block
 br 16 12 13 0
 block
-int 22 13511400177532972
+int 22 13511425947336748
 int 23 0
 store Raw 0 48 3
 jmp 14
@@ -4363,7 +4378,7 @@ block
 ret 4
 block
 load Raw 5 0 48
-int 6 13511417357402119
+int 6 13511443127205895
 int 7 0
 mov 2 5
 int 8 0
@@ -4402,7 +4417,7 @@ jmp 11
 block
 br 15 12 13 0
 block
-int 21 13511430242304044
+int 21 13511456012107820
 int 22 0
 store Raw 0 48 3
 jmp 14
@@ -4535,7 +4550,7 @@ block
 ret 4
 block
 load Raw 5 0 48
-int 6 13511799609491463
+int 6 13511864034000903
 int 7 0
 mov 2 5
 int 8 0
@@ -4565,10 +4580,10 @@ jmp 5
 block
 jmp 8
 block
-int 19 13511812494393379
+int 19 13511876918902819
 int 20 0
 call 18 1 : *mixed
-int 21 13511812494393369
+int 21 13511876918902809
 int 22 0
 int 23 0
 rt 17 0 18 1 23 : map_add
@@ -4584,32 +4599,53 @@ jmp 1
 block
 jmp 1
 fun i 0 *rt_map_slot
-regs iiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiii
 params 0 1 2
 slots
 block
-int 12 0
-mov 3 12
+int 22 0
+mov 3 22
+int 23 0
+mov 4 23
 jmp 2
 block
-ret 3
+ret 4
 block
 rt 5 2 : mem_map_kinds
-int 6 1
-bin And 7 5 6
+mov 3 5
+int 6 32
+bin And 7 3 6
 int 8 0
 bin Ne 9 7 8
 br 9 3 4 0
 block
-rt 10 0 1 : map_put_str
+int 11 8
+bin AShr 12 3 11
+int 13 16777215
+bin And 14 12 13
+rt 10 0 1 14 : map_put_any
 mov 4 10
+jmp 1
+block
 jmp 5
 block
-rt 11 0 1 : map_put
-mov 4 11
+int 16 1
+bin And 17 3 16
+int 18 0
+bin Ne 19 17 18
+br 19 7 8 0
+block
 jmp 5
 block
-mov 3 4
+rt 20 0 1 : map_put_str
+mov 15 20
+jmp 9
+block
+rt 21 0 1 : map_put
+mov 15 21
+jmp 9
+block
+mov 4 15
 jmp 1
 block
 jmp 1
@@ -4664,7 +4700,7 @@ rt 14 4 11 : new_list
 mov 5 14
 store Raw 5 8 4
 load Raw 15 5 24
-int 16 13512323595501574
+int 16 13512838991577094
 int 17 0
 mov 6 15
 int 18 0
@@ -12399,8 +12435,38 @@ start
 ```
 - `stock.get("sugar")` may find nothing, so `?? 0` says what to use then.
 - `stock["sugar"]` on a missing key stops the program.
-- A key can be a `text`, `int`, `uint` or `flag`.
+- A key can be a `text`, `int`, `uint` or `flag`, a thing, a kind, a list, or several values in brackets: `board[(x, y)]`.
 - An empty map needs its types: `stock: {text: int} = {}`.
+
+## A place on a board
+```kin
+start
+    board: {(int, int): text} = {}
+    board[(2, 3)] = "tower"
+    say board.get((2, 3)) ?? "empty"
+    each place, piece in board
+        x, y = place
+        say "{piece} at {x}, {y}"
+```
+
+## Sets
+A set has every value only once. It is quick to ask whether something is in it:
+```kin
+start
+    fruit = {"apple", "pear"}
+    fruit.add("plum")
+    if fruit.contains("pear")
+        say "there is a pear"
+    if not fruit.add("apple")
+        say "the apple was there already"
+    more = {"pear", "fig"}
+    say fruit + more
+    say fruit - more
+    say fruit & more
+```
+- `a + b` has everything of both, `a - b` what is only in `a`, `a & b` what is in both.
+- `fruit.list` gives a list, `fruit.remove("pear")` takes a value out.
+- An empty set needs its type: `seen: {int} = {}`.
 
 ## Counting words
 ```kin
@@ -12456,6 +12522,44 @@ start
     say ola.about()
 ```
 There are no classes, and there is nothing to inherit. `ola.pay(20.0)` is a shorter way to write `pay(mut ola, 20.0)`.
+
+## Things for any type
+A capital letter stands for any type. One stack works for numbers, texts and everything else:
+```kin
+thing Stack(items: [T] = [])
+
+to push(mut s: Stack(T), x: T)
+    s.items.push(x)
+
+to pop(mut s: Stack(T)) -> T?
+    give s.items.pop()
+
+start
+    s: Stack(int) = Stack()
+    s.push(1)
+    s.push(2)
+    say s.pop() ?? 0
+```
+
+## The same word for different things
+```kin
+thing Cat(name: text)
+thing Dog(age: int)
+
+to noise(c: Cat) -> text
+    give "{c.name} says meow"
+
+to noise(d: Dog) -> text
+    give "a dog of {d.age} years barks"
+
+to twice(x: T)
+    say x.noise, x.noise
+
+start
+    twice(Cat(name: "Tom"))
+    twice(Dog(age: 3))
+```
+The type of the first value says which `noise` is meant. `twice` works for everything that has a `noise`.
 === /kinds
 # Kinds and match
 A kind is a list of the only possibilities. An order is new, or sent, or cancelled, and nothing else.
@@ -12505,6 +12609,25 @@ to result(c: Calc) -> num
 
 start
     say result(Add(Number(2.0), Times(Number(3.0), Number(4.0))))
+```
+
+## A result or a reason
+A kind can be for any type too:
+```kin
+kind Result
+    Good(value: T)
+    Wrong(why: text)
+
+to half(n: int) -> Result(int)
+    if n % 2 == 1
+        give Wrong("{n} is odd")
+    give Good(n / 2)
+
+start
+    each n in [3, 4]
+        match half(n)
+            Good(v): say v
+            Wrong(w): say w
 ```
 === /missing
 # Values that may be missing
@@ -13113,7 +13236,9 @@ Their order does not matter: a function may use one that stands below. A name ex
 | `flag` | `true` and `false` |
 | `text` | letters of Unicode; it never changes, `+=` makes a new one |
 | `[T]` | a list |
-| `{K: V}` | a map; the keys are `text`, `int`, `uint` or `flag` |
+| `{K: V}` | a map; a key is anything but a `num`, a map or a function |
+| `{T}` | a set: every value once, in the order in which it came |
+| `(A, B)` | several values together: `p = (1, "a")`, `n, s = p` |
 | `T?` | a T or `none` |
 | `to(A, B) -> R` | a function |
 | `bg T` | work in the background that gives a T |
@@ -13517,12 +13642,12 @@ sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own nam
 random(from, to) -> int, both ends included   clock() -> num in ms   sleep(ms)
 parallel(f, xs, more...) -> [result], on all cores; `t = bg f(x)`, `t.wait`: `kin learn parallel`
 A function is a value too: `f = double`, a parameter `f: to(int) -> int`, a thing field `action: to()`; call it as `f(3)`. It cannot change its arguments. `to(x) x * 2` is a function without a name; `to(x: int) x * 2` where the type is not known. Where a function of one value is needed, `it * 2` is enough. A function can stand in lists, maps and things: `fs[0](3)`, `m["add"](1, 2)`, and be a result: `to adder(n: int) -> to(int) -> int`. It sees the variables around it, with the values they had when it was made, and cannot change them. A longer one stands inside of a function: `to add(x: int) -> int` and its block; it may call itself.
-Any type: a capital letter, `to keep(xs: [T], ok: to(T) -> flag) -> [T]`, `to change(xs: [T], f: to(T) -> R) -> [R]`. Each call finds out what T is; what the body does must work for it.
+Any type: a capital letter, `to keep(xs: [T], ok: to(T) -> flag) -> [T]`, `to change(xs: [T], f: to(T) -> R) -> [R]`. Each call finds out what T is; what the body does must work for it. One name for several types: `to noise(c:Cat)`, `to noise(d:Dog)`; a call goes by the type of the first value, also inside of a function for any T.
 Bits of int and uint: `a & b`  `a | b`  `a ^ b`  `~a`  `a << n`  `a >> n`, also `&=`, `<<=`. `num_bits(x)`, `bits_num(n)`: the bits of a num. Numbers: 0xff  0b1010  1_000_000
 Windows and drawing: `kin learn draw`, `kin learn draw.window`. Other programs: `kin learn process`.
 Default values and names: `to box(w: int, h: int = 1)`, then `box(3)` or `box(h: 2, w: 3)`.
 Methods: `x.f(a)` is `f(x, a)` for any function of yours whose first parameter has the type of x; with `mut` it changes x.
-Several results: `to f() -> (int, text)`, `give 1, "a"`, `n, s = f()`; `_` leaves one out. Swap: `a, b = b, a`.
+Several results: `to f() -> (int, text)`, `give 1, "a"`, `n, s = f()`; `_` leaves one out. A value too: `p=(1,"a")`, `each x,y in [(1,2),(3,4)]`, the type `(int,text)`. Swap: `a, b = b, a`.
 Files: `kin learn files`. Text and list methods: `kin learn text`, `kin learn lists`.
 === /ref/habits
 # habits: what to write instead of Python, Rust or JavaScript
@@ -13613,6 +13738,7 @@ start
   3..10:say "some"
   else:say "many"
 ```
+`kind Result(Good(value:T),Wrong(why:text))` is for any type: `to half(n:int)->Result(int)`.
 A `match` on a kind needs every case or `else`; the checker names the missing ones. Numbers and text always need `else`. `match` is a statement, not a value. On one line: `kind Color(Red, Green, Mix(a: int))`; a case with one action: `Red: give 1`. A case may hold its own kind: `Add(a: Expr, b: Expr)`.
 === /ref/kui
 # kui: apps in the terminal or in a window from ready parts: buttons, fields, lists, tables, tabs
@@ -13705,7 +13831,7 @@ start
 For lookups by key use a map: `kin learn maps`. There are no comprehensions: use `filter` and `map`.
 `a + b` joins two lists into a new one; `xs += ys` adds all of ys to xs.
 === /ref/maps
-# maps: {K: V}, values found by a key
+# maps: {K: V}, values found by a key; sets {T}
 ```kin
 start
  ages={"Ola":30,"Jan":25}
@@ -13727,7 +13853,19 @@ start
  groups["x"].push(1)
  ages.clear()
 ```
-Keys: text, int, uint or flag. For a set use `{text: flag}`.
+Keys: text, int, uint, flag, a thing, a kind, a list, or several values: `grid:{(int,int):text}={}`, `grid[(x,y)]="#"`.
+A set `{T}` has each value once, in the order of insertion:
+```kin
+start
+ seen:{(int,int)}={} # an empty set needs a type
+ if seen.add((1,2)):say "new" # true when it was not there
+ a={1,2,3}
+ b={3,4}
+ say a+b,a-b,a&b,a.contains(2),a.remove(2),a.len
+ each x in a:say x
+ xs=a.list # [int]
+ say xs
+```
 === /ref/modules
 # modules: a program in several files
 `use shapes` at the top of a file reads `shapes.kin` from the same directory. Its functions, things and constants can then be used as `area(s)` or `shapes.area(s)`, `shapes.Shape`.
@@ -13999,6 +14137,7 @@ start
  say tasks[0].done,a.done,b==a
  say b
 ```
+For any type: `thing Stack(items:[T]=[])`, a value `s:Stack(int)=Stack()`, a function `to push(mut s:Stack(T),x:T):s.items.push(x)`. `Pair(a:1,b:"x")` finds its types itself.
 `b.finish()` is the same as `finish(mut b)`: a method is a function whose first parameter has this type. On one line: `thing Point(x: int, y: int = 0)`. `Point(x, y)` takes the variables x and y. A field may have a default value: `tags: [text] = []`. Loop variables are read-only: to change elements, use `each i in 0..tasks.len()` and `tasks[i]`.
 === /ref/web
 # web: websites from ready parts, without HTML
@@ -14241,7 +14380,7 @@ Functions:
 | `E125` | This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file. |
 | `E124` | The imported file does not exist. `use shapes` reads shapes.kin from the same directory. |
 | `E201` | Types: int uint num flag text [T] {K: V} T? and your things. |
-| `E202` | The name is taken by a function, thing, constant or variable of this file. |
+| `E202` | The name is taken by a function, thing, constant or variable of this file. Functions may share a name when their first parameters have different types. |
 | `E203` | A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`. |
 | `E204` | The value has another type than its place. Types never convert by themselves: use num(n), int(x), text(x), parse_int(s) ?? 0, or `if let` for T?. |
 | `E205` | `start` has no parameters and no result. |
@@ -14263,7 +14402,7 @@ Functions:
 | `E221` | Write `x.len()`. |
 | `E222` | Unknown method: `kin learn text`, `kin learn lists`. Your own `to f(x: T)` can be called as `x.f()`. |
 | `E223` | A program starts in `start`. |
-| `E225` | Map keys are text, int, uint or flag. |
+| `E225` | A map key, or a value in a set, is a text, int, uint, flag, thing, kind, list, or several values like `(int, int)`; not a num. |
 | `E226` | `each key, value in m` needs a map. For a list, loop over `0..xs.len()`. |
 | `E227` | `parallel(f, xs)` needs a function that changes no arguments and uses no screen, window, drawing or input. |
 | `E228` | A color is a name (`kin learn draw` lists them), `#rrggbb`, `#rrggbbaa` or `none`. A style may add `bold italic mono`. |
@@ -14276,6 +14415,7 @@ Functions:
 | `E236` | `f()?` ends the function with `none` when there is no value, so the function gives `T?` (or `flag`, then it gives `false`). In `start` it stops the program with the reason. Elsewhere: `??` or `if let`. |
 | `E237` | A name that begins with `_` can only be used in its own file. Call it without the `_` to share it. |
 | `E238` | Two files that you `use` have this name. Say which one: `shapes.area(x)`, `shapes.Box`. A name of your own file comes first. |
+| `E239` | A thing or kind for any type needs its types: `Stack(int)`. Other types take none. |
 | `E301` | Parameters, loop variables and `if let` names are read-only. Copy the value, or mark the parameter `mut`. |
 | `E302` | Only a variable, a field or a list element can be changed. |
 | `E303` | The function changes this argument, so the call says it too: `f(mut x)`. |

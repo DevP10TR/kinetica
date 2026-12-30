@@ -77,6 +77,8 @@ to has_bad(t:Ty)->flag
   Task(of):give of.has_bad
   Map(k,v):give k.has_bad or v.has_bad
   Fn(takes,gives):give gives.has_bad or takes.any(it.has_bad)
+  Thing(name):give is_made(name) and types_within(name).any(it.has_bad)
+  Kind(name):give is_made(name) and types_within(name).any(it.has_bad)
   else:give false
 
 # The type `t` with its unknown parts taken from `u`.
@@ -99,12 +101,16 @@ to has_any(t:Ty)->flag
   Task(of):give of.has_any
   Map(k,v):give k.has_any or v.has_any
   Fn(takes,gives):give gives.has_any or takes.any(it.has_any)
+  Thing(name):give is_made(name) and types_within(name).any(it.has_any)
+  Kind(name):give is_made(name) and types_within(name).any(it.has_any)
   else:give false
 
 # The same type with the letters replaced by what they stand for.
 to with(t:Ty,m:{text:Ty})->Ty
  if m.len==0:give t
  match t
+  Thing(name):give is_made(name)?Ty.Thing(made_with(name,m)):t
+  Kind(name):give is_made(name)?Ty.Kind(made_with(name,m)):t
   Any(name):give m.get(name)??t
   List(of):give List(of.with(m))
   Opt(of):give Opt(of.with(m))
@@ -113,10 +119,24 @@ to with(t:Ty,m:{text:Ty})->Ty
   Fn(takes,gives):give Fn(takes.map(it.with(m)),gives.with(m))
   else:give t
 
+to learn_names(a:text,b:text,mut m:{text:Ty})
+ if not is_made(a) or base_of(a)!=base_of(b):give
+ v=types_within(a)
+ w=types_within(b)
+ each i in 0..min(v.len,w.len):learn(v[i],w[i],mut m)
+
 # Finds out what the letters stand for by looking at a real type.
 to learn(any:Ty,real:Ty,mut m:{text:Ty})
  match any
   Any(name):if not (real.has_bad or real.has_any or real==Nothing or m.contains(name)):m[name]=real
+  Thing(a)
+   match real
+    Thing(b):learn_names(a,b,mut m)
+    else:give
+  Kind(a)
+   match real
+    Kind(b):learn_names(a,b,mut m)
+    else:give
   List(a):if real.is_list:learn(a,real.inside,mut m)
   Task(a)
    match real
@@ -147,14 +167,14 @@ to show(t:Ty)->text
   Text:give "text"
   List(of):give "[{of.show}]"
   Opt(of):give "{of.show}?"
-  Thing(name):give name
-  Kind(name):give name
+  Thing(name):give show_made(name)
+  Kind(name):give show_made(name)
   Any(name):give name
   Fn(takes,gives)
    s="to({show_types(takes)})"
    if gives==Nothing:give s
    give "{s} -> {gives.show}"
-  Map(k,v):give "\{{k.show}: {v.show}\}"
+  Map(k,v):give v==Nothing?"\{{k.show}\}":"\{{k.show}: {v.show}\}"
   Task(of)
    if of==Nothing:give "bg"
    give "bg {of.show}"
@@ -206,7 +226,11 @@ to read_from(cs:[text],mut i:int)->Ty
    give Map(k,read_from(cs,mut i))
   else
    name=""
-   while cs[i]!=";"
+   # The name of a type may have types in it, with names of their own.
+   deep=0
+   while deep>0 or cs[i]!=";"
+    if cs[i]=="<":deep+=1
+    if cs[i]==">":deep-=1
     name+=cs[i]
     i+=1
    i+=1
@@ -231,7 +255,15 @@ to plain_type(n:text)->Ty?
 
 to key_ok(t:Ty)->flag
  match t
-  Text,Int,Uint,Flag,Any,Bad:give true
+  Text,Int,Uint,Flag,Any,Bad,Thing,Kind:give true
+  List(of):give of==Num or of.key_ok
+  Opt(of):give of==Num or of.key_ok
+  else:give false
+
+# `{int}`: a map that has keys only.
+to is_set(t:Ty)->flag
+ match t
+  Map(k,v):give v==Nothing
   else:give false
 
 # A type of a built-in function, as in "[text]?".
@@ -254,7 +286,8 @@ to built_type(t:Type)->Ty
   Later(of)
    if let x=of:give Task(built_type(x))
    give Task(Nothing)
-  Several:give Bad
+  Unique(of):give Map(built_type(of),Nothing)
+  Several,Made:give Bad
 
 to types_of(s:text)->[Ty]
  if s=="":give []
@@ -280,7 +313,7 @@ thing Slot(name:text,ty:Ty,changes:flag=false)
 thing Choice(name:text,slots:[Slot]=[])
 
 # One line for each type: its number for the runtime, then what belongs to it, with tabs.
-to type_lines(mut ts:Types,things:{text:[Slot]},kinds:{text:[Choice]})->[text]
+to type_lines(mut ts:Types,env:Names)->[text]
  out:[text]=[]
  i=0
  while i<ts.list.len
@@ -293,16 +326,16 @@ to type_lines(mut ts:Types,things:{text:[Slot]},kinds:{text:[Choice]})->[text]
    List(of):w=["5",text(ts.id_of(of))]
    Opt(of):w=["6",text(ts.id_of(of))]
    Thing(name)
-    w=["7",shown_names(name)]
-    each f in things.get(name)??[]
+    w=["7",shown_names(is_tuple(name)?show_made(name):base_of(name))]
+    each f in env.fields(name)??[]
      w.push(f.name)
      w.push(text(ts.id_of(f.ty)))
    Map(k,v)
     w=["8",text(ts.id_of(k))]
     w.push(text(ts.id_of(v)))
    Kind(name)
-    w=["9",shown_names(name)]
-    each c in kinds.get(name)??[]
+    w=["9",shown_names(base_of(name))]
+    each c in env.cases_of(name)??[]
      w.push(c.name)
      w.push(text(c.slots.len))
      each f in c.slots
@@ -313,6 +346,7 @@ to type_lines(mut ts:Types,things:{text:[Slot]},kinds:{text:[Choice]})->[text]
     w=["11"]
     each t in have:w.push(text(ts.id_of(t)))
    Task:w=["12"]
+   Nothing:w=["13"]
    else:w=["0"]
   out.push(w.join("\t"))
   i+=1

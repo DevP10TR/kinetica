@@ -391,6 +391,14 @@ to list_op(mut l:Low,n:text,v:[TE],e:TE)->int
   if v.len<2
    l.rt_do("map_clear",[m,t])
    give 0
+  if n=="set_add" or n=="set_remove"
+   # Whether there is one more or one less now.
+   before=l.new_reg("i")
+   l.emit(IMov(before,l.head_of(m,8)))
+   if n=="set_add":l.put_in(m,key.r,v[1].ty)
+   else:l.rt("map_remove",[m,key.r,t])
+   l.let_go(key,v[1].ty)
+   give l.bin("Ne",before,l.head_of(m,8))
   r=l.rt("map_remove",[m,key.r,t])
   l.let_go(key,v[1].ty)
   give r
@@ -554,10 +562,10 @@ to compute(mut l:Low,e:TE)->Val
     key=l.compute(v[2*i])
     x=v[2*i+1]
     y=l.own(x)
-    a=l.rt(v[2*i].ty==Text?"map_put_str":"map_put",[m,key.r])
+    a=l.put_in(m,key.r,v[2*i].ty)
     old=l.fetch_from("Elem",sort_of(x.ty),a,0)
     l.emit(IStore("Elem",a,0,y))
-    l.release(old,x.ty)
+    if x.ty!=Nothing:l.release(old,x.ty)
     l.let_go(key,v[2*i].ty)
    give val(m,true)
   Neg(x)
@@ -703,6 +711,10 @@ to compute_two(mut l:Low,op:text,a:TE,b:TE,e:TE)->Val
   give val(out,heap)
  if is_compare(op):give borrowed(l.compare(op,a,b))
  v=l.compute_all([a,b])
+ if e.ty.is_set
+  r=l.rt("set_join",[v[0].r,v[1].r,l.type_id(e.ty),l.whole(op=="+"?0:(op=="-"?1:2))])
+  l.let_all_go(v,[a,b])
+  give val(r,true)
  if e.ty==Text or e.ty.is_list
   r=0
   if e.ty==Text:r=l.rt("concat",[v[0].r,v[1].r])

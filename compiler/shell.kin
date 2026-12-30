@@ -11,10 +11,24 @@ use values
 use lines
 use calls
 use whole
+use own
 use old
 
 # Something that was defined in the shell, with its text.
-thing Defined(name:text,sort:text,item:Item,from:Chunk)
+# `real` is its name inside of the compiler, when several files have one of this name.
+thing Defined(name:text,sort:text,item:Item,from:Chunk,real:text="")
+
+to file_in(c:Chunk)->int:give c.line>>20
+
+# All definitions with the names that each file means.
+to placed(mut env:Names,v:[Defined])->[Defined]
+ items=separate(mut env,v.map(it.item))
+ o=v
+ each i in 0..v.len
+  o[i].item=items[i]
+  n,_=name_and_place(items[i])
+  o[i].real=n
+ give o
 
 thing Entry_
  defs:[Defined]=[]
@@ -25,11 +39,13 @@ thing Entry_
  funs:[TFunc]=[]
  added:[Added]=[]
  out:[Problem]=[]
+ # What each file calls its names, for whoever collects the definitions again.
+ own:{text:{int:text}}={}
 
-to define(env_:Names,before:[Chunk],src:text)->Entry_
+to define(env_:Names,before:[Chunk],new:[Chunk])->Entry_
  r=Entry_()
  each c in before:r.defs.push(defined(c,parse_chunk(c).item))
- each c in chunks_of(src)
+ each c in new
   x=parse_chunk(c)
   if let d=x.bad
    r.out=[d]
@@ -38,17 +54,19 @@ to define(env_:Names,before:[Chunk],src:text)->Entry_
   if n.sort=="use"
    r.uses=true
    give r
-  r.defs=r.defs.filter(it.name!=n.name)
+  r.defs=r.defs.filter(it.name!=n.name or file_in(it.from)!=file_in(c))
   r.defs.push(n)
   r.fresh.push(n.name)
  env=env_
- r.out=collect(mut env,r.defs.map(it.item))
- each d in r.defs
+ all=placed(mut env,r.defs)
+ r.out=collect(mut env,all.map(it.item))
+ each d in all
   if not r.fresh.contains(d.name):continue
   match d.item
    # Functions may refer to ones that are typed in later.
    IsFunction(f):r.out+=check_function(mut env,f).out.filter(not it.pending)
    else:continue
+ if env.own.len>0 or env.forms.len>0:r.out=r.out.map(env.shown_problem_names(it))
  give r
 
 to defined(c:Chunk,it:Item)->Defined
@@ -80,8 +98,10 @@ to run_entry(env_:Names,before:[Chunk],vars:{text:Shared},slot:int,src:text)->En
   give r
  each c in before:r.defs.push(defined(c,parse_chunk(c).item))
  env=env_
+ r.defs=placed(mut env,r.defs)
  collect(mut env,r.defs.map(it.item))
  env.globals=vars
+ r.own=env.own
  c=checker(env,"shell")
  c.shell=true
  c.slot=slot
@@ -95,7 +115,7 @@ to run_entry(env_:Names,before:[Chunk],vars:{text:Shared},slot:int,src:text)->En
     body.push(Do(t))
    else:c.check_line(s,mut body)
  if c.out.len>0
-  r.out=c.out
+  r.out=c.out.map(env.shown_problem_names(it))
   give r
  body=c.lifted(body)
  r.added=c.added
@@ -115,7 +135,7 @@ to run_entry(env_:Names,before:[Chunk],vars:{text:Shared},slot:int,src:text)->En
     FnRef(n):wanted[n]=true
     else:continue
   each d in r.defs
-   if not wanted.contains(d.name) or have.contains(d.name):continue
+   if not wanted.contains(d.real) or have.contains(d.real):continue
    match d.item
     IsFunction(f):if not r.add_body(check_function(mut env,f),mut have):give r
     else:continue

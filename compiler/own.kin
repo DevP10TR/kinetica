@@ -56,8 +56,66 @@ to with_name(it_:Item,n:text)->Item
   IsConst(name,at,e):give IsConst(n,at,e)
   else:give it_
 
+# What a type is called, as far as it is needed to tell two functions apart.
+to type_key(t:Type)->text
+ match t
+  Plain(name,at,end):give is_type_letter(name)?"":name
+  Made(name,at,end,of):give name
+  Many(of):give type_key(of)==""?"":"[{type_key(of)}]"
+  else:give ""
+
+to first_type(x:Item)->text
+ match x
+  IsFunction(f):if let p=f.params.first:give type_key(p.of)
+  else:give ""
+ give ""
+
+# Functions with one name in one file, whose first parameters have different types, get a
+# number each. A call goes by the type of its first value.
+to split_forms(mut env:Names,items:[Item])->[Item]
+ count:{text:int}={}
+ twice_=false
+ each x in items
+  n,at=name_and_place(x)
+  if n=="" or n.starts_with("test "):continue
+  k="{n}{MARK}{file_of(at)}"
+  count[k]=(count.get(k)??0)+1
+  if count[k]>1:twice_=true
+ if not twice_:give items
+ types_:{text:{text}}={}
+ bad:{text}={}
+ each x in items
+  n,at=name_and_place(x)
+  k="{n}{MARK}{file_of(at)}"
+  if (count.get(k)??0)<2:continue
+  t=first_type(x)
+  seen:{text}=types_.get(k)??{}
+  if t=="" or not seen.add(t):bad.add(k)
+  types_[k]=seen
+ o=items
+ each i in 0..o.len
+  n,at=name_and_place(o[i])
+  k="{n}{MARK}{file_of(at)}"
+  if (count.get(k)??0)<2 or bad.contains(k):continue
+  v=env.forms.get(n)??[]
+  one="{n}{MARK}{file_of(at)}{MARK}{v.len}"
+  v.push(one)
+  env.forms[n]=v
+  o[i]=with_name(o[i],one)
+ give o
+
+# All functions that the name may mean here, one for each type.
+to forms_of(env:Names,n:text,at:int)->[text]
+ if let v=env.forms.get(n)
+  here=v.filter(it.starts_with("{n}{MARK}{file_of(at)}{MARK}"))
+  o=here.empty?v:here
+  if env.fns.contains(n) and here.empty:o.push(n)
+  give o
+ give env.meanings(n,at)
+
 # Gives the names that need it a name for each file.
-to separate(mut env:Names,items:[Item])->[Item]
+to separate(mut env:Names,items_:[Item])->[Item]
+ items=split_forms(mut env,items_)
  several=false
  each x in items
   n,at=name_and_place(x)

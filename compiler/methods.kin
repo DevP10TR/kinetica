@@ -19,7 +19,7 @@ to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?
  at=e.at
  kind_=c.kind_before(b)
  if kind_!=""
-  if let w=c.which_case(n,n_at,kind_,none):give c.make_case(w,given,at)
+  if let w=c.which_case(n,n_at,kind_,none):give c.make_case(w,given,at,expect)
   give bad(at)
  m=b.name_in
  if m!=""
@@ -179,16 +179,16 @@ to method(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr)->TE
    own=LIST_METHODS.contains(n)
    sized=true
   Map
-   own=MAP_METHODS.contains(n)
+   own=recv.ty.is_set?SET_METHODS.contains(n):MAP_METHODS.contains(n)
    sized=true
   Task:own=TASK_METHODS.contains(n)
   Thing(s)
-   own=field_is_fn(c.env.things[s],n)
+   own=field_is_fn(c.env.known_fields(s),n)
    able=c.env.builtins.get("{s}.{n}")
   else:own=false
  if not own and recv.ty!=Bad
   # Of several files with a function of this name the type of the value tells which one it is.
-  good=c.env.meanings(n,n_at).filter(c.env.takes_first(it,recv.ty))
+  good=c.env.forms_of(n,n_at).filter(c.env.takes_first(it,recv.ty))
   if good.empty:if let m=c.env.own.get(n):if not is_private(n):good=m.values.filter(c.env.takes_first(it,recv.ty))
   if good.len==1
    c.ready=recv
@@ -218,7 +218,7 @@ to method(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr)->TE
   # A function kept in a field: `item.action(3)`.
   Thing(s)
    if own
-    fs=c.env.things[s]
+    fs=c.env.known_fields(s)
     i=slot_index(fs,n)
     match fs[i].ty
      Fn(ps,r):give te(CallPtr(te(Field(recv,i),fs[i].ty,at),c.call_args(n,ps,given,n_at)),r,at)
@@ -299,7 +299,24 @@ to list_change(mut c:Check,recv:TE,b:Expr,n:text,ps:[Ty],gives:Ty,n_at:int,given
  if not c.changeable(recv,b):give te(KInt(0),Bad,at)
  give te(ListOp(n,[recv]+v+[te(KInt(at),Int,at)]),gives,at)
 
+to set_method(mut c:Check,recv:TE,k:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:int)->TE
+ if not SET_METHODS.contains(n)
+  each a in given:c.value(a.e)
+  t=c.unknown("E222","set method",n,n_at,SET_METHODS)
+  c.better_hint(SET_METHODS.join(" "))
+  give t
+ a=[recv]+c.call_args(n,n is "add" or "contains" or "remove"?[k]:[],given,n_at)
+ if (n is "add" or "remove" or "clear") and not c.changeable(recv,b):give te(KInt(0),Bad,at)
+ match n
+  "len":give te(Inline("list_len",a),Int,at)
+  "contains":give te(Inline("map_has",a),Flag,at)
+  "list":give te(Inline("map_keys",a),List(k),at)
+  "add":give te(ListOp("set_add",a),Flag,at)
+  "remove":give te(ListOp("set_remove",a),Flag,at)
+  else:give te(ListOp("map_clear",a),Nothing,at)
+
 to map_method(mut c:Check,recv:TE,k:Ty,v:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:int)->TE
+ if v==Nothing:give c.set_method(recv,k,b,n,n_at,given,at)
  if not MAP_METHODS.contains(n)
   each a in given:c.value(a.e)
   if n is "has" or "contains_key" or "pop"

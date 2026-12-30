@@ -25,6 +25,8 @@ const KEY_FLAG=2
 const VALUE_COUNTED=4
 const VALUE_FLAG=8
 const VALUE_BOX=16
+# The key is a thing, a list or the like: two of them are compared by what is in them.
+const KEY_ANY=32
 
 to keep_one(v:int)
  if v!=0
@@ -78,7 +80,11 @@ to block_of(p:uint)->uint
  give e==0?0:e+uint(24-mem.get(p,STEP))
 
 # The address of the entry of a key, or 0.
-to find_entry(p:uint,k:int,words:flag)->uint:give words?find_text(p,hash_of(k,true),k):find_number(p,mixed(uint(k)),k)
+to find_entry(p:uint,k:int,kinds:int)->uint
+ if kinds&KEY_ANY!=0
+  t=(kinds>>8)&0xFFFFFF
+  give find_any(p,hash_any(k,t),k,t)
+ give kinds&KEY_TEXT!=0?find_text(p,hash_of(k,true),k):find_number(p,mixed(uint(k)),k)
 
 # Four places at once: only one with the right mark gives a small number, and nothing has to be
 # guessed about which one it is.
@@ -147,7 +153,16 @@ to near_text(p:uint,k:int)->uint
  if e!=0 and mem.get(p,0)>0:mem.put(p,LAST,int(e))
  give e
 
-to near_entry(p:uint,k:int,words:flag)->uint:give words?near_text(p,k):near_number(p,k)
+to near_any(p:uint,k:int,t:int)->uint
+ last=uint(mem.get(p,LAST))
+ if last!=0:if rt_eq(mem.get(last,8),k,t)!=0:give last
+ e=find_any(p,hash_any(k,t),k,t)
+ if e!=0 and mem.get(p,0)>0:mem.put(p,LAST,int(e))
+ give e
+
+to near_entry(p:uint,k:int,kinds:int)->uint
+ if kinds&KEY_ANY!=0:give near_any(p,k,(kinds>>8)&0xFFFFFF)
+ give kinds&KEY_TEXT!=0?near_text(p,k):near_number(p,k)
 
 to value_or_none(e:uint)->uint:give e==0?0:e+16
 
@@ -245,11 +260,116 @@ to rt_map_put_str(p:uint,k:int)->uint
   e=rt_map_add(p,int(hash_of(k,true)),k,1)
  give e+16
 
-to rt_map_slot(p:uint,k:int,t:int)->uint:give mem.map_kinds(t)&KEY_TEXT!=0?rt_map_put_str(p,k):rt_map_put(p,k)
+to rt_map_find_any(p:uint,k:int,t:int)->uint:give value_or_none(near_any(p,k,t))
+
+to rt_map_put_any(p:uint,k:int,t:int)->uint
+ h=hash_any(k,t)
+ last=uint(mem.get(p,LAST))
+ if last!=0:if uint(mem.get(last,0))==h:if rt_eq(mem.get(last,8),k,t)!=0:give last+16
+ e=find_any(p,h,k,t)
+ if e==0
+  keep_one(k)
+  e=rt_map_add(p,int(h),k,1)
+ else:mem.put(p,LAST,int(e))
+ give e+16
+
+to rt_map_slot(p:uint,k:int,t:int)->uint
+ kinds=mem.map_kinds(t)
+ if kinds&KEY_ANY!=0:give rt_map_put_any(p,k,(kinds>>8)&0xFFFFFF)
+ give kinds&KEY_TEXT!=0?rt_map_put_str(p,k):rt_map_put(p,k)
+
+# `a + b`, `a - b` and `a & b` of two sets: `how` is 0, 1 or 2.
+to rt_set_join(p:uint,q:uint,t:int,how:int)->uint
+ kinds=mem.map_kinds(t)
+ if how==0
+  o=rt_map_copy(p,t)
+  each i in 0..mem.get(q,USED):if not was_removed(q,i):rt_map_slot(o,mem.get(entry_at(q,i),8),t)
+  give o
+ o=rt_map_new()
+ each i in 0..mem.get(p,USED)
+  if was_removed(p,i):continue
+  k=mem.get(entry_at(p,i),8)
+  if (find_entry(q,k,kinds)!=0)==(how==2):rt_map_slot(o,k,t)
+ give o
+
+# ---- keys that are things, kinds and lists ----
+
+to hash_at(p:uint,t:int)->uint:give hash_any(mem.get(p,0),t)
+
+# Equal values, as `rt_eq` sees them, have the same hash.
+to hash_any(v:int,t:int)->uint
+ k=shape(t)
+ p=uint(v)
+ match mem.get(k,0)
+  # 0.0 and -0.0 are equal.
+  2:give mixed(bits_num(uint(v))==0.0?0:uint(v))
+  4:give hash_of(v,true)
+  5
+   n=mem.get(p,8)
+   of=mem.get(k,K_A)
+   h=mixed(uint(n))
+   all=uint(mem.get(p,24))
+   size=mem.get(p,32)
+   each i in 0..n
+    if size==1:h=mixed(h^uint(mem.get1(all,i)))
+    else if size==8:h=mixed(h^hash_at(all+uint(i*8),of))
+    else:h=mixed(h^hash_any(int(all)+i*size-8,of))
+   give h
+  6
+   if v==0:give mixed(1)
+   give mixed(hash_any(mem.get1(k,K_BOX)!=0?mem.get(p,8):v,mem.get(k,K_A)))
+  7
+   d=uint(mem.get(k,K_PLACE))+1
+   skip_letters(mut d)
+   give hash_fields(p+8,mut d,7)
+  8:give mixed(uint(mem.get(p,LEN)))
+  9
+   c=mem.get(p,8)
+   d=uint(mem.get(k,K_PLACE))+1
+   skip_letters(mut d)
+   d+=4
+   each _ in 0..c
+    skip_letters(mut d)
+    f=next4(mut d)
+    each _ in 0..f
+     skip_letters(mut d)
+     d+=4
+   skip_letters(mut d)
+   give hash_fields(p+16,mut d,uint(c))
+  10,12:give mixed(uint(mem.get(p,8)))
+  else:give mixed(uint(v))
+
+to hash_fields(p_:uint,mut d:uint,from:uint)->uint
+ h=mixed(from)
+ p=p_
+ n=next4(mut d)
+ each _ in 0..n
+  skip_letters(mut d)
+  h=mixed(h^hash_at(p,next4(mut d)))
+  p+=8
+ give h
+
+to find_any(p:uint,h:uint,k:int,t:int)->uint
+ size=uint(mem.get(p,SIZE))
+ if size==0:give 0
+ index=uint(mem.get(p,INDEX))
+ all=uint(mem.get(p,ENTRIES))-24
+ low=size-1
+ mark=mark_of(h,low)
+ i=h&low
+ while true
+  x=uint(mem.get4(index+i*4,0))
+  if x==0:give 0
+  n=x^mark
+  if n<=low
+   e=all+n*24
+   if uint(mem.get(e,0))==h:if rt_eq(mem.get(e,8),k,t)!=0:give e
+  i=(i+1)&low
+ give 0
 
 # The place of the value of a key that must be there.
 to rt_map_at(p:uint,k:int,t:int,at:int)->uint
- e=near_entry(p,k,mem.map_kinds(t)&KEY_TEXT!=0)
+ e=near_entry(p,k,mem.map_kinds(t))
  if e==0:mem.no_key(k,t,at)
  give e+16
 
@@ -261,23 +381,23 @@ to as_optional(v:int,kinds:int)->uint
 
 to rt_map_get(p:uint,k:int,t:int)->uint
  kinds=mem.map_kinds(t)
- e=near_entry(p,k,kinds&KEY_TEXT!=0)
+ e=near_entry(p,k,kinds)
  if e==0:give 0
  v=mem.get(e,16)
  if kinds&VALUE_COUNTED!=0:keep_one(v)
  give as_optional(v,kinds)
 
-to rt_map_has(p:uint,k:int,t:int)->int:give near_entry(p,k,mem.map_kinds(t)&KEY_TEXT!=0)==0?0:1
+to rt_map_has(p:uint,k:int,t:int)->int:give near_entry(p,k,mem.map_kinds(t))==0?0:1
 
 to rt_map_remove(p:uint,k:int,t:int)->uint
  kinds=mem.map_kinds(t)
- e=near_entry(p,k,kinds&KEY_TEXT!=0)
+ e=near_entry(p,k,kinds)
  if e==0:give 0
  v=mem.get(e,16)
  n=(int(e)-mem.get(p,ENTRIES))/mem.get(p,STEP)
  index=uint(mem.get(p,INDEX))
  size=uint(mem.get(p,SIZE))
- h=hash_of(k,kinds&KEY_TEXT!=0)
+ h=kinds&KEY_TEXT!=0?uint(mem.get(e,0)):mixed(uint(k))
  x=int(mark_of(h,size-1))|(n+1)
  i=h&(size-1)
  while mem.get4(index+i*4,0)&0xFFFFFFFF!=x:i=(i+1)&(size-1)

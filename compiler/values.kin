@@ -40,10 +40,11 @@ to arith(mut c:Check,op:text,a:TE,b:TE,ea:Expr,eb:Expr)->Ty
  if b.ty.has_bad:give a.ty
  same=a.ty==b.ty
  if is_bits(op)
-  if same and a.ty.is_int:give a.ty
+  if same and (a.ty.is_int or op=="&" and a.ty.is_set):give a.ty
   if not (a.ty.is_int and b.ty.is_int)
    c.err("E211",ea.at,"`{op}` works on the bits of int and uint, not {a.ty.show} and {b.ty.show}")
    give Bad
+ if same and a.ty.is_set and (op is "+" or "-" or "&"):give a.ty
  if same and (a.ty.is_num or op=="+" and (a.ty==Text or a.ty.is_list)):give a.ty
  # Convert toward the num, or toward the left side.
  left=a.ty.is_num and not (b.ty==Num)
@@ -87,6 +88,7 @@ to value(mut c:Check,e:Expr,expect:Ty?=none)->TE
   Name(n):give c.name_value(n,e,inner,expect)
   ListLit(v):give c.list_value(v,at,inner)
   MapLit(v):give c.map_value(v,at,inner)
+  SetLit(v):give c.set_value(v,at,inner)
   FillLit(x,n)
    w:Ty?=none
    if let t=inner:if t.is_list:w=t.inside
@@ -153,6 +155,9 @@ to name_value(mut c:Check,written:text,e:Expr,inner:Ty?,expect:Ty?)->TE
   c.used.push(Used(name:n,i:id))
   give te(Local(id),t.ty,at)
  if let k=c.env.consts.get(n):give c.value(Expr(k:k.k,at:at,end:e.end),expect)
+ if let v=c.env.forms.get(n)
+  c.err("E235",at,"`{n}` is there for {v.len} types; it is not clear which one is meant","`to(x: {c.env.fns[v[0]].params[0].ty.show}) {n}(x)`")
+  give bad(at)
  is_mine=c.env.fns.contains(n)
  if is_mine and is_fn_place(inner)
   sig=c.env.fns[n]
@@ -176,7 +181,7 @@ to name_value(mut c:Check,written:text,e:Expr,inner:Ty?,expect:Ty?)->TE
  if is_mine or c.env.known(n)
   c.err_fix("E215",at,"`{n}` is a function",e.end,e.end,"()")
   give bad(at)
- if let w=c.which_case(n,at,"",inner):give c.make_case(w,[],at)
+ if let w=c.which_case(n,at,"",inner):give c.make_case(w,[],at,inner)
  all=c.seen_names+c.env.consts.keys
  if c.shell:all+=c.env.globals.keys
  t=c.unknown("E216","name",n,at,all)
@@ -243,13 +248,30 @@ to map_value(mut c:Check,items:[Entry],at:int,inner:Ty?)->TE
   o.push(keys[i])
   o.push(values_[i])
  key=kt??Bad
- if of==Nothing
+ if of==Nothing and items.len>0
   c.err("E204",at,NO_RESULT)
   give bad(at)
  if not key.key_ok
   c.err("E225",at,"{key.show} cannot be a map key",KEYS_ARE)
   give bad(at)
  give te(KMap(o),Map(key,of),at)
+
+# `{1, 2}`
+to set_value(mut c:Check,xs:[Expr],at:int,inner:Ty?)->TE
+ of=Bad
+ if let t=inner
+  match t
+   Map(k,v):if v==Nothing:of=k
+   else:of=Bad
+ v:[TE]=[]
+ each x in c.settle(xs,mut of):v+=[x,te(KInt(0),Nothing,at)]
+ if of==Nothing
+  c.err("E204",at,NO_RESULT)
+  give bad(at)
+ if not of.key_ok
+  c.err("E225",at,"{of.show} cannot be in a set",KEYS_ARE)
+  give bad(at)
+ give te(KMap(v),Map(of,Nothing),at)
 
 to entry_value(mut c:Check,e:Expr,ty:Ty?)->TE
  if let t=ty:if t!=Bad:give c.want(e,t)
@@ -342,7 +364,11 @@ to index_value(mut c:Check,b:Expr,i:Expr,at:int)->TE
  c.ids+=1
  id=c.ids
  match x.ty
-  Map(k,v):give te(Index(x,c.want(i,k),id),v,at)
+  Map(k,v)
+   key=c.want(i,k)
+   if v!=Nothing:give te(Index(x,key,id),v,at)
+   c.err("E217",at,"a set has no values","`s.contains(x)`, `s.add(x)` or `s.remove(x)`")
+   give bad(at)
   else:id=id
  y=c.value(i,Int)
  if not y.ty.is_int and y.ty!=Bad:c.out.push(mismatch(y.ty,Int,i))
@@ -357,8 +383,8 @@ to tuple_value(mut c:Check,xs:[Expr],at:int,inner:Ty?)->TE
  if let t=inner
   match t
    Thing(s)
-    if s.starts_with("(")
-     fs=c.env.things[s]
+    if is_tuple(s)
+     fs=c.env.known_fields(s)
      if fs.len!=xs.len
       c.err("E204",at,"expected {fs.len} values, got {xs.len}")
       give bad(at)
@@ -366,6 +392,15 @@ to tuple_value(mut c:Check,xs:[Expr],at:int,inner:Ty?)->TE
      each i in 0..xs.len:v.push(c.want(xs[i],fs[i].ty))
      give te(KThing(v),t,at)
    else:pass_by=0
+ if inner==none or (inner??Bad).has_bad or (inner??Bad).has_any
+  v:[TE]=[]
+  each x in xs:v.push(c.value(x))
+  each x in v
+   if x.ty==Bad:give bad(at)
+   if x.ty==Nothing or x.ty.has_bad
+    c.err(x.ty==Nothing?"E204":"E209",x.at,x.ty==Nothing?NO_RESULT:"the type of this value is not clear")
+    give bad(at)
+  give te(KThing(v),Ty.Thing(tuple_name(v.map(it.ty))),at)
  c.err("E204",at,"only one value fits here",SEVERAL)
  give bad(at)
 
@@ -412,20 +447,20 @@ to field_value(mut c:Check,b:Expr,n:text,n_at:int,e:Expr,expect:Ty?)->TE
   if c.env.modules.contains(m) and not c.has_name(m):give c.value(Expr(k:Name(c.env.mine_from(m,n,n_at)),at:at,end:e.end),expect)
  kind_=c.kind_before(b)
  if kind_!=""
-  if let w=c.which_case(n,n_at,kind_,none):give c.make_case(w,[],at)
+  if let w=c.which_case(n,n_at,kind_,none):give c.make_case(w,[],at,expect)
   give bad(at)
  x=c.value(b)
  # `xs.len` is `xs.len()`; a field of a thing with this name comes first.
- way=c.env.meanings(n,n_at).any(c.env.fns.contains(it))
+ way=c.env.forms_of(n,n_at).any(c.env.fns.contains(it))
  fs:[Slot]=[]
  match x.ty
   Bad:give bad(at)
   Thing(s)
-   fs=c.env.things.get(s)??[]
+   fs=c.env.known_fields(s)
    way=(way or c.env.builtins.contains("{s}.{n}")) and not fs.any(it.name==n)
   Text:way=way or n=="empty" or c.env.texts.contains(n)
   List:way=way or n=="empty" or LIST_METHODS.contains(n)
-  Map:way=way or n=="empty" or MAP_METHODS.contains(n)
+  Map:way=way or n=="empty" or (x.ty.is_set?SET_METHODS:MAP_METHODS).contains(n)
   Task:way=way or TASK_METHODS.contains(n)
   else:way=way
  if way:give c.method(b,n,n_at,[],e)
@@ -463,7 +498,7 @@ to case_index(v:[Choice],n:text)->int
 # Which case of which kind `n` means here. `of` is written before it, or "".
 to which_case(mut c:Check,n:text,at:int,of:text,expect:Ty?)->Which?
  if of!=""
-  v=c.env.kinds[of]
+  v=c.env.known_cases(of)
   i=case_index(v,n)
   if i>=0:give Which(of:of,tag:i)
   all=v.map(it.name)
@@ -473,7 +508,7 @@ to which_case(mut c:Check,n:text,at:int,of:text,expect:Ty?)->Which?
  if let t=expect
   match t
    Kind(k)
-    i=case_index(c.env.kinds.get(k)??[],n)
+    i=case_index(c.env.known_cases(k),n)
     if i>=0:give Which(of:k,tag:i)
    else:i0=0
  # A name of a case begins with a big letter as a rule, but it need not.
@@ -485,8 +520,15 @@ to which_case(mut c:Check,n:text,at:int,of:text,expect:Ty?)->Which?
  give Which(of: all[0],tag: case_index(c.env.kinds[all[0]],n))
 
 # Creates a value of a kind.
-to make_case(mut c:Check,w:Which,given:[Arg],at:int)->TE
- all=c.env.kinds[w.of]
+to make_case(mut c:Check,w_:Which,given:[Arg],at:int,expect:Ty?)->TE
+ w=w_
+ # `Ok(3)`: the values, or the place where it goes, tell the letters.
+ if c.env.letters_in_things.contains(w.of)
+  any=c.env.general_name(w.of)
+  slots=c.env.known_cases(any)[w.tag].slots
+  w.of=c.exact_name(w.of,any,Ty.Kind(any),slots,given,at,expect)??""
+  if w.of=="":give bad(at)
+ all=c.env.known_cases(w.of)
  size=0
  each v in all:size=max(size,v.slots.len)
  name=all[w.tag].name

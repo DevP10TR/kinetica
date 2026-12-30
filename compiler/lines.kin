@@ -138,14 +138,34 @@ to each_line_of(mut c:Check,names:[Naming],over:Span,b:[Stmt],mut v:[TS])
   t=c.value(over.from)
   match t.ty
    Map(kt,vt)
+    if vt==Nothing and names.len>1:c.err("E226",names[1].at,"a set gives one value")
     c.scopes.push({})
     ids=[c.new_var(n.name,kt)]
-    if names.len>1:ids.push(c.new_var(names[1].name,vt))
+    if names.len>1:ids.push(c.new_var(names[1].name,vt==Nothing?Bad:vt))
     each i in ids:c.fixed[i]="a loop variable"
     y=c.loop_body(ids,b)
     v.push(ForMap(ids[0],names.len>1?ids[1]:-1,t,y))
     give
    else:mark=mark
+  # `each a, b in pairs`, where an element is several values.
+  if names.len>1 and t.ty.is_list
+   match t.ty.inside
+    Thing(s):if is_tuple(s) and types_within(s).len==names.len
+     c.scopes.push({})
+     me=c.new_var("<{n.name}>",t.ty.inside)
+     c.fixed[me]="a loop variable"
+     parts_=types_within(s)
+     ids:[int]=[me]
+     code:[TS]=[]
+     each i in 0..names.len
+      if names[i].name=="_":continue
+      id=c.new_var(names[i].name,parts_[i])
+      c.fixed[id]="a loop variable"
+      ids.push(id)
+      code.push(Set(te(Local(id),parts_[i],names[i].at),"",te(Field(te(Local(me),t.ty.inside,names[i].at),i),parts_[i],names[i].at)))
+     v.push(ForList(me,t,code+c.loop_body(ids,b)))
+     give
+    else:mark=mark
   if names.len>1
    # The error about the names comes before those of the list.
    c.out=c.out[..errors]
@@ -199,7 +219,7 @@ to unpack(mut c:Check,names:[Naming],e:Expr,mut v:[TS])
   t=c.value(e)
   count=0
   match t.ty
-   Thing(s):if s.starts_with("("):count=c.env.things[s].len
+   Thing(s):if is_tuple(s):count=types_within(s).len
    else:count=0
   if count>0
    n="<{c.vars.len}>"
@@ -261,11 +281,8 @@ to local_function(mut c:Check,f:Function,mut v:[TS])
  gives=Nothing
  if let t=f.gives:gives=c.env.resolve(t,mut c.out)
  vague=gives.has_any or ps.any(it.has_any)
- match gives
-  Thing(n):vague=vague or not c.env.things.contains(n)
-  else:vague=vague
  if vague
-  c.err("E235",f.at,"a function inside of another one needs exact types and one result","write it at the left edge of the file")
+  c.err("E235",f.at,"a function inside of another one needs exact types","write it at the left edge of the file")
   give
  ty=Fn(ps,gives)
  name="<fn {spot(f.at)} {c.name}>"
@@ -324,7 +341,7 @@ to match_line(mut c:Check,e:Expr,cases:[Case],at:int,mut v:[TS])
  rest=false
  if let x=cases.last:rest=x.spans.empty
  left:[text]=[]
- if kind_name!="":left=c.env.kinds[kind_name].map(it.name).filter(not seen.contains(it))
+ if kind_name!="":left=c.env.known_cases(kind_name).map(it.name).filter(not seen.contains(it))
  else if ty==Flag:left=["true","false"].filter(not seen.contains(it))
  else:left=["else"]
  if not rest and left.len>0 and ty!=Bad:c.err("E230",at,"`match` has no case for {left.join(", ")}","add it, or `else` for the rest")
@@ -361,11 +378,11 @@ to case_test(mut c:Check,me:TE,kind_name:text,s:Span,many:flag,mut seen:{text:fl
     n=x
     given=v
    Field(b,x,x_at)
-    if c.kind_before(b)==kind_name
+    if c.kind_before(b)==base_of(kind_name)
      n=x
      n_at=x_at
    Method(b,x,x_at,v)
-    if c.kind_before(b)==kind_name
+    if c.kind_before(b)==base_of(kind_name)
      n=x
      n_at=x_at
      given=v
@@ -374,7 +391,7 @@ to case_test(mut c:Check,me:TE,kind_name:text,s:Span,many:flag,mut seen:{text:fl
    c.err("E230",p.at,"a case of {kind_name} is needed here")
    give none
   w=c.which_case(n,n_at,kind_name,none)?
-  c.case_names(n,given,c.env.kinds[kind_name][w.tag].slots,p,many,mut bound)
+  c.case_names(n,given,c.env.known_cases(kind_name)[w.tag].slots,p,many,mut bound)
   key=n
   t=te(Bin("==",te(Field(me,0),Int,p.at),te(KInt(w.tag),Int,p.at)),Flag,p.at)
  else

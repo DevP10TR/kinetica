@@ -164,6 +164,7 @@ to with_it(c:Check,e:Expr)->Expr?
 
 # Whether parameter `i` of a function takes a function.
 to takes_fn(c:Check,n:text,i:int,at:int)->flag
+ if let v=c.env.forms.get(n):if let s=c.env.fns.get(v[0]):give i<s.params.len and s.params[i].ty.is_fn
  if let s=c.env.fns.get(c.env.mine(n,at)):if i<s.params.len:give s.params[i].ty.is_fn
  give false
 
@@ -177,6 +178,8 @@ to has_it(c:Check,e:Expr)->flag
   Name(n):give n=="it"
   IntLit,NumLit,FlagLit,NoneLit:give false
   ListLit(v)
+   each x in v:if c.has_it(x):give true
+  SetLit(v)
    each x in v:if c.has_it(x):give true
   Tuple(v)
    each x in v:if c.has_it(x):give true
@@ -207,7 +210,7 @@ to call(mut c:Check,written:text,given:[Arg],e:Expr,expect:Ty?)->TE
  n=c.env.mine(written,at)
  ready=c.ready
  c.ready=none
- if let fs=c.env.things.get(n):give c.make_thing(n,fs,given,at)
+ if let fs=c.env.fields(n):give c.make_thing(n,fs,given,at,expect)
  if n=="bg" and given.len==1
   match given[0].e.k
    Lambda(v,body)
@@ -221,9 +224,22 @@ to call(mut c:Check,written:text,given:[Arg],e:Expr,expect:Ty?)->TE
   match f.ty
    Fn(ps,r):give te(CallPtr(f,c.call_args(n,ps,given,at)),r,at)
    else:at=at
+ if c.env.forms.contains(n)
+  if given.empty
+   c.err("E212",at,"`{n}` needs a value")
+   give bad(at)
+  # The type of the first value tells which function it is.
+  first=ready??c.value(given[0].e)
+  if first.ty==Bad:give bad(at)
+  v=c.env.forms_of(n,at).filter(c.env.takes_first(it,first.ty))
+  if v.empty
+   c.err("E204",given[0].e.at,"no `{n}` is for {first.ty.show}","define it: `to {n}(x: {first.ty.show})`")
+   give bad(at)
+  c.ready=first
+  give c.call(v[0],given,e,expect)
  mine=c.env.fns.contains(n)
  builtin=c.env.known(n)
- if not mine and not builtin and not c.env.builtins.contains(n):if let w=c.which_case(n,at,"",expect):give c.make_case(w,given,at)
+ if not mine and not builtin and not c.env.builtins.contains(n):if let w=c.which_case(n,at,"",expect):give c.make_case(w,given,at,expect)
  if let why=c.reason_in(e)
   if let t=expect:if t.is_opt or t==Flag:give c.no_value_because(why,t,at)
   c.value(why)
@@ -241,7 +257,17 @@ to call(mut c:Check,written:text,given:[Arg],e:Expr,expect:Ty?)->TE
  give c.call_fn(n,n,c.env.fns.get(n),given,e,ready)
 
 # `Point(x: 1, y: 2)`
-to make_thing(mut c:Check,n:text,fs:[Slot],given:[Arg],at:int)->TE
+to make_thing(mut c:Check,n_:text,fs_:[Slot],given:[Arg],at:int,expect:Ty?)->TE
+ n=n_
+ fs=fs_
+ if c.env.letters_in_things.contains(n)
+  # The value of a field may be a variable of its name.
+  row=given
+  each i in 0..row.len:if row[i].name=="":row[i].name=row[i].e.name_in
+  any=c.env.general_name(n)
+  n=c.exact_name(n,any,Ty.Thing(any),c.env.known_fields(any),row,at,expect)??""
+  if n=="":give bad(at)
+  fs=c.env.known_fields(n)
  v=[bad(at);fs.len]
  have=[false;fs.len]
  named=true
@@ -257,7 +283,7 @@ to make_thing(mut c:Check,n:text,fs:[Slot],given:[Arg],at:int)->TE
   if name==""
    named=false
    i=have.index(false)??-1
-   if i>=0 and given.len==fs.len:c.err_fix("E220",a.e.at,"fields of `{n}` need names",a.e.at,a.e.at,"{fs[i].name}: ")
+   if i>=0 and given.len==fs.len:c.err_fix("E220",a.e.at,"fields of `{show_made(n)}` need names",a.e.at,a.e.at,"{fs[i].name}: ")
    else:c.err("E220",a.e.at,"fields of `{n}` need names","{n}({fs.map("{it.name}: ...").join(", ")})")
    if i>=0:have[i]=true
    continue
@@ -268,7 +294,7 @@ to make_thing(mut c:Check,n:text,fs:[Slot],given:[Arg],at:int)->TE
   if have[i]:c.err("E220",name_at,"field `{name}` is set twice")
   v[i]=c.want(a.e,fs[i].ty)
   have[i]=true
- if let ds=c.env.defaults.get(n)
+ if let ds=c.env.defaults.get(base_of(n))
   each i in 0..ds.len
    if let d=ds[i]
     if not have[i]
@@ -297,11 +323,8 @@ to key_letter(t:Ty)->Ty?
   Opt(of):give of.key_letter
   else:give none
 
-# Looks at the arguments to find the types, then calls the function made for them.
-to call_any(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?,ready:TE?)->TE
- at=e.at
- sig=c.env.fns[n]
- m:{text:Ty}={}
+# Looks at the arguments to find out what the letters stand for; false after an error.
+to find_letters(mut c:Check,sig:Sig,given:[Arg],expect:Ty?,ready:TE?,mut m:{text:Ty})->flag
  vars=c.vars.len
  inner=c.inner.len
  needs=c.needs.len
@@ -327,11 +350,32 @@ to call_any(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?,ready:TE?)->TE
    cut(mut c.needs,needs)
    cut(mut c.used,used)
    if c.out.len>errors
-    if round==1:give bad(at)
+    if round==1:give false
     cut(mut c.out,errors)
     continue
    learn(sig.params[k].ty,ty,mut m)
  if let t=expect:learn(sig.gives,t,mut m)
+ give true
+
+# The name of a thing or kind for any type with the types that it has here, or `none`.
+to exact_name(mut c:Check,n:text,any:text,ty:Ty,fs:[Slot],given:[Arg],at:int,expect:Ty?)->text?
+ m:{text:Ty}={}
+ if let t=expect:learn(ty,t.is_opt?t.inside:t,mut m)
+ if not c.find_letters(Sig(params:fs,gives:Nothing),given,none,none,mut m):give none
+ ls=c.env.letters_in_things[n]
+ if let l=ls.find(not m.contains(it))
+  if c.env.letters.values.contains(Bad):each x in ls:if not m.contains(x):m[x]=Bad
+  if not m.contains(l)
+   c.err("E235",at,"it is not clear what {l} is in `{n}`","say the type: `x: {n}({ls.map(to(x) "int").join(", ")}) = ...`")
+   give none
+ give made_with(any,m)
+
+# Looks at the arguments to find the types, then calls the function made for them.
+to call_any(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?,ready:TE?)->TE
+ at=e.at
+ sig=c.env.fns[n]
+ m:{text:Ty}={}
+ if not c.find_letters(sig,given,expect,ready,mut m):give bad(at)
  ls=c.env.letters_of(c.env.any[n])
  if let l=ls.find(not m.contains(it))
   # Inside of a function for any type, before it is called.

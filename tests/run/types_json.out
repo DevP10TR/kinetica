@@ -1,0 +1,6 @@
+[1,2] [1,"a"] [[[1,2],"x"]] [{"x":1,"y":2}]
+{1, 2} (1, "a") {(1, 2): "x"} {Spot(x: 1, y: 2)}
+{"a", "b"} [(1, 2.5)] Stack(items: [{1}, {2, 3}])
+none JSON [1]: expected a whole number, got "b"
+none JSON: expected a list of 2, got [1]
+none JSON [1]: a key and its value are needed, like [key,value]

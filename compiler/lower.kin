@@ -520,14 +520,21 @@ to map_place(mut l:Low,b:TE,i:TE,at:int,add:flag)->Place
  p=l.place_of(b)
  m=l.alone(p,b.ty)
  a=0
- if add:a=l.rt(i.ty==Text?"map_put_str":"map_put",[m,key.r])
+ if add:a=l.put_in(m,key.r,i.ty)
  else
   a=l.found_in(m,key.r,i.ty,b.ty,at)
  l.let_go(key,i.ty)
  give PMem("Elem",a,0)
 
 # The address of the value of a key, or 0.
-to find_in(mut l:Low,m:int,key:int,of:Ty)->int:give l.rt(of==Text?"map_find_str":"map_find",[m,key])
+to find_in(mut l:Low,m:int,key:int,of:Ty)->int
+ if of.is_heap and of!=Text:give l.rt("map_find_any",[m,key,l.type_id(of)])
+ give l.rt(of==Text?"map_find_str":"map_find",[m,key])
+
+# The place for the value of a key, which may be new.
+to put_in(mut l:Low,m:int,key:int,of:Ty)->int
+ if of.is_heap and of!=Text:give l.rt("map_put_any",[m,key,l.type_id(of)])
+ give l.rt(of==Text?"map_put_str":"map_put",[m,key])
 
 # The same for a key that must be there.
 to found_in(mut l:Low,m:int,key:int,of:Ty,ty:Ty,at:int)->int

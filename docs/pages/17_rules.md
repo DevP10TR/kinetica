@@ -32,7 +32,9 @@ Their order does not matter: a function may use one that stands below. A name ex
 | `flag` | `true` and `false` |
 | `text` | letters of Unicode; it never changes, `+=` makes a new one |
 | `[T]` | a list |
-| `{K: V}` | a map; the keys are `text`, `int`, `uint` or `flag` |
+| `{K: V}` | a map; a key is anything but a `num`, a map or a function |
+| `{T}` | a set: every value once, in the order in which it came |
+| `(A, B)` | several values together: `p = (1, "a")`, `n, s = p` |
 | `T?` | a T or `none` |
 | `to(A, B) -> R` | a function |
 | `bg T` | work in the background that gives a T |

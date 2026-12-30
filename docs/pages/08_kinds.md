@@ -47,3 +47,22 @@ to result(c: Calc) -> num
 start
     say result(Add(Number(2.0), Times(Number(3.0), Number(4.0))))
 ```
+
+## A result or a reason
+A kind can be for any type too:
+```kin
+kind Result
+    Good(value: T)
+    Wrong(why: text)
+
+to half(n: int) -> Result(int)
+    if n % 2 == 1
+        give Wrong("{n} is odd")
+    give Good(n / 2)
+
+start
+    each n in [3, 4]
+        match half(n)
+            Good(v): say v
+            Wrong(w): say w
+```

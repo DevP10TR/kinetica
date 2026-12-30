@@ -19,4 +19,5 @@ start
   3..10:say "some"
   else:say "many"
 ```
+`kind Result(Good(value:T),Wrong(why:text))` is for any type: `to half(n:int)->Result(int)`.
 A `match` on a kind needs every case or `else`; the checker names the missing ones. Numbers and text always need `else`. `match` is a statement, not a value. On one line: `kind Color(Red, Green, Mix(a: int))`; a case with one action: `Red: give 1`. A case may hold its own kind: `Add(a: Expr, b: Expr)`.

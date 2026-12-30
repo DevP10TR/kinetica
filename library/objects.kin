@@ -461,11 +461,10 @@ to same_elements(p:uint,q:uint,n:int,size:int,t:int)->int
 
 to same_map(p:uint,q:uint,kinds:int,t:int)->int
  if mem.get(p,LEN)!=mem.get(q,LEN):give 0
- words=kinds&KEY_TEXT!=0
  each i in 0..mem.get(p,USED)
   if was_removed(p,i):continue
   e=entry_at(p,i)
-  f=find_entry(q,mem.get(e,8),words)
+  f=find_entry(q,mem.get(e,8),kinds)
   if f==0:give 0
   if not same_at(e+16,f+16,t):give 0
  give 1

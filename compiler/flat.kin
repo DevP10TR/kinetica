@@ -7,8 +7,7 @@ use typed
 const MOST_FLAT=16
 
 thing Flats
- things:{text:[Slot]}
- kinds:{text:[Choice]}
+ env:Names
  # The things that may lie flat, with their number of fields.
  fit:{text:int}={}
  # For a type, the things that it holds lists of, however deep.
@@ -36,7 +35,9 @@ to add_rows(d:Flats,t:Ty,mut seen:{text:flag},mut o:[text])
    add_rows(d,of,mut seen,mut o)
   Opt(of):add_rows(d,of,mut seen,mut o)
   Task(of):add_rows(d,of,mut seen,mut o)
-  Map(k,v):add_rows(d,v,mut seen,mut o)
+  Map(k,v)
+   add_rows(d,k,mut seen,mut o)
+   add_rows(d,v,mut seen,mut o)
   Fn(v,g)
    each x in v:add_rows(d,x,mut seen,mut o)
    add_rows(d,g,mut seen,mut o)
@@ -44,11 +45,11 @@ to add_rows(d:Flats,t:Ty,mut seen:{text:flag},mut o:[text])
   Thing(n)
    if seen.contains(n):give
    seen[n]=true
-   each s in d.things.get(n)??[]:add_rows(d,s.ty,mut seen,mut o)
+   each s in d.env.known_fields(n):add_rows(d,s.ty,mut seen,mut o)
   Kind(n)
    if seen.contains(n):give
    seen[n]=true
-   each c in d.kinds.get(n)??[]:each s in c.slots:add_rows(d,s.ty,mut seen,mut o)
+   each c in d.env.known_cases(n):each s in c.slots:add_rows(d,s.ty,mut seen,mut o)
   else:give
 
 # Something looks into values of this type, so all lists in it stay as they were.
@@ -68,15 +69,27 @@ to keep_all_old(mut d:Flats,e:TE)
 
 const KNOWN=["list_len","list_first","list_last","list_unique","list_contains","list_index","list_slice","json_write","map_has","map_get"]
 
+to may_fit(mut d:Flats,n:text,v:[Slot]):if v.len>=2 and v.len<=MOST_FLAT and v.all(fits_a_word(it.ty)):d.fit[n]=v.len
+
 to look_at(mut d:Flats,e:TE)
  match e.k
   Rt,Parallel:d.keep_all_old(e)
   Inline(n,v):if not KNOWN.contains(n):d.keep_all_old(e)
   else:give
 
-to flat_things(things:{text:[Slot]},kinds:{text:[Choice]},funs:[TFunc])->{text:int}
- d=Flats(things:things,kinds:kinds)
- each n,v in things:if v.len>=2 and v.len<=MOST_FLAT and v.all(fits_a_word(it.ty)):d.fit[n]=v.len
+to flat_things(env:Names,funs:[TFunc])->{text:int}
+ d=Flats(env:env)
+ each n,v in env.things:d.may_fit(n,v)
+ # Types like `Pair(int)` and `(int, int)` have no line of their own in the program.
+ seen:{text:flag}={}
+ each f in funs
+  all:[TE]=[]
+  flat_lines(f.body,mut all)
+  each e in all
+   n=row_thing(e.ty)
+   if not is_made(n) or seen.contains(n):continue
+   seen[n]=true
+   d.may_fit(n,env.known_fields(n))
  each f in funs
   if d.fit.len==0:break
   all:[TE]=[]

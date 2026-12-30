@@ -25,6 +25,8 @@ thing Names
  letters:{text:Ty}={}
  # Values for parameters and fields that are left out.
  defaults:{text:[Expr?]}={}
+ # The letters of things and kinds for any type: `T` of `thing Stack(items:[T])`.
+ letters_in_things:{text:[text]}={}
  consts:{text:Fixed}={}
  # Constants that are lists, maps or things. They are built once.
  built:{text:TE}={}
@@ -37,6 +39,8 @@ thing Names
  library:{text:text}={}
  # Names that several files define or that are private: what each file calls so (see `own.kin`).
  own:{text:{int:text}}={}
+ # Functions of one name for different types: `noise` for a Cat and for a Dog.
+ forms:{text:[text]}={}
  # For every file the files that it uses, by the names they have there.
  links:{int:{text:int}}={}
  # What the files are called, by their numbers.
@@ -49,6 +53,7 @@ const PRELUDE="thing DirEntry\n    name: text\n    is_dir: flag\n    size: int\n
 const MODULES={"shell":true,"kui":true,"web":true,"draw":true,"world":true,"json":true,"time":true,"shared":true,"process":true,"clipboard":true,"bg":true,"cli":true,"db":true,"hash":true,"net":true,"kin":true,"dll":true,"mem":true}
 const MAP_METHODS=["len","get","contains","remove","keys","values","clear"]
 const LIST_METHODS=["len","push","pop","insert","remove","clear","sort","reverse","contains","slice","join","map","filter","sum","min","max","any","all","count","find","first","last","index","unique"]
+const SET_METHODS=["len","add","remove","contains","list","clear"]
 const TASK_METHODS=["done","wait"]
 # Those that take a function.
 const EACH=["map","filter","sort","any","all","count","find"]
@@ -59,7 +64,7 @@ const SOFT={"sin":true,"cos":true,"tan":true,"atan2":true,"exp":true,"log":true,
 const OURS=["to","give","each","repeat","text","int","uint","num","flag"]
 # What other languages call our types.
 const ALIAS={"integer":"int","i32":"int","Int":"int","i16":"int","i8":"int","isize":"int","unsigned":"uint","u32":"uint","u8":"uint","u16":"uint","usize":"uint","float":"num","number":"num","f32":"num","double":"num","Float":"num","string":"text","String":"text","boolean":"flag","Bool":"flag"}
-const KEYS_ARE="keys are text, int, uint or flag"
+const KEYS_ARE="a key is a text, an int, uint or flag, a thing, a kind, a list, or several like (int, int)"
 
 to known(env:Names,n:text)->flag
  if env.builtins.contains(n):give not SOFT.contains(n)
@@ -120,14 +125,27 @@ to add_letters(t:Type,mut o:[text])
    if let g=gives:add_letters(g,mut o)
   Several(of):each a in of:add_letters(a,mut o)
   Later(of):if let a=of:add_letters(a,mut o)
+  Unique(of):add_letters(of,mut o)
+  Made(n,at,end,of):each a in of:add_letters(a,mut o)
 
 # The letters in the parameters of a function.
 to letters_of(env:Names,f:Function)->[text]
  o:[text]=[]
  each p in f.params:add_letters(p.of,mut o)
- give o.filter(not (env.things.contains(it) or env.kinds.contains(it) or env.own.contains(it)))
+ give env.only_letters(o)
 
-to tuple_name(v:[Ty])->text:give "({show_types(v)})"
+to only_letters(env:Names,o:[text])->[text]:give o.filter(not (env.things.contains(it) or env.kinds.contains(it) or env.own.contains(it)))
+
+to tuple_name(v:[Ty])->text:give made_name("(",v)
+
+to only_keys(t:Ty)->Ty
+ match t
+  Map(k,v):give Map(k,Nothing)
+  else:give t
+
+to resolve_name(env:Names,written:text,at:int)->text
+ if let i=written.find("."):give env.mine(env.mine_from(written[..i],written[i+1..],at),at)
+ give env.mine(written,at)
 
 to resolve(env:Names,t:Type,mut out:[Problem])->Ty
  match t
@@ -136,7 +154,19 @@ to resolve(env:Names,t:Type,mut out:[Problem])->Ty
   Later(of)
    if let x=of:give Task(env.resolve(x,mut out))
    give Task(Nothing)
-  # Such a type is a thing that `collect` makes.
+  Unique(of):give env.resolve(Table(of,Plain("int",0,0)),mut out).only_keys
+  Made(written,at,end,of)
+   n=env.resolve_name(written,at)
+   v:[Ty]=[]
+   each x in of:v.push(env.resolve(x,mut out))
+   ls=env.letters_in_things.get(n)??[]
+   if ls.empty
+    out.push(Problem(code:"E239",at:at,msg:env.things.contains(n) or env.kinds.contains(n)?"`{written}` takes no types":"unknown type `{written}`",hint:"a type for any type has letters: `thing Stack(items: [T])`"))
+    give Bad
+   if ls.len!=v.len
+    out.push(Problem(code:"E239",at:at,msg:"`{written}` takes {ls.len} types, got {v.len}",hint:"{written}({ls.join(", ")})"))
+    give Bad
+   give env.kinds.contains(n)?Ty.Kind(made_name(n,v)):Ty.Thing(made_name(n,v))
   Several(of)
    v:[Ty]=[]
    each x in of:v.push(env.resolve(x,mut out))
@@ -159,8 +189,10 @@ to resolve(env:Names,t:Type,mut out:[Problem])->Ty
    give Map(key,env.resolve(v,mut out))
   Plain(written,at,end)
    if let x=plain_type(written):give x
-   n=env.mine(written,at)
-   if let i=written.find("."):n=env.mine(env.mine_from(written[..i],written[i+1..],at),at)
+   n=env.resolve_name(written,at)
+   if let ls=env.letters_in_things.get(n)
+    out.push(Problem(code:"E239",at:at,msg:"`{written}` needs its types",hint:"for example `{written}({ls.map(to(x) "int").join(", ")})`"))
+    give Bad
    if env.things.contains(n):give Ty.Thing(n)
    if env.kinds.contains(n):give Ty.Kind(n)
    if let x=env.letters.get(n):give x
@@ -184,6 +216,8 @@ to plain(e:Expr)->flag
   TextLit(v):give v.all(it.e==none)
   Neg(x):give x.plain
   ListLit(v):give v.all(it.plain)
+  SetLit(v):give v.all(it.plain)
+  Tuple(v):give v.all(it.plain)
   FillLit(a,b):give a.plain and b.plain
   MapLit(v):give v.all(it.key.plain and it.value.plain)
   Field(b,n,at):give b.big_name

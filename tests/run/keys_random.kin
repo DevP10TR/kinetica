@@ -1,0 +1,37 @@
+# Maps and sets with several values as a key do the same as ones with a number.
+thing Spot(x: int, y: int)
+
+start
+    a: {int: int} = {}
+    b: {(int, int): int} = {}
+    c: {Spot: int} = {}
+    d: {int} = {}
+    e: {[text]} = {}
+    bad = 0
+    n = 12345
+    each i in 0..60000
+        n = (n * 1103515245 + 12345) % 2147483648
+        k = n / 64 % 900
+        x = k / 30
+        y = k % 30
+        what = n / 65536 % 4
+        if what == 0
+            p = a.remove(k) ?? -1
+            if p != (b.remove((x, y)) ?? -1) or p != (c.remove(Spot(x, y)) ?? -1): bad += 1
+            if d.remove(k) != (p >= 0) or e.remove([text(x), text(y)]) != (p >= 0): bad += 1
+        else if what == 1
+            p = a.get(k) ?? -1
+            if p != (b.get((x, y)) ?? -1) or p != (c.get(Spot(x, y)) ?? -1): bad += 1
+            if d.contains(k) != (p >= 0) or e.contains([text(x), text(y)]) != (p >= 0): bad += 1
+        else
+            new = not a.contains(k)
+            a[k] = i
+            b[(x, y)] = i
+            c[Spot(x, y)] = i
+            if d.add(k) != new or e.add([text(x), text(y)]) != new: bad += 1
+    say "bad {bad}", a.len == b.len and a.len == c.len and a.len == d.len and a.len == e.len
+    say a.values == b.values, a.values == c.values, a.keys == d.list
+    say b.keys.map(to(p) (p == (0, 0) ? 1 : 0)).sum == (a.contains(0) ? 1 : 0)
+    f = b
+    f[(99, 99)] = 1
+    say f.len - b.len, f == b, d + d == d, (d - d).len, d & d == d

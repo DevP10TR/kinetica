@@ -1,0 +1,15 @@
+thing Spot(x: int, y: int)
+thing Stack(items: [T] = [])
+
+to back(x: T) -> T?: give json.read(json.write(x))
+
+start
+    say json.write({1, 2}), json.write((1, "a")), json.write({(1, 2): "x"}), json.write({Spot(x: 1, y: 2)})
+    say back({1, 2}), back((1, "a")), back({(1, 2): "x"}), back({Spot(x: 1, y: 2)})
+    say back({"a", "b"}), back([(1, 2.5)]), back(Stack(items: [{1}, {2, 3}]))
+    x: {int}? = json.read("[1,\"b\"]")
+    say x, error()
+    y: (int, text)? = json.read("[1]")
+    say y, error()
+    z: {[int]: int}? = json.read("[[[1],2],[3]]")
+    say z, error()

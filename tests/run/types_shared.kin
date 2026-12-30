@@ -1,0 +1,31 @@
+# One name for several types, and functions for any type that use it.
+thing Cat(name: text)
+thing Dog(age: int)
+thing Box(v: T, next: Box(T)? = none)
+
+to noise(c: Cat) -> text: give "{c.name}: meow"
+to noise(d: Dog) -> text: give "dog {d.age}"
+to noise(n: int) -> text: give "number {n}"
+to grow(mut d: Dog): d.age += 1
+to grow(mut b: Box(int)): b.v += 1
+to twice(x: T) -> text: give noise(x) + ", " + x.noise
+
+start
+    say twice(Cat(name: "Tom"))
+    say twice(Dog(age: 3))
+    say [1, 2].map(it.noise), noise(5)
+    d = Dog(age: 1)
+    grow(mut d)
+    b = Box(v: 1, next: Box(v: 2))
+    grow(mut b)
+    say d, b, b.next?.v
+    s: {uint} = {}
+    s.add(3)
+    c = s
+    c.add(4)
+    say s, c, c == s, {[1.0]}.contains([1.0])
+    names = [bg twice(1), bg twice(2)].map(it.wait)
+    say names
+    held = {(1, "a"): {1, 2}}
+    t = bg held.keys
+    say t.wait, held

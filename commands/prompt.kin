@@ -51,11 +51,13 @@ thing Shell
  # Whether only our own commands and links work, and none of Windows.
  own:flag=false
  code:int=0
+ # The files whose names can be used, after the shell itself.
+ files:[text]=["shell"]
  version:text=""
 
-to say_problems(d:[Problem])
+to say_problems(d:[Problem],files:[text])
  each x in d[..3]
-  say shown_problem(x,["shell"],0)
+  say shown_problem(x,files,0)
   if not x.fix.empty:say "  try: "+label_of(x)
 
 # Whether a type, as the compiler writes it, has the thing or kind `name` in it: `LSPoint;`.
@@ -71,20 +73,35 @@ to enter_code(mut sh:Shell,src:text)->flag
 to enter_file(mut sh:Shell,line:text)->flag
  s=sources_of("shell",line+"\n")
  if not s.missing.empty
-  say_problems(s.missing)
+  say_problems(s.missing,["shell"])
   give false
  p=checked(sh.env,s)
  if not p.out.empty
   each d in p.out[..3]:say shown_problem(d,names_of(s),0)
   give false
- all=""
- each f in s.files[1..]:each c in chunks_of(f.text):if not is_start(c.text) and not c.text.starts_with("use "):all+=c.text+"\n"
- give sh.enter_definition(all)
+ # The numbers that these files have here.
+ number:[int]=[0]
+ each f in s.files[1..]
+  i=sh.files.index(f.name)??sh.files.len
+  if i==sh.files.len:sh.files.push(f.name)
+  number.push(i)
+  sh.env.module_names[i]=module_name(f.name)
+ each i,near in s.links
+  m=sh.env.links.get(number[i])??{}
+  each n,k in near
+   m[n]=number[k]
+   sh.env.modules[n]=true
+  sh.env.links[number[i]]=m
+ all:[Chunk]=[]
+ each i in 1..s.files.len:each c in chunks_of(s.files[i].text):if not is_start(c.text) and not c.text.starts_with("use "):all.push(Chunk(text:c.text,line:c.line+(number[i]<<20)))
+ give sh.enter_chunks(all,"")
 
-to enter_definition(mut sh:Shell,src:text)->flag
- e=define(sh.env,sh.defs.map(it.from),src)
+to enter_definition(mut sh:Shell,src:text)->flag:give sh.enter_chunks(chunks_of(src),src)
+
+to enter_chunks(mut sh:Shell,v:[Chunk],src:text)->flag
+ e=define(sh.env,sh.defs.map(it.from),v)
  if not e.out.empty
-  say_problems(e.out)
+  say_problems(e.out,sh.files)
   give false
  if e.uses:give sh.enter_file(src.trim)
  fresh=e.defs.filter(e.fresh.contains(it.name))
@@ -108,18 +125,19 @@ to enter_lines(mut sh:Shell,src:text)->flag
  each v in sh.vars:known_[v.name]=Shared(slot:v.slot,ty:v.ty)
  e=run_entry(sh.env,sh.defs.map(it.from),known_,sh.next,src)
  if not e.out.empty
-  say_problems(e.out)
+  say_problems(e.out,sh.files)
   give false
  if sh.next+e.added.len>SHELL_SLOTS
   say "the shell is out of variables; start a new one"
   give false
  env_=sh.env
+ env_.own=e.own
  collect(mut env_,e.defs.map(it.item))
  w=Whole_(globals:int(sh.slots))
  w.types.first=sh.old.len
  each t in sh.types:w.types.id_of(t)
  lower_all(mut w,e.funs)
- sh.lines_=type_lines(mut w.types,env_.things,env_.kinds)
+ sh.lines_=type_lines(mut w.types,env_)
  sh.types=w.types.list
  bad=kin.host("try",[engine_part("code",[code_text(w)]),engine_part("types",[(sh.old+sh.lines_).join("\n")]),engine_part("names",["shell"]),engine_part("entry",["<shell>"])].join(SECTION))
  if bad!=""

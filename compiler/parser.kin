@@ -387,8 +387,15 @@ to simple_type(mut p:Parser)->Type
   t=p.type()
   p.need("]")
   give Many(of:t)
+ # `(int, text)`
+ if p.sign_here("(")
+  v=[p.type()]
+  while p.sign_here(","):v.push(p.type())
+  p.need(")")
+  give v.len==1?v[0]:Several(of:v)
  if p.sign_here("\{")
   k=p.type()
+  if p.sign_here("\}"):give Unique(of:k)
   p.need(":")
   v=p.type()
   p.need("\}")
@@ -401,6 +408,13 @@ to simple_type(mut p:Parser)->Type
   end=p.end_now()
   n=p.name("a type")
   name+="."+n.name
+ # `Stack(int)`
+ if p.sign_here("(")
+  v=[p.type()]
+  while p.sign_here(","):v.push(p.type())
+  end=p.end_now()
+  p.need(")")
+  give Made(name:name,at:n.at,end:end,of:v)
  give Plain(name:name,at:n.at,end:end)
 
 # ---- statements ----
@@ -823,7 +837,7 @@ to word_atom(mut p:Parser,t:Token)->Expr
 to sign_atom(mut p:Parser,t:Token)->Expr
  k:Ex=NoneLit
  if t.s=="("
-  e=p.expr()
+  e=p.values()
   p.need(")")
   give Expr(k:e.k,at:t.at,end:p.end_before())
  if t.s=="["
@@ -841,6 +855,11 @@ to sign_atom(mut p:Parser,t:Token)->Expr
   v:[Entry]=[]
   while not p.is_sign("\}")
    key=p.expr()
+   if v.empty and (p.is_sign(",") or p.is_sign("\}"))
+    xs=[key]
+    while p.sign_here(",") and not p.is_sign("\}"):xs.push(p.expr())
+    p.need("\}")
+    give Expr(k:SetLit(items:xs),at:t.at,end:p.end_before())
    p.need(":")
    v.push(Entry(key:key,value:p.expr()))
    if not p.sign_here(","):break

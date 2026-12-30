@@ -28,6 +28,17 @@ to collect(mut env:Names,items:[Item])->[Problem]
      env.kinds[name]=[]
     if again:out.push(twice("`{name}`",at,other))
    else:continue
+ # Before any type is looked at: which things and kinds are for any type.
+ each it in items
+  o:[text]=[]
+  match it
+   IsThing(r):each f in r.fields:add_letters(f.of,mut o)
+   IsKind(name,at,cases):each x in cases:each f in x.fields:if let t=f.of:add_letters(t,mut o)
+   else:continue
+  n,_=name_and_place(it)
+  env.letters_in_things.remove(n)
+  ls=env.only_letters(o)
+  if ls.len>0:env.letters_in_things[n]=ls
  big:[Big]=[]
  each it in items
   match it
@@ -35,6 +46,7 @@ to collect(mut env:Names,items:[Item])->[Problem]
    IsFunction(f):collect_function(mut env,f,mut out)
    IsKind(name,at,cases)
     v:[Choice]=[]
+    env.letters_of_thing(name)
     each x in cases
      if v.any(it.name==x.name)
       out.push(twice("case `{x.name}`",x.at))
@@ -47,6 +59,7 @@ to collect(mut env:Names,items:[Item])->[Problem]
       fs.push(Slot(name:f.name,ty:ty))
      v.push(Choice(name:x.name,slots:fs))
     env.kinds[name]=v
+    env.letters={}
    IsConst(name,at,e)
     k=e.k
     ty=Bad
@@ -95,6 +108,8 @@ to values_in(e:Expr)->[Expr]
  match e.k
   Neg(x):give [x]
   ListLit(v):give v
+  SetLit(v):give v
+  Tuple(v):give v
   FillLit(a,b):give [a,b]
   MapLit(v)
    o:[Expr]=[]
@@ -119,7 +134,7 @@ to in_itself(env:Names,n:text,e:Expr)->flag
 
 to is_built(e:Expr)->flag
  match e.k
-  ListLit,MapLit,FillLit,Call,Field,Method:give true
+  ListLit,MapLit,SetLit,Tuple,FillLit,Call,Field,Method:give true
   else:give false
 
 to simple_const(e:Expr)->Ty
@@ -143,16 +158,23 @@ to check_default(env:Names,e:Expr,ty:Ty,mut out:[Problem])
  c.want(e,ty)
  out+=c.out
 
+# Inside of `thing Stack(items:[T])` T is any type.
+to letters_of_thing(mut env:Names,n:text)
+ env.letters={}
+ each l in env.letters_in_things.get(n)??[]:env.letters[l]=Any(l)
+
 to collect_thing(mut env:Names,r:Record,mut out:[Problem])
  fs:[Slot]=[]
+ env.letters_of_thing(r.name)
  each f in r.fields
   if fs.any(it.name==f.name)
    out.push(twice("field `{f.name}`",f.at))
    continue
   ty=env.resolve(f.of,mut out)
-  if ty==Ty.Thing(r.name):out.push(Problem(code:"E203",at:f.at,msg:"`{r.name}` contains itself",hint:"{f.name}: {r.name}?"))
+  if ty==Ty.Thing(env.general_name(r.name)):out.push(Problem(code:"E203",at:f.at,msg:"`{r.name}` contains itself",hint:"{f.name}: {r.name}?"))
   fs.push(Slot(name:f.name,ty:ty))
  env.things[r.name]=fs
+ env.letters={}
  if r.fields.any(it.start!=none):env.defaults[r.name]=r.fields.map(it.start)
 
 to collect_function(mut env:Names,f:Function,mut out:[Problem])
@@ -167,18 +189,7 @@ to collect_function(mut env:Names,f:Function,mut out:[Problem])
  params:[Slot]=[]
  each p in f.params:params.push(Slot(name:p.name,ty:env.resolve(p.of,mut out),changes:p.changes))
  gives=Nothing
- many=false
- if let t=f.gives
-  gives=env.resolve(t,mut out)
-  match t
-   Several(of)
-    many=true
-    fs:[Slot]=[]
-    # The types were checked a moment ago.
-    again:[Problem]=[]
-    each x in of:fs.push(Slot(name:text(fs.len+1),ty:env.resolve(x,mut again)))
-    env.things[gives.show]=fs
-   else:many=false
+ if let t=f.gives:gives=env.resolve(t,mut out)
  if f.params.any(it.start!=none):env.defaults[n]=f.params.map(it.start)
  env.letters={}
  if env.any.contains(n)
@@ -186,5 +197,4 @@ to collect_function(mut env:Names,f:Function,mut out:[Problem])
    if p.start!=none
     out.push(Problem(code:"E235",at:p.at,msg:"a function for any type has no default values"))
     break
- if many and params.any(it.ty.has_any):out.push(Problem(code:"E235",at:f.at,msg:"a function for any type gives one result",hint:"give a list, or make a thing for the results"))
  env.fns[n]=Sig(params,gives)

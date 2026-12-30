@@ -62,7 +62,7 @@ to check_all(start_env:Names,chunks:[Chunk])->Program
  p.out+=misuse(p.funs)
  # A broken function must not make its callers look wrong.
  if broken.len>0:p.out=p.out.filter(not (["E201","E216","E219","E227"].contains(it.code) and names_one(it.msg,broken)))
- if p.env.own.len>0:p.out=p.out.map(p.env.shown_problem_names(it))
+ if p.env.own.len>0 or p.env.forms.len>0:p.out=p.out.map(p.env.shown_problem_names(it))
  give p
 
 to names_one(msg:text,names:[text])->flag:give names.any(msg.contains("`{it}`"))
@@ -123,7 +123,7 @@ to check_need(mut env:Names,n:Need)->Body
  env.letters={}
  what:[text]=[]
  each l,t in n.types:what.push("{l} is {t.show}")
- each i in 0..b.out.len:if b.out[i].cause=="":b.out[i].cause="{what.join(", ")} in the call at line {line_of(n.at)&0xf_ffff}"
+ each i in 0..b.out.len:b.out[i].cause="{b.out[i].cause==""?"":b.out[i].cause+"; "}{what.join(", ")} in the call at line {line_of(n.at)&0xf_ffff}"
  give b
 
 to check_body(env:Names,f:Function,name:text)->Body

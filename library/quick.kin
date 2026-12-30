@@ -141,6 +141,9 @@ to quick_value(mut q:Quick,t:int)->int
    if q.ok and mem.get1(k,K_BOX)!=0:give int(boxed_value(v))
    give v
   IS_LIST,IS_THING,IS_MAP
+   # These are lists in a file; the slow way knows them.
+   if kind_==IS_THING:if is_several(uint(mem.get(k,K_PLACE))):give give_up(mut q)
+   if kind_==IS_MAP:if mem.get(shape(mem.get(k,K_B)),0)==IS_NOTHING:give give_up(mut q)
    if c!=(kind_==IS_LIST?91:123) or q.deep>400:give give_up(mut q)
    q.p+=1
    q.deep+=1

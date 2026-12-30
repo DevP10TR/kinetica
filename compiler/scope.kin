@@ -4,6 +4,7 @@ use tree
 use types
 use typed
 use names
+use made
 
 thing Used(name:text,i:int)
 

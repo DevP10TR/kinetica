@@ -377,7 +377,17 @@ to add_value(mut b:Buffer,v:int,t:int)
   IS_THING
    at=skip_name(d+1)
    n=mem.get4(at,0)
-   b.add_fields(at+4,n,p+8)
+   if is_several(d)
+    # `(1, "a")` is [1,"a"].
+    q=at+4
+    b.add_byte(91)
+    each i in 0..n
+     if i>0:b.add_byte(44)
+     q=skip_name(q)
+     b.add_value(mem.get(p+uint(i*8),8),mem.get4(q,0))
+     q+=4
+    b.add_byte(93)
+   else:b.add_fields(at+4,n,p+8)
   # A plain case is its name, others are {"Sent": {"day": "Monday"}}.
   IS_KIND
    at=skip_name(d+1)+4
@@ -392,6 +402,24 @@ to add_value(mut b:Buffer,v:int,t:int)
   IS_MAP
    k=mem.get4(d,1)
    e=mem.get4(d,5)
+   if as_rows(d)
+    # A set is a list, and a map with other keys is a list of [key,value].
+    alone=kind_of(e)==IS_NOTHING
+    some=false
+    b.add_byte(91)
+    each i in 0..mem.get(p,USED)
+     q=entry_at(p,i)
+     if was_removed(p,i):continue
+     if some:b.add_byte(44)
+     some=true
+     if not alone:b.add_byte(91)
+     b.add_value(mem.get(q,8),k)
+     if not alone
+      b.add_byte(44)
+      b.add_value(mem.get(q,16),e)
+      b.add_byte(93)
+    b.add_byte(93)
+    give
    b.add_byte(123)
    some=false
    each i in 0..mem.get(p,USED)
@@ -414,6 +442,12 @@ to add_value(mut b:Buffer,v:int,t:int)
    if v==0:b.put_text("null")
    else:b.add_value(in_box(e)?mem.get(p,8):v,e)
   else:b.put_text("null")
+
+# Whether a thing is several values without names, `(int, text)`.
+to is_several(d:uint)->flag:give mem.get4(d+1,0)>0 and mem.get1(d+1,4)==40
+
+# Whether a map is written as a list: a set, or one whose keys are no names.
+to as_rows(d:uint)->flag:give kind_of(mem.get4(d,5))==IS_NOTHING or kind_of(mem.get4(d,1))>IS_TEXT
 
 to skip_case(p:uint)->uint
  at=skip_name(p)
@@ -603,11 +637,36 @@ to check_row(mut j:Json,i:int,t:int,top:flag)->flag
     at=j.row_end(at)
    give true
   IS_THING
+   if is_several(d)
+    at=skip_name(d+1)
+    n=mem.get4(at,0)
+    if k!=J_LIST or j.row_size(i)!=n:give j.no_match(i,"a list of {n}")
+    at+=4
+    r=i+1
+    each f in 0..n
+     at=skip_name(at)
+     if not j.check_row(r,mem.get4(at,0),false):give j.inside(false,"[{f}]",top)
+     at+=4
+     r=j.row_end(r)
+    give true
    if k!=J_MAP:give j.no_match(i,"\{...\}")
    give j.check_fields(i,skip_name(d+1),top)
   IS_MAP
-   if k!=J_MAP:give j.no_match(i,"\{...\}")
    e=mem.get4(d,5)
+   if as_rows(d)
+    if k!=J_LIST:give j.no_match(i,"a list")
+    alone=kind_of(e)==IS_NOTHING
+    at=i+1
+    each n in 0..j.row_size(i)
+     if not alone and (j.row_kind(at)!=J_LIST or j.row_size(at)!=2)
+      j.bad="!a key and its value are needed, like [key,value]"
+      give j.inside(false,"[{n}]",top)
+     good=j.check_row(alone?at:at+1,mem.get4(d,1),false)
+     if good and not alone:good=j.check_row(j.row_end(at+1),e,false)
+     if not good:give j.inside(false,"[{n}]",top)
+     at=j.row_end(at)
+    give true
+   if k!=J_MAP:give j.no_match(i,"\{...\}")
    at=i+1
    each n in 0..j.row_size(i)
     ok=true
@@ -713,12 +772,37 @@ to make_row(j:Json,i:int,t:int)->int
     at=j.row_end(at)
    mem.put(l,8,n)
    give int(l)
-  IS_THING:give int(j.make_fields(i,skip_name(d+1),0,0))
+  IS_THING
+   if is_several(d) and i>=0
+    at=skip_name(d+1)
+    n=mem.get4(at,0)
+    at+=4
+    o=mem.object(n)
+    r=i+1
+    each f in 0..n
+     at=skip_name(at)
+     mem.put(o,8+f*8,j.make_row(r,mem.get4(at,0)))
+     at+=4
+     r=j.row_end(r)
+    give int(o)
+   give int(j.make_fields(i,skip_name(d+1),0,0))
   IS_MAP
    m=rt_map_new()
    k=mem.get4(d,1)
    e=mem.get4(d,5)
    at=i+1
+   if i>=0 and as_rows(d)
+    alone=kind_of(e)==IS_NOTHING
+    repeat j.row_size(i)
+     key=j.make_row(alone?at:at+1,k)
+     slot=rt_map_slot(m,key,t)
+     if kind_of(k)>=IS_TEXT:mem.release(uint(key),k)
+     if not alone
+      old=mem.get(slot,0)
+      mem.put(slot,0,j.make_row(j.row_end(at+1),e))
+      if old!=0 and kind_of(e)>=IS_TEXT:mem.release(uint(old),e)
+     at=j.row_end(at)
+    give int(m)
    repeat j.row_size(i)
     v=j.make_row(at+1,e)
     ok=true
