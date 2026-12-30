@@ -1,0 +1,264 @@
+# Random programs with random functions. What they print is not known, but a program can tell by
+# itself when it is wrong: a change of one variable must not be seen in another.
+
+thing Dice(s:int)
+
+to roll(mut r:Dice,n:int)->int
+ r.s=(r.s*1103515245+12345)&0x7fffffff
+ # The low bits of such numbers repeat soon.
+ give (r.s>>8)%n
+
+to chance(mut r:Dice,percent:int)->flag:give roll(mut r,100)<percent
+
+thing Param(name:text,type_:text,changes:flag)
+thing Made_(name:text,params:[Param],gives:text)
+
+thing Gen
+ r:Dice
+ funs:[Made_]=[]
+ next:int=0
+ # Variables that may get a new value.
+ free:{text:flag}={}
+ gives:text=""
+
+const TYPES=["[int]","text","Box","[Box]","[[int]]","\{text:[int]\}","[int]?","[text]"]
+const SIMPLE={"[int]":"[4,2]","text":"\"e\"","Box":"Box(items:[7],name:\"n\")","[Box]":"[Box(items:[1],name:\"z\")]","[[int]]":"[[1],[2]]","\{text:[int]\}":"\{\"a\":[5]\}","[int]?":"some_([3])","[text]":"[\"q\"]"}
+
+const START=[
+ "thing Box(items:[int],name:text)",
+ "",
+ "to tick()->int",
+ " n=shared.add(\"tick\",1)",
+ " # Some programs would never end.",
+ " if n>20000:exit(77)",
+ " give n",
+ "",
+ "to some_(x:[int])->[int]?:give x",
+ "",
+ "to none_()->[int]?:give none",
+ "",
+ "# Texts of texts would double in every round of a loop.",
+ "to short(t:text)->text:give t.len>300?t[..300]:t",
+ "",
+ "to same_(before:text,now:text):if before!=now:say \"WRONG: \{before\} became \{now\}\"",
+ "",
+ "",
+]
+
+to fresh(mut g:Gen,p:text)->text
+ g.next+=1
+ give "{p}{g.next}"
+
+to one_of(mut g:Gen,xs:[text])->text:give xs[roll(mut g.r,xs.len)]
+
+to of_type(have:{text:text},t:text)->[text]:give have.keys.filter(have[it]==t)
+
+to can_change(g:Gen,have:{text:text})->[text]:give have.keys.filter(g.free.contains(it))
+
+to test_(mut g:Gen)->text:give one_of(mut g,["tick()%2==0","tick()%3==0","tick()%5!=0"])
+
+# A value of a type; `deep`: how many others it is in.
+to value(mut g:Gen,t:text,have:{text:text},deep:int)->text
+ own=of_type(have,t)
+ if not own.empty and chance(mut g.r,deep<2?60:90):give one_of(mut g,own)
+ if deep>=3:give SIMPLE[t]
+ d=deep+1
+ fit=g.funs.filter(it.gives==t)
+ if not fit.empty and chance(mut g.r,45)
+  f=fit[roll(mut g.r,fit.len)]
+  give call_of(mut g,f,have,d)
+ if t!="[int]?" and chance(mut g.r,20)
+  c=test_(mut g)
+  a=value(mut g,t,have,d)
+  give "({c}?{a}:{value(mut g,t,have,d)})"
+ n=roll(mut g.r,4)
+ x=roll(mut g.r,10)
+ match t
+  "[int]"
+   if n==0:give "[{x},{n}]"
+   if n==1
+    a=value(mut g,"[int]?",have,d)
+    give "({a}??{value(mut g,t,have,d)})"
+   a=value(mut g,t,have,d)
+   if n==2:give "{a}.map(it+1)"
+   give "({a}+{value(mut g,t,have,d)})"
+  "text"
+   if n<2 or have.len==0:give "\"t{x}\""
+   v=one_of(mut g,have.keys)
+   give "short(\"\{{v}\}\")"
+  "Box"
+   a=value(mut g,"[int]",have,d)
+   give "Box(items:{a},name:{value(mut g,"text",have,d)})"
+  "[Box]":give two_of(mut g,"Box",have,d)
+  "[[int]]":give two_of(mut g,"[int]",have,d)
+  "[text]":give two_of(mut g,"text",have,d)
+  "[int]?"
+   if n==0:give "none_()"
+   maps=of_type(have,"\{text:[int]\}")
+   if n==1 and not maps.empty:give "{one_of(mut g,maps)}.get(\"a\")"
+   give "some_({value(mut g,"[int]",have,d)})"
+  else
+   a=value(mut g,"[int]",have,d)
+   give "\{\"a\":{a},\"b\":{value(mut g,"[int]",have,d)}\}"
+
+to two_of(mut g:Gen,t:text,have:{text:text},deep:int)->text
+ a=value(mut g,t,have,deep)
+ give "[{a},{value(mut g,t,have,deep)}]"
+
+to call_of(mut g:Gen,f:Made_,have:{text:text},deep:int)->text
+ a:[text]=[]
+ used:[text]=[]
+ each p in f.params
+  if not p.changes
+   a.push(value(mut g,p.type_,have,deep))
+   continue
+  fit=of_type(have,p.type_).filter(g.free.contains(it) and not used.contains(it))
+  if fit.empty:give SIMPLE[f.gives]
+  v=one_of(mut g,fit)
+  used.push(v)
+  a.push("mut {v}")
+ give "{f.name}({a.join(",")})"
+
+# A statement that changes `x`.
+to change(mut g:Gen,x:text,have:{text:text})->text
+ n=roll(mut g.r,3)
+ i=roll(mut g.r,10)
+ match have[x]
+  "[int]"
+   if n==0:give "{x}.push({i})"
+   if n==1:give "if {x}.len>0:{x}[0]+={i}"
+   give "{x}+={value(mut g,"[int]",have,1)}"
+  "text":give "{x}+={value(mut g,"text",have,1)}"
+  "Box"
+   if n==0:give "{x}.items.push({i})"
+   if n==1:give "{x}.name={value(mut g,"text",have,1)}"
+   # `x.items=f(x.items)`, if there is such a function.
+   fit=g.funs.filter(it.gives=="[int]" and it.params.len>0 and it.params[0].type_=="[int]" and not it.params.any(it.changes))
+   if fit.empty:give "{x}.items={value(mut g,"[int]",have,1)}"
+   f=fit[roll(mut g.r,fit.len)]
+   a=["{x}.items"]
+   others=have
+   if chance(mut g.r,80):others.remove(x)
+   each p in f.params[1..]:a.push(value(mut g,p.type_,others,2))
+   give "{x}.items={f.name}({a.join(",")})"
+  "[Box]"
+   if n==0:give "{x}.push({value(mut g,"Box",have,1)})"
+   if n==1:give "if {x}.len>0:{x}[0].items.push({i})"
+   give "if {x}.len>0:{x}[0]={value(mut g,"Box",have,1)}"
+  "[[int]]"
+   if n==0:give "{x}.push({value(mut g,"[int]",have,1)})"
+   give "if {x}.len>0:{x}[0].push({i})"
+  "[int]?":give "{x}={value(mut g,"[int]?",have,1)}"
+  "[text]":give "{x}.push({value(mut g,"text",have,1)})"
+  else
+   if n==0:give "{x}[\"c\"]={value(mut g,"[int]",have,1)}"
+   give "if {x}.contains(\"a\"):{x}[\"a\"].push({i})"
+
+# The lines of a block; `have` gets the variables made in it.
+to block(mut g:Gen,mut have:{text:text},level:int,in_loop:flag,mut out:[text])
+ p=" ".repeat(level)
+ before=out.len
+ repeat roll(mut g.r,level==1?5:3)+2
+  k=roll(mut g.r,100)
+  mine=can_change(g,have)
+  if k<28 or mine.empty
+   t=TYPES[roll(mut g.r,TYPES.len)]
+   x=value(mut g,t,have,0)
+   n=fresh(mut g,"v")
+   out.push("{p}{n}={x}")
+   have[n]=t
+   g.free[n]=true
+  else if k<42
+   x=one_of(mut g,mine)
+   out.push("{p}{x}={value(mut g,have[x],have,0)}")
+  else if k<62
+   x=one_of(mut g,mine)
+   others=have.keys.filter(it!=x)
+   c=change(mut g,x,have)
+   # Calls may change others through `mut`, so only the plain ones are watched. To watch means
+   # to read later, which keeps values shared: not every time.
+   watch=not c.contains("mut ") and not others.empty and chance(mut g.r,30)
+   shown=others.map("\{{it}\}").join(";")
+   w=fresh(mut g,"w")
+   if watch:out.push("{p}{w}=\"{shown}\"")
+   out.push(p+c)
+   if watch:out.push("{p}same_({w},\"{shown}\")")
+  else if k<68:out.push("{p}say {value(mut g,"text",have,0)}")
+  else if k<76 and level<4
+   out.push("{p}if {test_(mut g)}")
+   inner(mut g,have,level,in_loop,mut out)
+   if chance(mut g.r,60)
+    out.push("{p}else")
+    inner(mut g,have,level,in_loop,mut out)
+  else if k<83 and level<4
+   x=value(mut g,"[int]?",have,0)
+   n=fresh(mut g,"v")
+   out.push("{p}if let {n}={x}")
+   more_=have
+   more_[n]="[int]"
+   inner(mut g,more_,level,in_loop,mut out)
+  else if k<92 and level<3
+   n=fresh(mut g,"v")
+   more_=have
+   match roll(mut g.r,6)
+    0:out.push("{p}each {n} in 0..{roll(mut g.r,4)}")
+    1
+     out.push("{p}each {n} in {value(mut g,"[[int]]",have,0)}")
+     more_[n]="[int]"
+    2
+     out.push("{p}each {n} in {value(mut g,"[Box]",have,0)}")
+     more_[n]="Box"
+    3
+     out.push("{p}each {n} in {value(mut g,"text",have,0)}.chars")
+     more_[n]="text"
+    4
+     out.push("{p}each {n},{n}b in {value(mut g,"\{text:[int]\}",have,0)}")
+     more_[n]="text"
+     more_["{n}b"]="[int]"
+    else:out.push("{p}while tick()%4!=0")
+   inner(mut g,more_,level,true,mut out)
+  else if in_loop and k<96:out.push("{p}if {test_(mut g)}:{one_of(mut g,["break","continue"])}")
+  else if level>1 and g.gives!=""
+   out.push("{p}if {test_(mut g)}:give {value(mut g,g.gives,have,0)}")
+ if out.len==before:out.push("{p}tick()")
+
+# Names from inside end there.
+to inner(mut g:Gen,have:{text:text},level:int,in_loop:flag,mut out:[text])
+ own=have
+ block(mut g,mut own,level+1,in_loop,mut out)
+
+to random_program(seed:int)->text
+ g=Gen(r:Dice(s:seed*2654435761&0x7fffffff))
+ out:[text]=[]
+ each i in 0..roll(mut g.r,5)+3
+  have:{text:text}={}
+  g.free={}
+  ps:[Param]=[]
+  repeat roll(mut g.r,3)+1
+   q=Param(name:fresh(mut g,"p"),type_:TYPES[roll(mut g.r,TYPES.len)],changes:chance(mut g.r,20))
+   ps.push(q)
+   have[q.name]=q.type_
+   if q.changes:g.free[q.name]=true
+  g.gives=TYPES[roll(mut g.r,TYPES.len)]
+  head=ps.map("{it.changes?"mut ":""}{it.name}:{it.type_}").join(",")
+  out.push("to f{i}({head})->{g.gives}")
+  block(mut g,mut have,1,false,mut out)
+  out.push(" give {value(mut g,g.gives,have,0)}\n")
+  g.funs.push(Made_(name:"f{i}",params:ps,gives:g.gives))
+ g.gives=""
+ g.free={}
+ have:{text:text}={}
+ out.push("start")
+ each t in TYPES
+  n=fresh(mut g,"v")
+  out.push(" {n}={SIMPLE[t]}")
+  have[n]=t
+  g.free[n]=true
+ block(mut g,mut have,1,false,mut out)
+ each f in g.funs+g.funs
+  n=fresh(mut g,"v")
+  out.push(" {n}={call_of(mut g,f,have,0)}")
+  have[n]=f.gives
+  g.free[n]=true
+ each n in have.keys:out.push(" say \"\{{n}\}\"")
+ give START.join("\n")+out.join("\n")+"\n"

@@ -1,5 +1,29 @@
 # Random program generator and oracle for memory/CoW/ownership verification.
 # Usage: kin run tests/fuzz.kin SEED COUNT [path_to_kin_exe] [--self-test]
+#
+# Programs with an even seed have fixed functions and a known result. Those with an odd seed are
+# random as a whole (random.kin): they must end well, free everything, and see no change of a
+# variable that they did not change. Two of a hundred are built too.
+#
+# A random program can grow without end, so Windows stops all of them together at 1 GB. Run one
+# series at a time.
+use random
+
+to new_job(no: uint, name: uint) -> uint from "kernel32.dll CreateJobObjectW"
+to limit_job(job: uint, what: int, about: uint, size: int) -> flag from "kernel32.dll SetInformationJobObject"
+to put_in_job(job: uint, program: uint) -> flag from "kernel32.dll AssignProcessToJobObject"
+to this_program() -> uint from "kernel32.dll GetCurrentProcess"
+
+# Everything started from here on shares 1 GB, and one program gets at most 400 MB.
+to limit_memory() -> flag
+    job = new_job(0, 0)
+    about = dll.memory(144)
+    dll.write(about + 16, 4, 0x300)
+    dll.write(about + 112, 8, 400 * 1024 * 1024)
+    dll.write(about + 120, 8, 1024 * 1024 * 1024)
+    ok = limit_job(job, 9, about, 144) and put_in_job(job, this_program())
+    dll.free(about)
+    give ok
 
 thing Rng
     s: int
@@ -217,7 +241,17 @@ to make_program(seed: int) -> GenResult
     code += footer
     give GenResult(code: code, expected: expected, stmts: stmts, header: header, footer: footer)
 
-to check_program(kin: text, src_path: text, exe_path: text, code: text, expected: text) -> text
+# Windows may look through a new program for a moment and refuse to start it (code 1).
+to run_built(exe_path: text) -> text
+    out = ""
+    each i in 0..15
+        out = process.run("\"{exe_path}\"")
+        if process.code() != 1
+            break
+        sleep(200)
+    give out
+
+to check_program(kin: text, src_path: text, exe_path: text, code: text, expected: text, built: flag) -> text
     if not write_file(src_path, code)
         give "cannot write temp file"
 
@@ -239,22 +273,59 @@ to check_program(kin: text, src_path: text, exe_path: text, code: text, expected
         give "kin run (leaks) mismatch: got `{out2.trim}`, expected `{expected}`"
 
     # 3. kin build + run exe
+    if not built
+        give ""
     out3 = process.run("\"{kin}\" build \"{src_path}\" -o \"{exe_path}\"")
     if process.code() != 0
         sleep(50)
         out3 = process.run("\"{kin}\" build \"{src_path}\" -o \"{exe_path}\"")
         if process.code() != 0
             give "kin build failed (code {process.code()}): {out3.trim}"
-    out4 = process.run("\"{exe_path}\"")
+    out4 = run_built(exe_path)
     if process.code() != 0
-        sleep(80)
-        out4 = process.run("\"{exe_path}\"")
-        if process.code() != 0
-            give "built exe failed (code {process.code()}): {out4.trim}"
+        give "built exe failed (code {process.code()}): {out4.trim}"
     if out4.trim != expected
         give "built exe mismatch: got `{out4.trim}`, expected `{expected}`"
 
     give ""
+
+# What is wrong with a random program, or "". `ended`: it was stopped, because it
+# never ends or wants too much memory.
+to check_random(kin: text, src_path: text, exe_path: text, built: flag, mut ended: flag) -> text
+    out = process.run("cmd /c \"set KIN_LEAKS=1&& \"{kin}\" run \"{src_path}\"\"")
+    code = process.code()
+    ended = code == 77 or out.contains("out of memory")
+    if ended
+        give ""
+    if out.contains("WRONG:")
+        give "a change is seen elsewhere"
+    if code != 0
+        give "code {code}: {out.trim[..200]}"
+    if not out.contains("live objects: 0")
+        give "memory leak"
+    if built
+        process.run("\"{kin}\" build \"{src_path}\" -o \"{exe_path}\"")
+        same = run_built(exe_path)
+        if process.code() != 0 or same.trim != out.replace("live objects: 0", "").trim
+            give "the built program differs"
+    give ""
+
+# Leaves out lines for as long as the same goes wrong.
+to shorter(kin: text, src_path: text, exe_path: text, code: text, wrong: text) -> text
+    cur = code.lines
+    n = 16
+    while n > 0
+        i = 0
+        while i < cur.len
+            less = cur[..i] + cur[min(i + n, cur.len)..]
+            write_file(src_path, less.join("\n"))
+            ended = false
+            if check_random(kin, src_path, exe_path, wrong.starts_with("the built"), mut ended) == wrong
+                cur = less
+            else
+                i += n
+        n = n / 2
+    give cur.join("\n")
 
 to shrink_failure(kin: text, src_path: text, exe_path: text, g: GenResult) -> text
     # Try removing optional statements (after the 6 init lines) while preserving failure
@@ -298,6 +369,9 @@ to shrink_failure(kin: text, src_path: text, exe_path: text, g: GenResult) -> te
     give out
 
 start
+    if not limit_memory()
+        say "cannot limit the memory: {dll.error()}"
+        exit(1)
     av = args()
     if av.len < 2
         say "Usage: kin run tests/fuzz.kin SEED COUNT [kin.exe] [--self-test]"
@@ -319,7 +393,7 @@ start
     if self_test
         g = make_program(seed0)
         bad_expected = text(g.expected + 1)
-        err = check_program(kin, tmp_src, tmp_exe, g.code, bad_expected)
+        err = check_program(kin, tmp_src, tmp_exe, g.code, bad_expected, false)
         delete_file(tmp_src)
         delete_file(tmp_exe)
         if not err.contains("mismatch")
@@ -328,11 +402,29 @@ start
         say "SELF-TEST PASSED: caught intentional mismatch ({err})"
         exit(0)
 
+    endless = 0
     t0 = clock()
     each i in 0..count
         sd = seed0 + i
+        built = i % 100 < 2
+        if sd % 2 == 1
+            code = random_program(sd)
+            write_file(tmp_src, code)
+            ended = false
+            wrong = check_random(kin, tmp_src, tmp_exe, built, mut ended)
+            if ended
+                endless += 1
+            if wrong != ""
+                say "FAIL seed={sd}: {wrong}"
+                fail_path = join_path(current_dir(), "tests/fuzz_fail_{sd}.kin")
+                write_file(fail_path, shorter(kin, tmp_src, tmp_exe, code, wrong))
+                say "Saved the shortest program to {fail_path}"
+                delete_file(tmp_src)
+                delete_file(tmp_exe)
+                exit(1)
+            continue
         g = make_program(sd)
-        err = check_program(kin, tmp_src, tmp_exe, g.code, text(g.expected))
+        err = check_program(kin, tmp_src, tmp_exe, g.code, text(g.expected), built)
         if err != ""
             say "FAIL seed={sd}: {err}"
             min_code = shrink_failure(kin, tmp_src, tmp_exe, g)
@@ -351,3 +443,5 @@ start
     secs = (clock() - t0) / 1000.0
     seed_end = seed0 + count - 1
     say "OK: {count} programs passed (seed {seed0}-{seed_end}) in {secs:.1}s"
+    if endless > 0
+        say "{endless} of them were stopped: too long or too big"
