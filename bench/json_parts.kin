@@ -1,0 +1,83 @@
+# Where the time of JSON goes: reading and writing apart, for values of one sort each.
+thing Item(id:int,name:text,vals:[int])
+
+to told(name:text,mb:num,a:num,b:num):say "| {name} | {mb:.1} | {a:.1} | {b:.1} |"
+
+to best(ms:[num])->num:give ms.min??0.0
+
+start
+ say "| values | MB | read ms | write ms |\n|---|---:|---:|---:|"
+ items:[Item]=[]
+ ints:[int]=[]
+ nums:[num]=[]
+ texts:[text]=[]
+ hard:[text]=[]
+ each i in 0..85000:items.push(Item(id:i,name:"item_{i}",vals:[i%10,(i*3)%10,(i*7)%10]))
+ each i in 0..400000
+  ints.push(i*7919%1000000)
+  nums.push(num(i)*0.37)
+  texts.push("item_{i}")
+  hard.push("a\n\"{i}\"")
+ r:[num]=[]
+ w:[num]=[]
+ raw=json.write(items)
+ repeat 7
+  t=clock()
+  v:[Item]?=json.read(raw)
+  r.push(clock()-t)
+  t=clock()
+  n=json.write(v??[]).len
+  w.push(clock()-t)
+ told("things (id, name, 3 numbers)",num(raw.len)/1e6,best(r),best(w))
+ r=[]
+ w=[]
+ raw=json.write(ints)
+ repeat 7
+  t=clock()
+  v:[int]?=json.read(raw)
+  r.push(clock()-t)
+  t=clock()
+  n=json.write(v??[]).len
+  w.push(clock()-t)
+ told("400,000 whole numbers",num(raw.len)/1e6,best(r),best(w))
+ r=[]
+ w=[]
+ raw=json.write(nums)
+ repeat 7
+  t=clock()
+  v:[num]?=json.read(raw)
+  r.push(clock()-t)
+  t=clock()
+  n=json.write(v??[]).len
+  w.push(clock()-t)
+ told("400,000 numbers with a point",num(raw.len)/1e6,best(r),best(w))
+ r=[]
+ w=[]
+ raw=json.write(texts)
+ repeat 7
+  t=clock()
+  v:[text]?=json.read(raw)
+  r.push(clock()-t)
+  t=clock()
+  n=json.write(v??[]).len
+  w.push(clock()-t)
+ told("400,000 short texts",num(raw.len)/1e6,best(r),best(w))
+ r=[]
+ w=[]
+ raw=json.write(hard)
+ repeat 7
+  t=clock()
+  v:[text]?=json.read(raw)
+  r.push(clock()-t)
+  t=clock()
+  n=json.write(v??[]).len
+  w.push(clock()-t)
+ told("400,000 texts with a backslash",num(raw.len)/1e6,best(r),best(w))
+ # Only the table: nothing is wanted from it.
+ raw=json.write(items)
+ r=[]
+ repeat 7
+  t=clock()
+  x=json.get(raw,"0.id")
+  r.push(clock()-t)
+ say "\nThe table alone (`json.get` of the first field): {best(r):.1} ms"
