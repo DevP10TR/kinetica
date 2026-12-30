@@ -1,6 +1,21 @@
-<p align="center"><img src="docs/logo.svg" width="96" alt="The logo of Kinetica: two waves"></p>
-<h1 align="center">Kinetica</h1>
-<p align="center">A small, fast language for people and for AI models.<br>Terminal tools, apps, websites, drawings and 3D worlds, from one file.</p>
+<p align="center"><img src="docs/pictures/banner.png" alt="Kinetica: a small, fast language for people and for AI models"></p>
+
+<p align="center">
+  <a href="https://github.com/DevP10TR/kinetica/releases"><img src="https://img.shields.io/github/v/release/DevP10TR/kinetica?include_prereleases&label=release&color=3b82f6" alt="The newest release"></a>
+  <a href="https://github.com/DevP10TR/kinetica/actions/workflows/kinetica.yml"><img src="https://github.com/DevP10TR/kinetica/actions/workflows/kinetica.yml/badge.svg?branch=main" alt="Build and tests"></a>
+  <img src="https://img.shields.io/badge/Windows-x86--64-3b82f6" alt="For Windows x86-64">
+  <img src="https://img.shields.io/badge/written_in-Kinetica-3b82f6" alt="Written in Kinetica">
+</p>
+
+<p align="center">
+  <b><a href="https://github.com/DevP10TR/kinetica/releases">Download</a></b> ·
+  <a href="docs/pages/01_start.md">Guide</a> ·
+  <a href="examples">Examples</a> ·
+  <a href="#community">Community</a> ·
+  <a href="CONTRIBUTING.md">Help with it</a>
+</p>
+
+Terminal tools, apps, websites, drawings and 3D worlds, from one file.
 
 > [!WARNING]
 > **This is a demo, not a finished language.** It is an early version, for Windows x86-64 only. The words of the language stay as they are from version 0.9 on, but there will be bugs. Please do not use it for anything important.
@@ -65,7 +80,7 @@ OK
 
 ## Get it
 
-Download the zip from [Releases](https://github.com/DevP10TR/Kinetica/releases), unpack it and open `kin.exe`. It needs nothing else. The file is not signed yet, so Windows may warn at the first start.
+Download the zip from [Releases](https://github.com/DevP10TR/kinetica/releases), unpack it and open `kin.exe`. It needs nothing else. The file is not signed yet, so Windows may warn at the first start.
 
 ```text
 kin.exe run examples/guess.kin
@@ -149,7 +164,7 @@ Everything up to the machine code is written in Kinetica, in [compiler](compiler
 
 ## VS Code
 
-`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/Kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Its source is in [editors/vscode](editors/vscode). Other editors can use `kin check FILE --editor` and `kin debug-server` (Debug Adapter Protocol).
+`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Its source is in [editors/vscode](editors/vscode). Other editors can use `kin check FILE --editor` and `kin debug-server` (Debug Adapter Protocol).
 
 ## What is missing
 
@@ -162,9 +177,16 @@ Until these are done, this stays a demo:
 
 A `mut` list inside a list is checked on every access, so nested lists are slower than flat ones.
 
-## Help
+## Community
 
-Bug reports and ideas are welcome in the issues. You may fork the project and send a pull request without asking first.
+Kinetica is young, so one person can change a lot in it.
+
+- **Made something?** Show it in the [issues](https://github.com/DevP10TR/kinetica/issues), also if it is small.
+- **Something is wrong or missing?** [Tell us](https://github.com/DevP10TR/kinetica/issues/new/choose). The shortest program that shows it helps most.
+- **Want to change it yourself?** Fork it and send a pull request, without asking first. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test.
+- **Like the idea?** A star helps others to find it.
+
+Please keep to the [rules of conduct](CODE_OF_CONDUCT.md), and tell about security holes [in private](SECURITY.md).
 
 ## License
 

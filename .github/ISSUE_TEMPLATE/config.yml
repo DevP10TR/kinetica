@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Learn the language
+    url: https://github.com/DevP10TR/kinetica/blob/main/docs/pages/01_start.md
+    about: The guide, from the first program on.
+  - name: A hole in security
+    url: https://github.com/DevP10TR/kinetica/blob/main/SECURITY.md
+    about: Please do not write about it in public.

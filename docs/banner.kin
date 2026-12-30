@@ -1,0 +1,54 @@
+# The picture that a link to Kinetica shows: docs/pictures/banner.png, 1280 x 640.
+
+const BACK="#0e0f13"
+const PANEL="#17181d"
+const EDGE="#2a2c34"
+const BLUE="#3b82f6"
+const PALE="#9ca3af"
+
+to wave(x0:num,wide:num,middle:num,high:num,turns:num,ahead:num,width:num,color:text)
+ each i in 0..=240
+  t=num(i)/240.0
+  x=x0+wide*t
+  y=middle-high*sin((t*turns*360.0+ahead)*3.14159265/180.0)
+  if i==0:draw.start(x,y)
+  else:draw.to(x,y)
+ draw.stroke(width,color)
+
+to logo(x:num,y:num,s:num)
+ k=s/24.0
+ draw.round(x,y,s,s,6.75*k,"#1f2026")
+ wave(x+3.9*k,16.2*k,y+12.0*k,5.6*k,1.0,90.0,1.9*k,BLUE)
+ wave(x+3.9*k,16.2*k,y+12.0*k,5.6*k,1.0,0.0,2.9*k,"#1f2026")
+ wave(x+3.9*k,16.2*k,y+12.0*k,5.6*k,1.0,0.0,1.9*k,"white")
+
+# A line of code: each part is its color, a space and the text.
+to code(x:num,y:num,parts:[text])
+ at=x
+ each p in parts
+  cut=p.find(" ")??0
+  t=p[cut+1..]
+  draw.text(at,y,t,21,"mono {p[..cut]}")
+  at+=draw.text_width(t,21,"mono")
+
+start
+ draw.canvas(1280,640,1)
+ draw.clear(BACK)
+ wave(-40.0,1360.0,560.0,46.0,1.6,90.0,3.0,"#3b82f655")
+ wave(-40.0,1360.0,560.0,46.0,1.6,0.0,3.0,"#ffffff2a")
+ logo(80.0,112.0,104.0)
+ draw.text(80,244,"Kinetica",80,"bold white")
+ draw.text(84,352,"A small, fast language",30,"#e5e7eb")
+ draw.text(84,392,"for people and for AI models.",30,"#e5e7eb")
+ draw.text(84,452,"One file. Machine code. Exact errors.",21,PALE)
+ draw.round(640,112,560,378,16,EDGE)
+ draw.round(641.5,113.5,557,375,15,PANEL)
+ each c,i in {"#ef4444":0,"#eab308":1,"#22c55e":2}:draw.circle(672.0+num(i)*24.0,142.0,6.5,c)
+ k="#7dd3fc"
+ s="#86efac"
+ w="#e5e7eb"
+ y=180.0
+ each line in [["{k} to ","{w} grade(points: int) -> text"],["{k}     if ","{w} points > 90"],["{k}         give ","{s} \"great\""],["{k}     else"],["{k}         give ","{s} \"good\""],["{w}  "],["{k} start"],["{w}     points = 96"],["{k}     say ","{s} \"Ann: \{grade(points)\}\""]]
+  code(672.0,y,line)
+  y+=32.0
+ say draw.save("docs/pictures/banner.png")

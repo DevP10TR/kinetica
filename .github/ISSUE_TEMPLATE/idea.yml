@@ -1,0 +1,21 @@
+name: An idea
+description: A word, a command or a part of the library that is missing
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What do you want to make?
+      description: The task comes first; how the language could help comes second.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: How could it look?
+      description: A few lines of Kinetica as you would like to write them.
+      render: text
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now?
