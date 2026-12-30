@@ -79,6 +79,7 @@ to sort_whole(v:uint,n:int)
   insert_whole(v,n)
   give
  if in_order(v,n):give
+ if n>=RADIX_FROM and sort_near(v,n):give
  q=mem.make(n*8)
  if n<RADIX_FROM:merge_whole(v,q,n)
  else:radix_whole(v,q,n)
@@ -121,6 +122,73 @@ to merge_two(a_:uint,m:uint,e:uint,o_:uint)
   o+=8
  if a<m:copy_bytes(o,a,int(m-a))
  else if b<e:copy_bytes(o,b,int(e-b))
+
+# Numbers less than 2^32 apart: only their distance from the smallest one is sorted. It takes 4
+# bytes, so the list itself has room for a second copy, and no other memory is needed.
+to sort_near(v:uint,n:int)->flag
+ low=mem.get(v,0)
+ high_=low
+ z=v+uint(n*8)
+ p=v
+ while p<z
+  x=mem.get(p,0)
+  low=min(low,x)
+  high_=max(high_,x)
+  p+=8
+ far=uint(high_)-uint(low)
+ if far>>32!=0:give false
+ c0=empty_memory(4*256*8)
+ c1=c0+2048
+ c2=c0+4096
+ c3=c0+6144
+ p=v
+ o=v
+ while p<z
+  x=uint(mem.get(p,0))-uint(low)
+  mem.put4(o,0,int(x))
+  a=c0+(x&255)*8
+  mem.put(a,0,mem.get(a,0)+1)
+  b=c1+(x>>8&255)*8
+  mem.put(b,0,mem.get(b,0)+1)
+  c=c2+(x>>16&255)*8
+  mem.put(c,0,mem.get(c,0)+1)
+  d=c3+(x>>24)*8
+  mem.put(d,0,mem.get(d,0)+1)
+  p+=8
+  o+=4
+ a=v
+ o=v+uint(n*4)
+ each b in 0..4
+  s=uint(b*8)
+  if far>>s==0:break
+  c=c0+uint(b*2048)
+  sum_=int(o)
+  each i in 0..256
+   k=mem.get(c+uint(i*8),0)
+   mem.put(c+uint(i*8),0,sum_)
+   sum_+=k*4
+  p=a
+  z=a+uint(n*4)
+  while p<z
+   x=uint(mem.get4(p,0))&0xffffffff
+   d=c+(x>>s&255)*8
+   to_=mem.get(d,0)
+   mem.put4(uint(to_),0,int(x))
+   mem.put(d,0,to_+4)
+   p+=4
+  x=a
+  a=o
+  o=x
+ mem.free(c0)
+ # Back to whole numbers, from the side where nothing that is still needed gets lost.
+ if a==v
+  i=n
+  while i>0
+   i-=1
+   mem.put(v,i*8,int((uint(mem.get4(v,i*4))&0xffffffff)+uint(low)))
+ else
+  each i in 0..n:mem.put(v,i*8,int((uint(mem.get4(a,i*4))&0xffffffff)+uint(low)))
+ give true
 
 # One byte after another, from the lowest; bytes that all have in common are left out.
 to radix_whole(v:uint,q:uint,n:int)

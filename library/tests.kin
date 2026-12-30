@@ -246,3 +246,18 @@ test "letters of all sizes"
  t="0123456789abcdefghijklmnopqrstuvwxyzż!"
  each i in 0..t.len:expect t.find(t[i..i+1])==i and t.find(t[i..])==i and t[..i]+t[i..]==t
  expect "aXbXXc".split("X")==["a","b","","c"] and "a\r\n\nb".lines==["a","","b"] and "żż".replace("ż","ab")=="abab"
+
+test "numbers that lie close together"
+ r=7
+ each far in [1,200,60000,9000000,4000000000,5000000000]
+  each low in [-9223372036854775808,-3000,0,9223372036854775807-5000000000]
+   xs:[int]=[]
+   repeat 900
+    r=(r*48271+11)%2147483647
+    xs.push(low+r*4%far)
+   a=0
+   each x in xs:a+=x%1000003
+   xs.sort()
+   each i in 1..xs.len:check xs[i-1]<=xs[i]
+   each x in xs:a-=x%1000003
+   check a==0
