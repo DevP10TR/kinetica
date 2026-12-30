@@ -12,7 +12,7 @@ fn main() {
     add_icons(&[root.join("crates/kin/icon/kinetica.ico"), root.join("crates/kin/icon/script.ico")]);
 
     // The program that every built executable starts from.
-    for d in ["crates/stub", "crates/runtime"] {
+    for d in ["crates/stub", "crates/runtime", "library/kin.library"] {
         println!("cargo::rerun-if-changed={}", root.join(d).display());
     }
     let dir = root.join("target/stub");

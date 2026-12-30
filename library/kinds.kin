@@ -1,0 +1,148 @@
+# What the program needs to know about its types while it runs: the compiler describes each one
+# with a few bytes, and here they become tables that are quick to read.
+use base
+
+# Where the tables begin: of the program, of the compiler, of the library. The number of a type
+# says in its upper bits which one it is.
+const S_KINDS=752
+
+# One type: its kind, what is inside of it, how many words its object has, its parts that are
+# counted, and its description.
+const KIND_SIZE=64
+# Of a list and an optional: what is in it. Of a map: the key, then the value.
+const K_A=8
+const K_B=16
+const K_WORDS=24
+# How many counted parts, and where they stand: the place in the object and the type, 16 bytes.
+# Of a kind with cases: how many cases, and for each of them the same two. Of a map: K_REFS says
+# what `mem.map_kinds` tells.
+const K_N=32
+const K_REFS=40
+const K_PLACE=48
+# Whether an object of it is counted; whether what is inside of it is; whether an optional is a box.
+const K_COUNTED=56
+const K_INSIDE=57
+const K_BOX=58
+
+const IS_FUN=10
+const IS_CAUGHT=11
+const IS_TASK=12
+
+to shape(t:int)->uint:give uint(mem.get(mem.shared()+uint(S_KINDS+(t>>20)*8),0))+uint(t&0xfffff)*64
+
+to is_counted(t:int)->flag:give mem.get1(shape(t),K_COUNTED)!=0
+
+to next4(mut p:uint)->int
+ n=mem.get4(p,0)
+ p+=4
+ give n
+
+to skip_letters(mut p:uint)
+ n=next4(mut p)
+ p+=uint(n)
+
+# Reads the description of all types at `p`, which stays there.
+to rt_types_read(p_:uint,which:int)
+ p=p_
+ n=next4(mut p)
+ all=empty_memory(n*KIND_SIZE+8)
+ each i in 0..n
+  k=all+uint(i*KIND_SIZE)
+  mem.put(k,K_PLACE,int(p))
+  what=mem.get1(p,0)
+  p+=1
+  mem.put(k,0,what)
+  mem.put1(k,K_COUNTED,int(what>IS_FLAG))
+  match what
+   5,6:mem.put(k,K_A,next4(mut p))
+   7
+    skip_letters(mut p)
+    c=next4(mut p)
+    mem.put(k,K_WORDS,1+c)
+    each _ in 0..c
+     skip_letters(mut p)
+     p+=4
+   8
+    mem.put(k,K_A,next4(mut p))
+    mem.put(k,K_B,next4(mut p))
+   9
+    skip_letters(mut p)
+    c=next4(mut p)
+    most=0
+    mem.put(k,K_N,c)
+    each _ in 0..c
+     skip_letters(mut p)
+     f=next4(mut p)
+     most=max(most,f)
+     each _ in 0..f
+      skip_letters(mut p)
+      p+=4
+    mem.put(k,K_WORDS,2+most)
+   11
+    c=next4(mut p)
+    mem.put(k,K_WORDS,3+c)
+    p+=uint(4*c)
+   else:continue
+ share(S_KINDS+which*8,int(all))
+ refs=mem.make(4*int(p-p_)+16)
+ each i in 0..n:read_refs(all+uint(i*KIND_SIZE),mut refs)
+
+# The counted ones among `c` fields, whose names stand before their types.
+to counted_fields(mut p:uint,c:int,named_:flag,from_:int,mut o:uint)->int
+ n=0
+ each j in 0..c
+  if named_:skip_letters(mut p)
+  t=next4(mut p)
+  if is_counted(t)
+   mem.put(o,0,from_+8*j)
+   mem.put(o,8,t)
+   o+=16
+   n+=1
+ give n
+
+to read_refs(k:uint,mut o:uint)
+ p=uint(mem.get(k,K_PLACE))+1
+ match mem.get(k,0)
+  5:mem.put1(k,K_INSIDE,int(is_counted(mem.get(k,K_A))))
+  6
+   inner=mem.get(shape(mem.get(k,K_A)),0)
+   mem.put1(k,K_INSIDE,int(inner>IS_FLAG))
+   mem.put1(k,K_BOX,int(inner<=IS_FLAG or inner==6 or inner==IS_CAUGHT))
+  7
+   skip_letters(mut p)
+   c=next4(mut p)
+   mem.put(k,K_REFS,int(o))
+   mem.put(k,K_N,counted_fields(mut p,c,true,8,mut o))
+  8
+   a=mem.get(k,K_A)
+   b=mem.get(k,K_B)
+   mem.put(k,K_REFS,int(is_counted(a))|int(mem.get(shape(a),0)==IS_FLAG)<<1|int(is_counted(b))<<2|int(mem.get(shape(b),0)==IS_FLAG)<<3|int(is_boxed(b))<<4|a<<8|b<<32)
+  9
+   skip_letters(mut p)
+   c=next4(mut p)
+   cases=o
+   o+=uint(16*c)
+   mem.put(k,K_REFS,int(cases))
+   each j in 0..c
+    skip_letters(mut p)
+    f=next4(mut p)
+    mem.put(cases+uint(16*j),0,int(o))
+    mem.put(cases+uint(16*j),8,counted_fields(mut p,f,true,16,mut o))
+  11
+   c=next4(mut p)
+   mem.put(k,K_REFS,int(o))
+   mem.put(k,K_N,counted_fields(mut p,c,false,24,mut o))
+  else:give
+
+# Whether an optional of it needs a box.
+to is_boxed(t:int)->flag
+ k=mem.get(shape(t),0)
+ give k<=IS_FLAG or k==6 or k==IS_CAUGHT
+
+to rt_mem_kind(t:int)->uint:give uint(mem.get(shape(t),K_PLACE))
+
+# About the type of a map, by its number: its keys are 1 text, 2 flags; its values are 4 counted,
+# 8 flags, 16 in a box when they are optional. Then the types of both.
+to rt_mem_map_kinds(t:int)->int:give mem.get(shape(t),K_REFS)
+
+to rt_mem_no_key(k:int,t:int,pos:int):mem.fail("R08",pos,"the map has no key {shown_value(k,mem.get(shape(t),K_A))}")

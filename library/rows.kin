@@ -1,0 +1,391 @@
+# Lists.
+use base
+use kinds
+use maps
+use objects
+use sorting
+
+to element(p:uint,i:int)->uint:give uint(mem.get(p,24)+i*mem.get(p,32))
+to element_value(p:uint,i:int)->int:give mem.get(p,32)==1?mem.get1(uint(mem.get(p,24)+i),0):mem.get(uint(mem.get(p,24)+i*8),0)
+to set_element(p:uint,i:int,v:int)
+ if mem.get(p,32)==1:mem.put1(uint(mem.get(p,24)+i),0,v)
+ else:mem.put(uint(mem.get(p,24)+i*8),0,v)
+
+to words_for(n:int,size:int)->int:give size==1?(n+7)/8:n
+
+to free_elements(p:uint)
+ n=mem.get(p,16)
+ if n>0:give_words(uint(mem.get(p,24)),words_for(n,mem.get(p,32)))
+
+to rt_new_list(n:int,size:int)->uint
+ p=new_object(5)
+ mem.put(p,8,0)
+ mem.put(p,16,0)
+ mem.put(p,24,0)
+ mem.put(p,32,size)
+ if n>0:rt_list_room(p,n)
+ give p
+
+# Makes room for `n` elements in all.
+to rt_list_room(p:uint,n:int)
+ if n>1<<59:no_memory(0)
+ size=mem.get(p,32)
+ most=mem.get(p,16)
+ old=words_for(most,size)
+ new=words_for(n,size)
+ at=uint(mem.get(p,24))
+ to_:uint=0
+ if old>SMALL and new>SMALL
+  to_=HeapReAlloc(heap(),0,at,uint(new*8))
+  if to_==0:no_memory(0)
+ else
+  to_=take_words(new)
+  if most>0
+   copy_bytes(to_,at,min(old,new)*8)
+   give_words(at,old)
+ mem.put(p,16,size==1?new*8:n)
+ mem.put(p,24,int(to_))
+
+to rt_list_grow(p:uint):rt_list_room(p,max(mem.get(p,16)*2,4))
+
+to list_from(from_:uint,n:int,size:int)->uint
+ p=rt_new_list(n,size)
+ if n>0:copy_bytes(uint(mem.get(p,24)),from_,n*size)
+ mem.put(p,8,n)
+ give p
+
+# Adds an element of 8 bytes.
+to add_element(p:uint,v:int)
+ n=mem.get(p,8)
+ if n==mem.get(p,16):rt_list_grow(p)
+ mem.put(uint(mem.get(p,24)+n*8),0,v)
+ mem.put(p,8,n+1)
+
+to rt_list_fill(v:int,n:int,counted:int,size:int,pos:int)->uint
+ if n<0:mem.fail("R03",pos,"list length {n} is negative")
+ if n>1<<59:no_memory(pos)
+ p=new_object(5)
+ words=words_for(n,size)
+ mem.put(p,8,n)
+ mem.put(p,16,size==1?words*8:n)
+ mem.put(p,24,0)
+ mem.put(p,32,size)
+ if n>0
+  # Empty memory comes straight from Windows, without touching it.
+  at=words>SMALL?(v==0?rt_mem_zeros(words*8):mem.make(words*8)):take_words(words)
+  mem.put(p,24,int(at))
+  if v==0 and words>SMALL:give p
+  if size==1:mem.fill(at,v,n)
+  else
+   z=at+uint(n*8)
+   while at<z
+    mem.put(at,0,v)
+    at+=8
+ if counted!=0 and v!=0:if mem.get(uint(v),0)>0:mem.put(uint(v),0,mem.get(uint(v),0)+n)
+ give p
+
+to rt_panic_index(i:int,n:int,pos:int):mem.fail("R03",pos,"index {i} is outside a list of length {n}")
+
+to rt_panic(what:int,pos:int)
+ match what
+  1:mem.fail("R01",pos,"integer overflow")
+  2:mem.fail("R02",pos,"division by zero")
+  4:mem.fail("R04",pos,"the number does not fit in the new type")
+  6:mem.fail("R12",pos,"a shift is 0 to 63 bits")
+  else:mem.fail("R05",pos,"recursion is too deep")
+
+to rt_list_insert(p:uint,i:int,v:int,pos:int)
+ n=mem.get(p,8)
+ if i<0 or i>n:rt_panic_index(i,n,pos)
+ if n==mem.get(p,16):rt_list_grow(p)
+ if i<n:mem.move(element(p,i+1),element(p,i),(n-i)*mem.get(p,32))
+ set_element(p,i,v)
+ mem.put(p,8,n+1)
+
+to rt_list_remove(p:uint,i:int,pos:int)->int
+ n=mem.get(p,8)
+ if i<0 or i>=n:rt_panic_index(i,n,pos)
+ v=element_value(p,i)
+ if i+1<n:mem.move(element(p,i),element(p,i+1),(n-i-1)*mem.get(p,32))
+ mem.put(p,8,n-1)
+ give v
+
+to rt_list_clear(p:uint,t:int)
+ if is_counted(t)
+  w=mem.thread()
+  v=uint(mem.get(p,24))
+  z=v+uint(mem.get(p,8)*8)
+  while v<z
+   rt_release(uint(mem.get(v,0)),t)
+   v+=8
+ mem.put(p,8,0)
+
+to rt_list_reverse(p:uint)
+ a=0
+ b=mem.get(p,8)-1
+ if mem.get(p,32)==1
+  while a<b
+   x=element_value(p,a)
+   set_element(p,a,element_value(p,b))
+   set_element(p,b,x)
+   a+=1
+   b-=1
+  give
+ at=uint(mem.get(p,24))
+ while a<b
+  x=mem.get(at+uint(a*8),0)
+  mem.put(at+uint(a*8),0,mem.get(at+uint(b*8),0))
+  mem.put(at+uint(b*8),0,x)
+  a+=1
+  b-=1
+
+to rt_list_sum(p:uint,unsigned:int,pos:int)->int
+ v=uint(mem.get(p,24))
+ n=mem.get(p,8)
+ a=0
+ b=0
+ c=0
+ d=0
+ # Each one gets above zero with this when it is small; the upper bits collect the others.
+ near=1<<42
+ large=0
+ i=0
+ while i+4<=n
+  p4=v+uint(i*8)
+  w=mem.get(p4,0)
+  x=mem.get(p4,8)
+  y=mem.get(p4,16)
+  z=mem.get(p4,24)
+  a+=w
+  b+=x
+  c+=y
+  d+=z
+  large|=(w+near)|(x+near)|(y+near)|(z+near)
+  i+=4
+ while i<n
+  w=mem.get(v+uint(i*8),0)
+  a+=w
+  large|=w+near
+  i+=1
+ # So small that no sum on the way can get too large.
+ if n<1<<20 and uint(large)>>43==0:give a+b+c+d
+ give careful_sum(p,unsigned!=0,pos)
+
+to careful_sum(p:uint,unsigned:flag,pos:int)->int
+ sum_=0
+ each i in 0..mem.get(p,8)
+  x=element_value(p,i)
+  s=sum_+x
+  if unsigned?uint(s)<uint(x):(s^sum_)&(s^x)<0:rt_panic(1,pos)
+  sum_=s
+ give sum_
+
+to rt_list_sum_f(p:uint)->num
+ v=uint(mem.get(p,24))
+ z=v+uint(mem.get(p,8)*8)
+ s=0.0
+ while v<z
+  s+=mem.num(v,0)
+  v+=8
+ give s
+
+# The smallest or the largest element, or none.
+to rt_list_top(p:uint,t:int,most:int)->uint
+ n=mem.get(p,8)
+ if n==0:give 0
+ k=mem.get(shape(t),0)
+ if k==4
+  best=element_value(p,0)
+  each i in 1..n
+   x=element_value(p,i)
+   c=compare_texts(uint(x),uint(best))
+   if most!=0?c>=0:c<0:best=x
+  keep_one(best)
+  give uint(best)
+ # Compared as whole numbers with a sign.
+ flip=k==1?1<<63:0
+ best=0
+ if mem.get(p,32)==1:each i in 0..n
+  x=element_value(p,i)
+  best=i==0?x:(most!=0?max(best,x):min(best,x))
+ else
+  v=uint(mem.get(p,24))
+  z=v+uint(n*8)
+  nums=k==2
+  best=sort_key(mem.get(v,0),nums)^flip
+  if nums
+   while v<z
+    x=sort_key(mem.get(v,0),true)
+    best=most!=0?max(best,x):min(best,x)
+    v+=8
+   best=sort_key(best,true)
+  else:best=top_whole(v,n,flip,most!=0?0:-1)
+  if not nums:best^=flip
+ give is_boxed(t)?boxed_value(best):uint(best)
+
+# The largest, or with `turn` -1 the smallest, four at a time.
+to top_whole(v:uint,n:int,flip:int,turn:int)->int
+ by=flip^turn
+ a=mem.get(v,0)^by
+ b=a
+ c=a
+ d=a
+ i=0
+ while i+4<=n
+  p=v+uint(i*8)
+  a=max(a,mem.get(p,0)^by)
+  b=max(b,mem.get(p,8)^by)
+  c=max(c,mem.get(p,16)^by)
+  d=max(d,mem.get(p,24)^by)
+  i+=4
+ while i<n
+  a=max(a,mem.get(v+uint(i*8),0)^by)
+  i+=1
+ give max(max(a,b),max(c,d))^turn
+
+# The place of the first element that is equal to `v`, or -1.
+to element_place(p:uint,v:int,t:int)->int
+ n=mem.get(p,8)
+ k=mem.get(shape(t),0)
+ i=0
+ if mem.get(p,32)==1
+  each j in 0..n:if element_value(p,j)==v:give j
+  give -1
+ at=uint(mem.get(p,24))
+ if k==4
+  while i<n
+   if same_text(mem.get(at+uint(i*8),0),v):give i
+   i+=1
+  give -1
+ if k>IS_FLAG
+  while i<n
+   if rt_eq(mem.get(at+uint(i*8),0),v,t)!=0:give i
+   i+=1
+  give -1
+ if k==2
+  x=bits_num(uint(v))
+  while i<n
+   if mem.num(at+uint(i*8),0)==x:give i
+   i+=1
+  give -1
+ # Eight at a time.
+ while i+8<=n
+  q=at+uint(i*8)
+  a=int(mem.get(q,0)==v)|int(mem.get(q,8)==v)|int(mem.get(q,16)==v)|int(mem.get(q,24)==v)
+  b=int(mem.get(q,32)==v)|int(mem.get(q,40)==v)|int(mem.get(q,48)==v)|int(mem.get(q,56)==v)
+  if a|b!=0:break
+  i+=8
+ while i<n
+  if mem.get(at+uint(i*8),0)==v:give i
+  i+=1
+ give -1
+
+to rt_list_contains(p:uint,v:int,t:int)->int:give int(element_place(p,v,t)>=0)
+
+to rt_list_index(p:uint,v:int,t:int)->uint
+ i=element_place(p,v,t)
+ give i<0?0:boxed_value(i)
+
+to rt_list_end(p:uint,t:int,last_:int)->uint
+ n=mem.get(p,8)
+ if n==0:give 0
+ v=element_value(p,last_!=0?n-1:0)
+ if is_counted(t):keep_one(v)
+ give is_boxed(t)?boxed_value(v):uint(v)
+
+# The first of all equal elements.
+to rt_list_unique(p:uint,t:int)->uint
+ n=mem.get(p,8)
+ size=mem.get(p,32)
+ o=rt_new_list(min(n,8),size)
+ k=mem.get(shape(t),0)
+ words=k==4
+ if words or k<=IS_FLAG and k!=2
+  # Places in the new list, plus one; 0 is free.
+  most:uint=16
+  while most<uint(n)*2:most*=2
+  index=rt_mem_zeros(int(most)*4)
+  each i in 0..n
+   v=element_value(p,i)
+   h=hash_of(v,words)&(most-1)
+   new=true
+   while true
+    j=mem.get4(index+h*4,0)
+    if j==0:break
+    x=element_value(o,j-1)
+    if x==v or words and same_text(x,v)
+     new=false
+     break
+    h=(h+1)&(most-1)
+   if new
+    add_any(o,v)
+    mem.put4(index+h*4,0,mem.get(o,8))
+  mem.free(index)
+ else
+  each i in 0..n
+   v=element_value(p,i)
+   if element_place(o,v,t)<0:add_any(o,v)
+ if is_counted(t):keep_elements(o,0)
+ give o
+
+to add_any(p:uint,v:int)
+ n=mem.get(p,8)
+ if n==mem.get(p,16):rt_list_grow(p)
+ set_element(p,n,v)
+ mem.put(p,8,n+1)
+
+to keep_elements(p:uint,from_:int)
+ v=uint(mem.get(p,24)+from_*8)
+ z=uint(mem.get(p,24)+mem.get(p,8)*8)
+ while v<z
+  keep_one(mem.get(v,0))
+  v+=8
+
+to rt_list_slice(p:uint,a_:int,b_:int,t:int)->uint
+ b=max(0,min(b_,mem.get(p,8)))
+ a=min(max(a_,0),b)
+ o=list_from(element(p,a),b-a,mem.get(p,32))
+ if is_counted(t):keep_elements(o,0)
+ give o
+
+# Adds the elements of `q`, which may be the same list.
+to rt_list_extend(p:uint,q:uint,t:int)
+ n=mem.get(p,8)
+ m=mem.get(q,8)
+ if m==0:give
+ if n+m>mem.get(p,16):rt_list_room(p,max(n+m,mem.get(p,16)*2))
+ copy_bytes(element(p,n),uint(mem.get(q,24)),m*mem.get(p,32))
+ mem.put(p,8,n+m)
+ if is_counted(t):keep_elements(p,n)
+
+to rt_list_concat(p:uint,q:uint,t:int)->uint
+ n=mem.get(p,8)
+ o=rt_new_list(n+mem.get(q,8),mem.get(p,32))
+ if n>0:copy_bytes(uint(mem.get(o,24)),uint(mem.get(p,24)),n*mem.get(p,32))
+ mem.put(o,8,n)
+ if is_counted(t):keep_elements(o,0)
+ rt_list_extend(o,q,t)
+ give o
+
+to rt_list_join(p:uint,by:uint)->uint
+ n=mem.get(p,8)
+ k=mem.get(by,8)
+ all=max(n-1,0)*k
+ v=uint(mem.get(p,24))
+ z=v+uint(n*8)
+ while v<z
+  all+=mem.get(uint(mem.get(v,0)),8)
+  v+=8
+ o=raw_text(all)
+ at=o+16
+ v=uint(mem.get(p,24))
+ while v<z
+  x=uint(mem.get(v,0))
+  m=mem.get(x,8)
+  copy_bytes(at,x+16,m)
+  at+=uint(m)
+  v+=8
+  if v<z and k>0
+   copy_bytes(at,by+16,k)
+   at+=uint(k)
+ give o

@@ -1,0 +1,271 @@
+# `kin debug`: the compiler puts a call before every line, which may stop the program here.
+# A person or an AI model then looks at the variables and says how to go on.
+use base
+use console
+use files
+use net
+use objects
+
+# Its lock, and what is watched; 0 when nothing is.
+const S_WATCH=1072
+const S_WATCH_AT=1080
+# The calls of a thread.
+const T_CALLS=1368
+
+# One call of a function: its name, the place it has reached, and what was shown of it last. A
+# line is one stop, also when it has several parts; every round of a loop counts anew.
+thing WatchedCall(name:text,at:int,seen:int,names:[text],values:[text])
+thing WatchedCalls(all:[WatchedCall],names:[text],values:[text])
+
+# How to go on: to the next stop that was asked for, to the next line in this call or in one
+# around it, to the next line anywhere.
+const GO_ON=0
+const GO_NEXT=1
+const GO_INTO=2
+
+# `stops` have the number of the file in their upper bits. `of` is the thread that is looked at.
+# `editor` is a connection, instead of the terminal, or -1.
+thing Watch(files:[text],texts:[text],stops:[int],how:int,deep:int,of:int,told:flag,editor:int)
+
+to watched_file(at:int)->int:give at>>52
+to watched_line(at:int)->int:give at>>32&0xfffff
+
+# Files with their text, a name and a text in turn, with a zero between them; and lines of the
+# first one where the program stops. Without lines it stops at the first line that runs.
+to rt_debug_begin(files_:text,stops_:text)
+ v=files_.split("\0")
+ s=Watch(files:[],texts:[],stops:[],how:GO_ON,deep:0,of:0,told:false,editor:-1)
+ i=0
+ while i+1<v.len
+  s.files.push(v[i])
+  s.texts.push(v[i+1])
+  i+=2
+ each w in stops_.split(" "):if let n=parse_int(w):s.stops.push(n)
+ if s.stops.len==0:s.how=GO_INTO
+ if let p=variable("KIN_DEBUG_EDITOR"):s.editor=rt_net_open("127.0.0.1",parse_int(p)??0)??-1
+ share(S_WATCH_AT,int(mem.give(s)))
+
+to my_calls()->WatchedCalls
+ at=mem.thread()+T_CALLS
+ p=uint(mem.get(at,0))
+ if p==0:give WatchedCalls(all:[],names:[],values:[])
+ mem.put(at,0,0)
+ give mem.take(p)
+
+to keep_calls(c:WatchedCalls):mem.put(mem.thread(),T_CALLS,int(mem.give(c)))
+
+to drop_calls()
+ if mem.get(mem.thread(),T_CALLS)==0:give
+ c=my_calls()
+ if c.all.len==0:give
+
+to rt_debug_enter(name:text)
+ c=my_calls()
+ c.all.push(WatchedCall(name:own(name),at:0,seen:0,names:[],values:[]))
+ keep_calls(c)
+
+to rt_debug_leave()
+ c=my_calls()
+ if c.all.len>0:c.all.pop()
+ keep_calls(c)
+
+# A loop begins its next round.
+to rt_debug_round()
+ c=my_calls()
+ if c.all.len>0:c.all[c.all.len-1].seen=0
+ keep_calls(c)
+
+# Whether the program stops before this line.
+to rt_debug_line(at:int)->int
+ c=my_calls()
+ n=c.all.len
+ same=true
+ if n>0
+  same=c.all[n-1].seen==at>>32
+  c.all[n-1].at=at
+  c.all[n-1].seen=at>>32
+ stop=false
+ if not same
+  me=GetCurrentThreadId()&0xffffffff
+  lock(S_WATCH)
+  if shared_at(S_WATCH_AT)!=0
+   s:Watch=mem.take(uint(shared_at(S_WATCH_AT)))
+   stop=s.stops.contains(watched_file(at)<<32|watched_line(at)) or (s.of==0 or s.of==me) and (s.how==GO_INTO or s.how==GO_NEXT and n<=s.deep)
+   if stop:s.of=me
+   share(S_WATCH_AT,int(mem.give(s)))
+  unlock(S_WATCH)
+ if stop
+  c.names=[]
+  c.values=[]
+ keep_calls(c)
+ give int(stop)
+
+to rt_debug_var(name:text,value:text)
+ c=my_calls()
+ # A name that is used again further inside hides the one before.
+ if let i=c.names.index(name)
+  c.names.remove(i)
+  c.values.remove(i)
+ c.names.push(own(name))
+ c.values.push(own(value))
+ keep_calls(c)
+
+to shortened(t:text,most:int)->text
+ s=t.replace("\n","\\n")
+ give s.len<=most?s:s[..most]+"..."
+
+to watched_place(s:Watch,at:int)->text
+ f=watched_file(at)
+ give "{f<s.files.len?s.files[f]:"?"}:{watched_line(at)}"
+
+# The same for an editor: `stop`, `call` and `var` lines with tabs, then `ready`. It answers
+# with the words that a person writes.
+to one_field(t:text)->text:give t.replace("\\","\\\\").replace("\n","\\n").replace("\t","\\t")
+
+to tell_editor(s:Watch,c:WatchedCalls)
+ o=["stop\n"]
+ i=c.all.len
+ while i>0
+  i-=1
+  f=watched_file(c.all[i].at)
+  o.push("call\t{one_field(f<s.files.len?s.files[f]:"")}\t{watched_line(c.all[i].at)}\t{one_field(c.all[i].name)}\n")
+ each j in 0..c.names.len:o.push("var\t{one_field(c.names[j])}\t{one_field(shortened(c.values[j],20000))}\n")
+ o.push("ready\n")
+ rt_net_send(s.editor,o.join(""))
+
+const WATCH_HELP="Enter or next   the next line          in    also into a function\nout             back to the caller     go    to the next stop\nstop 12         stop at line 12        stop shapes.kin:12   in another file\nstop            all stops              clear 12, clear      take one or all away\nall             every variable         NAME  one variable, whole\ncalls           how it came here       quit  end the program\n"
+
+to in_color(color:text,t:text,on:flag)->text:give on?"\e[{color}m{t}\e[0m":t
+
+# What the program just reached, with what is new since the last look at this call.
+to show_place(s:Watch,mut c:WatchedCalls,colors:flag)
+ l=c.all[c.all.len-1]
+ f=watched_file(l.at)
+ lines_=f<s.texts.len?s.texts[f].lines:[]
+ n=max(watched_line(l.at)-1,0)
+ o=["{in_color("94","{watched_place(s,l.at)} {l.name}",colors)} {in_color("1",n<lines_.len?lines_[n].trim:"",colors)}\n"]
+ each i in 0..c.names.len
+  old=l.names.index(c.names[i])
+  if let j=old:if l.values[j]==c.values[i]:continue
+  o.push("  {c.names[i]} = {shortened(c.values[i],160)}\n")
+ tell_out(o.join(""))
+
+# `12` in the file that is shown, or `shapes.kin:12`; or -1.
+to asked_stop(s:Watch,here:int,t:text)->int
+ v=t.split(":")
+ line_=parse_int(v[v.len-1])??-1
+ if line_<0:give -1
+ if v.len==1:give here<<32|line_
+ name=v[..v.len-1].join(":")
+ each i in 0..s.files.len:if s.files[i].replace("\\","/").ends_with(name):give i<<32|line_
+ give -1
+
+# Shows where the program is and asks how to go on.
+to rt_debug_wait()
+ mem.flush()
+ c=my_calls()
+ lock(S_WATCH)
+ p=uint(shared_at(S_WATCH_AT))
+ if p==0 or c.all.len==0
+  unlock(S_WATCH)
+  keep_calls(c)
+  give
+ share(S_WATCH_AT,0)
+ s:Watch=mem.take(p)
+ last_=c.all.len-1
+ quiet=s.editor>=0
+ typed=is_terminal(console_in())
+ colors=is_terminal(console_out()) and variable("NO_COLOR")==none
+ if quiet:tell_editor(s,c)
+ else
+  show_place(s,mut c,colors)
+  if not s.told and typed:tell_out(in_color("90","Enter: next line, in, out, go, stop 12, all, calls, quit, help",colors)+"\n")
+ c.all[last_].names=c.names
+ c.all[last_].values=c.values
+ s.told=true
+ s.of=GetCurrentThreadId()&0xffffffff
+ while true
+  if not quiet and typed:tell_out(in_color("94","debug> ",colors))
+  l=""
+  if quiet:l=rt_net_line(s.editor)??"\0"
+  else
+   l=mem.typed_line()
+   if l=="":l="\0"
+  # Without more words the program goes on by itself.
+  if l=="\0"
+   s.how=GO_ON
+   s.stops=[]
+   break
+  l=l.trim
+  cut=l.find(" ")??l.len
+  word=l[..cut]
+  rest_=l[cut..].trim
+  # A variable may have the name of a command: `= go` shows it.
+  if word=="" or word=="next"
+   s.how=GO_NEXT
+   s.deep=last_+1
+   break
+  else if word=="in"
+   s.how=GO_INTO
+   break
+  else if word=="out"
+   s.how=GO_NEXT
+   s.deep=last_
+   break
+  else if word=="go"
+   s.how=GO_ON
+   break
+  else if word=="quit":exit(0)
+  else if word=="all":each i in 0..c.names.len:tell_out("  {c.names[i]} = {shortened(c.values[i],160)}\n")
+  else if word=="calls"
+   i=c.all.len
+   while i>0 and not quiet
+    i-=1
+    tell_out("  {watched_place(s,c.all[i].at)} {c.all[i].name}\n")
+  else if word=="help":tell_out(WATCH_HELP)
+  else if word=="stop" and rest_=="":each x in s.stops:tell_out("  {s.files[x>>32]}:{x&0xffffffff}\n")
+  else if word=="clear" and rest_=="":s.stops=[]
+  else if word=="stop" or word=="clear"
+   x=asked_stop(s,watched_file(c.all[last_].at),rest_)
+   if x<0:tell_out("  write `{word} 12` or `{word} shapes.kin:12`\n")
+   else
+    if let i=s.stops.index(x):s.stops.remove(i)
+    many=s.texts[x>>32].lines.len
+    line_=x&0xffffffff
+    if word=="stop"
+     if line_<1 or line_>many:tell_out("  {s.files[x>>32]} has {many} lines\n")
+     else:s.stops.push(x)
+  else
+   name=l
+   while name.starts_with("="):name=name[1..]
+   name=name.trim
+   if let i=c.names.index(name):tell_out("  {name} = {c.values[i]}\n")
+   else:tell_out("  no variable `{name}` here; `help` shows the commands\n")
+ c.names=[]
+ c.values=[]
+ share(S_WATCH_AT,int(mem.give(s)))
+ unlock(S_WATCH)
+ keep_calls(c)
+
+# How the program came to an error; empty when it is not looked at.
+to way_here()->text
+ if shared_at(S_WATCH_AT)==0:give ""
+ if TryAcquireSRWLockExclusive(mem.shared()+S_WATCH)&255==0:give ""
+ c=my_calls()
+ s:Watch=mem.take(uint(shared_at(S_WATCH_AT)))
+ o=""
+ i=c.all.len
+ while i>0 and i>c.all.len-20
+  i-=1
+  o+="\n  {watched_place(s,c.all[i].at)} {c.all[i].name}"
+ share(S_WATCH_AT,int(mem.give(s)))
+ unlock(S_WATCH)
+ keep_calls(c)
+ give o
+
+to drop_watch()
+ p=uint(shared_at(S_WATCH_AT))
+ share(S_WATCH_AT,0)
+ if p==0:give
+ s:Watch=mem.take(p)
+ if s.editor>=0:rt_net_close(s.editor)

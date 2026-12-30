@@ -1,0 +1,339 @@
+# Putting lists in order. Whole numbers and fractions go by their bytes, texts are merged with the
+# first eight letters at hand.
+use base
+use kinds
+use objects
+
+# A number as a whole one with a sign that has the same order; for fractions it changes the
+# negative ones, and doing it twice gives the first one back.
+to sort_key(v:int,nums:flag)->int:give nums?v^int(uint(v>>63)>>1):v
+
+to compare_texts(a:uint,b:uint)->int
+ n=mem.get(a,8)
+ m=mem.get(b,8)
+ c=mem.compare(a+16,b+16,min(n,m))
+ if c!=0:give c<0?-1:1
+ give n<m?-1:int(n>m)
+
+to rt_str_cmp(a:uint,b:uint)->int:give compare_texts(a,b)
+
+to rt_list_sort(p:uint,t:int)
+ n=mem.get(p,8)
+ if n<2:give
+ k=mem.get(shape(t),0)
+ v=uint(mem.get(p,24))
+ if mem.get(p,32)==1
+  # Flags: the false ones first.
+  z=0
+  each i in 0..n:z+=1-mem.get1(v+uint(i),0)
+  mem.fill(v,0,z)
+  mem.fill(v+uint(z),1,n-z)
+  give
+ if k==4
+  sort_text_list(v,n)
+  give
+ nums=k==2
+ flip=k==1?1<<63:0
+ if nums or flip!=0:each i in 0..n:mem.put(v+uint(i*8),0,sort_key(mem.get(v+uint(i*8),0),nums)^flip)
+ sort_whole(v,n)
+ if nums or flip!=0:each i in 0..n:mem.put(v+uint(i*8),0,sort_key(mem.get(v+uint(i*8),0)^flip,nums))
+
+# ---- whole numbers ----
+
+to insert_whole(v:uint,n:int)
+ i:uint=8
+ z=uint(n*8)
+ while i<z
+  x=mem.get(v+i,0)
+  j=i
+  while j>0
+   y=mem.get(v+j,-8)
+   if y<=x:break
+   mem.put(v+j,0,y)
+   j-=8
+  mem.put(v+j,0,x)
+  i+=8
+
+# Whether they are in order already; the other way round they are turned.
+to in_order(v:uint,n:int)->flag
+ i=1
+ while i<n and mem.get(v+uint(i*8),-8)<=mem.get(v+uint(i*8),0):i+=1
+ if i==n:give true
+ if i>1:give false
+ while i<n and mem.get(v+uint(i*8),-8)>=mem.get(v+uint(i*8),0):i+=1
+ if i<n:give false
+ a=v
+ b=v+uint(n*8)-8
+ while a<b
+  x=mem.get(a,0)
+  mem.put(a,0,mem.get(b,0))
+  mem.put(b,0,x)
+  a+=8
+  b-=8
+ give true
+
+const RADIX_FROM=700
+
+to sort_whole(v:uint,n:int)
+ if n<=20
+  insert_whole(v,n)
+  give
+ if in_order(v,n):give
+ q=mem.make(n*8)
+ if n<RADIX_FROM:merge_whole(v,q,n)
+ else:radix_whole(v,q,n)
+ mem.free(q)
+
+# Small runs by inserting, then always two together.
+to merge_whole(v:uint,q:uint,n:int)
+ i=0
+ while i<n
+  insert_whole(v+uint(i*8),min(12,n-i))
+  i+=12
+ run_=12
+ a=v
+ b=q
+ while run_<n
+  i=0
+  while i<n
+   m=min(i+run_,n)
+   e=min(i+2*run_,n)
+   merge_two(a+uint(i*8),a+uint(m*8),a+uint(e*8),b+uint(i*8))
+   i=e
+  x=a
+  a=b
+  b=x
+  run_*=2
+ if a!=v:copy_bytes(v,a,n*8)
+
+# Without a jump that depends on the numbers.
+to merge_two(a_:uint,m:uint,e:uint,o_:uint)
+ a=a_
+ b=m
+ o=o_
+ while a<m and b<e
+  x=mem.get(a,0)
+  y=mem.get(b,0)
+  left=x<=y
+  mem.put(o,0,left?x:y)
+  a+=uint(int(left))*8
+  b+=uint(int(not left))*8
+  o+=8
+ if a<m:copy_bytes(o,a,int(m-a))
+ else if b<e:copy_bytes(o,b,int(e-b))
+
+# One byte after another, from the lowest; bytes that all have in common are left out.
+to radix_whole(v:uint,q:uint,n:int)
+ counts=empty_memory(8*256*8)
+ differ=0
+ first_=mem.get(v,0)
+ z=v+uint(n*8)
+ p=v
+ while p<z
+  differ|=mem.get(p,0)^first_
+  p+=8
+ most=uint(differ)>>32==0?4:8
+ p=v
+ while p<z
+  x=uint(mem.get(p,0))^0x8000000000000000
+  each b in 0..most
+   c=counts+uint(b*2048)+((x>>uint(b*8))&255)*8
+   mem.put(c,0,mem.get(c,0)+1)
+  p+=8
+ a=v
+ o=q
+ each b in 0..8
+  s=uint(b*8)
+  if uint(differ)>>s&255==0:continue
+  c=counts+uint(b*2048)
+  sum_=0
+  each i in 0..256
+   k=mem.get(c+uint(i*8),0)
+   mem.put(c+uint(i*8),0,int(o)+sum_*8)
+   sum_+=k
+  p=a
+  z=a+uint(n*8)
+  while p<z
+   x=mem.get(p,0)
+   d=c+((uint(x)^0x8000000000000000)>>s&255)*8
+   to_=mem.get(d,0)
+   mem.put(uint(to_),0,x)
+   mem.put(d,0,to_+8)
+   p+=8
+  x=a
+  a=o
+  o=x
+ mem.free(counts)
+ if a!=v:copy_bytes(v,a,n*8)
+
+# ---- pairs: what to compare, and a value. Equal ones keep their places ----
+
+to insert_pairs(v:uint,n:int)
+ i:uint=16
+ z=uint(n*16)
+ while i<z
+  x=mem.get(v+i,0)
+  y=mem.get(v+i,8)
+  j=i
+  while j>0
+   if mem.get(v+j,-16)<=x:break
+   mem.put(v+j,0,mem.get(v+j,-16))
+   mem.put(v+j,8,mem.get(v+j,-8))
+   j-=16
+  mem.put(v+j,0,x)
+  mem.put(v+j,8,y)
+  i+=16
+
+# Puts the pairs at `v` in order; `q` has room for as many.
+to sort_pairs(v:uint,q:uint,n:int)
+ if n<RADIX_FROM:merge_all_pairs(v,q,n)
+ else:radix_pairs(v,q,n)
+
+to merge_all_pairs(v:uint,q:uint,n:int)
+ i=0
+ while i<n
+  insert_pairs(v+uint(i*16),min(10,n-i))
+  i+=10
+ run_=10
+ a=v
+ b=q
+ while run_<n
+  i=0
+  while i<n
+   m=min(i+run_,n)
+   e=min(i+2*run_,n)
+   merge_pairs(a+uint(i*16),a+uint(m*16),a+uint(e*16),b+uint(i*16))
+   i=e
+  x=a
+  a=b
+  b=x
+  run_*=2
+ if a!=v:copy_bytes(v,a,n*16)
+
+to merge_pairs(a_:uint,m:uint,e:uint,o_:uint)
+ a=a_
+ b=m
+ o=o_
+ while a<m and b<e
+  right=mem.get(b,0)<mem.get(a,0)
+  p=right?b:a
+  mem.put(o,0,mem.get(p,0))
+  mem.put(o,8,mem.get(p,8))
+  b+=uint(int(right))*16
+  a+=uint(int(not right))*16
+  o+=16
+ if a<m:copy_bytes(o,a,int(m-a))
+ else if b<e:copy_bytes(o,b,int(e-b))
+
+to radix_pairs(v:uint,q:uint,n:int)
+ counts=empty_memory(8*256*8)
+ differ=0
+ first_=mem.get(v,0)
+ z=v+uint(n*16)
+ p=v
+ while p<z
+  k=mem.get(p,0)
+  differ|=k^first_
+  x=uint(k)^0x8000000000000000
+  each b in 0..8
+   c=counts+uint(b*2048)+((x>>uint(b*8))&255)*8
+   mem.put(c,0,mem.get(c,0)+1)
+  p+=16
+ a=v
+ o=q
+ each b in 0..8
+  s=uint(b*8)
+  if uint(differ)>>s&255==0:continue
+  c=counts+uint(b*2048)
+  sum_=0
+  each i in 0..256
+   k=mem.get(c+uint(i*8),0)
+   mem.put(c+uint(i*8),0,int(o)+sum_*16)
+   sum_+=k
+  p=a
+  z=a+uint(n*16)
+  while p<z
+   x=mem.get(p,0)
+   d=c+((uint(x)^0x8000000000000000)>>s&255)*8
+   to_=mem.get(d,0)
+   mem.put(uint(to_),0,x)
+   mem.put(uint(to_),8,mem.get(p,8))
+   mem.put(d,0,to_+16)
+   p+=16
+  x=a
+  a=o
+  o=x
+ mem.free(counts)
+ if a!=v:copy_bytes(v,a,n*16)
+
+# ---- texts, eight letters at a time ----
+
+# The eight letters from byte `at` on as a number that has their order.
+to letters_from(t:uint,at:int)->int
+ n=mem.get(t,8)-at
+ if n<=0:give 1<<63
+ x=uint(mem.get(t+uint(at),16))
+ if n<8:x&=(uint(1)<<uint(n*8))-1
+ x=x>>32|x<<32
+ x=(x&0xFFFF0000FFFF0000)>>16|(x&0x0000FFFF0000FFFF)<<16
+ x=(x&0xFF00FF00FF00FF00)>>8|(x&0x00FF00FF00FF00FF)<<8
+ give int(x^0x8000000000000000)
+
+# Sorts pairs whose values are places in `texts`; the texts have their first `from_` bytes in common.
+to sort_by_letters(v:uint,q:uint,n:int,texts:uint,from_:int)
+ at=from_
+ while true
+  first_=0
+  same=true
+  longest=0
+  each i in 0..n
+   p=v+uint(i*16)
+   t=uint(mem.get(texts+uint(mem.get(p,8)*8),0))
+   k=letters_from(t,at)
+   mem.put(p,0,k)
+   longest=max(longest,mem.get(t,8))
+   if i==0:first_=k
+   else if k!=first_:same=false
+  if not same:break
+  if longest<=at+8
+   # Only zeros at the end tell them apart.
+   each i in 0..n:mem.put(v+uint(i*16),0,mem.get(uint(mem.get(texts+uint(mem.get(v+uint(i*16),8)*8),0)),8))
+   sort_pairs(v,q,n)
+   give
+  at+=8
+ sort_pairs(v,q,n)
+ i=0
+ while i<n
+  k=mem.get(v+uint(i*16),0)
+  j=i+1
+  while j<n and mem.get(v+uint(j*16),0)==k:j+=1
+  if j-i>1:sort_by_letters(v+uint(i*16),q,j-i,texts,at)
+  i=j
+
+to sort_text_list(v:uint,n:int)
+ p=mem.make(n*40)
+ q=p+uint(n*16)
+ old=q+uint(n*16)
+ copy_bytes(old,v,n*8)
+ each i in 0..n:mem.put(p+uint(i*16),8,i)
+ sort_by_letters(p,q,n,old,0)
+ each i in 0..n:mem.put(v+uint(i*8),0,mem.get(old+uint(mem.get(p+uint(i*16),8)*8),0))
+ mem.free(p)
+
+# Puts `p` in the order of its keys; equal ones keep their places.
+to rt_list_sort_by(p:uint,keys_:uint,t:int)
+ n=mem.get(p,8)
+ if n!=mem.get(keys_,8) or n<2:give
+ k=mem.get(shape(t),0)
+ flip=k==1?1<<63:0
+ a=mem.make(n*40)
+ q=a+uint(n*16)
+ old=q+uint(n*16)
+ each i in 0..n
+  if k!=4:mem.put(a+uint(i*16),0,sort_key(element_value(keys_,i),k==2)^flip)
+  mem.put(a+uint(i*16),8,i)
+  mem.put(old+uint(i*8),0,element_value(p,i))
+ if k==4:sort_by_letters(a,q,n,uint(mem.get(keys_,24)),0)
+ else:sort_pairs(a,q,n)
+ each i in 0..n:set_element(p,i,mem.get(old+uint(mem.get(a+uint(i*16),8)*8),0))
+ mem.free(a)

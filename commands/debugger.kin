@@ -1,6 +1,6 @@
 # `kin debug-server`: the debugger for editors, in the protocol that VS Code and many others speak
 # (DAP: JSON with its length before it). The program itself is a process of its own; it tells
-# over a connection where it stands (see crates/runtime/src/debug.rs).
+# over a connection where it stands (see library/watch.kin).
 use start
 use session
 

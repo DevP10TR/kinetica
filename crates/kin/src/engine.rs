@@ -3,7 +3,7 @@
 
 use crate::names::{BUILTINS, STR_METHODS};
 use crate::{inside, jit, kir, link, llvm};
-use std::io::{BufRead, Read, Write};
+use std::io::Write;
 
 /// They stand between the parts of a text, and between the fields of a part.
 const SECTION: char = '\u{1}';
@@ -119,8 +119,8 @@ fn prepare(p: &Parts, entry: &str) -> Result<usize, String> {
 pub fn run(t: &str) -> Result<(), String> {
     let p = Parts::new(t);
     if p.0.iter().any(|p| p[0] == "stops") {
-        let files = p.0.iter().filter(|p| p[0] == "file").map(|f| (f[1].to_string(), f[2].to_string())).collect();
-        kinrt::debug::begin(files, p.all("stops").iter().filter_map(|n| Some((0, n.parse().ok()?))).collect());
+        let files = p.0.iter().filter(|p| p[0] == "file").map(|f| (f[1], f[2])).collect::<Vec<_>>();
+        kinrt::watch(&files, p.all("stops"));
     }
     if p.one("quiet") == "1" {
         // The documentation ends when nobody has read for an hour. Counted in naps, so that a
@@ -188,25 +188,6 @@ fn survive_ctrl_c(on: bool) {
         // Whoever started us may have turned ctrl+c off, and our commands would inherit that.
         SetConsoleCtrlHandler(None, 0);
         SetConsoleCtrlHandler(Some(keep), on as i32);
-    }
-}
-
-/// All whole lines that the input has by now, at least one; the rest at its end.
-fn whole_lines() -> String {
-    let mut s = std::io::stdin().lock();
-    let mut b = vec![];
-    loop {
-        let n = {
-            let t = s.fill_buf().unwrap_or(&[]);
-            // What follows the last line end stays for the next time.
-            let n = t.iter().rposition(|b| *b == b'\n').map_or(t.len(), |i| i + 1);
-            b.extend(&t[..n]);
-            n
-        };
-        s.consume(n);
-        if n == 0 || b.ends_with(b"\n") {
-            return String::from_utf8_lossy(&b).into_owned();
-        }
     }
 }
 
@@ -296,13 +277,6 @@ fn answer(what: &str, t: &str) -> String {
             eprintln!("{t}");
             String::new()
         }
-        // The whole input after `ok`, or nothing when it is no text.
-        "input" => {
-            let mut b = vec![];
-            let _ = std::io::stdin().lock().read_to_end(&mut b);
-            String::from_utf8(b).map_or(String::new(), |t| format!("ok{t}"))
-        }
-        "lines" => whole_lines(),
         "raw" if t == "on" => crossterm::terminal::enable_raw_mode().err().map_or(String::new(), |e| e.to_string()),
         "raw" => crossterm::terminal::disable_raw_mode().err().map_or(String::new(), |e| e.to_string()),
         "key" => key(t.parse().unwrap_or(0)),

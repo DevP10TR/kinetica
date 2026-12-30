@@ -142,11 +142,14 @@ pub fn library() -> &'static [Symbol] {
         }
         let own = crate::own_symbols();
         let (start, types, names) = load(LIBRARY, &|n| own.iter().find(|s| s.0 == n).map(|s| s.2)).expect("the library in this file is damaged");
-        crate::set_library_types(types);
         let names: Vec<(&str, &str)> = names.split('\t').filter_map(|n| n.split_once(' ')).collect();
         let mut table = vec![0usize; names.len()];
         let fill: extern "C" fn(i64, *mut usize) = unsafe { std::mem::transmute(start) };
         fill(crate::modern(), table.as_mut_ptr());
+        // The library has numbers of its own for its types, from twice `OWN` on.
+        let read = names.iter().position(|n| n.0 == "types_read").expect("a library that reads types");
+        let read: extern "C" fn(i64, i64) = unsafe { std::mem::transmute(table[read]) };
+        read(crate::stay(types), 2);
         names.iter().zip(table).map(|(n, a)| (n.0, n.1, a)).collect()
     })
 }

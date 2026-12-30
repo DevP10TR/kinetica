@@ -1,0 +1,425 @@
+# The objects of a program: how they get memory, how they are counted, freed, copied and compared.
+#
+# Every value has 64 bits. An object begins with how many hold it; less than zero means that it is
+# never freed. No value can hold itself, for assigning copies, so counting frees everything.
+#
+# text  count, length, bytes
+# list  count, length, room, address of its elements, bytes of one: 8, or 1 for flags
+# thing count, fields       kind  count, number of the case, fields
+# T?    0, or the object itself, or a box: count, value
+# to    count, address of the code, type of what it has with it, then those values
+# bg    count, address of its state, see `crew.kin`
+use base
+use crew
+use kinds
+use maps
+
+to HeapAlloc(h:uint,how:uint,n:uint)->uint from "kernel32.dll"
+to HeapFree(h:uint,how:uint,p:uint)->int from "kernel32.dll"
+to HeapReAlloc(h:uint,how:uint,p:uint,n:uint)->uint from "kernel32.dll"
+to GetProcessHeap()->uint from "kernel32.dll"
+to ExitProcess(code:int) from "kernel32.dll"
+
+const S_HEAP=776
+# In a test all objects are counted, and freed ones stay, marked, so that later use shows up.
+const S_COUNTING=784
+const S_ALIVE=792
+const S_ALIVE_LOCK=800
+const FREED=0x0DEAD00000000000
+
+# In the block of each thread: small objects that are free, by their words; then the memory that
+# new ones are cut from. No lock is needed, and one thread may free what another one made.
+const T_POOL=1024
+const SMALL=32
+const T_CUT=1288
+const T_LEFT=1296
+const CUT=65536
+# What `end_object` still has to free: the memory, how much is used, how much fits.
+const T_TODO=1304
+const T_TODO_N=1312
+const T_TODO_MOST=1320
+# Two numbers that somebody needs at an address for a moment.
+const T_NUMBER=1328
+
+# ---- memory ----
+
+to heap()->uint
+ h=uint(shared_at(S_HEAP))
+ if h!=0:give h
+ h=GetProcessHeap()
+ share(S_HEAP,int(h))
+ give h
+
+to no_memory(pos:int):mem.fail("R07",pos,"out of memory")
+
+# Memory of `n` bytes; what is in it is not known.
+to rt_mem_make(n:int)->uint
+ p=n<0?0:HeapAlloc(heap(),0,uint(n))
+ if p==0:no_memory(0)
+ give p
+
+to rt_mem_zeros(n:int)->uint
+ p=n<0?0:HeapAlloc(heap(),8,uint(n))
+ if p==0:no_memory(0)
+ give p
+
+to rt_mem_free(p:uint):if p!=0:HeapFree(heap(),0,p)
+
+# Room for so many words.
+to take_words(n:int)->uint
+ if n<=SMALL
+  q=mem.thread()+T_POOL+uint(n*8)
+  p=uint(mem.get(q,0))
+  if p!=0
+   mem.put(q,0,mem.get(p,0))
+   give p
+ give rt_more_words(n)
+
+to rt_more_words(n:int)->uint
+ if n>SMALL:give mem.make(n*8)
+ w=mem.thread()
+ if mem.get(w,T_LEFT)<n
+  mem.put(w,T_CUT,int(mem.make(CUT)))
+  mem.put(w,T_LEFT,CUT/8)
+ p=mem.get(w,T_CUT)
+ mem.put(w,T_CUT,p+n*8)
+ mem.put(w,T_LEFT,mem.get(w,T_LEFT)-n)
+ give uint(p)
+
+to give_words(p:uint,n:int)
+ if n>SMALL
+  mem.free(p)
+  give
+ if shared_at(S_COUNTING)!=0:give
+ q=mem.thread()+T_POOL+uint(n*8)
+ mem.put(p,0,mem.get(q,0))
+ mem.put(q,0,int(p))
+
+to count_live(by:int)
+ lock(S_ALIVE_LOCK)
+ share(S_ALIVE,shared_at(S_ALIVE)+by)
+ unlock(S_ALIVE_LOCK)
+
+# In a test nothing is ever free, so new objects always come here.
+to rt_first_object(n:int)->uint
+ if shared_at(S_COUNTING)!=0:count_live(1)
+ p=rt_more_words(n)
+ mem.put(p,0,1)
+ give p
+
+# An object of so many words, held once.
+to new_object(n:int)->uint
+ if n<=SMALL
+  q=mem.thread()+T_POOL+uint(n*8)
+  p=uint(mem.get(q,0))
+  if p!=0
+   mem.put(q,0,mem.get(p,0))
+   mem.put(p,0,1)
+   give p
+ give rt_first_object(n)
+
+to rt_new_struct(n:int)->uint:give new_object(n+1)
+
+to free_object(p:uint,n:int)
+ if shared_at(S_COUNTING)!=0
+  mark_freed(p,n)
+  give
+ if n>SMALL
+  mem.free(p)
+  give
+ q=mem.thread()+T_POOL+uint(n*8)
+ mem.put(p,0,mem.get(q,0))
+ mem.put(q,0,int(p))
+
+to mark_freed(p:uint,n:int)
+ count_live(-1)
+ each i in 0..n:mem.put(p+uint(i*8),0,FREED)
+
+# An object from `mem.object`, whose count is not a part of `n`.
+to rt_mem_free_object(p:uint,n:int):free_object(p,n+1)
+
+to words_of_text(n:int)->int:give text_words(2+(n+7)/8)
+
+to boxed_value(v:int)->uint
+ p=new_object(2)
+ mem.put(p,8,v)
+ give p
+
+# ---- the end of objects ----
+
+to rt_release(p:uint,t:int)
+ if p==0:give
+ n=mem.get(p,0)
+ if n<0:give
+ if n>1
+  if n>1<<50:used_again()
+  mem.put(p,0,n-1)
+  give
+ end_object(p,t)
+
+to used_again()
+ mem.tell("BUG: released a freed object")
+ ExitProcess(134)
+
+to rt_drop_text(p:uint)
+ if p==0:give
+ n=mem.get(p,0)
+ if n<0:give
+ if n>1:mem.put(p,0,n-1)
+ else:free_object(p,words_of_text(mem.get(p,8)))
+
+# One holder less; when it was the last, the object has to end.
+to drop_part(w:uint,v:uint,t:int)
+ if v==0:give
+ n=mem.get(v,0)
+ if n<0:give
+ if n>1
+  if n>1<<50:used_again()
+  mem.put(v,0,n-1)
+  give
+ if mem.get(shape(t),0)==4
+  free_object(v,words_of_text(mem.get(v,8)))
+  give
+ i=mem.get(w,T_TODO_N)
+ if i==mem.get(w,T_TODO_MOST):more_todo(w,i)
+ q=uint(mem.get(w,T_TODO))+uint(i*16)
+ mem.put(q,0,int(v))
+ mem.put(q,8,t)
+ mem.put(w,T_TODO_N,i+1)
+
+to more_todo(w:uint,n:int)
+ q=mem.make(max(256,2*n)*16)
+ if n>0
+  copy_bytes(q,uint(mem.get(w,T_TODO)),n*16)
+  mem.free(uint(mem.get(w,T_TODO)))
+ mem.put(w,T_TODO,int(q))
+ mem.put(w,T_TODO_MOST,max(256,2*n))
+
+to drop_parts(w:uint,p:uint,refs:uint,n:int)
+ r=refs
+ z=r+uint(n*16)
+ while r<z
+  drop_part(w,uint(mem.get(p+uint(mem.get(r,0)),0)),mem.get(r,8))
+  r+=16
+
+# Nobody holds it any more. The work waits in a row, so that long chains need no deep calls.
+to end_object(p_:uint,t_:int)
+ p=p_
+ t=t_
+ w=mem.thread()
+ first_=mem.get(w,T_TODO_N)
+ while true
+  k=shape(t)
+  match mem.get(k,0)
+   4:free_object(p,words_of_text(mem.get(p,8)))
+   5
+    v=uint(mem.get(p,24))
+    if mem.get1(k,K_INSIDE)!=0
+     z=v+uint(mem.get(p,8)*8)
+     inside=mem.get(k,K_A)
+     while v<z
+      drop_part(w,uint(mem.get(v,0)),inside)
+      v+=8
+    free_elements(p)
+    free_object(p,5)
+   6
+    if mem.get1(k,K_BOX)==0
+     t=mem.get(k,K_A)
+     continue
+    if mem.get1(k,K_INSIDE)!=0:drop_part(w,uint(mem.get(p,8)),mem.get(k,K_A))
+    free_object(p,2)
+   7
+    drop_parts(w,p,uint(mem.get(k,K_REFS)),mem.get(k,K_N))
+    free_object(p,mem.get(k,K_WORDS))
+   8
+    kinds=mem.get(k,K_REFS)
+    if kinds&(KEY_TEXT|VALUE_COUNTED)!=0
+     e=uint(mem.get(p,ENTRIES))
+     z=e+uint(mem.get(p,USED))*24
+     while e<z
+      if mem.get(e,0)!=0
+       if kinds&KEY_TEXT!=0:drop_part(w,uint(mem.get(e,8)),mem.get(k,K_A))
+       if kinds&VALUE_COUNTED!=0:drop_part(w,uint(mem.get(e,16)),mem.get(k,K_B))
+      e+=24
+    rt_map_drop(p)
+   9
+    r=uint(mem.get(k,K_REFS))+uint(mem.get(p,8)*16)
+    drop_parts(w,p,uint(mem.get(r,0)),mem.get(r,8))
+    free_object(p,mem.get(k,K_WORDS))
+   10
+    c=shape(mem.get(p,16))
+    drop_parts(w,p,uint(mem.get(c,K_REFS)),mem.get(c,K_N))
+    free_object(p,max(3,mem.get(c,K_WORDS)))
+   12
+    forget_task(uint(mem.get(p,8)))
+    free_object(p,2)
+   else:p=0
+  n=mem.get(w,T_TODO_N)
+  if n==first_:give
+  q=uint(mem.get(w,T_TODO))+uint(n*16)
+  p=uint(mem.get(q,-16))
+  t=mem.get(q,-8)
+  mem.put(w,T_TODO_N,n-1)
+
+# ---- copies ----
+
+# Gives up one holder of `p` and gives a copy that nobody else holds.
+to rt_unshare(p:uint,t:int)->uint
+ q=shallow_copy(p,t)
+ rt_release(p,t)
+ give q
+
+to keep_parts(p:uint,refs:uint,n:int)
+ r=refs
+ z=r+uint(n*16)
+ while r<z
+  keep_one(mem.get(p+uint(mem.get(r,0)),0))
+  r+=16
+
+to copy_words(p:uint,n:int)->uint
+ q=new_object(n)
+ i:uint=8
+ z=uint(n*8)
+ while i<z
+  mem.put(q+i,0,mem.get(p+i,0))
+  i+=8
+ give q
+
+# A new object with the same parts, each of which has one holder more.
+to shallow_copy(p:uint,t_:int)->uint
+ t=t_
+ while true
+  k=shape(t)
+  match mem.get(k,0)
+   4
+    give copy_words(p,words_of_text(mem.get(p,8)))
+   5
+    n=mem.get(p,8)
+    if mem.get1(k,K_INSIDE)!=0
+     v=uint(mem.get(p,24))
+     z=v+uint(n*8)
+     while v<z
+      keep_one(mem.get(v,0))
+      v+=8
+    give list_from(uint(mem.get(p,24)),n,mem.get(p,32))
+   6
+    if mem.get1(k,K_BOX)==0
+     t=mem.get(k,K_A)
+     continue
+    if mem.get1(k,K_INSIDE)!=0:keep_one(mem.get(p,8))
+    give copy_words(p,2)
+   7
+    keep_parts(p,uint(mem.get(k,K_REFS)),mem.get(k,K_N))
+    give copy_words(p,mem.get(k,K_WORDS))
+   8:give rt_map_copy(p,t)
+   9
+    r=uint(mem.get(k,K_REFS))+uint(mem.get(p,8)*16)
+    keep_parts(p,uint(mem.get(r,0)),mem.get(r,8))
+    give copy_words(p,mem.get(k,K_WORDS))
+   10
+    c=shape(mem.get(p,16))
+    keep_parts(p,uint(mem.get(c,K_REFS)),mem.get(c,K_N))
+    give copy_words(p,max(3,mem.get(c,K_WORDS)))
+   12:give same_task(p)
+   else:give p
+ give p
+
+# ---- equal values ----
+
+to rt_eq(a:int,b:int,t:int)->int
+ k=shape(t)
+ p=uint(a)
+ q=uint(b)
+ match mem.get(k,0)
+  2:give int(bits_num(uint(a))==bits_num(uint(b)))
+  4:give int(same_text(a,b))
+  5
+   if a==b and mem.get1(k,K_INSIDE)==0 and mem.get(shape(mem.get(k,K_A)),0)!=2:give 1
+   n=mem.get(p,8)
+   if n!=mem.get(q,8):give 0
+   give same_elements(uint(mem.get(p,24)),uint(mem.get(q,24)),n,mem.get(p,32),mem.get(k,K_A))
+  6
+   if a==0 or b==0:give int(a==b)
+   if mem.get1(k,K_BOX)!=0:give rt_eq(mem.get(p,8),mem.get(q,8),mem.get(k,K_A))
+   give rt_eq(a,b,mem.get(k,K_A))
+  7
+   d=uint(mem.get(k,K_PLACE))+1
+   skip_letters(mut d)
+   give same_fields(p+8,q+8,mut d,true)
+  8:give same_map(p,q,mem.get(k,K_REFS),mem.get(k,K_B))
+  9
+   c=mem.get(p,8)
+   if c!=mem.get(q,8):give 0
+   d=uint(mem.get(k,K_PLACE))+1
+   skip_letters(mut d)
+   d+=4
+   each _ in 0..c
+    skip_letters(mut d)
+    f=next4(mut d)
+    each _ in 0..f
+     skip_letters(mut d)
+     d+=4
+   skip_letters(mut d)
+   give same_fields(p+16,q+16,mut d,true)
+  10
+   # The same code with the same values.
+   if a==b:give 1
+   if mem.get(p,8)!=mem.get(q,8) or mem.get(p,16)!=mem.get(q,16):give 0
+   c=shape(mem.get(p,16))
+   if mem.get(c,0)!=IS_CAUGHT:give 1
+   d=uint(mem.get(c,K_PLACE))+1
+   give same_fields(p+24,q+24,mut d,false)
+  12:give int(mem.get(p,8)==mem.get(q,8))
+  else:give int(a==b)
+ give 0
+
+to same_num(a:uint,b:uint)->flag:give mem.num(a,0)==mem.num(b,0)
+
+to same_fields(p_:uint,q_:uint,mut d:uint,named_:flag)->int
+ n=next4(mut d)
+ p=p_
+ q=q_
+ each _ in 0..n
+  if named_:skip_letters(mut d)
+  if not same_at(p,q,next4(mut d)):give 0
+  p+=8
+  q+=8
+ give 1
+
+# Whether the same stands at two places.
+to same_at(p:uint,q:uint,t:int)->flag
+ k=mem.get(shape(t),0)
+ if k==2:give same_num(p,q)
+ a=mem.get(p,0)
+ b=mem.get(q,0)
+ if k<=IS_FLAG:give a==b
+ give rt_eq(a,b,t)!=0
+
+to same_elements(p:uint,q:uint,n:int,size:int,t:int)->int
+ if size==1:give int(mem.compare(p,q,n)==0)
+ k=mem.get(shape(t),0)
+ z=uint(n*8)
+ i:uint=0
+ if k<=IS_FLAG and k!=2:give int(mem.compare(p,q,n*8)==0)
+ while i<z
+  if not same_at(p+i,q+i,t):give 0
+  i+=8
+ give 1
+
+to same_map(p:uint,q:uint,kinds:int,t:int)->int
+ if mem.get(p,LEN)!=mem.get(q,LEN):give 0
+ e=uint(mem.get(p,ENTRIES))
+ z=e+uint(mem.get(p,USED))*24
+ words=kinds&KEY_TEXT!=0
+ while e<z
+  if mem.get(e,0)!=0
+   f=find_entry(q,hash_of(mem.get(e,8),words),mem.get(e,8),words)
+   if f==0:give 0
+   if not same_at(e+16,f+16,t):give 0
+  e+=24
+ give 1
+
+# A text whose bytes somebody else writes.
+to rt_new_text(n:int)->uint:give raw_text(n)
+
+to rt_live_objects()->int:give shared_at(S_ALIVE)

@@ -1,10 +1,15 @@
 # The library, written in Kinetica
 
-What a program needs while it runs. The library was written in Rust (`crates/runtime`) and moves here piece by piece.
+What a program needs while it runs. `crates/runtime` only puts its code into memory and starts the program.
 
 | File | What is in it |
 |---|---|
-| `maps.kin` | maps |
+| `kinds.kin`, `objects.kin` | what is known about types while a program runs; memory, counting, copies, equality |
+| `rows.kin`, `sorting.kin`, `maps.kin` | lists, their order, maps |
+| `texts.kin`, `digits.kin` | texts; fractions as text and back, exactly |
+| `output.kin` | saying and reading, errors, the end, time, chance |
+| `crew.kin` | `parallel`, `bg`, constants, ctrl+c |
+| `outside.kin`, `watch.kin` | functions of `.dll` files; `kin debug` |
 | `areas.kin` | filling shapes and lines with smooth edges |
 | `base.kin` | memory, texts from bytes, locks, why something did not work |
 | `unicode.kin`, `letters.kin` | letters of all languages: big and small, widths |
@@ -31,7 +36,7 @@ What a program needs while it runs. The library was written in Rust (`crates/run
 | `helpers.kin` | threads that wait to share a piece of work |
 | `tables.kin`, `work.kin` | what the parts of the terminal share: numbered things and threads |
 
-`kin parts library library/all.kin library/kin.library` compiles it once, for old and new processors. The file is a part of `kin.exe` and of every program that `kin build` makes. A function `rt_NAME` is what compiled programs call `NAME`; it takes the place of one with that name in Rust. Small ones are also in `kin.library.hot`, as code before LLVM: `kin build` puts them right into the program.
+`kin parts library library/all.kin library/kin.library` compiles it once, for old and new processors. The file is a part of `kin.exe` and of every program that `kin build` makes. A function `rt_NAME` is what compiled programs call `NAME`; `crates/runtime` has only the few that it cannot write itself. Small ones are also in `kin.library.hot`, as code before LLVM: `kin build` puts them right into the program.
 
 The library works with addresses, through `mem.`. Nothing there is checked, and whole numbers go around at their ends instead of stopping the program: a wrong address breaks the program without a message. That is why only the library uses it.
 

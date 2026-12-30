@@ -81,7 +81,7 @@ test "every error is explained"
  g=all_guides()
  files=(folder_entries("compiler")??[]).map("compiler/"+it.name).filter(it.ends_with(".kin"))
  bad:[text]=[]
- each f in files+["commands/program.kin","crates/runtime/src/lib.rs","crates/runtime/src/map.rs","crates/runtime/src/threads.rs"]
+ each f in files+["commands/program.kin","crates/runtime/src/lib.rs","crates/runtime/src/host.rs","crates/runtime/src/loader.rs"]
   each w in must_read(f).find_all("\"[ER][0-9][0-9][0-9]?\"")
    if explain_error(g,w[1..w.len-1])==none and not bad.contains(w):bad.push(w)
  expect bad==[]

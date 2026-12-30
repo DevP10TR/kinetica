@@ -1,4 +1,4 @@
-//! What the library in Kinetica (folder `library`) still needs from here.
+//! Where the variables of the library stand, and the few steps that it cannot write itself.
 
 use crate::*;
 
@@ -8,101 +8,86 @@ unsafe extern "system" {
     fn HeapFree(heap: usize, how: u32, p: *mut u8) -> i32;
 }
 
-/// Memory of `size` bytes; what is in it is not known.
-pub extern "C" fn mem_make(size: i64) -> i64 {
-    let p = unsafe { HeapAlloc(GetProcessHeap(), 0, size as usize) };
-    if p.is_null() || size < 0 {
-        fail("R07", 0, "out of memory");
-    }
-    p as i64
-}
-pub extern "C" fn mem_free(p: i64) {
-    if p != 0 {
-        unsafe { HeapFree(GetProcessHeap(), 0, p as *mut u8) };
-    }
-}
-/// An object from `new_struct`, whose count is not a part of `words`.
-pub extern "C" fn mem_free_object(p: P, words: i64) {
-    unsafe { free_obj(p, 1 + words as usize) }
-}
-/// About the type of a map, by its number: its keys are 1 text, 2 flags; its values are 4 counted,
-/// 8 flags, 16 in a box when they are optional.
-pub extern "C" fn mem_map_kinds(t: i64) -> i64 {
-    let Desc::Map(k, v) = desc(t) else { return 0 };
-    let flag = |t: usize| matches!(desc(t as i64), Desc::Bool) as i64;
-    is_heap(*k) as i64 | flag(*k) << 1 | (is_heap(*v) as i64) << 2 | flag(*v) << 3 | (boxed(*v) as i64) << 4 | (*k as i64) << 8 | (*v as i64) << 32
-}
-pub extern "C" fn mem_no_key(k: i64, t: i64, pos: i64) {
-    let mut s = String::new();
-    fmt(k, map::parts(t).0 as i64, true, &mut s);
-    fail("R08", pos, &format!("the map has no key {s}"))
-}
-
 /// Variables of the library, all 0 at the start: one place for all threads, and one for each.
 /// `library/base.kin` says what stands where.
 pub extern "C" fn mem_shared() -> i64 {
     static ALL: [std::sync::atomic::AtomicI64; 512] = [const { std::sync::atomic::AtomicI64::new(0) }; 512];
     ALL.as_ptr() as i64
 }
-/// One of them, as `library/grid.kin` and `library/icons.kin` name them.
-pub fn shared_word(at: i64) -> i64 {
-    unsafe { &*((mem_shared() + at) as *const std::sync::atomic::AtomicI64) }.load(Relaxed)
+/// One of them.
+pub fn shared(at: i64) -> &'static std::sync::atomic::AtomicI64 {
+    unsafe { &*((mem_shared() + at) as *const std::sync::atomic::AtomicI64) }
 }
 pub extern "C" fn mem_thread() -> i64 {
-    thread_local!(static ALL: std::cell::UnsafeCell<[i64; 128]> = const { std::cell::UnsafeCell::new([0; 128]) });
-    ALL.with(|a| a.get() as i64)
-}
-/// Where the description of a type stands: its kind in one byte, then what the kind needs.
-pub extern "C" fn mem_kind(t: i64) -> i64 {
-    let which = (t / OWN).clamp(0, 2);
-    unsafe { (&*PLACES[which as usize].load(Relaxed))[(t - which * OWN) as usize] as i64 }
-}
-pub extern "C" fn mem_fail(code: P, pos: i64, t: P) {
-    let (code, t) = unsafe { (st(code).to_string(), st(t).to_string()) };
-    fail(&code, pos, &t)
-}
-pub extern "C" fn mem_flush() {
-    flush()
-}
-/// Gives a text to a function of the library and takes the one that it gives back.
-pub fn by_library(t: &str, f: impl FnOnce(P) -> P) -> String {
-    let p = mk_str(t);
-    let r = f(p);
-    let s = unsafe { st(r) }.to_string();
-    unsafe {
-        release_str(p);
-        release_str(r);
-    }
-    s
+    unsafe { TlsGetValue(SLOT.load(Relaxed)) }
 }
 
-pub extern "C" fn mem_tell(t: P) {
-    eprintln!("{}", unsafe { st(t) });
+// Every thread, also one that Windows starts, gets a block for the variables of the library. Its
+// address stands in a slot at a fixed place of what Windows keeps about a thread (gs:0x1480 and on),
+// so that compiled code needs one instruction for it.
+unsafe extern "system" {
+    fn TlsAlloc() -> u32;
+    fn TlsGetValue(i: u32) -> i64;
+    fn TlsSetValue(i: u32, v: i64) -> i32;
 }
-/// A thread of the library is about to run code of the program.
-pub extern "C" fn mem_prepare() {
-    prepare_thread()
-}
-pub extern "C" fn mem_stopping() -> i64 {
-    stopping() as i64
-}
-/// See `threads::forever`.
-pub extern "C" fn mem_forever(f: P) -> P {
-    unsafe { threads::forever(f) }
-}
-/// Whether this thread draws a page for a visitor of a website; `T_ME` in `library/page.kin`.
-pub fn on_page() -> bool {
-    unsafe { *((mem_thread() + 24) as *const i64) != 0 }
-}
-/// The error of a page concerns only its visitor.
-pub fn page_broke(t: &str) -> bool {
-    if !on_page() {
-        return false;
+const BLOCK: usize = 2048;
+static SLOT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+unsafe extern "system" fn thread_changes(_: usize, why: u32, _: usize) {
+    unsafe {
+        if why == 1 {
+            let i = TlsAlloc();
+            // The first 64 slots stand there.
+            assert!(i < 64);
+            SLOT.store(i, Relaxed);
+        }
+        let i = SLOT.load(Relaxed);
+        match why {
+            1 | 2 => drop(TlsSetValue(i, HeapAlloc(GetProcessHeap(), 8, BLOCK) as i64)),
+            3 => {
+                let p = TlsGetValue(i);
+                TlsSetValue(i, 0);
+                HeapFree(GetProcessHeap(), 0, p as *mut u8);
+            }
+            _ => {}
+        }
     }
-    let p = mk_str(t);
-    lib!(page_broke(p => P) -> i64) != 0
 }
-/// Whether anybody asked for a page since the last call.
-pub fn visited() -> bool {
-    lib!(page_visited() -> i64) != 0
+#[used]
+#[unsafe(link_section = ".CRT$XLA5")]
+static THREAD_CHANGES: unsafe extern "system" fn(usize, u32, usize) = thread_changes;
+/// Where the slot stands.
+pub fn slot() -> usize {
+    0x1480 + 8 * SLOT.load(Relaxed) as usize
+}
+
+/// Calls a function of the program at an address. LLVM does it without this one.
+pub extern "C" fn mem_call(f: extern "C" fn(i64, i64, i64), a: i64, b: i64, c: i64) {
+    f(a, b, c)
+}
+
+// LLVM writes these itself.
+pub extern "C" fn mem_copy(to: *mut u8, from: *const u8, n: i64) {
+    unsafe { std::ptr::copy_nonoverlapping(from, to, n as usize) }
+}
+pub extern "C" fn mem_move(to: *mut u8, from: *const u8, n: i64) {
+    unsafe { std::ptr::copy(from, to, n as usize) }
+}
+pub extern "C" fn mem_fill(to: *mut u8, v: i64, n: i64) {
+    unsafe { std::ptr::write_bytes(to, v as u8, n as usize) }
+}
+pub extern "C" fn mem_compare(a: *const u8, b: *const u8, n: i64) -> i64 {
+    unsafe { std::slice::from_raw_parts(a, n as usize).cmp(std::slice::from_raw_parts(b, n as usize)) as i64 }
+}
+/// Tells those who run a part of a program about its error: 0 the compiler, 1 the shell or a test.
+/// Gives whether somebody listens.
+pub extern "C" fn mem_broke(t: P, who: i64) -> i64 {
+    let t = unsafe { st(t) };
+    if who == 0 {
+        return host::broke(t) as i64;
+    }
+    let h = HOOK.lock().unwrap();
+    if let Some(h) = &*h {
+        h(t.into());
+    }
+    h.is_some() as i64
 }

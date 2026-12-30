@@ -14,6 +14,12 @@ const U_UPPER=48
 const U_EMOJI=56
 # One byte for each letter below 0x20000: its columns.
 const U_COLUMNS=64
+const U_HIDDEN=72
+const U_IGNORED=80
+# The same as U_LOWER and U_UPPER for the letters below FEW, with a place for each.
+const U_FEW=48
+const FEW=1536
+const U_CASED=104
 
 to digit36(c:int)->int:give c<58?c-48:c-87
 
@@ -67,7 +73,7 @@ to table_of(k:int)->uint
  if p!=0:give uint(mem.get(p+uint(k),0))
  lock(S_UNICODE_LOCK)
  if shared_at(S_UNICODE)==0
-  o=mem.make(72)
+  o=mem.make(112)
   mem.put(o,U_ALPHABETIC,int(read_ranges(ALPHABETIC)))
   mem.put(o,U_NUMERIC,int(read_ranges(NUMERIC)))
   mem.put(o,U_NONE,int(read_ranges(NO_WIDTH)))
@@ -76,7 +82,24 @@ to table_of(k:int)->uint
   mem.put(o,U_LOWER,int(read_cases(TO_LOWER)))
   mem.put(o,U_UPPER,int(read_cases(TO_UPPER)))
   mem.put(o,U_EMOJI,int(read_ranges(EMOJI)))
+  each k in [U_LOWER,U_UPPER]
+   all=uint(mem.get(o,k))
+   few=mem.make(FEW*4)
+   each c in 0..FEW:mem.put4(few+uint(c*4),0,case_in(all,c))
+   mem.put(o,k+U_FEW,int(few))
+  # Below zero: it becomes several letters.
+  few=uint(mem.get(o,U_UPPER+U_FEW))
+  each w in TO_UPPER_MORE.split(" ")
+   i=0
+   c=0
+   while byte_of(w,i)!=58
+    c=c*36+digit36(byte_of(w,i))
+    i+=1
+   if c<FEW:mem.put4(few+uint(c*4),0,-1)
   mem.put(o,U_COLUMNS,int(read_columns(uint(mem.get(o,U_NONE)),uint(mem.get(o,U_WIDE)))))
+  mem.put(o,U_HIDDEN,int(read_ranges(HIDDEN_ONES)))
+  mem.put(o,U_CASED,int(read_ranges(CASED)))
+  mem.put(o,U_IGNORED,int(read_ranges(IGNORED)))
   share(S_UNICODE,int(o))
  unlock(S_UNICODE_LOCK)
  give uint(mem.get(uint(shared_at(S_UNICODE))+uint(k),0))
@@ -104,7 +127,10 @@ to is_space(c:int)->flag
  give c==0x85 or c==0xa0 or c==0x1680 or c>=0x2000 and c<=0x200a or c==0x2028 or c==0x2029 or c==0x202f or c==0x205f or c==0x3000
 
 to other_case(k:int,c:int)->int
- p=table_of(k)
+ if c<FEW:give mem.get4(table_of(k+U_FEW)+uint(c*4),0)<<32>>32
+ give case_in(table_of(k),c)
+
+to case_in(p:uint,c:int)->int
  a=0
  z=mem.get(p,0)
  while a<z

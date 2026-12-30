@@ -193,13 +193,16 @@ to windows_lines(funs:[Body_])->text
 # Small functions of the library go into every built program that calls them, so that LLVM can
 # put them in the place of the call. Their names get a `*`, which no name of a program has.
 const HOT_SIZE=400
+# Not these: the first two are one instruction already, and a rare step does not belong into the
+# middle of a loop.
+const ALONE=["rt_num_bits","rt_bits_num","rt_list_grow"]
 
 to hot_code(funs:[Body_])->text
  by:{text:Body_}={}
  each f in funs:by[f.name]=f
  good:{text:flag}={}
  each f in funs
-  if not f.name.starts_with("rt_"):continue
+  if not f.name.starts_with("rt_") or ALONE.contains(f.name):continue
   all=[f.name]
   size=0
   fine=true

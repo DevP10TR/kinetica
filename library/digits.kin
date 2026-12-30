@@ -1,0 +1,538 @@
+# Fractions as text and back, exactly: the shortest digits that give the same number again, so
+# many digits behind the point, and the nearest number to some digits.
+use base
+use objects
+
+# Room for the letters of one number in the block of a thread.
+const T_WRITE=1400
+
+# The powers of ten from -342 to 324 as 128 bits, the upper ones first: a number from 2^127 to
+# 2^128 that is cut off below. They are made at the first use.
+const S_POWERS=1056
+const S_POWERS_LOCK=1064
+const POWER_FROM=-342
+const POWER_TO=324
+
+to power_table()->uint
+ p=uint(shared_at(S_POWERS))
+ give p!=0?p:rt_make_powers()
+
+# floor(e * log2(10)), and the same for other bases.
+to log2_of_10(e:int)->int:give e*1741647>>19
+to log10_of_2(e:int)->int:give e*1262611>>22
+to log10_of_3_4(e:int)->int:give e*1262611-524031>>22
+
+# ---- large whole numbers: how many parts of 32 bits, then those, the lowest first ----
+
+const BIG_SIZE=1400
+
+to big_from(v:uint)->uint
+ b=empty_memory(BIG_SIZE)
+ mem.put4(b,4,int(v&0xffffffff))
+ mem.put4(b,8,int(v>>32))
+ mem.put4(b,0,v>>32!=0?2:int(v!=0))
+ give b
+
+to big_times(b:uint,by:int,more_:int)
+ n=mem.get4(b,0)
+ left=uint(more_)
+ i:uint=4
+ z=uint(4*n+4)
+ while i<z
+  x=uint(mem.get4(b+i,0))*uint(by)+left
+  mem.put4(b+i,0,int(x&0xffffffff))
+  left=x>>32
+  i+=4
+ if left!=0
+  mem.put4(b+i,0,int(left))
+  mem.put4(b,0,n+1)
+
+to big_times_power(b:uint,base_:int,e_:int)
+ e=e_
+ most=base_==10?9:13
+ step=1
+ each _ in 0..most:step*=base_
+ while e>=most
+  big_times(b,step,0)
+  e-=most
+ while e>0
+  big_times(b,base_,0)
+  e-=1
+
+to big_shift(b:uint,by:int)
+ n=mem.get4(b,0)
+ if n==0 or by<=0:give
+ w=by/32
+ s=uint(by%32)
+ i=n
+ while i>=0
+  hi=i<n?uint(mem.get4(b+uint(i*4),4)):0
+  lo=i>0?uint(mem.get4(b+uint(i*4),0)):0
+  mem.put4(b+uint((i+w)*4),4,int((hi<<32|lo)<<s>>32&0xffffffff))
+  i-=1
+ each j in 0..w:mem.put4(b+uint(j*4),4,0)
+ k=n+w+1
+ while k>0 and mem.get4(b+uint(k*4),0)==0:k-=1
+ mem.put4(b,0,k)
+
+to big_compare(a:uint,b:uint)->int
+ n=mem.get4(a,0)
+ m=mem.get4(b,0)
+ if n!=m:give n<m?-1:1
+ i=n
+ while i>0
+  x=mem.get4(a+uint(i*4),0)
+  y=mem.get4(b+uint(i*4),0)
+  if x!=y:give x<y?-1:1
+  i-=1
+ give 0
+
+# Divides by a small number and gives the rest.
+to big_divide(b:uint,by:int)->int
+ n=mem.get4(b,0)
+ rest_:uint=0
+ i=n
+ while i>0
+  x=rest_<<32|uint(mem.get4(b+uint(i*4),0))
+  mem.put4(b+uint(i*4),0,int(x/uint(by)))
+  rest_=x%uint(by)
+  i-=1
+ while n>0 and mem.get4(b+uint(n*4),0)==0:n-=1
+ mem.put4(b,0,n)
+ give int(rest_)
+
+to top_bit(v:int)->int
+ n=0
+ each s in [32,16,8,4,2,1]:if uint(v)>>uint(n+s)!=0:n+=s
+ give n
+
+# The upper 128 bits of a large number go to `o`.
+to put_top(b:uint,o:uint)
+ n=mem.get4(b,0)
+ s=uint(31-top_bit(mem.get4(b+uint(n*4),0)))
+ each i in 0..2
+  x:uint=0
+  each j in 0..2
+   k=n-(i*2+j)
+   a=k>0?uint(mem.get4(b+uint(k*4),0)):0
+   c=k>1?uint(mem.get4(b+uint(k*4),-4)):0
+   x=x<<32|((a<<32|c)<<s>>32&0xffffffff)
+  mem.put(o,i*8,int(x))
+
+to rt_make_powers()->uint
+ lock(S_POWERS_LOCK)
+ if shared_at(S_POWERS)==0
+  t=mem.make((POWER_TO-POWER_FROM+1)*16)
+  # Five to the power has the same bits as ten.
+  b=big_from(1)
+  each e in 0..POWER_TO+1
+   put_top(b,t+uint((e-POWER_FROM)*16))
+   big_times(b,5,0)
+  mem.free(b)
+  # One divided by it: 2^(bits + 127) / 5^e, digit by digit of 64 bits with a guess is not exact,
+  # so a long number is divided by five again and again. Each keeps far more bits than are used.
+  b=empty_memory(BIG_SIZE)
+  mem.put4(b,0,60)
+  mem.put4(b,240,0x80000000)
+  each e in 1..=0-POWER_FROM
+   big_divide(b,5)
+   # What was cut off is less than one in the lowest part, and 25 parts are left at least.
+   put_top(b,t+uint((0-e-POWER_FROM)*16))
+  mem.free(b)
+  share(S_POWERS,int(t))
+ unlock(S_POWERS_LOCK)
+ give uint(shared_at(S_POWERS))
+
+# ---- the shortest digits: Schubfach by Raffaele Giulietti ----
+
+# The upper part of g * x, with the lowest bit set when something was cut off.
+to round_to_odd(g1:uint,g0:uint,x:uint)->uint
+ hi0=mem.high(g0,x)
+ lo1=g1*x
+ hi1=mem.high(g1,x)
+ y0=lo1+hi0
+ y1=hi1+uint(int(y0<lo1))
+ give y1|uint(int(y0>1))
+
+# The digits of a positive number: a whole one, and `e` gets its power of ten.
+to shortest(bits:int,mut e:int)->uint
+ m=bits&0xfffffffffffff
+ be=bits>>52&0x7ff
+ c=be==0?m:m|1<<52
+ q=(be==0?1:be)-1075
+ if q<=0 and q> -53
+  # A whole number.
+  if c&((1<<(0-q))-1)==0
+   e=0
+   give uint(c>>(0-q))
+ even=c&1==0
+ near=m==0 and be>1
+ cbl=4*uint(c)-2+uint(int(near))
+ cb=4*uint(c)
+ cbr=4*uint(c)+2
+ k=near?log10_of_3_4(q):log10_of_2(q)
+ h=uint(q+log2_of_10(0-k)+1)
+ g=power_table()+uint((0-k-POWER_FROM)*16)
+ g1=uint(mem.get(g,0))
+ g0=uint(mem.get(g,8))
+ # Those that are not exact are one more than what was cut off.
+ if 0-k<0 or 0-k>55
+  g0+=1
+  if g0==0:g1+=1
+ vbl=round_to_odd(g1,g0,cbl<<h)
+ vb=round_to_odd(g1,g0,cb<<h)
+ vbr=round_to_odd(g1,g0,cbr<<h)
+ lower_=vbl+uint(int(not even))
+ upper_=vbr-uint(int(not even))
+ s=vb/4
+ if s>=10
+  sp=s/10
+  under=lower_<=40*sp
+  above=40*sp+40<=upper_
+  if under!=above
+   e=k+1
+   give sp+uint(int(above))
+ under=lower_<=4*s
+ above=4*s+4<=upper_
+ e=k
+ if under!=above:give s+uint(int(above))
+ mid=4*s+2
+ # Exactly between two of them: the larger one.
+ up=vb>=mid
+ give s+uint(int(up))
+
+to put_zeros(p:uint,n:int):if n>0:mem.fill(p,48,n)
+
+# Writes a number as a program would, with a point or a power; gives how many letters.
+to fraction_letters(o:uint,x:num)->int
+ bits=int(num_bits(x))
+ p=o
+ if bits&0x7fffffffffffffff>0x7ff0000000000000
+  mem.put4(p,0,0x4e614e)
+  give 3
+ if bits<0
+  mem.put1(p,0,45)
+  p+=1
+ if bits&0x7fffffffffffffff==0x7ff0000000000000
+  mem.put4(p,0,0x666e69)
+  give int(p-o)+3
+ if bits&0x7fffffffffffffff==0
+  mem.put4(p,0,0x302e30)
+  give int(p-o)+3
+ e=0
+ d=shortest(bits&0x7fffffffffffffff,mut e)
+ while d%10==0
+  d/=10
+  e+=1
+ n=digits_of(int(d))
+ # Where the point stands, from the first digit on.
+ at=n+e
+ if at>16 or at< -3
+  put_digits(p+1,int(d),n)
+  mem.put1(p,0,mem.get1(p,1))
+  if n>1
+   mem.put1(p,1,46)
+   p+=uint(n+1)
+  else:p+=1
+  mem.put1(p,0,101)
+  k=digits_of(at-1)
+  put_digits(p+1,at-1,k)
+  give int(p-o)+1+k
+ if at<=0
+  mem.put2(p,0,0x2e30)
+  put_zeros(p+2,0-at)
+  put_digits(p+uint(2-at),int(d),n)
+  give int(p-o)+2-at+n
+ if at>=n
+  put_digits(p,int(d),n)
+  put_zeros(p+uint(n),at-n)
+  mem.put2(p+uint(at),0,0x302e)
+  give int(p-o)+at+2
+ put_digits(p+1,int(d),n)
+ i:uint=0
+ while i<uint(at)
+  mem.put1(p+i,0,mem.get1(p+i,1))
+  i+=1
+ mem.put1(p+i,0,46)
+ give int(p-o)+n+1
+
+# ---- so many digits behind the point ----
+
+# Adds one to the last digit of the letters from `a` to `z`; true when a new first digit is needed.
+to one_more(a:uint,z:uint)->flag
+ p=z
+ while p>a
+  p-=1
+  c=mem.get1(p,0)
+  if c==46:continue
+  if c<57
+   mem.put1(p,0,c+1)
+   give false
+  mem.put1(p,0,48)
+ give true
+
+to rt_f64_str(x:num,places:int)->uint
+ bits=int(num_bits(x))
+ minus=bits<0
+ c=bits&0xfffffffffffff
+ be=bits>>52&0x7ff
+ if be==0x7ff
+  w=mem.thread()+T_WRITE
+  give part_at(w,fraction_letters(w,x))
+ if be>0:c|=1<<52
+ q=(be==0?1:be)-1075
+ b=buffer()
+ b.room(places+330)
+ if minus:b.add_byte(45)
+ first_=b.n
+ half=0
+ if c==0 or q>= -60 and q<=10
+  # Everything fits into 64 bits.
+  s=q<0 and c!=0?0-q:0
+  whole_=c==0?0:(q<0?c>>s:c<<q)
+  put_whole(mut b,whole_)
+  if places>0:b.add_byte(46)
+  f=uint(c)&((uint(1)<<uint(s))-1)
+  each _ in 0..places
+   f*=10
+   b.add_byte(48+int(f>>uint(s)))
+   f&=(uint(1)<<uint(s))-1
+  if s>0
+   h=uint(1)<<uint(s-1)
+   half=f>h?1:(f==h?0:-1)
+  else:half=-1
+ else if q>0
+  n=big_from(uint(c))
+  big_shift(n,q)
+  # From the lowest digits on, nine at a time.
+  parts:[int]=[]
+  while mem.get4(n,0)>0:parts.push(big_divide(n,1000000000))
+  mem.free(n)
+  i=parts.len-1
+  put_whole(mut b,parts[i])
+  while i>0
+   i-=1
+   b.room(9)
+   put_zeros(b.p+uint(b.n),9)
+   k=digits_of(parts[i])
+   put_digits(b.p+uint(b.n+9-k),parts[i],k)
+   b.n+=9
+  if places>0
+   b.add_byte(46)
+   b.room(places)
+   put_zeros(b.p+uint(b.n),places)
+   b.n+=places
+  half=-1
+ else
+  # Less than one: c / 2^s, whose digits come out above bit s.
+  s=0-q
+  n=big_from(uint(c))
+  b.add_byte(48)
+  if places>0:b.add_byte(46)
+  w=s/32
+  r=uint(s%32)
+  each i in 0..places
+   if mem.get4(n,0)==0
+    b.room(places-i)
+    put_zeros(b.p+uint(b.n),places-i)
+    b.n+=places-i
+    break
+   big_times(n,10,0)
+   k=mem.get4(n,0)
+   hi=w+1<k?uint(mem.get4(n+uint(w*4),8)):0
+   lo=w<k?uint(mem.get4(n+uint(w*4),4)):0
+   d=(hi<<32|lo)>>r
+   b.add_byte(48+int(d))
+   if w<k:mem.put4(n+uint(w*4),4,int(lo&((uint(1)<<r)-1)))
+   if w+1<k:mem.put4(n+uint(w*4),8,0)
+   k=min(k,w+1)
+   while k>0 and mem.get4(n+uint(k*4),0)==0:k-=1
+   mem.put4(n,0,k)
+  h=big_from(1)
+  big_shift(h,s-1)
+  half=big_compare(n,h)
+  mem.free(n)
+  mem.free(h)
+ last_=mem.get1(b.p+uint(b.n),-1)
+ if last_==46:last_=mem.get1(b.p+uint(b.n),-2)
+ if half>0 or half==0 and last_&1!=0
+  if one_more(b.p+uint(first_),b.p+uint(b.n))
+   b.room(1)
+   mem.move(b.p+uint(first_+1),b.p+uint(first_),b.n-first_)
+   mem.put1(b.p+uint(first_),0,49)
+   b.n+=1
+ t=part_at(b.p,b.n)
+ mem.free(b.p)
+ give t
+
+# ---- reading ----
+
+to letters_are(p:uint,n:int,w:text)->flag
+ if n!=size_of(w):give false
+ each i in 0..n:if mem.get1(p+uint(i),0)|32!=byte_of(w,i):give false
+ give true
+
+to tenfold(n:int)->num
+ x=1.0
+ each _ in 0..n:x*=10.0
+ give x
+
+# The number nearest to the digits; `ok` tells whether it is one that a program can have.
+to read_fraction(p:uint,n:int,mut ok:flag)->num
+ i=0
+ minus=false
+ if n>0:if mem.get1(p,0) is 43 or 45
+  minus=mem.get1(p,0)==45
+  i=1
+ from_=i
+ # The first 19 digits; `e` is the power of ten that belongs to them.
+ m:uint=0
+ used=0
+ e=0
+ seen=0
+ point_=false
+ cut=false
+ while i<n
+  c=mem.get1(p+uint(i),0)
+  if c==46 and not point_
+   point_=true
+   i+=1
+   continue
+  if c<48 or c>57:break
+  seen+=1
+  if used<19
+   m=m*10+uint(c-48)
+   if m!=0:used+=1
+   if point_:e-=1
+  else
+   if c!=48:cut=true
+   if not point_:e+=1
+  i+=1
+ if seen==0:give 0.0
+ digits_end=i
+ power=0
+ if i<n
+  if mem.get1(p+uint(i),0)|32!=101:give 0.0
+  i+=1
+  down=false
+  if i<n:if mem.get1(p+uint(i),0) is 43 or 45
+   down=mem.get1(p+uint(i),0)==45
+   i+=1
+  if i==n:give 0.0
+  while i<n
+   c=mem.get1(p+uint(i),0)
+   if c<48 or c>57:give 0.0
+   if power<100000:power=power*10+c-48
+   i+=1
+  if down:power=0-power
+  e+=power
+ x=0.0
+ if m==0 or e< -342:x=0.0
+ else if e>308:give 0.0
+ else if not cut and m<=9007199254740992 and e>= -22 and e<=22
+  # Both are exact, so one step rounds once.
+  x=num(int(m))
+  if e<0:x/=tenfold(0-e)
+  else:x*=tenfold(e)
+ else
+  sure=true
+  b=nearest_bits(m,e,mut sure)
+  if cut and sure:if nearest_bits(m+1,e,mut sure)!=b:sure=false
+  if not sure:b=exact_bits(p+uint(from_),digits_end-from_,power,b)
+  if b>=0x7ff0000000000000:give 0.0
+  x=bits_num(uint(b))
+ ok=true
+ give minus?bits_num(num_bits(x)|0x8000000000000000):x
+
+to lead_zeros(x:uint)->int:give 63-top_bit(int(x))
+
+# m * 10^e, by Daniel Lemire's way. `sure` gets false when more digits are needed.
+to nearest_bits(m:uint,e:int,mut sure:flag)->int
+ z=lead_zeros(m)
+ w=m<<uint(z)
+ g=power_table()+uint((e-POWER_FROM)*16)
+ lo=w*uint(mem.get(g,0))
+ hi=mem.high(w,uint(mem.get(g,0)))
+ if hi&0x1ff==0x1ff
+  more_=mem.high(w,uint(mem.get(g,8)))
+  lo+=more_
+  if lo<more_:hi+=1
+  if hi&0x1ff==0x1ff and lo==0xffffffffffffffff and (e< -27 or e>55):sure=false
+ top=int(hi>>63)
+ k=hi>>uint(top+9)
+ # The power of two of the first bit.
+ be=log2_of_10(e)+63+top-z+1023
+ if be<=0
+  s=1-be
+  if s>=64:give 0
+  # Rare and close to zero: the long way.
+  sure=false
+  k>>=uint(min(s,63))
+  give int((k+(k&1))>>1)
+ if lo<=1 and e>= -4 and e<=23 and k&3==1 and k<<uint(top+9)==hi:k-=1
+ k=(k+(k&1))>>1
+ if k>=1<<53
+  k=1<<52
+  be+=1
+ if be>=0x7ff:give 0x7ff0000000000000
+ give be<<52|int(k)&0xfffffffffffff
+
+# With all digits: is the number above or below the middle between two neighbours? `guess` is near.
+to exact_bits(p:uint,n:int,power:int,guess:int)->int
+ d=big_from(0)
+ e=power
+ point_=false
+ count_=0
+ rest_=false
+ each i in 0..n
+  c=mem.get1(p+uint(i),0)
+  if c==46
+   point_=true
+   continue
+  if count_<800
+   big_times(d,10,c-48)
+   if mem.get4(d,0)>0:count_+=1
+   if point_:e-=1
+  else
+   if c!=48:rest_=true
+   if not point_:e+=1
+ # What is behind 800 digits only matters when the rest is exactly in the middle.
+ if rest_
+  big_times(d,10,1)
+  e-=1
+ b=max(0,min(guess,0x7fefffffffffffff))
+ # The guess is at most a few steps away.
+ repeat 8
+  if b>0:if beside_middle(d,e,b-1)<0
+   b-=1
+   continue
+  c=beside_middle(d,e,b)
+  if c>0
+   b+=1
+   if b>=0x7ff0000000000000:break
+   continue
+  if c==0 and b&1!=0:b+=1
+  else if b>0:if beside_middle(d,e,b-1)==0 and b&1!=0:b-=1
+  break
+ mem.free(d)
+ give b
+
+# d * 10^e compared with the middle between the number with these bits and the next one.
+to beside_middle(d:uint,e:int,bits:int)->int
+ be=bits>>52&0x7ff
+ m=bits&0xfffffffffffff
+ if be>0:m|=1<<52
+ q=(be==0?1:be)-1076
+ a=mem.make(BIG_SIZE)
+ copy_bytes(a,d,BIG_SIZE)
+ b=big_from(uint(2*m+1))
+ # Powers of two on both sides cancel out.
+ two=e-q
+ if e>=0:big_times_power(a,5,e)
+ else:big_times_power(b,5,0-e)
+ if two>=0:big_shift(a,two)
+ else:big_shift(b,0-two)
+ c=big_compare(a,b)
+ mem.free(a)
+ mem.free(b)
+ give c

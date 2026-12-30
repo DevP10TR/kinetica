@@ -53,19 +53,43 @@ to raw_text(n:int)->uint
 # Long texts are rounded up, so that adding to them rarely moves them.
 to text_words(n:int)->int
  if n<=32:give n
- k=64
- while k<n:k*=2
- give k
+ # The next power of two.
+ k=n-1
+ k|=k>>1
+ k|=k>>2
+ k|=k>>4
+ k|=k>>8
+ k|=k>>16
+ k|=k>>32
+ give k+1
 
 to copy_bytes(to_:uint,from_:uint,n:int)
- i:uint=0
- z=uint(n)
- while i+8<=z
-  mem.put(to_+i,0,mem.get(from_+i,0))
-  i+=8
- while i<z
-  mem.put1(to_+i,0,mem.get1(from_+i,0))
-  i+=1
+ if n>64
+  mem.copy(to_,from_,n)
+  give
+ # The first ones and the last ones, which may be the same.
+ a=to_+uint(n)
+ b=from_+uint(n)
+ if n>=8
+  if n>16
+   if n>32
+    mem.put(to_,16,mem.get(from_,16))
+    mem.put(to_,24,mem.get(from_,24))
+    mem.put(a,-32,mem.get(b,-32))
+    mem.put(a,-24,mem.get(b,-24))
+   mem.put(to_,8,mem.get(from_,8))
+   mem.put(a,-16,mem.get(b,-16))
+  mem.put(to_,0,mem.get(from_,0))
+  mem.put(a,-8,mem.get(b,-8))
+ else if n>=4
+  x=mem.get4(from_,0)
+  mem.put4(a,-4,mem.get4(b,-4))
+  mem.put4(to_,0,x)
+ else if n>0
+  mem.put1(to_,0,mem.get1(from_,0))
+  if n>1
+   mem.put1(to_,1,mem.get1(from_,1))
+   mem.put1(a,-1,mem.get1(b,-1))
 
 # The bytes at an address as a text; what is not UTF-8 becomes U+FFFD.
 to text_at(p:uint,n:int)->text

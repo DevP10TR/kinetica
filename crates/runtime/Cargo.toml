@@ -5,8 +5,3 @@ edition = "2024"
 
 [lib]
 name = "kinrt"
-
-[dependencies]
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"

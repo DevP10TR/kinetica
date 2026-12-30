@@ -128,11 +128,12 @@ to write_llvm(c:Code)->text
  else:o.push("define void @kin_entry(i64 %m) nounwind \{\n  %c = icmp ne i64 %m, 0\n  br i1 %c, label %new, label %old\nnew:\n  call fastcc void {real_name(c.entry, 1)}()\n  ret void\nold:\n  call fastcc void {real_name(c.entry, 0)}()\n  ret void\n\}\n")
  each op in ["sadd","ssub","smul","uadd","usub","umul"]
   o.push("declare \{i64, i1\} @llvm.{op}.with.overflow.i64(i64, i64)\n")
- o.push("declare double @llvm.sqrt.f64(double)\ndeclare double @llvm.floor.f64(double)\ndeclare double @llvm.fabs.f64(double)\n")
+ o.push("declare double @llvm.sqrt.f64(double)\ndeclare double @llvm.floor.f64(double)\ndeclare double @llvm.fabs.f64(double)\ndeclare double @llvm.round.f64(double)\ndeclare double @llvm.ceil.f64(double)\ndeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\ndeclare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\ndeclare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\ndeclare i32 @memcmp(ptr, ptr, i64)\n")
  o.push("!0 = !\{!\"kinetica\"\}\n")
  each n,name in {1:"head",2:"elem",3:"field",4:"var",5:"byte"}
   o.push("!{n} = !\{!\"{name}\", !0, i64 0\}\n")
  each n in 1..=5:o.push("!1{n} = !\{!{n}, !{n}, i64 0\}\n")
+ o.push("!21 = !\{\}\n")
  o.push("!20 = !\{!\"branch_weights\", i32 1, i32 100000\}\n")
  give o.join("")
 
@@ -316,6 +317,7 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    given=w.load_all(v[2..colon])
    name=v[colon+1..v.len].join(" ")
    if v[0]=="call":w.finish_call(v[1],"fastcc {c.results[name]} {real_name(name, level)}({given})")
+   else if w.at_once(v[1],name,given):give false
    else
     # One function of the library calls another one without going around.
     inner="<entry rt_{name}>"
@@ -349,6 +351,57 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    w.line(v[0])
    give true
  give false
+
+# What needs no call: the variables of the library, a function at an address, and rounding.
+to at_once(mut w:Writer,result:text,name:text,given:text)->flag
+ match name
+  "mem_shared":w.store(result,"ptrtoint (ptr @rt_mem_place to i64)")
+  "mem_thread"
+   # The block of this thread stands at the same place of what Windows keeps about each.
+   a=w.fresh()
+   b=w.fresh()
+   r=w.fresh()
+   w.line("{a} = ptrtoint ptr @rt_mem_slot to i64")
+   w.line("{b} = inttoptr i64 {a} to ptr addrspace(256)")
+   w.line("{r} = load i64, ptr addrspace(256) {b}, align 8, !invariant.load !21")
+   w.store(result,r)
+  "mem_call"
+   f=given[4..given.find(",")??0]
+   x=w.fresh()
+   w.line("{x} = inttoptr i64 {f} to ptr")
+   w.line("call void {x}({given[(given.find(",")??0)+1..].trim})")
+  "mem_copy","mem_move","mem_fill"
+   v=given.split(", ")
+   to_=w.fresh()
+   w.line("{to_} = inttoptr {v[0]} to ptr")
+   from_=w.fresh()
+   if name=="mem_fill"
+    w.line("{from_} = trunc {v[1]} to i8")
+    w.line("call void @llvm.memset.p0.i64(ptr {to_}, i8 {from_}, {v[2]}, i1 false)")
+   else
+    w.line("{from_} = inttoptr {v[1]} to ptr")
+    w.line("call void @llvm.{name=="mem_copy"?"memcpy":"memmove"}.p0.p0.i64(ptr {to_}, ptr {from_}, {v[2]}, i1 false)")
+  "mem_compare"
+   v=given.split(", ")
+   a=w.fresh()
+   w.line("{a} = inttoptr {v[0]} to ptr")
+   b=w.fresh()
+   w.line("{b} = inttoptr {v[1]} to ptr")
+   r=w.fresh()
+   w.line("{r} = call i32 @memcmp(ptr {a}, ptr {b}, {v[2]})")
+   x=w.fresh()
+   w.line("{x} = sext i32 {r} to i64")
+   w.store(result,x)
+  "num_bits","bits_num"
+   r=w.fresh()
+   w.line(name=="num_bits"?"{r} = bitcast {given} to i64":"{r} = bitcast {given} to double")
+   w.store(result,r)
+  "round","ceil"
+   r=w.fresh()
+   w.line("{r} = call double @llvm.{name}.f64({given})")
+   w.store(result,r)
+  else:give false
+ give true
 
 to runtime_name(n:text)->text:give n.contains("!")?"@\"rt_{n}\"":"@rt_"+n
 

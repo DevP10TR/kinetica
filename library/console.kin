@@ -46,9 +46,10 @@ to is_terminal(h:uint)->flag
  give (t.contains("msys-") or t.contains("cygwin-")) and t.contains("-pty")
 
 # Writes past `say`; the terminal gets letters, everything else gets bytes.
-to write_out(p:uint,n:int)
- h=console_out()
- if n<=0:give
+to write_out(p:uint,n:int):write_for(console_out(),p,n)
+
+to write_for(h:uint,p:uint,n:int)
+ if n<=0 or h==0:give
  if console_mode(h)<0
   write_to(h,p,n)
   give

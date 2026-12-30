@@ -1,0 +1,701 @@
+# Texts: UTF-8, and all places are counted in letters.
+use base
+use digits
+use kinds
+use objects
+use rows
+use unicode
+
+const LOW_BITS=0x0101010101010101
+const TOP_BITS=-9187201950435737472
+
+# ---- looking for bytes ----
+
+# Where the lowest zero byte of `x` is, in its top bit; other bits above it may be wrong.
+to zero_bytes(x:int)->int:give (x-LOW_BITS)&~x&TOP_BITS
+
+# Which byte the lowest bit stands in.
+to first_byte(m:int)->int
+ # The bits below it, one from each byte, its own too.
+ x=uint((m-1)&~m)&uint(LOW_BITS)
+ give int(x*uint(LOW_BITS)>>56)-1
+
+# The place of a byte, or -1.
+to find_byte(p:uint,n:int,c:int)->int
+ i=0
+ all=c*LOW_BITS
+ while i+32<=n
+  q=p+uint(i)
+  if zero_bytes(mem.get(q,0)^all)|zero_bytes(mem.get(q,8)^all)|zero_bytes(mem.get(q,16)^all)|zero_bytes(mem.get(q,24)^all)!=0:break
+  i+=32
+ while i+8<=n
+  m=zero_bytes(mem.get(p+uint(i),0)^all)
+  if m!=0:give i+first_byte(m)
+  i+=8
+ while i<n
+  if mem.get1(p+uint(i),0)==c:give i
+  i+=1
+ give -1
+
+# The place of the `k` bytes at `b` among the `n` at `a`, from `from_` on; or -1.
+to bytes_place(a:uint,n:int,b:uint,k:int,from_:int)->int
+ if k==0:give from_<=n?from_:-1
+ last_=n-k
+ if k==1
+  i=find_byte(a+uint(from_),n-from_,mem.get1(b,0))
+  give i<0?-1:from_+i
+ # Where both the first and the last byte fit.
+ x=mem.get1(b,0)*LOW_BITS
+ y=mem.get1(b+uint(k),-1)*LOW_BITS
+ i=from_
+ while i+7<=last_
+  at=a+uint(i)
+  while i+31<=last_
+   z=at+uint(k)-1
+   m1=zero_bytes((mem.get(at,0)^x)|(mem.get(z,0)^y))|zero_bytes((mem.get(at,8)^x)|(mem.get(z,8)^y))
+   m2=zero_bytes((mem.get(at,16)^x)|(mem.get(z,16)^y))|zero_bytes((mem.get(at,24)^x)|(mem.get(z,24)^y))
+   if m1|m2!=0:break
+   i+=32
+   at+=32
+  if i+7>last_:break
+  m=zero_bytes((mem.get(at,0)^x)|(mem.get(at+uint(k),-1)^y))
+  while m!=0
+   j=i+first_byte(m)
+   if equal_bytes(a+uint(j),b,k):give j
+   m&=m-1
+  i+=8
+ while i<=last_
+  if mem.get1(a+uint(i),0)==mem.get1(b,0) and equal_bytes(a+uint(i),b,k):give i
+  i+=1
+ give -1
+
+to equal_bytes(a:uint,b:uint,n:int)->flag
+ i=0
+ while i+8<=n
+  if mem.get(a+uint(i),0)!=mem.get(b+uint(i),0):give false
+  i+=8
+ while i<n
+  if mem.get1(a+uint(i),0)!=mem.get1(b+uint(i),0):give false
+  i+=1
+ give true
+
+# How many letters begin in `n` bytes.
+to letters_in(p:uint,n:int)->int
+ rest_=0
+ i=0
+ while i+8<=n
+  x=mem.get(p+uint(i),0)
+  # One for each byte like 10......
+  if x&TOP_BITS!=0
+   m=uint(x)>>7&~(uint(x)>>6)&uint(LOW_BITS)
+   rest_+=int(m*uint(LOW_BITS)>>56)
+  i+=8
+ while i<n
+  rest_+=int(mem.get1(p+uint(i),0)&0xc0==0x80)
+  i+=1
+ give n-rest_
+
+# The byte where letter `k` begins, counted from byte 0; at most `n`.
+to place_of_letter(p:uint,n:int,k:int)->int
+ i=0
+ left=k
+ while left>=8 and i+8<=n and mem.get(p+uint(i),0)&TOP_BITS==0
+  i+=8
+  left-=8
+ while left>0 and i<n
+  c=mem.get1(p+uint(i),0)
+  i+=c<128?1:(c<0xe0?2:(c<0xf0?3:4))
+  left-=1
+ give i
+
+# ---- joining ----
+
+to rt_concat(a:uint,b:uint)->uint
+ n=mem.get(a,8)
+ m=mem.get(b,8)
+ o=raw_text(n+m)
+ copy_bytes(o+16,a+16,n)
+ copy_bytes(o+16+uint(n),b+16,m)
+ give o
+
+# `a += b`: uses `a` again when nobody else holds it. Takes `a`.
+to rt_append(a:uint,b:uint)->uint
+ n=mem.get(a,8)
+ m=mem.get(b,8)
+ if mem.get(a,0)!=1 or a==b
+  o=rt_concat(a,b)
+  rt_drop_text(a)
+  give o
+ # Most often the words, or their next power of two, stay the same.
+ x=1+(n+7)/8
+ y=1+(n+m+7)/8
+ p=a
+ if x!=y and (y<SMALL or (x^y)>=(x&y)):p=longer_text(a,words_of_text(n),words_of_text(n+m))
+ if y>x:mem.put(p+uint(y*8),0,0)
+ copy_bytes(p+16+uint(n),b+16,m)
+ mem.put(p,8,n+m)
+ give p
+
+to longer_text(a:uint,old:int,new:int)->uint
+ p=a
+ if new!=old
+  if old>SMALL
+   p=HeapReAlloc(heap(),0,a,uint(new*8))
+   if p==0:no_memory(0)
+  else
+   p=new_object(new)
+   copy_bytes(p+8,a+8,old*8-8)
+   free_object(a,old)
+ give p
+
+to digits_of(v:int)->int
+ u=v<0?0-uint(v):uint(v)
+ n=1+int(v<0)
+ while u>=10000
+  u/=10000
+  n+=4
+ give n+int(u>=10)+int(u>=100)+int(u>=1000)
+
+# Writes `n` letters of a whole number.
+to put_digits(p:uint,v:int,n:int)
+ u=v<0?0-uint(v):uint(v)
+ at=p+uint(n)
+ while u>=10
+  q=u/10
+  at-=1
+  mem.put1(at,0,int(u-q*10)+48)
+  u=q
+ mem.put1(at,-1,int(u)+48)
+ if v<0:mem.put1(p,0,45)
+
+# Joins the parts at `p`. A bit of `ints` says that one is a whole number.
+to rt_concat_n(p:uint,n:int,ints:int)->uint
+ all=0
+ each i in 0..n
+  v=mem.get(p+uint(i*8),0)
+  all+=i<63 and ints>>i&1!=0?digits_of(v):mem.get(uint(v),8)
+ o=raw_text(all)
+ at=o+16
+ each i in 0..n
+  v=mem.get(p+uint(i*8),0)
+  if i<63 and ints>>i&1!=0
+   k=digits_of(v)
+   put_digits(at,v,k)
+   at+=uint(k)
+  else
+   k=mem.get(uint(v),8)
+   copy_bytes(at,uint(v)+16,k)
+   at+=uint(k)
+ give o
+
+# ---- loops over the parts of a text ----
+
+# One step of `each x in s.split(by)`, `s.lines` (1) or `s.chars` (2) without a list. `at` has the
+# place in `s`, or -1 after the last part. Takes the part before and uses it again.
+to rt_str_next(s:uint,by:uint,mode_:int,at:uint,before:uint)->uint
+ n=mem.get(s,8)
+ from_=mem.get(at,0)
+ mode=mode_
+ if mode==0:if mem.get(by,8)==0:mode=2
+ if from_<0 or mode!=0 and from_>=n
+  rt_drop_text(before)
+  give 0
+ p=s+16+uint(from_)
+ k=n-from_
+ if mode==2
+  c=mem.get1(p,0)
+  k=c<128?1:(c<0xe0?2:(c<0xf0?3:4))
+  mem.put(at,0,from_+k)
+ else
+  m=mode==1?1:mem.get(by,8)
+  i=m==1?find_byte(p,k,mode==1?10:mem.get1(by,16)):bytes_place(p,k,by+16,m,0)
+  if i<0:mem.put(at,0,-1)
+  else
+   mem.put(at,0,from_+i+m)
+   k=i
+   if mode==1 and k>0:if mem.get1(p+uint(k),-1)==13:k-=1
+ if before!=0:if mem.get(before,0)==1 and words_of_text(mem.get(before,8))==words_of_text(k)
+  mem.put(before,8,k)
+  if k>0:mem.put(before+uint((k+7)/8*8),8,0)
+  copy_bytes(before+16,p,k)
+  give before
+ rt_drop_text(before)
+ give part_at(p,k)
+
+to part_at(p:uint,n:int)->uint
+ o=raw_text(n)
+ copy_bytes(o+16,p,n)
+ give o
+
+to rt_str_split(s:uint,by:uint)->uint
+ k=mem.get(by,8)
+ if k==0:give rt_str_chars(s)
+ o=rt_new_list(4,8)
+ p=s+16
+ n=mem.get(s,8)
+ at=0
+ while true
+  i=k==1?find_byte(p+uint(at),n-at,mem.get1(by,16)):bytes_place(p,n,by+16,k,at)-at
+  if i<0:break
+  add_element(o,int(part_at(p+uint(at),i)))
+  at+=i+k
+ add_element(o,int(part_at(p+uint(at),n-at)))
+ give o
+
+to rt_str_lines(s:uint)->uint
+ o=rt_new_list(4,8)
+ p=s+16
+ n=mem.get(s,8)
+ at=0
+ while at<n
+  i=find_byte(p+uint(at),n-at,10)
+  k=i<0?n-at:i
+  if i>0:if mem.get1(p+uint(at+i),-1)==13:k-=1
+  add_element(o,int(part_at(p+uint(at),k)))
+  at=i<0?n:at+i+1
+ give o
+
+to rt_str_chars(s:uint)->uint
+ p=s+16
+ z=p+uint(mem.get(s,8))
+ n=letters_in(p,mem.get(s,8))
+ o=rt_new_list(n,8)
+ v=uint(mem.get(o,24))
+ mem.put(o,8,n)
+ while p<z
+  c=mem.get1(p,0)
+  k=c<128?1:(c<0xe0?2:(c<0xf0?3:4))
+  t=new_object(3)
+  mem.put(t,8,k)
+  x=c
+  each j in 1..k:x|=mem.get1(p+uint(j),0)<<(8*j)
+  mem.put(t,16,x)
+  mem.put(v,0,int(t))
+  v+=8
+  p+=uint(k)
+ give o
+
+# ---- questions ----
+
+to rt_str_len(s:uint)->int:give letters_in(s+16,mem.get(s,8))
+
+to rt_str_contains(a:uint,b:uint)->int:give int(bytes_place(a+16,mem.get(a,8),b+16,mem.get(b,8),0)>=0)
+
+to rt_str_starts(a:uint,b:uint)->int
+ k=mem.get(b,8)
+ give int(k<=mem.get(a,8) and equal_bytes(a+16,b+16,k))
+
+to rt_str_ends(a:uint,b:uint)->int
+ k=mem.get(b,8)
+ n=mem.get(a,8)
+ give int(k<=n and equal_bytes(a+16+uint(n-k),b+16,k))
+
+to rt_str_find(a:uint,b:uint)->uint
+ i=bytes_place(a+16,mem.get(a,8),b+16,mem.get(b,8),0)
+ give i<0?0:boxed_value(letters_in(a+16,i))
+
+# ---- other texts ----
+
+# From letter `a` to before letter `b`.
+to rt_str_slice(s:uint,a_:int,b:int)->uint
+ a=max(a_,0)
+ n=mem.get(s,8)
+ i=place_of_letter(s+16,n,a)
+ k=b<=a?0:place_of_letter(s+16+uint(i),n-i,b-a)
+ give part_at(s+16+uint(i),k)
+
+to rt_str_trim(s:uint)->uint
+ p=s+16
+ n=mem.get(s,8)
+ a=0
+ while a<n
+  c=mem.get1(p+uint(a),0)
+  if c<128
+   if c!=32 and (c<9 or c>13):break
+   a+=1
+   continue
+  c=letter_at(p+uint(a))
+  if not is_space(c):break
+  a+=letter_wide(c)
+ while n>a
+  i=n-1
+  c=mem.get1(p+uint(i),0)
+  if c<128
+   if c!=32 and (c<9 or c>13):break
+   n=i
+   continue
+  while i>a and mem.get1(p+uint(i),0)&0xc0==0x80:i-=1
+  if not is_space(letter_at(p+uint(i))):break
+  n=i
+ if n-a==mem.get(s,8)
+  keep_one(int(s))
+  give s
+ give part_at(p+uint(a),n-a)
+
+to rt_str_replace(s:uint,a:uint,b:uint)->uint
+ k=mem.get(a,8)
+ n=mem.get(s,8)
+ i=k==0?-1:bytes_place(s+16,n,a+16,k,0)
+ if i<0
+  keep_one(int(s))
+  give s
+ m=mem.get(b,8)
+ o=buffer()
+ o.room(n+m)
+ at=0
+ while i>=0
+  o.room(i-at+m+8)
+  copy_bytes(o.p+uint(o.n),s+16+uint(at),i-at)
+  copy_bytes(o.p+uint(o.n+i-at),b+16,m)
+  o.n+=i-at+m
+  at=i+k
+  i=bytes_place(s+16,n,a+16,k,at)
+ o.room(n-at)
+ copy_bytes(o.p+uint(o.n),s+16+uint(at),n-at)
+ t=part_at(o.p,o.n+n-at)
+ mem.free(o.p)
+ give t
+
+to rt_str_repeat(s:uint,n:int,pos:int)->uint
+ k=mem.get(s,8)
+ m=max(n,0)
+ if k>0 and m>(1<<40)/k:no_memory(pos)
+ o=raw_text(k*m)
+ at=o+16
+ each i in 0..m
+  copy_bytes(at,s+16,k)
+  at+=uint(k)
+ give o
+
+to padded(s:uint,n:int,left:flag)->uint
+ k=mem.get(s,8)
+ more_=max(0,min(n,1<<30)-letters_in(s+16,k))
+ o=raw_text(k+more_)
+ at=o+16
+ mem.fill(left?at:at+uint(k),32,more_)
+ copy_bytes(left?at+uint(more_):at,s+16,k)
+ give o
+
+to rt_str_pad_left(s:uint,n:int)->uint:give padded(s,n,true)
+to rt_str_pad_right(s:uint,n:int)->uint:give padded(s,n,false)
+
+to rt_str_bytes(s:uint)->uint
+ n=mem.get(s,8)
+ o=rt_new_list(n,8)
+ v=uint(mem.get(o,24))
+ each i in 0..n:mem.put(v+uint(i*8),0,mem.get1(s+uint(i),16))
+ mem.put(o,8,n)
+ give o
+
+to rt_bytes_text(l:uint)->uint
+ n=mem.get(l,8)
+ v=uint(mem.get(l,24))
+ wrong=0
+ each i in 0..n:wrong|=mem.get(v+uint(i*8),0)
+ if wrong&-256!=0:give 0
+ o=raw_text(n)
+ each i in 0..n:mem.put1(o+uint(i),16,mem.get(v+uint(i*8),0))
+ if good_bytes(o+16,n):give o
+ rt_drop_text(o)
+ give 0
+
+to rt_chr(c:int)->uint
+ if c<0 or c>0x10ffff or c>=0xd800 and c<0xe000:give raw_text(0)
+ b=buffer()
+ b.add_letter(c)
+ t=part_at(b.p,b.n)
+ mem.free(b.p)
+ give t
+
+to rt_ord(s:uint)->int:give mem.get(s,8)==0?-1:letter_at(s+16)
+
+# ---- capital and small letters ----
+
+# Eight letters below 128 at once: those from `a` on, 26 of them, change.
+to turned(x:int,a:int)->int
+ m=((x+(128-a)*LOW_BITS)&~(x+(128-a-26)*LOW_BITS))&TOP_BITS
+ give x^int(uint(m)>>2)
+
+to in_case(s:uint,a:int)->uint
+ n=mem.get(s,8)
+ o=raw_text(n)
+ i=0
+ while i<n
+  x=mem.get(s+uint(i),16)
+  if n-i<8:x&=(1<<(8*(n-i)))-1
+  if x&TOP_BITS!=0
+   rt_drop_text(o)
+   give 0
+  mem.put(o+uint(i),16,turned(x,a))
+  i+=8
+ give o
+
+to rt_str_upper(s:uint)->uint
+ t=in_case(s,97)
+ if t!=0:give t
+ b=buffer()
+ p=s+16
+ z=p+uint(mem.get(s,8))
+ while p<z
+  c=letter_at(p)
+  p+=uint(letter_wide(c))
+  if c<128:b.add_byte(c>=97 and c<=122?c-32:c)
+  else
+   u=other_case(U_UPPER,c)
+   if u<0 or c>=0x1e00
+    more_=several_for(TO_UPPER_MORE,c)
+    if more_!="":add_several(mut b,more_)
+    else:b.add_letter(u)
+   else:b.add_letter(u)
+ t=part_at(b.p,b.n)
+ mem.free(b.p)
+ give t
+
+to rt_str_lower(s:uint)->uint
+ t=in_case(s,65)
+ if t!=0:give t
+ b=buffer()
+ first_=s+16
+ p=first_
+ z=p+uint(mem.get(s,8))
+ while p<z
+  c=letter_at(p)
+  p+=uint(letter_wide(c))
+  if c<128:b.add_byte(c>=65 and c<=90?c+32:c)
+  else if c==0x130
+   b.add_letter(0x69)
+   b.add_letter(0x307)
+  else if c==0x3a3:b.add_letter(ends_word(first_,p,z)?0x3c2:0x3c3)
+  else:b.add_letter(other_case(U_LOWER,c))
+ t=part_at(b.p,b.n)
+ mem.free(b.p)
+ give t
+
+# Whether the big sigma before `p` is the last letter of a word, which has a small letter of its own.
+to ends_word(first_:uint,p:uint,z:uint)->flag
+ q=p-2
+ before=false
+ while q>first_
+  q-=1
+  while mem.get1(q,0)&0xc0==0x80:q-=1
+  c=letter_at(q)
+  if in_table(U_IGNORED,c):continue
+  before=in_table(U_CASED,c)
+  break
+ if not before:give false
+ q=p
+ while q<z
+  c=letter_at(q)
+  q+=uint(letter_wide(c))
+  if in_table(U_IGNORED,c):continue
+  give not in_table(U_CASED,c)
+ give true
+
+# ---- numbers ----
+
+to rt_parse_i64(s:uint)->uint
+ # Up to 18 digits and nothing else, which is what most of them are.
+ k=mem.get(s,8)
+ if k>0 and k<=19
+  q=s+16
+  z=q+uint(k)
+  down=mem.get1(q,0)==45
+  if down:q+=1
+  if q<z and int(z-q)<=18
+   x=0
+   wrong=0
+   while q<z
+    d=mem.get1(q,0)-48
+    wrong|=d|(9-d)
+    x=x*10+d
+    q+=1
+   if wrong>=0:give boxed_value(down?0-x:x)
+ give careful_int(s)
+
+to careful_int(s:uint)->uint
+ t=rt_str_trim(s)
+ p=t+16
+ n=mem.get(t,8)
+ i=0
+ minus=false
+ if n>0:if mem.get1(p,0) is 43 or 45
+  minus=mem.get1(p,0)==45
+  i=1
+ ok=i<n
+ v:uint=0
+ while i<n and ok
+  c=mem.get1(p+uint(i),0)-48
+  if c<0 or c>9 or v>922337203685477580:ok=false
+  else
+   v=v*10+uint(c)
+   if v>uint(FOR_EVER)-uint(int(not minus)):ok=false
+  i+=1
+ rt_drop_text(t)
+ give ok?boxed_value(minus?int(0-v):int(v)):0
+
+to rt_parse_f64(s:uint)->uint
+ t=rt_str_trim(s)
+ ok=false
+ x=read_fraction(t+16,mem.get(t,8),mut ok)
+ rt_drop_text(t)
+ give ok?boxed_value(int(num_bits(x))):0
+
+to rt_num_bits(x:num)->int:give int(num_bits(x))
+to rt_bits_num(x:int)->num:give bits_num(uint(x))
+
+# ---- values as text ----
+
+to rt_to_str(v:int,t:int,quote:int)->uint
+ match mem.get(shape(t),0)
+  0
+   n=digits_of(v)
+   o=raw_text(n)
+   put_digits(o+16,v,n)
+   give o
+  2
+   w=mem.thread()+T_WRITE
+   give part_at(w,fraction_letters(w,bits_num(uint(v))))
+  4
+   if quote==0
+    keep_one(v)
+    give uint(v)
+  else:give text_of_value(v,t,quote!=0)
+ give text_of_value(v,t,true)
+
+to text_of_value(v:int,t:int,quote:flag)->uint
+ b=buffer()
+ show_value(mut b,v,t,quote)
+ o=part_at(b.p,b.n)
+ mem.free(b.p)
+ give o
+
+# For messages.
+to shown_value(v:int,t:int)->text
+ b=buffer()
+ show_value(mut b,v,t,true)
+ give b.finish
+
+to put_whole(mut b:Buffer,v:int)
+ n=digits_of(v)
+ b.room(n)
+ put_digits(b.p+uint(b.n),v,n)
+ b.n+=n
+
+to put_words_at(mut b:Buffer,mut d:uint)
+ n=next4(mut d)
+ b.add_bytes(d,n)
+ d+=uint(n)
+
+to show_fields(mut b:Buffer,p:uint,mut d:uint)
+ n=next4(mut d)
+ each i in 0..n
+  if i>0:b.put_text(", ")
+  put_words_at(mut b,mut d)
+  b.put_text(": ")
+  show_value(mut b,mem.get(p+uint(i*8),0),next4(mut d),true)
+
+to show_value(mut b:Buffer,v:int,t:int,quote:flag)
+ k=shape(t)
+ p=uint(v)
+ match mem.get(k,0)
+  0:put_whole(mut b,v)
+  1
+   u=uint(v)
+   if v>=0:put_whole(mut b,v)
+   else
+    put_whole(mut b,int(u/10))
+    b.add_byte(48+int(u%10))
+  2
+   b.room(400)
+   b.n+=fraction_letters(b.p+uint(b.n),bits_num(uint(v)))
+  3:b.put_text(v!=0?"true":"false")
+  4
+   if quote:quote_text(mut b,p+16,mem.get(p,8))
+   else:b.add_bytes(p+16,mem.get(p,8))
+  5
+   b.add_byte(91)
+   each i in 0..mem.get(p,8)
+    if i>0:b.put_text(", ")
+    show_value(mut b,element_value(p,i),mem.get(k,K_A),true)
+   b.add_byte(93)
+  6
+   if v==0:b.put_text("none")
+   else:show_value(mut b,mem.get1(k,K_BOX)!=0?mem.get(p,8):v,mem.get(k,K_A),quote)
+  7
+   d=uint(mem.get(k,K_PLACE))+1
+   # Several results of a function have no names.
+   if mem.get4(d,0)>0 and mem.get1(d,4)==40
+    skip_letters(mut d)
+    n=next4(mut d)
+    b.add_byte(40)
+    each i in 0..n
+     if i>0:b.put_text(", ")
+     skip_letters(mut d)
+     show_value(mut b,mem.get(p+uint(i*8),8),next4(mut d),true)
+    b.add_byte(41)
+   else
+    put_words_at(mut b,mut d)
+    b.add_byte(40)
+    show_fields(mut b,p+8,mut d)
+    b.add_byte(41)
+  8
+   b.add_byte(123)
+   first_=true
+   each i in 0..mem.get(p,USED)
+    e=entry_at(p,i)
+    if mem.get(e,0)==0:continue
+    if not first_:b.put_text(", ")
+    first_=false
+    show_value(mut b,mem.get(e,8),mem.get(k,K_A),true)
+    b.put_text(": ")
+    show_value(mut b,mem.get(e,16),mem.get(k,K_B),true)
+   b.add_byte(125)
+  9
+   d=uint(mem.get(k,K_PLACE))+1
+   skip_letters(mut d)
+   d+=4
+   each _ in 0..mem.get(p,8)
+    skip_letters(mut d)
+    f=next4(mut d)
+    each _ in 0..f
+     skip_letters(mut d)
+     d+=4
+   put_words_at(mut b,mut d)
+   if mem.get4(d,0)>0
+    b.add_byte(40)
+    show_fields(mut b,p+16,mut d)
+    b.add_byte(41)
+  12:b.put_text(rt_task_done(p)!=0?"bg done":"bg")
+  else:b.put_text("to")
+
+# With the signs that a program needs for it.
+to quote_text(mut b:Buffer,p_:uint,n:int)
+ b.add_byte(34)
+ p=p_
+ z=p+uint(n)
+ while p<z
+  c=letter_at(p)
+  k=letter_wide(c)
+  if c>=32 and c<127 and c!=34 and c!=92:b.add_byte(c)
+  else
+   match c
+    34,92
+     b.add_byte(92)
+     b.add_byte(c)
+    10:b.put_text("\\n")
+    13:b.put_text("\\r")
+    9:b.put_text("\\t")
+    0:b.put_text("\\0")
+    else
+     if c>=127 and not in_table(U_HIDDEN,c):b.add_bytes(p,k)
+     else
+      b.put_text("\\u\{")
+      m=20
+      while m>0 and c>>m==0:m-=4
+      while m>=0
+       d=c>>m&15
+       b.add_byte(d<10?48+d:87+d)
+       m-=4
+      b.add_byte(125)
+  p+=uint(k)
+ b.add_byte(34)

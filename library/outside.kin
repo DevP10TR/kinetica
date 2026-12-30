@@ -1,0 +1,264 @@
+# Functions from `.dll` files of Windows and of other languages. `to f(a:int)->int from "x.dll"`
+# is a function that puts its values into 64-bit places and calls one of these.
+use base
+use files
+use objects
+use output
+
+to LoadLibraryExW(name:uint,file:uint,how:uint)->uint from "kernel32.dll"
+to GetProcAddress(lib_:uint,name:uint)->uint from "kernel32.dll"
+
+# The functions that were found: the lock, then their addresses by file and name.
+const S_FOUND=1088
+const S_FOUND_AT=1096
+# Memory from `dll.memory`: the lock, then the first block. Each has the next one, its size, and
+# then what the program uses.
+const S_BLOCKS=1104
+const S_BLOCKS_AT=1112
+
+# For each thread: texts that a function reads, which live until it has ended, the last one
+# first; those that belong to the call around this one; the error of the last call; the place and
+# the name of the call that runs.
+const T_KEPT=1376
+const T_FLOOR=1384
+const T_ERROR=1456
+const T_CALL_AT=1464
+const T_CALL_NAME=1472
+
+thing Found(all:{text:int})
+
+to keep_block(n:int)->uint
+ w=mem.thread()
+ p=mem.make(n+16)
+ mem.put(p,0,mem.get(w,T_KEPT))
+ mem.put(w,T_KEPT,int(p))
+ give p+16
+
+to rt_dll_wide(t:text)->int
+ n=size_of(t)
+ p=keep_block(2*n+2)
+ k=n==0?0:MultiByteToWideChar(65001,0,mem.at(t)+16,n,p,n)
+ mem.put2(p+uint(2*k),0,0)
+ give int(p)
+
+to rt_dll_plain(t:text)->int
+ n=size_of(t)
+ p=keep_block(n+2)
+ copy_bytes(p,mem.at(t)+16,n)
+ mem.put2(p+uint(n),0,0)
+ give int(p)
+
+to rt_dll_whole(n:int)->int:give n
+
+# A mistake inside of the library, such as a wrong address, ends the program with its place.
+to outside_broke(p:uint)->int
+ code=mem.get4(uint(mem.get(p,0)),0)
+ # Wrong memory, a wrong instruction, a division by zero. Others are for the library itself.
+ if code!=0xC0000005 and code!=0xC000001D and code!=0xC0000094:give 0
+ w=mem.thread()
+ pos=mem.get(w,T_CALL_AT)
+ if pos==0:give 0
+ mem.put(w,T_CALL_AT,0)
+ name:text=mem.look(uint(mem.get(w,T_CALL_NAME)))
+ why_=code==0xC0000005?"it used memory that is not its own; compare the types with its description":"code 0x{hex_letters(code)}"
+ mem.fail("R14",pos,"{name} failed: {why_}")
+ give 0
+
+to hex_letters(v:int)->text
+ o=""
+ n=v
+ while n>0
+  o="0123456789ABCDEF".slice(n&15,(n&15)+1)+o
+  n=n>>4
+ give o
+
+to load_file(p:text,how:uint)->uint
+ w=wide(p)
+ h=LoadLibraryExW(w,0,how)
+ e=GetLastError()
+ mem.free(w)
+ mem.put(mem.thread(),T_ERROR,e)
+ give h
+
+# Files of Windows first, then next to the program; never the folder one happens to be in.
+to open_outside(file:text,pos:int)->uint
+ if not file.contains("/") and not file.contains("\\") and not file.contains(":")
+  h=load_file(file,0x800)
+  if h!=0:give h
+ source=folder_part(shared_text(S_FILES).split("\t")[0])
+ each d in [folder_part(rt_program_path()),source]
+  p=whole_path(d==""?file:"{d}/{file}")
+  if rt_file_exists(p)==0:continue
+  h=load_file(p,0x900)
+  if h!=0:give h
+  e=mem.get(mem.thread(),T_ERROR)
+  mem.fail("R14",pos,e==193?"{file} is not for 64-bit programs":"cannot open {file}: {windows_text(e)}")
+ mem.fail("R14",pos,"{file} is neither in Windows nor next to the program")
+ give 0
+
+to whole_path(p:text)->text
+ w=wide(p)
+ q=mem.make(65600)
+ n=GetFullPathNameW(w,32700,q,0)
+ full=from_wide(q,n)
+ mem.free(w)
+ mem.free(q)
+ give full
+
+to folder_part(p:text)->text
+ v=p.replace("/","\\").split("\\")
+ give v[..v.len-1].join("\\")
+
+to find_outside(file:text,name:text,pos:int)->uint
+ key_="{file}\0{name}"
+ lock(S_FOUND)
+ p=uint(shared_at(S_FOUND_AT))
+ if p==0
+  AddVectoredExceptionHandler(0,dll.entry(outside_broke))
+  p=mem.give(Found(all:{}))
+  share(S_FOUND_AT,int(p))
+ k:Found=mem.look(p)
+ f=k.all.get(key_)??0
+ unlock(S_FOUND)
+ if f!=0:give uint(f)
+ h=open_outside(file,pos)
+ b=buffer()
+ b.put_text(name)
+ b.add_byte(0)
+ f=int(GetProcAddress(h,b.p))
+ mem.free(b.p)
+ if f==0:mem.fail("R14",pos,"{file} has no function {name}")
+ lock(S_FOUND)
+ q=uint(shared_at(S_FOUND_AT))
+ share(S_FOUND_AT,0)
+ all:Found=mem.take(q)
+ all.all[key_]=f
+ share(S_FOUND_AT,int(mem.give(all)))
+ unlock(S_FOUND)
+ give uint(f)
+
+# What was found is only counted when somebody counts.
+to drop_found()
+ p=uint(shared_at(S_FOUND_AT))
+ share(S_FOUND_AT,0)
+ if p==0:give
+ k:Found=mem.take(p)
+ if k.all.len==0:give
+
+# What the function gives: a whole number, a fraction, a text.
+const GIVES_WHOLE=0
+const GIVES_NUM=1
+const GIVES_WIDE=2
+const GIVES_PLAIN=3
+
+# The call around this one waits when a library calls a function of the program.
+to call_outside(file:text,name:text,v:uint,pos:int,gives:int)->int
+ f=find_outside(file,name,pos)
+ # The library may write to the terminal too.
+ mem.flush()
+ w=mem.thread()
+ old_floor=mem.get(w,T_FLOOR)
+ old_at=mem.get(w,T_CALL_AT)
+ old_name=mem.get(w,T_CALL_NAME)
+ mem.put(w,T_FLOOR,mem.get(w,T_KEPT))
+ mem.put(w,T_CALL_NAME,int(mem.at(name)))
+ mem.put(w,T_CALL_AT,pos)
+ n=mem.get(v,8)
+ at=uint(mem.get(v,24))
+ r=0
+ if gives==GIVES_NUM:r=int(num_bits(mem.dll_num(f,at,n)))
+ else:r=mem.dll(f,at,n)
+ e=GetLastError()
+ # Before the end: it may be a part of a text that was given.
+ if gives==GIVES_WIDE:r=int(mem.give(r==0?"":from_wide(uint(r),wide_length(uint(r)))))
+ else if gives==GIVES_PLAIN:r=int(mem.give(c_text(uint(r))))
+ mem.put(w,T_ERROR,e&0xffffffff)
+ mem.put(w,T_CALL_AT,old_at)
+ mem.put(w,T_CALL_NAME,old_name)
+ mem.put(w,T_FLOOR,old_floor)
+ while mem.get(w,T_KEPT)!=old_floor and mem.get(w,T_KEPT)!=0
+  p=uint(mem.get(w,T_KEPT))
+  mem.put(w,T_KEPT,mem.get(p,0))
+  mem.free(p)
+ give r
+
+# 64 bits: an address, a handle, a size.
+to rt_dll_uint(file:text,name:text,v:uint,pos:int)->int:give call_outside(file,name,v,pos,GIVES_WHOLE)
+# `int` of C has 32 bits; what stands above them means nothing.
+to rt_dll_int(file:text,name:text,v:uint,pos:int)->int:give call_outside(file,name,v,pos,GIVES_WHOLE)<<32>>32
+# `bool` has only 8 bits, BOOL has 32; nobody returns 256.
+to rt_dll_flag(file:text,name:text,v:uint,pos:int)->int:give int(call_outside(file,name,v,pos,GIVES_WHOLE)&255!=0)
+to rt_dll_nothing(file:text,name:text,v:uint,pos:int):call_outside(file,name,v,pos,GIVES_WHOLE)
+to rt_dll_num(file:text,name:text,v:uint,pos:int)->num:give bits_num(uint(call_outside(file,name,v,pos,GIVES_NUM)))
+to rt_dll_text(file:text,name:text,v:uint,pos:int)->uint:give uint(call_outside(file,name,v,pos,name.ends_with("W")?GIVES_WIDE:GIVES_PLAIN))
+
+# Why the last function did not work, as Windows says it.
+to rt_dll_error()->int:give mem.get(mem.thread(),T_ERROR)
+
+# ---- memory for functions that write into it ----
+
+to rt_dll_memory(n:int,pos:int)->int
+ if n<1 or n>1<<32:mem.fail("R04",pos,"memory of {n} bytes")
+ k=(n+7)/8*8
+ p=rt_mem_zeros(k+16)
+ mem.put(p,8,k)
+ lock(S_BLOCKS)
+ mem.put(p,0,shared_at(S_BLOCKS_AT))
+ share(S_BLOCKS_AT,int(p))
+ unlock(S_BLOCKS)
+ give int(p)+16
+
+to rt_dll_free(at:int)
+ lock(S_BLOCKS)
+ q=mem.shared()+S_BLOCKS_AT
+ p=uint(mem.get(q,0))
+ while p!=0
+  if int(p)+16==at
+   mem.put(q,0,mem.get(p,0))
+   mem.free(p)
+   break
+  q=p
+  p=uint(mem.get(p,0))
+ unlock(S_BLOCKS)
+
+# Memory from `dll.memory` is checked. An address from a library cannot be.
+to check_place(at:int,n:int,pos:int)
+ wrong=at>=0 and at<65536
+ lock(S_BLOCKS)
+ p=shared_at(S_BLOCKS_AT)
+ while p!=0
+  end_=p+16+mem.get(uint(p),8)
+  if at>=p+16 and at<=end_
+   wrong=at+n>end_
+   break
+  p=mem.get(uint(p),0)
+ unlock(S_BLOCKS)
+ if wrong:mem.fail("R14",pos,"this place is outside of the memory")
+
+to check_size(n:int,pos:int):if not (n is 1 or 2 or 4 or 8):mem.fail("R04",pos,"a number in memory has 1, 2, 4 or 8 bytes")
+
+to rt_dll_read(at:int,n:int,pos:int)->int
+ check_size(n,pos)
+ check_place(at,n,pos)
+ p=uint(at)
+ match n
+  1:give mem.get1(p,0)
+  2:give mem.get2(p,0)<<48>>48
+  4:give mem.get4(p,0)<<32>>32
+  else:give mem.get(p,0)
+
+to rt_dll_write(at:int,n:int,v:int,pos:int)
+ check_size(n,pos)
+ check_place(at,n,pos)
+ p=uint(at)
+ match n
+  1:mem.put1(p,0,v)
+  2:mem.put2(p,0,v)
+  4:mem.put4(p,0,v)
+  else:mem.put(p,0,v)
+
+# Up to its zero: UTF-16 as Windows writes it, or UTF-8.
+to rt_dll_read_text(at:int,is_wide:int,pos:int)->text
+ check_place(at,1,pos)
+ if at==0:give ""
+ give is_wide!=0?from_wide(uint(at),wide_length(uint(at))):c_text(uint(at))

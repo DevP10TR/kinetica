@@ -1,6 +1,16 @@
 # The library that every program runs on, as far as it is written in Kinetica. A function
 # `rt_NAME` is what the compiler calls NAME. It works with addresses: see README.md.
+use kinds
+use objects
 use maps
+use rows
+use sorting
+use texts
+use digits
+use output
+use crew
+use outside
+use watch
 use areas
 use fonts
 use paths

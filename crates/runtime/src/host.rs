@@ -15,6 +15,8 @@ pub fn ask(code: usize) -> Result<String, String> {
     let run = move || {
         // It ends with the thread, so that the other side stops waiting.
         MINE.set(Some(tx));
+        // `T_HOST` in `library/crew.kin`.
+        unsafe { *((crate::mem_thread() + 1352) as *mut i64) = 1 };
         crate::start(code);
         MINE.take();
     };
@@ -23,10 +25,6 @@ pub fn ask(code: usize) -> Result<String, String> {
         Ok(e) => Err(e),
         Err(_) => ANSWER.lock().unwrap().take().ok_or("no answer".into()),
     }
-}
-/// Whether this thread runs the compiler or a command.
-pub fn here() -> bool {
-    MINE.with_borrow(|m| m.is_some())
 }
 /// An error in the thread of the compiler.
 pub fn broke(text: &str) -> bool {
@@ -51,11 +49,9 @@ fn look(what: &str, t: &str) -> String {
         "keep" => std::mem::replace(&mut *KEPT.lock().unwrap(), t.into()),
         "kept" => KEPT.lock().unwrap().clone(),
         // One line with its end; "" when there are no more.
-        "line" => {
-            let mut b = vec![];
-            let _ = std::io::BufRead::read_until(&mut std::io::stdin().lock(), b'\n', &mut b);
-            String::from_utf8_lossy(&b).into_owned()
-        }
+        "line" => crate::by_library(t, |_| crate::lib!(mem_typed_line() -> P)),
+        "lines" => crate::by_library(t, |_| crate::lib!(typed_lines() -> P)),
+        "input" => crate::by_library(t, |_| crate::lib!(typed_rest() -> P)),
         // `100\nC:\a.log`: the text of a file from byte 100 on, after the number of its last byte.
         "tail" => {
             use std::io::{Read, Seek, SeekFrom};
@@ -70,11 +66,7 @@ fn look(what: &str, t: &str) -> String {
         // `https://...\nC:\a.zip`: the number that the server answers, or an error.
         "fetch" => {
             let (url, to) = t.split_once('\n').unwrap_or((t, ""));
-            let (url, to) = (crate::mk_str(url), crate::mk_str(to));
-            let r = lib!(web_fetch(url => P, to => P) -> P);
-            let all = unsafe { crate::st(r) }.to_string();
-            [url, to, r].into_iter().for_each(|p| unsafe { crate::release_str(p) });
-            all
+            crate::by_library(url, |url| crate::given(to, |to| lib!(web_fetch(url => P, to => P) -> P)))
         }
         "style" => crate::by_library(t, |p| crate::lib!(wrong_look(p => P) -> P)),
         "motion" => crate::by_library(t, |p| crate::lib!(motion_wrong(p => P) -> P)),

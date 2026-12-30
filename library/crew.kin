@@ -1,0 +1,455 @@
+# Work on several threads: `parallel`, `bg`, and values that all threads may read.
+#
+# The counts of objects are plain numbers, so two threads never count the same object. What
+# several can see is frozen first: its count gets below zero, like that of a literal, and then
+# everybody reads it and nobody frees or changes it. Results are copied free of frozen objects
+# before the one who asked gets them.
+use base
+use kinds
+use objects
+use rows
+use tables
+
+# The count of a frozen object. Below it are those that stay for ever.
+const FROZEN=-4611686018427387904
+const FOR_EVER=-9223372036854775808
+
+# Lists, maps and things that are constants, by number: how many places, then the places. For
+# the program, the compiler and the library.
+const S_CONSTS=808
+const S_CONSTS_LOCK=832
+# The number of the present run in the shell; ctrl+c stops all up to S_STOPPED.
+const S_RUN=840
+const S_STOPPED=848
+const T_RUN=1344
+# Whether this thread runs the compiler or a command, which look at ctrl+c themselves.
+const T_HOST=1352
+const T_INSIDE=1360
+
+const ROOM_FOR_CALLS=67108864
+
+# ---- frozen objects ----
+
+# What was frozen, with its count and its type: 24 bytes for each.
+to freeze_value(v:uint,t:int,mut b:Buffer)
+ if v==0:give
+ n=mem.get(v,0)
+ if n<0:give
+ b.room(24)
+ q=b.p+uint(b.n)
+ mem.put(q,0,int(v))
+ mem.put(q,8,n)
+ mem.put(q,16,t)
+ b.n+=24
+ mem.put(v,0,FROZEN)
+
+to freeze_parts(p:uint,refs:uint,n:int,mut b:Buffer)
+ each i in 0..n
+  r=refs+uint(i*16)
+  freeze_value(uint(mem.get(p+uint(mem.get(r,0)),0)),mem.get(r,8),mut b)
+
+# Freezes everything that can be reached from `v`.
+to freeze_all(v:uint,t_:int,mut b:Buffer)
+ at=b.n
+ freeze_value(v,t_,mut b)
+ while at<b.n
+  p=uint(mem.get(b.p+uint(at),0))
+  t=mem.get(b.p+uint(at),16)
+  at+=24
+  k=shape(t)
+  while mem.get(k,0)==6 and mem.get1(k,K_BOX)==0:k=shape(mem.get(k,K_A))
+  match mem.get(k,0)
+   5:if mem.get1(k,K_INSIDE)!=0:each i in 0..mem.get(p,8):freeze_value(uint(mem.get(uint(mem.get(p,24)+i*8),0)),mem.get(k,K_A),mut b)
+   6:if mem.get1(k,K_INSIDE)!=0:freeze_value(uint(mem.get(p,8)),mem.get(k,K_A),mut b)
+   7:freeze_parts(p,uint(mem.get(k,K_REFS)),mem.get(k,K_N),mut b)
+   8
+    kinds=mem.get(k,K_REFS)
+    each i in 0..mem.get(p,USED)
+     e=entry_at(p,i)
+     if mem.get(e,0)==0:continue
+     if kinds&KEY_TEXT!=0:freeze_value(uint(mem.get(e,8)),mem.get(k,K_A),mut b)
+     if kinds&VALUE_COUNTED!=0:freeze_value(uint(mem.get(e,16)),mem.get(k,K_B),mut b)
+   9
+    r=uint(mem.get(k,K_REFS))+uint(mem.get(p,8)*16)
+    freeze_parts(p,uint(mem.get(r,0)),mem.get(r,8),mut b)
+   10
+    c=shape(mem.get(p,16))
+    freeze_parts(p,uint(mem.get(c,K_REFS)),mem.get(c,K_N),mut b)
+   else:continue
+
+to thaw(b:Buffer)
+ at=0
+ while at<b.n
+  q=b.p+uint(at)
+  mem.put(uint(mem.get(q,0)),0,mem.get(q,8))
+  at+=24
+
+# From now on nobody counts them, and they stay until the program ends.
+to for_ever(v:uint,t:int)
+ b=buffer()
+ freeze_all(v,t,mut b)
+ at=0
+ while at<b.n
+  mem.put(uint(mem.get(b.p+uint(at),0)),0,FOR_EVER)
+  at+=24
+ if shared_at(S_COUNTING)!=0:count_live(0-b.n/24)
+ mem.free(b.p)
+
+to own_parts(p:uint,refs:uint,n:int)
+ each i in 0..n
+  r=refs+uint(i*16)
+  at=p+uint(mem.get(r,0))
+  mem.put(at,0,int(own_value(uint(mem.get(at,0)),mem.get(r,8))))
+
+# The same value without any frozen object in it. `v` belongs to this thread.
+to own_value(v:uint,t_:int)->uint
+ if v==0:give 0
+ n=mem.get(v,0)
+ if n<FROZEN:give v
+ p=v
+ if n==FROZEN:p=shallow_copy(v,t_)
+ k=shape(t_)
+ while mem.get(k,0)==6 and mem.get1(k,K_BOX)==0:k=shape(mem.get(k,K_A))
+ match mem.get(k,0)
+  5:if mem.get1(k,K_INSIDE)!=0:each i in 0..mem.get(p,8)
+   at=uint(mem.get(p,24)+i*8)
+   mem.put(at,0,int(own_value(uint(mem.get(at,0)),mem.get(k,K_A))))
+  6:if mem.get1(k,K_INSIDE)!=0:mem.put(p,8,int(own_value(uint(mem.get(p,8)),mem.get(k,K_A))))
+  7:own_parts(p,uint(mem.get(k,K_REFS)),mem.get(k,K_N))
+  8
+   kinds=mem.get(k,K_REFS)
+   each i in 0..mem.get(p,USED)
+    e=entry_at(p,i)
+    if mem.get(e,0)==0:continue
+    if kinds&KEY_TEXT!=0:mem.put(e,8,int(own_value(uint(mem.get(e,8)),mem.get(k,K_A))))
+    if kinds&VALUE_COUNTED!=0:mem.put(e,16,int(own_value(uint(mem.get(e,16)),mem.get(k,K_B))))
+   # The key of the entry used last may have moved.
+   mem.put(p,LAST,0)
+  9
+   r=uint(mem.get(k,K_REFS))+uint(mem.get(p,8)*16)
+   own_parts(p,uint(mem.get(r,0)),mem.get(r,8))
+  10
+   c=shape(mem.get(p,16))
+   own_parts(p,uint(mem.get(c,K_REFS)),mem.get(c,K_N))
+  else:give p
+ give p
+
+# A copy that shares nothing with `v`, so that another thread can have it.
+to copy_apart(v:uint,t:int)->uint
+ b=buffer()
+ freeze_all(v,t,mut b)
+ q=own_value(v,t)
+ thaw(b)
+ mem.free(b.p)
+ give q
+
+# A copy of a function that every thread may call at any time.
+to rt_mem_forever(f:uint)->uint
+ t=0
+ while mem.get(shape(t),0)!=IS_FUN:t+=1
+ q=copy_apart(f,t)
+ for_ever(q,t)
+ give q
+
+# ---- constants ----
+
+to rt_forget_consts():share(S_CONSTS,0)
+
+to rt_const_get(i:int)->uint
+ b=uint(shared_at(S_CONSTS+(i>>20)*8))
+ j=i&0xfffff
+ if b==0:give 0
+ if j>=mem.get(b,0):give 0
+ give uint(mem.get(b+uint(j*8),8))
+
+# Keeps `p` for the rest of the program.
+to rt_const_set(i:int,p:uint,t:int)->uint
+ lock(S_CONSTS_LOCK)
+ old=rt_const_get(i)
+ if old!=0
+  # Another thread was faster.
+  unlock(S_CONSTS_LOCK)
+  rt_release(p,t)
+  give old
+ for_ever(p,t)
+ at=S_CONSTS+(i>>20)*8
+ j=i&0xfffff
+ b=uint(shared_at(at))
+ n=b==0?0:mem.get(b,0)
+ if j>=n
+  # The old places stay: somebody may be reading them.
+  c=empty_memory(8*(2*j+64)+8)
+  if n>0:copy_bytes(c,b,8*n+8)
+  mem.put(c,0,2*j+64)
+  mem.put(c+uint(j*8),8,int(p))
+  share(at,int(c))
+ else:mem.put(b+uint(j*8),8,int(p))
+ unlock(S_CONSTS_LOCK)
+ give p
+
+# ---- ctrl+c in the shell ----
+
+to rt_mem_stopping()->int
+ w=mem.thread()
+ give int(mem.get(w,T_RUN)<=shared_at(S_STOPPED) and mem.get(w,T_HOST)==0)
+
+to rt_check_stop():if mem.get(mem.thread(),T_RUN)<=shared_at(S_STOPPED):rt_stop_here()
+
+# Its thread waits for ever; the shell goes on without it.
+to rt_stop_here():if rt_mem_stopping()!=0:while true:Sleep(0xffffffff)
+
+# ---- parallel ----
+
+# The lock of all work, and what wakes the threads. Then the first piece of work.
+const S_CREW=856
+const S_CREW_WAKE=864
+const S_CREW_JOBS=872
+const S_CREW_N=880
+
+const J_FUN=0
+const J_ARGS=8
+const J_ITEMS=16
+const J_OUT=24
+const J_COUNT=32
+const J_STEP=40
+const J_RET=48
+const J_NEXT=56
+const J_DONE=64
+const J_BUSY=72
+const J_END=80
+const J_RUN=88
+const J_BEFORE=96
+const J_SIZE=104
+
+to run_part(j:uint,a:int,b:int)
+ f=uint(mem.get(j,J_FUN))
+ args_=uint(mem.get(j,J_ARGS))
+ v=uint(mem.get(j,J_ITEMS))
+ out=uint(mem.get(j,J_OUT))
+ ret=mem.get(j,J_RET)
+ counted=ret>=0?is_counted(ret):false
+ each i in a..b
+  o=out+uint(i*8)
+  mem.call(f,args_,element_value(v,i),o)
+  if counted:mem.put(o,0,int(own_value(uint(mem.get(o,0)),ret)))
+
+# Takes parts of the work while there are any. With the lock.
+to do_parts(j:uint)
+ w=mem.thread()
+ inside=mem.get(w,T_INSIDE)
+ mem.put(w,T_INSIDE,1)
+ while mem.get(j,J_NEXT)<mem.get(j,J_COUNT)
+  a=mem.get(j,J_NEXT)
+  b=min(a+mem.get(j,J_STEP),mem.get(j,J_COUNT))
+  mem.put(j,J_NEXT,b)
+  mem.put(j,J_BUSY,mem.get(j,J_BUSY)+1)
+  unlock(S_CREW)
+  run_part(j,a,b)
+  lock(S_CREW)
+  mem.put(j,J_BUSY,mem.get(j,J_BUSY)-1)
+  mem.put(j,J_DONE,mem.get(j,J_DONE)+b-a)
+ mem.put(w,T_INSIDE,inside)
+
+to crew_works(x:uint)->int
+ mem.prepare()
+ lock(S_CREW)
+ while true
+  j=uint(shared_at(S_CREW_JOBS))
+  while j!=0 and mem.get(j,J_NEXT)>=mem.get(j,J_COUNT):j=uint(mem.get(j,J_BEFORE))
+  if j==0
+   SleepConditionVariableSRW(mem.shared()+S_CREW_WAKE,mem.shared()+S_CREW,0xffffffff,0)
+   continue
+  mem.put(mem.thread(),T_RUN,mem.get(j,J_RUN))
+  do_parts(j)
+  if mem.get(j,J_BUSY)==0 and mem.get(j,J_DONE)==mem.get(j,J_COUNT):WakeAllConditionVariable(j+J_END)
+ give 0
+
+to cores()->int:give max(1,GetActiveProcessorCount(0xffff)&0xffffffff)
+
+# `args_` holds pairs of value and type; the first is the list. `ret` is the type of the results
+# of `f`, or -1.
+to rt_parallel(f:uint,args_:uint,count_:int,inside_:int,ret:int)->uint
+ v=uint(mem.get(args_,0))
+ n=mem.get(v,8)
+ o=rt_new_list(n,8)
+ out=uint(mem.get(o,24))
+ all=cores()
+ if n<2 or all<2 or mem.get(mem.thread(),T_INSIDE)!=0
+  each i in 0..n
+   mem.put(out+uint(i*8),0,0)
+   mem.call(f,args_,element_value(v,i),out+uint(i*8))
+ else
+  b=buffer()
+  each i in 0..count_:if is_counted(mem.get(args_+uint(i*16),8)):freeze_all(uint(mem.get(args_+uint(i*16),0)),mem.get(args_+uint(i*16),8),mut b)
+  each i in 0..n:mem.put(out+uint(i*8),0,0)
+  j=empty_memory(J_SIZE)
+  mem.put(j,J_FUN,int(f))
+  mem.put(j,J_ARGS,int(args_))
+  mem.put(j,J_ITEMS,int(v))
+  mem.put(j,J_OUT,int(out))
+  mem.put(j,J_COUNT,n)
+  mem.put(j,J_STEP,max(1,n/(all*8)))
+  mem.put(j,J_RET,ret)
+  mem.put(j,J_RUN,mem.get(mem.thread(),T_RUN))
+  lock(S_CREW)
+  while shared_at(S_CREW_N)<all-1
+   share(S_CREW_N,shared_at(S_CREW_N)+1)
+   if not on_thread_of(dll.entry(crew_works),0,ROOM_FOR_CALLS):no_thread()
+  mem.put(j,J_BEFORE,shared_at(S_CREW_JOBS))
+  share(S_CREW_JOBS,int(j))
+  WakeAllConditionVariable(mem.shared()+S_CREW_WAKE)
+  do_parts(j)
+  # Out of the row before the others are done, so that nobody looks at it later.
+  at=mem.shared()+S_CREW_JOBS
+  while uint(mem.get(at,0))!=j:at=uint(mem.get(at,0))+J_BEFORE
+  mem.put(at,0,mem.get(j,J_BEFORE))
+  while mem.get(j,J_BUSY)>0 or mem.get(j,J_DONE)<n:SleepConditionVariableSRW(j+J_END,mem.shared()+S_CREW,0xffffffff,0)
+  unlock(S_CREW)
+  mem.free(j)
+  thaw(b)
+  mem.free(b.p)
+ mem.put(o,8,n)
+ if ret<0
+  mem.put(o,8,0)
+  free_elements(o)
+  free_object(o,5)
+  give 0
+ if mem.get(shape(ret),0)!=IS_FLAG:give o
+ q=rt_new_list(n,1)
+ each i in 0..n:mem.put1(uint(mem.get(q,24)+i),0,mem.get(out+uint(i*8),0))
+ mem.put(q,8,n)
+ free_elements(o)
+ free_object(o,5)
+ give q
+
+to no_thread():mem.fail("R07",0,"cannot start a thread")
+
+# ---- bg ----
+
+# The state of a task: its lock, what wakes those who wait, how many hold it, whether it is done,
+# the result with its type, what was frozen in it, the function, what it has with it, and the
+# next task that no thread has yet.
+const BG_WAKE=8
+const B_HOLD=16
+const B_DONE=24
+const B_VALUE=32
+const B_RET=40
+const B_SAVED=48
+const B_SAVED_N=56
+const B_FUN=64
+const B_WITH=72
+const B_WITH_T=80
+const B_RUN=88
+const B_NEXT=96
+const BG_SIZE=104
+
+# The lock, what wakes a thread, the first and the last task that waits for one, and how many
+# threads have nothing to do. Starting one is slow, so they stay.
+const S_IDLE=888
+const S_IDLE_WAKE=896
+const S_IDLE_FIRST=904
+const S_IDLE_LAST=912
+const S_IDLE_N=920
+
+to rt_task_start(f:uint,c:uint,t:int,ret:int)->uint
+ b=empty_memory(BG_SIZE)
+ mem.put(b,B_HOLD,2)
+ mem.put(b,B_RET,ret)
+ mem.put(b,B_FUN,int(f))
+ mem.put(b,B_WITH,int(copy_apart(c,t)))
+ mem.put(b,B_WITH_T,t)
+ mem.put(b,B_RUN,mem.get(mem.thread(),T_RUN))
+ lock(S_IDLE)
+ last_=uint(shared_at(S_IDLE_LAST))
+ if last_==0:share(S_IDLE_FIRST,int(b))
+ else:mem.put(last_,B_NEXT,int(b))
+ share(S_IDLE_LAST,int(b))
+ n=shared_at(S_IDLE_N)
+ if n>0:share(S_IDLE_N,n-1)
+ unlock(S_IDLE)
+ if n>0:WakeConditionVariable(mem.shared()+S_IDLE_WAKE)
+ else if not on_thread_of(dll.entry(task_thread),0,ROOM_FOR_CALLS):no_thread()
+ give boxed_value(int(b))
+
+to task_thread(x:uint)->int
+ mem.prepare()
+ lock(S_IDLE)
+ while true
+  b=uint(shared_at(S_IDLE_FIRST))
+  if b==0
+   SleepConditionVariableSRW(mem.shared()+S_IDLE_WAKE,mem.shared()+S_IDLE,0xffffffff,0)
+   continue
+  share(S_IDLE_FIRST,mem.get(b,B_NEXT))
+  if mem.get(b,B_NEXT)==0:share(S_IDLE_LAST,0)
+  unlock(S_IDLE)
+  run_task(b)
+  lock(S_IDLE)
+ give 0
+
+to run_task(b:uint)
+ mem.put(mem.thread(),T_RUN,mem.get(b,B_RUN))
+ c=uint(mem.get(b,B_WITH))
+ mem.call(uint(mem.get(b,B_FUN)),c,int(b+B_VALUE),0)
+ rt_release(c,mem.get(b,B_WITH_T))
+ ret=mem.get(b,B_RET)
+ if ret>=0:if is_counted(ret)
+  s=buffer()
+  freeze_all(uint(mem.get(b,B_VALUE)),ret,mut s)
+  mem.put(b,B_SAVED,int(s.p))
+  mem.put(b,B_SAVED_N,s.n)
+ # This thread is free from here on; whoever waits often has the next task at once.
+ lock(S_IDLE)
+ share(S_IDLE_N,shared_at(S_IDLE_N)+1)
+ unlock(S_IDLE)
+ AcquireSRWLockExclusive(b)
+ mem.put(b,B_DONE,1)
+ WakeAllConditionVariable(b+BG_WAKE)
+ ReleaseSRWLockExclusive(b)
+ forget_task(b)
+
+# One holder less; the last one frees it.
+to forget_task(b:uint)
+ AcquireSRWLockExclusive(b)
+ n=mem.get(b,B_HOLD)-1
+ mem.put(b,B_HOLD,n)
+ ReleaseSRWLockExclusive(b)
+ if n>0:give
+ if mem.get(b,B_SAVED)!=0
+  s=Buffer(p:uint(mem.get(b,B_SAVED)),n:mem.get(b,B_SAVED_N),most:0)
+  thaw(s)
+  mem.free(s.p)
+  rt_release(uint(mem.get(b,B_VALUE)),mem.get(b,B_RET))
+ mem.free(b)
+
+to same_task(p:uint)->uint
+ b=uint(mem.get(p,8))
+ AcquireSRWLockExclusive(b)
+ mem.put(b,B_HOLD,mem.get(b,B_HOLD)+1)
+ ReleaseSRWLockExclusive(b)
+ give boxed_value(int(b))
+
+to rt_task_done(p:uint)->int
+ b=uint(mem.get(p,8))
+ AcquireSRWLockExclusive(b)
+ n=mem.get(b,B_DONE)
+ ReleaseSRWLockExclusive(b)
+ give n
+
+to rt_task_join(p:uint)
+ b=uint(mem.get(p,8))
+ AcquireSRWLockExclusive(b)
+ while mem.get(b,B_DONE)==0:SleepConditionVariableSRW(b+BG_WAKE,b,0xffffffff,0)
+ ReleaseSRWLockExclusive(b)
+
+to rt_task_wait(p:uint)->int
+ rt_task_join(p)
+ b=uint(mem.get(p,8))
+ ret=mem.get(b,B_RET)
+ v=mem.get(b,B_VALUE)
+ if ret<0:give v
+ give is_counted(ret)?int(own_value(uint(v),ret)):v
+
+# `f()?` outside of a function that can give `none`.
+to rt_none_failed(pos:int)
+ t=rt_error()
+ mem.fail("R13",pos,t==""?"there is no value":"there is no value: {t}")

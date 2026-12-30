@@ -172,3 +172,39 @@ test "a box has all its sides"
   world.draw()
   # The nearest side is 2 wide at the distance 5.
   expect world.pick(38,30)==0 and world.pick(41,30)==-1 and world.pick(22,30)==0 and draw.look(20).split("\n")[5].trim=="kkkkkknrrrrrrnkkkkkk"
+
+test "fractions keep their value as text"
+ x=7
+ each i in 0..3000
+  x=(x*1103515245+12345)&0x7fffffff
+  f=num(x)*pow(10.0,num(i%600-300))
+  expect parse_num("{f}")==f
+ expect "{0.1+0.2} {1e16} {1e15} {0.0001} {0.00001} {5e-324}"=="0.30000000000000004 1e16 1000000000000000.0 0.0001 1e-5 5e-324"
+ expect "{0.125:.2} {0.375:.2} {2.5:.0} {999.96:.1} {1e22:.1} {0.1:.17}"=="0.12 0.38 2 1000.0 10000000000000000000000.0 0.10000000000000001"
+ expect parse_num("9007199254740993")==9007199254740992.0 and parse_num("1e400")==none and parse_num("1.")==1.0 and parse_num(".")==none
+ expect parse_int("-9223372036854775808")!=none and parse_int("9223372036854775808")==none and parse_int(" +7 ")==7 and parse_int("1a")==none
+
+test "lists of all lengths come into order"
+ x=1
+ each n in [0,1,2,11,13,21,60,699,701,3000]
+  v:[int]=[]
+  each _ in 0..n
+   x=(x*1103515245+12345)&0x7fffffff
+   v.push(x%1000-500)
+  w=v
+  w.sort()
+  t=v.map("same start {it+500}")
+  t.sort()
+  by=v
+  by.sort(it/100)
+  expect w.sum==v.sum and w.len==n and t.len==n
+  each i in 1..n:expect w[i-1]<=w[i] and t[i-1]<=t[i] and by[i-1]/100<=by[i]/100
+ a=["b","","a\0","a","ab","longer than eight","longer than nine"]
+ a.sort()
+ expect a==["","a","a\0","ab","b","longer than eight","longer than nine"]
+
+test "letters of all sizes"
+ expect "Zażółć ß ŉ".upper=="ZAŻÓŁĆ SS ʼN" and "ΑΣ ΑΣΑ ΌΣΟΣ.".lower=="ας ασα όσος."
+ t="0123456789abcdefghijklmnopqrstuvwxyzż!"
+ each i in 0..t.len:expect t.find(t[i..i+1])==i and t.find(t[i..])==i and t[..i]+t[i..]==t
+ expect "aXbXXc".split("X")==["a","b","","c"] and "a\r\n\nb".lines==["a","","b"] and "żż".replace("ż","ab")=="abab"
