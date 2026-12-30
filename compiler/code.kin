@@ -1,4 +1,4 @@
-# Register code between the checked program and the code generators, the same as crates/kin/src/kir.rs.
+# Register code between the checked program and the code generators; crates/kin/src/jit.rs reads it.
 # Registers and blocks are numbers; a register may be assigned many times.
 use tokens
 use show

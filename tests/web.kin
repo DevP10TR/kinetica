@@ -1,0 +1,338 @@
+# Websites and servers: `kin test tests/web.kin`.
+use help
+
+# KIN_WEB drives the web server with no sockets at all.
+test "scripted requests work"
+ d=scratch("webscript")
+ put(d,"web.kin",r"""
+   start
+       if not web.open(8080)
+           say("no")
+           exit(1)
+       while web.next()
+           if web.match("/item/:id")
+               web.send("<p>" + web.escape(web.part("id")) + " " + web.query("x") + "</p>")
+           else if web.method() == "POST" and web.path() == "/add"
+               web.set_cookie("last", web.form("name"))
+               web.status(303)
+               web.redirect("/list")
+           else if web.path() == "/api"
+               web.send_json("{\"ok\":true}")
+           else if web.path() == "/silent"
+               say("left without an answer")
+           else
+               web.status(404)
+               web.send_text("nope")
+       web.close()
+   """+"\n")
+ r=run_with(d,["run","web.kin"],["KIN_LEAKS=1","KIN_WEB=GET /item/3?x=hello+world ; POST /add name=tea&price=2 ; GET /api ; GET /silent ; GET /elsewhere"])
+ expect r==Ran(out:r"""
+   GET /item/3?x=hello+world -> 200 text/html; charset=utf-8
+   <p>3 hello world</p>
+   POST /add -> 303 text/plain; charset=utf-8
+   GET /api -> 200 application/json; charset=utf-8
+   {"ok":true}
+   left without an answer
+   GET /silent -> 404 text/plain; charset=utf-8
+   not found
+   GET /elsewhere -> 404 text/plain; charset=utf-8
+   nope
+   """+"\n",err:"live objects: 0\n",code:0)
+ gone(d)
+
+to asks(head:text)->text:give "{head}\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+
+# A real server on 127.0.0.1: HEAD, keep-alive, files, cookies, a broken request and two clients at once.
+test "a server answers real clients"
+ d=scratch("websrv")
+ port=free_port()
+ put(d,"data.txt","hello file\n")
+ put(d,"srv.kin",(r"""
+   start
+       if not web.open({port})
+           say("busy")
+           exit(1)
+       say("ready")
+       while web.next()
+           if web.path() == "/quit"
+               web.send_text("bye")
+               break
+           else if web.match("/hello/:name")
+               web.send("<h1>" + web.escape(web.part("name")) + "</h1>")
+           else if web.match("/f/:name")
+               if not web.send_file(web.part("name"))
+                   web.status(404)
+                   web.send_text("no file")
+           else if web.path() == "/escape1"
+               if not web.send_file("../secret.txt")
+                   web.status(404)
+                   web.send_text("no file")
+           else if web.path() == "/escape2"
+               if not web.send_file("C:/Windows/win.ini")
+                   web.status(404)
+                   web.send_text("no file")
+           else if web.path() == "/cookie"
+               if web.cookie("sid") == "42" and web.header("x-token") == "abc"
+                   web.set_cookie("seen", "yes\r\nSet-Cookie: bad=1")
+                   web.send_text("ok")
+               else
+                   web.status(403)
+                   web.send_text("bad")
+           else
+               web.status(404)
+               web.send_text("nope")
+       web.close()
+       say("closed")
+   """+"\n").replace("\{port}","{port}"))
+ server=begin(d,program_path(),["run","srv.kin"],"",["KIN_LEAKS=1","KIN_WEB="])
+ s=connected(port)
+ expect s!=0
+ rest=""
+
+ # A broken request line gets 400 and does not stop the server.
+ send_to(s,"BROKEN\r\n\r\n")
+ a=one_answer(s,mut rest,true)
+ expect "{a.status} {a.body.trim}"=="400 bad request line"
+ socket_close(s)
+
+ # A slow client does not block another one.
+ slow=connected(port)
+ send_to(slow,"GET /hello/")
+ sleep(200)
+ fast=connected(port)
+ send_to(fast,asks("GET /hello/Ania HTTP/1.1"))
+ rest=""
+ a=one_answer(fast,mut rest,true)
+ socket_close(fast)
+ expect "{a.status} {a.body}"=="200 <h1>Ania</h1>"
+ expect lacks(a.head,["content-type: text/html; charset=utf-8"])==""
+ send_to(slow,"Slow HTTP/1.0\r\n\r\n")
+ rest=""
+ a=one_answer(slow,mut rest,true)
+ socket_close(slow)
+ expect "{a.status} {a.body}"=="200 <h1>Slow</h1>"
+
+ # HEAD sends the length but no body.
+ s=connected(port)
+ send_to(s,asks("HEAD /hello/Bob HTTP/1.1"))
+ rest=""
+ a=one_answer(s,mut rest,false)
+ expect a.status==200
+ expect lacks(a.head,["content-length: 12"])==""
+ expect rest+all_from(s)==""
+
+ # Two requests on one keep-alive connection.
+ s=connected(port)
+ send_to(s,"GET /hello/One HTTP/1.1\r\nHost: localhost\r\n\r\n"+asks("GET /hello/Two HTTP/1.1"))
+ rest=""
+ a=one_answer(s,mut rest,true)
+ expect "{a.status} {a.body}"=="200 <h1>One</h1>"
+ expect lacks(a.head,["connection: keep-alive"])==""
+ a=one_answer(s,mut rest,true)
+ expect "{a.status} {a.body}"=="200 <h1>Two</h1>"
+ socket_close(s)
+
+ # Cookies and headers go in and out; a line break in a cookie value is removed.
+ s=connected(port)
+ send_to(s,"GET /cookie HTTP/1.1\r\nHost: localhost\r\nCookie: sid=42\r\nX-Token: abc\r\nConnection: close\r\n\r\n")
+ rest=""
+ a=one_answer(s,mut rest,true)
+ socket_close(s)
+ expect "{a.status} {a.body}"=="200 ok"
+ expect a.head.lines.filter(it.starts_with("set-cookie:"))==["set-cookie: seen=yesset-cookie: bad=1; path=/; httponly; samesite=lax"]
+ expect not a.head.lines.any(it.starts_with("bad=1"))
+
+ # Files stay inside the program folder.
+ s=connected(port)
+ send_to(s,"GET /f/data.txt HTTP/1.1\r\nHost: localhost\r\n\r\n")
+ rest=""
+ a=one_answer(s,mut rest,true)
+ expect "{a.status} {a.body}"=="200 hello file\n"
+ expect lacks(a.head,["content-type: text/plain; charset=utf-8"])==""
+ send_to(s,"GET /escape1 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+ a=one_answer(s,mut rest,true)
+ expect "{a.status} {a.body}"=="404 no file"
+ send_to(s,asks("GET /escape2 HTTP/1.1"))
+ a=one_answer(s,mut rest,true)
+ expect "{a.status} {a.body}"=="404 no file"
+ socket_close(s)
+
+ # Too many header bytes get 431.
+ s=connected(port)
+ send_to(s,"GET / HTTP/1.1\r\nX: {"a".repeat(40000)}\r\n\r\n")
+ rest=""
+ expect one_answer(s,mut rest,true).status==431
+ socket_close(s)
+
+ # Quit answers and closes the server.
+ s=connected(port)
+ send_to(s,asks("GET /quit HTTP/1.1"))
+ rest=""
+ a=one_answer(s,mut rest,true)
+ socket_close(s)
+ expect "{a.status} {a.body}"=="200 bye"
+ expect done(server)==Ran(out:"ready\nclosed\n",err:"live objects: 0\n",code:0)
+ gone(d)
+
+to page_of(port:int,path:text)->text:give answer_of(port,asks("GET {path} HTTP/1.1"))
+to event(port:int,b:text)->text:give answer_of(port,"POST /_kin HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {b.len}\r\n\r\n{b}")
+to visitor(page:text)->text:give page.split("SID=\"")[1].split("\"")[0]
+
+# A website from parts: every visitor has their own values, shared ones are kept, an error ends only one visit.
+test "websites need no html"
+ d=scratch("pages")
+ port=free_port()
+ put(d,"p.kin",(r"""
+   to visit()
+       n = 0
+       name = ""
+       while web.show()
+           web.title("T <{n}>")
+           name = web.input("Name", name)
+           if web.button("Add")
+               n += 1
+               shared.push("names", name)
+               name = ""
+           web.list(shared.list("names"))
+           web.link("B", "/b")
+           if web.path() == "/b"
+               web.text(text(10 / n))
+
+   start
+       say(shared.file("s.txt"))
+       if args().len() > 0
+           say(web.write("out.html", once))
+       else
+           web.run({port}, visit)
+
+   to once()
+       web.title("At {web.path()}")
+       web.link("x", "/x")
+   """+"\n").replace("\{port}","{port}"))
+ expect run_with(d,["run","p.kin"],["KIN_WEB=/ ; input Name=Ann ; click Add ; click Add"]).out=="true\n> /\n/ T <0>\n# T <0>\ninput Name = \nbutton Add\nlink B -> /b\n> input Name=Ann\n- input Name = \n+ input Name = Ann\n> click Add\n- # T <0>\n- input Name = Ann\n+ # T <1>\n+ input Name = \n+ - Ann\n> click Add\n- # T <1>\n+ # T <2>\n+ -\n".replace("+ -\n","+ - \n")
+ # Shared values are kept in the file.
+ expect lacks(run_with(d,["run","p.kin"],["KIN_WEB=/"]).out,["- Ann\n"])==""
+ expect run_in(d,["run","p.kin","write"]).code==0
+ expect lacks(must_have(join_path(d,"out.html")),["<h1>At /</h1>","data-p=\"/x\"","At /x"])==""
+
+ server=begin(d,program_path(),["run","p.kin"],"",["KIN_WEB="])
+ a=visitor(page_of(port,"/"))
+ b=visitor(page_of(port,"/"))
+ expect a!=b and a.len==32
+ expect lacks(event(port,"s={a}&v.i%3AName=%3Cb%3E&c=b%3AAdd"),["<h1>T &lt;1&gt;</h1>","<li>&lt;b&gt;</li>"])==""
+ expect lacks(event(port,"s={b}"),["<h1>T &lt;0&gt;</h1>"])==""
+ expect event(port,"s={b}&p=/b").starts_with("HTTP/1.1 500")
+ expect event(port,"s={b}").starts_with("HTTP/1.1 410")
+ expect lacks(event(port,"s={a}&p=/b"),["<p>10</p>"])==""
+ expect page_of(port,"/_kin/file?p=s.txt").starts_with("HTTP/1.1 404")
+ stopped(server)
+ gone(d)
+
+# The documentation is a website in Kinetica inside of `kin.exe`; it needs no files.
+test "the documentation is a website"
+ d=scratch("doc")
+ r=run_with(d,["doc"],["KIN_WEB=/ref/functions ; input Search=json"])
+ expect r.code==0
+ expect lacks(r.out,["functions: every built-in function","- link Maps"])==""
+ expect not r.out.contains("- link Data ")
+ gone(d)
+
+to with_host(port:int,path:text,host:text)->text:give answer_of(port,"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")
+to raw(port:int,head:text,body:text)->text:give answer_of(port,"POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{head}\r\n\r\n{body}")
+
+# Requests that people send who want to break in.
+test "a server refuses tricks"
+ d=scratch("tricks")
+ make_dir(join_path(d,".hidden folder"))
+ put(d,".hidden folder/config","secret")
+ put(d,"open.txt","fine")
+ port=free_port()
+ put(d,"a.kin",(r"""
+   start
+    if not web.open({port}):exit(1)
+    while web.next()
+     if not web.send_file(web.path()[1..])
+      web.status(404)
+      web.send_text("no")
+   """+"\n").replace("\{port}","{port}"))
+ server=begin(d,program_path(),["run","a.kin"],"",["KIN_HOST=","KIN_WEB="])
+ cases:[[text]]=[
+  ["a file","200",with_host(port,"/open.txt","localhost:1")],
+  ["an address","200",with_host(port,"/open.txt","[::1]:80")],
+  # The short name that Windows gives to a hidden folder; where there are none, there is no file.
+  ["a short name","404",with_host(port,"/HIDDEN~1/config","localhost")],
+  ["a hidden name","404",with_host(port,"/.hidden%20folder/config","localhost")],
+  ["the folder above","404",with_host(port,"/..%5c..%5cCargo.toml","localhost")],
+  ["a strange name","403",with_host(port,"/open.txt","evil.example")],
+  ["two lengths","400",raw(port,"Content-Length: 1\r\nTransfer-Encoding: chunked","0\r\n\r\n")],
+  ["a hidden coding","400",raw(port,"Transfer-Encoding: xchunked","0\r\n\r\n")],
+  ["a space in a name","400",raw(port,"Content-Length : 1","a")],
+  ["a line that goes on","400",raw(port,"A: b\r\n c: d","")],
+  ["a length with a sign","400",raw(port,"Content-Length: +1","a")],
+  ["a chunk with a sign","400",raw(port,"Transfer-Encoding: chunked","+1\r\na\r\n0\r\n\r\n")]]
+ kind_=with_host(port,"/open.txt","localhost")
+ stopped(server)
+ expect cases.filter(not it[2].starts_with("HTTP/1.1 {it[1]} ") or it[2].contains("secret"))==[]
+ expect lacks(kind_,["X-Content-Type-Options: nosniff"])==""
+ gone(d)
+
+test "websites move and draw"
+ d=scratch("moving")
+ put(d,"a.kin",r"""
+
+   to visit()
+    while web.show()
+     web.style("button Send","white on #1f6feb to #8957e5 round 20")
+     web.motion("draw 900 float 4000")
+     draw.canvas(200,100,1)
+     draw.line(0,0,200,100,4,"red")
+     web.drawing(400)
+     web.end()
+     web.box("center on #161b22 round 20 pad 40")
+     web.motion("rise blur 700 each 120 over lift")
+     web.title("Hello")
+     if web.button("Send"):web.message("sent")
+     web.code("say 1","kin")
+     web.end()
+     web.end()
+
+   start
+    say web.write("out.html",visit)
+    page=read_file("out.html")??""
+    each part in ["class=\"m dr float\"","--t:900ms;--l:4000ms;","viewBox=\"0 0 200 100\"","width=\"400\" height=\"200\"","pathLength=\"1\"","[id=\"b:Send\"]","linear-gradient(90deg,#1f6feb,#8957e5)","class=\"m in o-lift\"","--y:28px;--b:10px;--t:700ms;--e:120ms;","text-align:center","data-c>Copy</button>"]
+     if not page.contains(part):say "missing {part}"
+    web.run(8098,visit)
+   """+"\n")
+ out=run_with(d,["run","a.kin"],["KIN_WEB=/ ; click Send"]).out
+ expect out.starts_with("true\n> /\n")
+ expect lacks(out,["message sent"])==""
+ expect not out.contains("missing")
+ gone(d)
+
+test "pages have a bar, contents and tiles"
+ d=scratch("look2")
+ put(d,"a.kin",r"""
+   to visit()
+    while web.show()
+     web.bar()
+     web.row()
+     web.link("Home","/")
+     web.end()
+     web.end()
+     web.contents()
+     web.style("page","#111111|#eeeeee on #222222")
+     web.style("title","white into #6ba1ff size 72")
+     web.box("glow #2563eb mono size 20 on #ffffff|#0b0d12")
+     web.title("Hi")
+     web.end()
+     web.heading("One `a`")
+     web.tile("/two")
+     web.heading("In a tile")
+     web.end()
+     web.heading("Two")
+   start:say web.write("a.html",visit)
+   """+"\n")
+ r=run_in(d,["run","a.kin"])
+ expect r.code==0 and r.out.starts_with("true\n")
+ expect lacks(must_have(join_path(d,"a.html")),["<header><div class=row><a href=\"/\"","</div></header>","<h2 id=\"h:0\">One <code>a</code></h2>","<h2>In a tile</h2></a>","<button data-h=\"h:0\">One a</button><button data-h=\"h:1\">Two</button></nav>","background-clip:text","clamp(41.76px,6.55vw,72px)","0 0 90px -20px #2563eb","font-family:'Cascadia Mono','Cascadia Code',Consolas,monospace;font-variant-ligatures:none","background:light-dark(#ffffff,#0b0d12)","#k\{--ink:light-dark(#111111,#eeeeee);color:light-dark(#111111,#eeeeee);--bg:#222222;}","data-p=\"/two\""])==""
+ gone(d)

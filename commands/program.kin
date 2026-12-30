@@ -1,5 +1,6 @@
 # Programs: all their files, their errors, and numbers for the fixes.
 use ../compiler/desk
+use ../compiler/builtins
 use computer
 
 # Tells why it cannot go on, and ends.
@@ -23,8 +24,8 @@ to inside_file(what:text)->text:give inside_files(what)[0].text
 # The names of the language, which every check begins with.
 to language_names()->Names
  env_=first_names()
- env_.builtins=named_builtins(kin.host("names",""))
- env_.texts=named_builtins(kin.host("texts",""))
+ env_.builtins=named_builtins(NAMES_OURS)
+ env_.texts=named_builtins(NAMES_OF_TEXT)
  each m in inside_files("module")
   each l in m.text.lines
    if l.starts_with("to ")

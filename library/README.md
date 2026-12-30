@@ -1,6 +1,6 @@
 # The library, written in Kinetica
 
-What a program needs while it runs. `crates/runtime` only puts its code into memory and starts the program.
+What a program needs while it runs, from its start to its end.
 
 | File | What is in it |
 |---|---|
@@ -11,6 +11,7 @@ What a program needs while it runs. `crates/runtime` only puts its code into mem
 | `crew.kin` | `parallel`, `bg`, constants, ctrl+c |
 | `outside.kin`, `watch.kin` | functions of `.dll` files; `kin debug` |
 | `areas.kin` | filling shapes and lines with smooth edges |
+| `start.kin` | the start and the end of programs, functions of Windows, threads, what `kin.exe` asks the code generators for |
 | `base.kin` | memory, texts from bytes, locks, why something did not work |
 | `unicode.kin`, `letters.kin` | letters of all languages: big and small, widths |
 | `more.kin` | base64, checksums, more for texts |
@@ -36,7 +37,7 @@ What a program needs while it runs. `crates/runtime` only puts its code into mem
 | `helpers.kin` | threads that wait to share a piece of work |
 | `tables.kin`, `work.kin` | what the parts of the terminal share: numbered things and threads |
 
-`kin parts library library/all.kin library/kin.library` compiles it once, for old and new processors. The file is a part of `kin.exe` and of every program that `kin build` makes. A function `rt_NAME` is what compiled programs call `NAME`; `crates/runtime` has only the few that it cannot write itself. Small ones are also in `kin.library.hot`, as code before LLVM: `kin build` puts them right into the program.
+`kin parts library library/all.kin library/kin.library` compiles it once, for old and new processors. The file is a part of `kin.exe` and of every program that `kin build` makes. A function `rt_NAME` is what compiled programs call `NAME`. Small ones are also in `kin.library.hot`, as code before LLVM: `kin build` puts them right into the program.
 
 The library works with addresses, through `mem.`. Nothing there is checked, and whole numbers go around at their ends instead of stopping the program: a wrong address breaks the program without a message. That is why only the library uses it.
 
@@ -44,6 +45,7 @@ After a change:
 
 ```
 kin parts library library/all.kin library/kin.library
+kin parts texts compiler/kin.texts
 cargo build --release
 kin test library/tests.kin
 ```

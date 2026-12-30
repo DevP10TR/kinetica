@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kin", "crates/runtime", "crates/stub"]
+members = ["crates/kin"]
 
 [profile.dev]
 opt-level = 1

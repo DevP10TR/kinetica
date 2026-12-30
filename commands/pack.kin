@@ -1,0 +1,89 @@
+# The texts that are a part of kin.exe, in one file: `kin parts texts compiler/kin.texts` makes it
+# again after one of them has changed. The commands ask for them with `inside_files`.
+use image
+
+# For each: its sort, its name, the file.
+const TEXTS="""
+        topic basics crates/kin/guide/basics.md
+        topic habits crates/kin/guide/habits.md
+        topic optional crates/kin/guide/optional.md
+        topic lists crates/kin/guide/lists.md
+        topic maps crates/kin/guide/maps.md
+        topic icons crates/kin/guide/icons.md
+        topic commands crates/kin/guide/commands.md
+        topic things crates/kin/guide/things.md
+        topic kinds crates/kin/guide/kinds.md
+        topic text crates/kin/guide/text.md
+        topic files crates/kin/guide/files.md
+        topic data crates/kin/guide/data.md
+        topic library crates/kin/guide/library.md
+        topic db crates/kin/guide/db.md
+        topic pattern crates/kin/guide/pattern.md
+        topic test crates/kin/guide/test.md
+        topic debug crates/kin/guide/debug.md
+        topic shell crates/kin/guide/shell.md
+        topic shell.grid crates/kin/guide/shell_grid.md
+        topic shell.grid.more crates/kin/guide/shell_grid_more.md
+        topic draw crates/kin/guide/draw.md
+        topic draw.window crates/kin/guide/draw_window.md
+        topic kui crates/kin/guide/kui.md
+        topic world crates/kin/guide/world.md
+        topic world.frames crates/kin/guide/world_frames.md
+        topic process crates/kin/guide/process.md
+        topic dll crates/kin/guide/dll.md
+        topic bg crates/kin/guide/bg.md
+        topic editor crates/kin/guide/editor.md
+        topic style crates/kin/guide/style.md
+        topic chat crates/kin/guide/chat.md
+        topic cli crates/kin/guide/cli.md
+        topic web.look crates/kin/guide/web_look.md
+        topic web.server crates/kin/guide/web_server.md
+        topic web crates/kin/guide/web.md
+        topic terminal crates/kin/guide/terminal.md
+        topic functions crates/kin/guide/functions.md
+        topic modules crates/kin/guide/modules.md
+        topic parallel crates/kin/guide/parallel.md
+        topic agents crates/kin/guide/hook.md
+        module lists crates/kin/lib/lists.kin
+        module maths crates/kin/lib/maths.kin
+        module stats crates/kin/lib/stats.kin
+        module texts crates/kin/lib/texts.kin
+        module csv crates/kin/lib/csv.kin
+        module folders crates/kin/lib/folders.kin
+        module matrix crates/kin/lib/matrix.kin
+        module big crates/kin/lib/big.kin
+        terminal main.kin terminal/main.kin
+        terminal grid.kin terminal/grid.kin
+        terminal icons.kin terminal/icons.kin
+        terminal keys.kin terminal/keys.kin
+        terminal look.kin terminal/look.kin
+        agents agents crates/kin/guide/AGENTS.md
+        errors errors crates/kin/guide/errors.txt
+        session session commands/session.ps1
+        hot hot library/kin.library.hot
+        editor editor examples/editor.kin
+        site site docs/site.kin
+        book book docs/book.txt
+        icon icon crates/kin/icon/kinetica.ico
+        """
+
+to texts_together()->text
+ heads:[text]=[]
+ all:[text]=[]
+ each l in TEXTS.lines
+  v=l.split(" ")
+  if v.len!=3:continue
+  t=v[0]=="icon"?raw_file(v[2]):must_read(v[2]).replace("\r","")
+  heads.push("{v[0]} {v[1]} {size_in(t)}")
+  all.push(t)
+ version=(must_read("crates/kin/Cargo.toml").groups("version = \"([0-9.]+)\"")??["",""])[1]
+ heads.push("version version {version.len}")
+ give heads.join("\n")+"\n\n"+all.join("")+version
+
+# A file as it is, also when it is no text.
+to raw_file(p:text)->text
+ v=read_bytes(p)??[]
+ if v.empty:stop_with("cannot read {p}")
+ o=blank(v.len)
+ each i in 0..v.len:put1_(o,i,v[i])
+ give o

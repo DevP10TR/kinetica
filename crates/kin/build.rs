@@ -1,30 +1,16 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-include!("icon/res.rs");
-
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(llvm)");
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let root = root.canonicalize().unwrap();
     let root = PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
 
-    add_icons(&[root.join("crates/kin/icon/kinetica.ico"), root.join("crates/kin/icon/script.ico")]);
-
-    // The program that every built executable starts from.
-    for d in ["crates/stub", "crates/runtime", "library/kin.library"] {
-        println!("cargo::rerun-if-changed={}", root.join(d).display());
-    }
-    let dir = root.join("target/stub");
-    let ok = Command::new(std::env::var("CARGO").unwrap())
-        .args(["build", "--release", "-p", "kin-stub", "--target-dir"])
-        .arg(&dir)
-        .current_dir(&root)
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .status()
-        .unwrap();
-    assert!(ok.success(), "cannot build the stub");
-    println!("cargo::rustc-env=KIN_STUB={}", dir.join("release/kin-stub.exe").display());
+    // Made with `kin parts icons crates/kin/icon/icons.res`.
+    let icons = root.join("crates/kin/icon/icons.res");
+    println!("cargo::rerun-if-changed={}", icons.display());
+    println!("cargo::rustc-link-arg-bins={}", icons.display());
 
     // LLVM is optional: without it `kin run` works and `kin build` says what is missing.
     let llvm = root.join("third_party/llvm");

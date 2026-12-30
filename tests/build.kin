@@ -1,0 +1,141 @@
+# Built programs, and that the parts of kin.exe are fresh: `kin test tests/build.kin`.
+use help
+
+# Built programs must behave exactly like `kin run`, errors included.
+test "built programs match run"
+ d=scratch("build")
+ files=files_in("tests/run",".kin")+files_in("tests/errors",".kin").filter(not it.contains("e_"))
+ expect files.len>5
+ exe=files.map(join_path(d,it.split("\\").last??"")+".exe")
+ builds:[Job]=[]
+ runs:[Job]=[]
+ each i in 0..files.len
+  builds.push(begin(root_dir(),program_path(),["build",files[i],"-o",exe[i]],"",USUAL))
+  runs.push(begin(root_dir(),program_path(),["run",files[i]],"",USUAL))
+ made:[Job]=[]
+ each i in 0..files.len
+  r=done(builds[i])
+  expect "{files[i]} {r.code}"=="{files[i]} 0"
+  made.push(begin(root_dir(),exe[i],[],"",USUAL))
+ each i in 0..files.len
+  expect "{files[i]}: {done(made[i])}"=="{files[i]}: {done(runs[i])}"
+ gone(d)
+
+test "the library gives right answers"
+ want=must_have("tests/library.out")
+ each how in ["run","build"]
+  d=scratch("library_"+how)
+  copy_file("tests/library.kin",join_path(d,"all.kin"))
+  if how=="run":expect run_with(d,["run","all.kin"],["KIN_LEAKS=1"])==Ran(out:want,err:"live objects: 0\n",code:0)
+  else
+   expect run_in(d,["build","all.kin","-o","all.exe"]).code==0
+   expect done(begin(d,join_path(d,"all.exe"),[],"",[])).out==want
+  gone(d)
+
+# What is built has the same library inside of its own code: its tests as a program.
+test "the library works in a built program"
+ d=scratch("library")
+ parts=must_have("library/tests.kin").split("\ntest \"")
+ p=parts[0]
+ calls=""
+ each i in 1..parts.len
+  t=parts[i][(parts[i].find("\n")??0)+1..]
+  at=t.find("\n\n")??t.len
+  p+="\nto check{i}()\n{t[..at].replace(" expect "," must ")}\n\n{t[at..]}\n"
+  calls+=" check{i}()\n"
+ out=""
+ each l in p.lines
+  at=l.find("must ")??-1
+  out+=at>=0 and not l.trim_start.starts_with("#")?"{l[..at]}must({l[at+5..]})\n":l+"\n"
+ put(d,"t.kin","{out}\nto must(ok:flag):if not ok:exit(9)\nstart\n{calls} say \"fine\"\n")
+ expect run_with(d,["run","t.kin"],["KIN_LEAKS=1"])==Ran(out:"fine\n",err:"live objects: 0\n",code:0)
+ expect refuses(run_in(d,["build","t.kin","-o","t.exe"]),[])=="it did not fail"
+ expect done(begin(d,join_path(d,"t.exe"),[],"",[])).out=="fine\n"
+ gone(d)
+
+test "windows need no console"
+ d=scratch("no-console")
+ # The kind that stands in the file: 2 a window, 3 a console.
+ each kind_ in ["2","3"]
+  put(d,"w.kin",kind_=="2"?r"""
+    start
+        kui.open("A", 200, 200)
+        while kui.show()
+            kui.text("x")
+    """+"\n":"start\n    say 1\n")
+  expect refuses(run_in(d,["build","w.kin","-o","a.exe"]),[])=="it did not fail"
+  b=read_bytes(join_path(d,"a.exe"))??[]
+  head=b[60]+256*b[61]+65536*b[62]
+  expect "{b[head+24+68]}"==kind_
+ gone(d)
+
+# All programs that are here, and those of the tests.
+to programs()->[text]
+ todo=["examples","compiler","commands","library","terminal","tests","docs"]
+ out:[text]=[]
+ while todo.len>0
+  dir=todo.pop()??""
+  each e in list_dir(dir)??[]
+   if e.is_dir:todo.push(join_path(dir,e.name))
+   else if e.name.ends_with(".kin"):out.push(join_path(dir,e.name))
+ out.sort()
+ give out
+
+# Both forms of every program are taken by the compiler as before, and do not change any more.
+test "every program has both forms"
+ d=scratch("forms")
+ all=programs()
+ expect all.len>100
+ bad:[text]=[]
+ at=0
+ while at<all.len
+  # Some at once.
+  part=all[at..at+12]
+  at+=12
+  firsts:[Job]=[]
+  each f in part:each form in ["short","nice"]:firsts.push(begin(root_dir(),program_path(),[form,f],"",[]))
+  names:[text]=[]
+  agains:[Job]=[]
+  onces:[text]=[]
+  each i in 0..firsts.len
+   r=done(firsts[i])
+   f=part[i/2]
+   form=i%2==0?"short":"nice"
+   # Only a file with an error in its letters has no other form.
+   if r.code!=0
+    if not f.contains("tests\\errors"):bad.push("{form} {f}: {all_of(r)}")
+    continue
+   put(d,"{i}.kin",r.out)
+   names.push("{form} {f}")
+   onces.push(r.out)
+   agains.push(begin(d,program_path(),[form,"{i}.kin"],"",[]))
+  each i in 0..agains.len:if done(agains[i]).out!=onces[i]:bad.push("{names[i]} changes again")
+ expect bad==[]
+ gone(d)
+
+# `compiler/kin.seed` is what the compiler makes of its own code.
+test "the compiler makes itself"
+ d=scratch("seed")
+ r=run_in(root_dir(),["parts","seed","compiler/seed.kin",join_path(d,"own")])
+ expect "{r.code}{r.err}"=="0"
+ # If not, make it again: kin parts seed compiler/seed.kin compiler/kin.seed
+ expect hash.file("compiler/kin.seed","sha256")==hash.file(join_path(d,"own"),"sha256")
+ gone(d)
+
+# So are the library and the texts that are inside of kin.exe.
+test "the library in kin.exe is fresh"
+ d=scratch("fresh")
+ r=run_in(root_dir(),["parts","library","library/all.kin",join_path(d,"own")])
+ expect "{r.code}{r.err}"=="0"
+ # If not: kin parts library library/all.kin library/kin.library
+ expect hash.file("library/kin.library","sha256")==hash.file(join_path(d,"own"),"sha256")
+ expect hash.file("library/kin.library.hot","sha256")==hash.file(join_path(d,"own.hot"),"sha256")
+ gone(d)
+
+test "the texts in kin.exe are fresh"
+ d=scratch("texts")
+ r=run_in(root_dir(),["parts","texts",join_path(d,"own")])
+ expect "{r.code}{r.err}"=="0"
+ # If not: kin parts texts compiler/kin.texts
+ expect hash.file("compiler/kin.texts","sha256")==hash.file(join_path(d,"own"),"sha256")
+ gone(d)

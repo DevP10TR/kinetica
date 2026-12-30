@@ -79,7 +79,7 @@ Needs Rust (MSVC) and LLVM 23.1.7 for Windows unpacked in `third_party/llvm`; wi
 
 ```text
 cargo build --release
-cargo test -p kin
+target/release/kin.exe run tests/all.kin
 ```
 
 Then:
@@ -142,10 +142,10 @@ How to read it: Kinetica checks integer overflow and list indexes in all of them
 
 words → tree → types and errors → register code (reference counts, loop optimization) → machine code by Cranelift (for `run` and the shell) or LLVM (for `build`).
 
-Everything up to the machine code is written in Kinetica, in [compiler](compiler/README.md), and compiles itself. So is everything that the command `kin` does, the shell and the debugger for editors, in [commands](commands/README.md), and the library that programs run on, in [library](library/README.md): memory, lists, texts, threads, windows, 3D. Cranelift, LLVM, the linker and the few lines that start a program are not.
+Everything up to the machine code is written in Kinetica, in [compiler](compiler/README.md), and compiles itself. So is everything that the command `kin` does, the shell and the debugger for editors, in [commands](commands/README.md), and the library that programs run on, in [library](library/README.md): memory, lists, texts, threads, windows, 3D, and the linker that writes `.exe` files. Only Cranelift, LLVM and about 600 lines of Rust around them are not.
 
 - Assignment copies. Inside, values are shared and copied only when one of them changes, so memory is freed exactly, without a garbage collector and without cycles.
-- `link` puts the compiled code into a small ready-made program, so building needs no linker or SDK.
+- The linker is a part of the commands, so building needs no other program or SDK, and what comes out has no code but that of Kinetica and yours.
 
 ## VS Code
 

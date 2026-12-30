@@ -160,6 +160,18 @@ to rows(f:Form)->[Row]
   out.push(Row(level:cols.len-1,from:from,till:i,above:above,note:note))
   if ends_here:break
   i+=1
+ if f.short:give out
+ # In the long form each `:` in a line begins one level more, also for what stands below the line.
+ more=[0]
+ each k in 0..out.len
+  n=out[k].level
+  each z in 0..out[k].above.len:out[k].above[z].level+=more[min(out[k].above[z].level,more.len-1)]
+  while more.len>n+1:more.pop()
+  while more.len<n+1:more.push(more[more.len-1])
+  out[k].level+=more[n]
+  deeper=more[n]
+  each z in out[k].from+1..out[k].till:if f.colons.contains(f.t[z].at):deeper+=1
+  more.push(deeper)
  give out
 
 to left(f:Form,level:int)->text:give " ".repeat(f.short ? level : level*4)

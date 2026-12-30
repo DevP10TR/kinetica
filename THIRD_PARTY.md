@@ -1,6 +1,6 @@
 # Parts of other authors in Kinetica
 
-`kin.exe` contains LLVM and lld (Apache-2.0 WITH LLVM-exception, https://llvm.org) and these Rust packages. Everything else was written for Kinetica.
+`kin.exe` contains LLVM (Apache-2.0 WITH LLVM-exception, https://llvm.org) and these Rust packages. Everything else was written for Kinetica.
 
 | Package | Version | License |
 |---|---|---|
@@ -8,10 +8,7 @@
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | arbitrary | 1.5.0 | MIT OR Apache-2.0 |
 | bitflags | 1.3.2 | MIT/Apache-2.0 |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 |
-| cfg-if | 1.0.5 | MIT OR Apache-2.0 |
-| convert_case | 0.10.0 | MIT |
 | cranelift | 0.139.1 | Apache-2.0 WITH LLVM-exception |
 | cranelift-assembler-x64 | 0.139.1 | Apache-2.0 WITH LLVM-exception |
 | cranelift-bforest | 0.139.1 | Apache-2.0 WITH LLVM-exception |
@@ -24,11 +21,6 @@
 | cranelift-jit | 0.139.1 | Apache-2.0 WITH LLVM-exception |
 | cranelift-module | 0.139.1 | Apache-2.0 WITH LLVM-exception |
 | cranelift-native | 0.139.1 | Apache-2.0 WITH LLVM-exception |
-| crossterm | 0.29.0 | MIT |
-| crossterm_winapi | 0.9.1 | MIT |
-| derive_more | 2.1.1 | MIT |
-| derive_more-impl | 2.1.1 | MIT |
-| document-features | 0.2.12 | MIT OR Apache-2.0 |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT |
 | fnv | 1.0.7 | Apache-2.0 / MIT |
 | foldhash | 0.2.0 | Zlib |
@@ -38,26 +30,15 @@
 | indexmap | 2.15.0 | Apache-2.0 OR MIT |
 | libc | 0.2.192 | MIT OR Apache-2.0 |
 | libm | 0.2.16 | MIT |
-| litrs | 1.1.0 | MIT OR Apache-2.0 |
-| lock_api | 0.4.14 | MIT OR Apache-2.0 |
 | log | 0.4.35 | MIT OR Apache-2.0 |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 |
-| parking_lot | 0.12.5 | MIT OR Apache-2.0 |
-| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 |
-| proc-macro2 | 1.0.113 | MIT OR Apache-2.0 |
-| quote | 1.0.47 | MIT OR Apache-2.0 |
 | regalloc2 | 0.15.4 | Apache-2.0 WITH LLVM-exception |
 | region | 3.0.2 | MIT |
 | rustc-hash | 2.1.5 | Apache-2.0 OR MIT |
-| scopeguard | 1.2.0 | MIT OR Apache-2.0 |
 | smallvec | 1.16.7 | MIT OR Apache-2.0 |
-| syn | 2.0.119 | MIT OR Apache-2.0 |
 | target-lexicon | 0.13.6 | Apache-2.0 WITH LLVM-exception |
-| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
-| unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 |
 | wasmtime-internal-core | 52.0.1 | Apache-2.0 WITH LLVM-exception |
 | wasmtime-internal-jit-icache-coherence | 52.0.1 | Apache-2.0 WITH LLVM-exception |
-| winapi | 0.3.9 | MIT/Apache-2.0 |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 |
 | windows-sys | 0.52.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 |

@@ -1,0 +1,697 @@
+# The very beginning: finds the functions of Windows, starts a program that `kin build` made, and
+# is what the commands in kin.exe ask for. `commands/image.kin` says how the code is packed.
+use base
+use kinds
+use objects
+use output
+use crew
+use console
+use tables
+use process
+use files
+use cli
+use http
+use watch
+use page
+use pattern
+use look
+use motion
+use solids
+use paths
+use canvas
+
+to TlsAlloc()->int from "kernel32.dll"
+to TlsGetValue(i:uint)->uint from "kernel32.dll"
+to TlsSetValue(i:uint,v:uint)->int from "kernel32.dll"
+to VirtualAlloc(at:uint,size:uint,how:uint,access:uint)->uint from "kernel32.dll"
+to VirtualProtect(at:uint,size:uint,access:uint,old:uint)->int from "kernel32.dll"
+to GetCommandLineW()->uint from "kernel32.dll"
+to AttachConsole(id:uint)->int from "kernel32.dll"
+to SetConsoleCtrlHandler(f:uint,on:int)->int from "kernel32.dll"
+to SetFilePointerEx(h:uint,at:int,new:uint,how:uint)->int from "kernel32.dll"
+
+# The number of the place for each thread; what kin.exe gives; what the commands answered.
+const S_SLOT=1120
+const S_HOST=1128
+const S_ANSWER=1136
+# The part of a program that is tried now: what wakes the one who waits, and its error.
+const S_TRY=1144
+# In the room of a thread: the try that it runs.
+const T_TRY=1480
+# How often ctrl+c was pressed; a text that a command left for the next one, with its lock.
+const S_STOPS=1152
+const S_LEFT_LOCK=1160
+const S_LEFT=1168
+# A key that was read too early.
+const S_EARLY_KEY=1176
+# The addresses of the functions of the library, in the order of its names.
+const S_OWN_TABLE=1184
+const S_VARIABLES=4096
+const THREAD_ROOM=2048
+
+# ---- the beginning of everything ----
+
+# Called for the program and for each of its threads: 1 the program begins, 2 a thread begins,
+# 3 one ends. In the first call nothing works yet but the functions of kernel32.dll.
+to rt_thread_changes(why:int)
+ if why==1:find_places()
+ v=mem.image()+names_table(mem.image())+uint(8*mem.get4(mem.image(),24))
+ i=uint(mem.get(v,S_SLOT))
+ if why is 1 or 2:TlsSetValue(i,HeapAlloc(GetProcessHeap(),8,THREAD_ROOM))
+ else if why==3
+  p=TlsGetValue(i)
+  TlsSetValue(i,0)
+  if p!=0:HeapFree(GetProcessHeap(),0,p)
+
+to names_table(b:uint)->uint:give uint(mem.get4(b,20))
+
+# The first 64 places of a thread stand where one instruction reads them.
+to find_places()
+ b=mem.image()
+ t=b+names_table(b)
+ n=mem.get4(b,24)
+ v=t+uint(8*n)
+ i=TlsAlloc()
+ if i<0 or i>63:ExitProcess(3)
+ mem.put(t,0,0x1480+8*i)
+ mem.put(t,8,int(v))
+ mem.put(v,S_SLOT,i)
+ late=mem.get4(b,32)
+ each k in 0..late:mem.put(t+uint(8*(n-late+k)),0,int(b)+mem.get4(b,28)+16*k)
+
+# Line `i` of the names of an image, after the first one.
+to line_of_names(b:uint,i:int)->text
+ p=b+uint(mem.get4(b,12))
+ z=p+uint(mem.get4(b,16))
+ repeat i+1:p+=uint(find_byte(p,int(z-p),10)+1)
+ n=find_byte(p,int(z-p),10)
+ give piece(p,n<0?int(z-p):n)
+
+# A function of Windows is looked for when it is called for the first time, so that starting costs
+# nothing. `at` is its entry in the table.
+to rt_find_late(at:uint)->uint
+ b=mem.image()
+ name=line_of_names(b,int(at-b-names_table(b))/8)
+ f=function_of(name)
+ if f==0
+  v=name.split("!")
+  rt_mem_tell("this Windows has no {v[1]} in {v[0]}")
+  ExitProcess(2)
+ mem.put(at,0,int(f))
+ give f
+
+# `file!name`, only from the folder of Windows.
+to function_of(name:text)->uint
+ v=name.split("!")
+ w=wide(v[0])
+ h=LoadLibraryExW(w,0,0x800)
+ mem.free(w)
+ q=buffer()
+ q.put_text(v[1])
+ q.add_byte(0)
+ f=GetProcAddress(h,q.p)
+ mem.free(q.p)
+ give f
+
+# Whether this processor can run the faster version: AVX2, FMA, MOVBE, F16C, BMI, LZCNT, and
+# whether Windows keeps the long registers.
+to is_modern()->int
+ w=mem.make(16)
+ mem.cpu(0,0,w)
+ ok=mem.get4(w,0)>=7
+ if ok
+  mem.cpu(1,0,w)
+  c=mem.get4(w,8)
+  ok=c&0x38401000==0x38401000
+ if ok
+  # What the registers of Windows hold.
+  mem.cpu(-1,0,w)
+  ok=mem.get4(w,0)&6==6
+ if ok
+  mem.cpu(7,0,w)
+  ok=mem.get4(w,4)&0x128==0x128
+ if ok
+  mem.cpu(0x80000001,0,w)
+  ok=mem.get4(w,8)&32!=0
+ mem.free(w)
+ give int(ok)
+
+# The functions of the library for all others, and its own types: nothing with a map or a list
+# works before.
+to find_own()
+ b=mem.image()
+ rt_types_read(b+uint(mem.get4(b,4)),2)
+ t=empty_memory(8*mem.get4(b,40)+8)
+ mem.call(b+uint(mem.get4(b,0)),uint(is_modern()),int(t),0)
+ share(S_OWN_TABLE,int(t))
+
+# Fills the table of an image: numbers are functions of the library, other names are looked for.
+to fill_table(b:uint,t:uint)
+ own=uint(shared_at(S_OWN_TABLE))
+ p=b+uint(mem.get4(b,12))
+ z=p+uint(mem.get4(b,16))
+ names:{text:int}={}
+ at=t
+ p+=uint(find_byte(p,int(z-p),10)+1)
+ repeat mem.get4(b,24)
+  n=find_byte(p,int(z-p),10)
+  if n<0:n=int(z-p)
+  c=mem.get1(p,0)
+  if c>=48 and c<=57
+   i=0
+   each k in 0..n:i=i*10+mem.get1(p+uint(k),0)-48
+   mem.put(at,0,mem.get(own+uint(8*i),0))
+  else
+   name=piece(p,n)
+   if name=="mem_slot" or name=="mem_place":mem.put(at,0,mem.get(mem.image()+names_table(mem.image()),name=="mem_slot"?0:8))
+   else if name.contains("!"):mem.put(at,0,int(function_of(name)))
+   else
+    if names.len==0:names=own_names()
+    i=names.get(name)??-1
+    if i<0
+     rt_mem_tell("damaged program: {name} is missing")
+     ExitProcess(2)
+    mem.put(at,0,mem.get(own+uint(8*i),0))
+  at+=8
+  p+=uint(n+1)
+
+# `name kinds` of all functions of the library, with tabs between them.
+to own_symbols()->text
+ b=mem.image()
+ p=b+uint(mem.get4(b,12))
+ give piece(p,find_byte(p,mem.get4(b,16),10))
+
+to own_names()->{text:int}
+ out:{text:int}={}
+ i=0
+ each s in own_symbols().split("\t")
+  out[s[..s.find(" ")??0]]=i
+  i+=1
+ give out
+
+# ---- types ----
+
+# The description of the types of a program: a line for each, with tabs, becomes bytes.
+to type_bytes(lines_:text)->Buffer
+ b=buffer()
+ b.add_word(0)
+ count=0
+ each l in lines_.lines
+  count+=1
+  v=l.split("\t")
+  tag=parse_int(v[0])??0
+  b.add_byte(tag)
+  match tag
+   5,6:b.add_word(parse_int(v[1])??0)
+   8
+    b.add_word(parse_int(v[1])??0)
+    b.add_word(parse_int(v[2])??0)
+   7
+    b.add_name(v[1])
+    b.add_word((v.len-2)/2)
+    b.add_types(v,2,(v.len-2)/2)
+   9
+    b.add_name(v[1])
+    at=b.n
+    b.add_word(0)
+    cases=0
+    i=2
+    while i<v.len
+     n=parse_int(v[i+1])??0
+     b.add_name(v[i])
+     b.add_word(n)
+     b.add_types(v,i+2,n)
+     i+=2+2*n
+     cases+=1
+    mem.put4(b.p+uint(at),0,cases)
+   11
+    b.add_word(v.len-1)
+    each i in 1..v.len:b.add_word(parse_int(v[i])??0)
+   else:continue
+ mem.put4(b.p,0,count)
+ give b
+
+to add_word(mut b:Buffer,n:int)
+ b.room(4)
+ mem.put4(b.p+uint(b.n),0,n)
+ b.n+=4
+to add_name(mut b:Buffer,t:text)
+ b.add_word(size_of(t))
+ b.put_text(t)
+to add_types(mut b:Buffer,v:[text],from_:int,n:int)
+ each i in 0..n
+  b.add_name(v[from_+2*i])
+  b.add_word(parse_int(v[from_+2*i+1])??0)
+
+# ---- running ----
+
+to call_program(f:uint)
+ mem.prepare()
+ mem.call(f,uint(is_modern()),0,0)
+ rt_thread_ends()
+ rt_program_ends()
+
+to program_thread(f:uint)->int
+ call_program(f)
+ give 0
+
+# On a thread of its own, with so much room for calls that only a mistake needs more.
+to on_own_thread(f:uint,x:uint)
+ h=CreateThread(0,ROOM_FOR_CALLS,f,x,0x10000,0)
+ if h==0
+  rt_mem_tell("cannot start a thread")
+  ExitProcess(1)
+ WaitForSingleObject(h,0xffffffff)
+ CloseHandle(h)
+
+to begin_counting()->flag
+ on=variable("KIN_LEAKS")!=none
+ if on
+  # What this thread has free would be used again without being counted.
+  rt_thread_ends()
+  mem.fill(mem.thread()+T_POOL,0,8*(SMALL+1))
+  share(S_COUNTING,1)
+ share(S_RUN,shared_at(S_RUN)+1)
+ give on
+
+to end_of_program(counting:flag)
+ rt_mem_restore()
+ rt_mem_flush()
+ if counting
+  n=shared_at(S_ALIVE)
+  share(S_COUNTING,0)
+  rt_mem_tell("live objects: {n}")
+ ExitProcess(0)
+
+# The words after the name of the program, as programs of C read them: a zero behind each.
+to words_given()->text
+ p=GetCommandLineW()
+ all=from_wide(p,wide_length(p))
+ a=mem.at(all)+16
+ z=a+uint(size_of(all))
+ # The name of the program has no `\"`.
+ quoted_=false
+ while a<z and (quoted_ or mem.get1(a,0)>32)
+  if mem.get1(a,0)==34:quoted_=not quoted_
+  a+=1
+ b=buffer()
+ while true
+  while a<z and mem.get1(a,0) is 32 or 9:a+=1
+  if a>=z:break
+  inside=false
+  while a<z
+   c=mem.get1(a,0)
+   if c==92
+    n=0
+    while a<z and mem.get1(a,0)==92
+     n+=1
+     a+=1
+    is_quote=a<z and mem.get1(a,0)==34
+    repeat is_quote?n/2:n:b.add_byte(92)
+    if is_quote and n&1==1
+     b.add_byte(34)
+     a+=1
+    continue
+   if c==34
+    # Two of them inside of quotes are one letter.
+    if inside and a+1<z and mem.get1(a,1)==34
+     b.add_byte(34)
+     a+=2
+     continue
+    inside=not inside
+    a+=1
+    continue
+   if (c is 32 or 9) and not inside:break
+   b.add_byte(c)
+   a+=1
+  b.add_byte(0)
+ give b.finish
+
+# Here a program begins that `kin build` made; its image is at `p`.
+to rt_begin(p:uint)
+ # One with a window has no console, but can write to the one it was started from.
+ AttachConsole(0xffffffff)
+ find_own()
+ rt_types_read(p+uint(mem.get4(p,4)),0)
+ n=p+uint(mem.get4(p,12))
+ rt_set_files(piece(n,find_byte(n,mem.get4(p,16),10)))
+ rt_set_args(words_given())
+ fill_table(p,p+names_table(p))
+ counting=begin_counting()
+ call_program(p+uint(mem.get4(p,0)))
+ end_of_program(counting)
+
+# ---- kin.exe ----
+
+# What its engine gives: where the compiler with the commands is and its size, the same for the
+# texts, the same for the library; then the step to Cranelift and the one to LLVM.
+const H_SEED=0
+const H_TEXTS=16
+const H_LIBRARY=32
+const H_CODE=48
+const H_OBJECT=56
+
+to from_host(i:int)->int:give mem.get(uint(shared_at(S_HOST)),i)
+
+# An image in memory that can run. From then on nothing can change its code.
+to load_image(from_:uint,n:int)->uint
+ table=names_table(from_)
+ b=VirtualAlloc(0,table+uint(8*mem.get4(from_,24)+8),0x3000,4)
+ if b==0:no_thread()
+ copy_bytes(b,from_,n)
+ fill_table(b,b+table)
+ VirtualProtect(b,table,0x20,mem.thread()+T_NUMBER)
+ give b
+
+to rt_begin_commands(host_:uint)
+ share(S_HOST,int(host_))
+ find_own()
+ b=load_image(uint(from_host(H_SEED)),from_host(H_SEED+8))
+ rt_types_read(b+uint(mem.get4(b,4)),1)
+ rt_set_args(words_given())
+ on_own_thread(dll.entry(commands_thread),b+uint(mem.get4(b,0)))
+ f=answered()
+ if f==0:end_of_program(false)
+ counting=begin_counting()
+ on_own_thread(dll.entry(program_thread),f)
+ end_of_program(counting)
+
+to commands_thread(f:uint)->int
+ mem.put(mem.thread(),T_HOST,1)
+ call_program(f)
+ give 0
+
+const SECTION="\u{1}"
+const FIELD="\u{2}"
+
+# The parts of a text by their names; fields of one that is there several times come together.
+to parts_named(all:[text],name:text)->[text]
+ out:[text]=[]
+ each p in all
+  if not p.starts_with(name):continue
+  v=p.split(FIELD)
+  if v[0]==name:each i in 1..v.len:out.push(v[i])
+ give out
+
+to one_part(all:[text],name:text)->text:give parts_named(all,name).first??""
+
+# The program that the commands want to run, ready to begin; 0 when there is none.
+to answered()->uint
+ p=uint(shared_at(S_ANSWER))
+ share(S_ANSWER,0)
+ if p==0:give 0
+ t:text=mem.take(p)
+ if t=="":give 0
+ all=t.split(SECTION)
+ if all.any(it==("stops") or it.starts_with("stops"+FIELD))
+  v=parts_named(all,"file")
+  b=buffer()
+  each x in v
+   b.put_text(x)
+   b.add_byte(0)
+  rt_debug_begin(b.finish,parts_named(all,"stops").join(" "))
+ if one_part(all,"quiet")=="1":on_thread(dll.entry(ends_when_quiet),0)
+ f=ready_code(all,"main")
+ words_=buffer()
+ each x in parts_named(all,"args")
+  words_.put_text(x)
+  words_.add_byte(0)
+ rt_set_args(words_.finish)
+ give f
+
+# The documentation ends when nobody has read for an hour. Counted in naps, so that a computer
+# that slept does not end it.
+to ends_when_quiet(x:uint)->int
+ quiet=0
+ while quiet<120
+  Sleep(30000)
+  quiet=rt_page_visited()!=0?0:quiet+1
+ ExitProcess(0)
+ give 0
+
+# Machine code of a program; `entry` is the function where it begins.
+to ready_code(all:[text],entry:text)->uint
+ rt_set_files(one_part(all,"names"))
+ rt_forget_consts()
+ b=type_bytes(one_part(all,"types"))
+ # It stays: an abandoned thread of the shell may still use it. Whole words are read behind it.
+ b.room(8)
+ rt_types_read(b.p,0)
+ code=one_part(all,"code")
+ names=own_symbols()
+ f=uint(call_host(H_CODE,[mem.at(code)+16,uint(size_of(code)),mem.at(names)+16,uint(size_of(names)),uint(shared_at(S_OWN_TABLE)),mem.at(entry)+16,uint(size_of(entry))]))
+ if f==0:commands_broke("the code cannot be read")
+ give f
+
+to call_host(i:int,v:[uint])->int
+ p=mem.make(8*v.len)
+ each k in 0..v.len:mem.put(p+uint(8*k),0,int(v[k]))
+ r=mem.dll(uint(from_host(i)),p,v.len)
+ mem.free(p)
+ give r
+
+to commands_broke(why:text)
+ keys_alone(false)
+ rt_mem_flush()
+ rt_mem_tell("kin stopped: {why}\nplease keep what you did, it shows a mistake in Kinetica")
+ ExitProcess(3)
+
+# An error, for those who run a part of a program: 0 the commands themselves, 1 the shell or a
+# test. Gives whether somebody listens.
+to rt_mem_broke(t:text,who:int)->int
+ if who==0
+  if mem.get(mem.thread(),T_HOST)!=0:commands_broke(t)
+  give 0
+ # One that was given up can still run; its errors are not those of the next one.
+ own=mem.get(mem.thread(),T_TRY)
+ if own!=0 and own!=shared_at(S_TRY):give 1
+ give int(end_try(uint(shared_at(S_TRY)),t))
+
+# One try: the event that ends it, then the error, or 0.
+to end_try(y:uint,why:text)->flag
+ if y==0:give false
+ p=mem.give(piece(mem.at(why)+16,size_of(why)))
+ mem.put(y,8,int(p))
+ SetEvent(uint(mem.get(y,0)))
+ give true
+
+to try_thread(y:uint)->int
+ mem.put(mem.thread(),T_TRY,int(y))
+ call_program(uint(mem.get(y,16)))
+ SetEvent(uint(mem.get(y,0)))
+ give 0
+
+# Runs a test or a line of the shell; an error in it ends only that part. "" when all is well.
+to try_part(t:text)->text
+ all=t.split(SECTION)
+ y=empty_memory(24)
+ mem.put(y,16,int(ready_code(all,one_part(all,"entry"))))
+ mem.put(y,0,int(CreateEventW(0,1,0,0)))
+ share(S_TRY,int(y))
+ share(S_RUN,shared_at(S_RUN)+1)
+ if not on_thread_of(dll.entry(try_thread),y,ROOM_FOR_CALLS):no_thread()
+ s=parse_int(one_part(all,"seconds"))
+ late=WaitForSingleObject(uint(mem.get(y,0)),s==none?0xffffffff:uint((s??0)*1000))!=0
+ rt_mem_flush()
+ if late:give "it did not end in {s??0} seconds"
+ p=uint(mem.get(y,8))
+ if p==0:give ""
+ give mem.take(p)
+
+# ctrl+c stops the running command, not the shell; its code ends at its next loop.
+to pressed_ctrl_c(kind_:uint)->int
+ if kind_&0xffffffff>1:give 0
+ share(S_STOPS,shared_at(S_STOPS)+1)
+ if shared_at(S_TRY)!=0
+  share(S_STOPPED,shared_at(S_RUN))
+  end_try(uint(shared_at(S_TRY)),"stopped")
+ give 1
+
+# ---- keys for the line of the shell ----
+
+to is_letter_key(k:text)->flag:give k.len==1
+
+# The name of the next key, or `=` and letters: a pasted text comes in one go. "" when none comes
+# in `ms`, `again` when the screen has another size now.
+to next_key(ms:int)->text
+ p=uint(shared_at(S_EARLY_KEY))
+ share(S_EARLY_KEY,0)
+ if p!=0:give mem.take(p)
+ k=one_key(ms)
+ if not is_letter_key(k):give k
+ b=buffer()
+ b.put_text("="+k)
+ while typed_waits(0)
+  k=one_key(0)
+  if k=="":continue
+  if not is_letter_key(k)
+   share(S_EARLY_KEY,int(mem.give(k)))
+   break
+  b.put_text(k)
+ give b.finish
+
+to one_key(ms:int)->text
+ p=mem.make(32)
+ half=0
+ k=""
+ end_=real_time()+num(ms)
+ while k=="" and typed_waits(max(0,int(end_-real_time())))
+  if ReadConsoleInputW(console_in(),p,1,p+24)==0 or mem.get4(p,24)==0:k="end of input"
+  else if mem.get2(p,0)==IS_SIZE:k="again"
+  else if mem.get2(p,0)==IS_KEY:k=key_name(p,mut half)
+ mem.free(p)
+ if k.len<2 or k is "again" or "end of input":give k
+ if k=="shift+tab":give "back tab"
+ if k=="ctrl+shift+c":give "ctrl+c"
+ if k.starts_with("alt+") and k.len==5:give k[4..]
+ last_=k.replace("shift+","").replace("alt+","")
+ if last_ is "enter" or "esc" or "tab" or "backspace" or "delete" or "home" or "end" or "left" or "right" or "up" or "down":give last_
+ if last_ is "ctrl+backspace" or "ctrl+left" or "ctrl+right" or last_.starts_with("ctrl+") and last_.len==6:give last_
+ if last_.starts_with("ctrl+"):give last_[5..]
+ give "other"
+
+# ---- what the commands ask ----
+
+# The text of a file from byte `from_` on, after the number of its last byte.
+to end_of_file(p_:text,from_:int)->text
+ b=buffer()
+ w=wide_path(p_)
+ h=CreateFileW(w,0x80000000,7,0,3,0x80,0)
+ mem.free(w)
+ if not no_handle(h)
+  got=mem.make(8)
+  SetFilePointerEx(h,from_,0,0)
+  while true
+   b.room(65536)
+   if ReadFile(h,b.p+uint(b.n),65536,got,0)==0:break
+   if mem.get4(got,0)==0:break
+   b.n+=mem.get4(got,0)
+  mem.free(got)
+  CloseHandle(h)
+ o="{from_+b.n}\n"+text_at(b.p,b.n)
+ mem.free(b.p)
+ give o
+
+# The texts that are a part of kin.exe: a line `sort name size` for each, an empty line, and then
+# one after the other. All of the sort `what`, or the only one with this name.
+to inside_texts(what:text,raw:flag)->text
+ p=uint(from_host(H_TEXTS))
+ n=find_double_end(p,from_host(H_TEXTS+8))
+ at=p+uint(n+2)
+ out:[text]=[]
+ each l in piece(p,n).split("\n")
+  v=l.split(" ")
+  k=parse_int(v[2])??0
+  if v[0]==what
+   if raw:give bytes_as_text(at,k)
+   out.push(v[1]+FIELD+piece(at,k))
+  at+=uint(k)
+ give out.join(SECTION)
+
+to find_double_end(p:uint,n:int)->int
+ i=0
+ while i+1<n and not (mem.get1(p+uint(i),0)==10 and mem.get1(p+uint(i),1)==10):i+=1
+ give i
+
+to bytes_as_text(p:uint,n:int)->text
+ o=raw_text(n)
+ copy_bytes(o+16,p,n)
+ give mem.take(o)
+
+to object_of(ir:text)->text
+ o=empty_memory(16)
+ bad=call_host(H_OBJECT,[mem.at(ir)+16,uint(size_of(ir)),o])
+ t=bytes_as_text(uint(mem.get(o,0)),mem.get(o,8))
+ mem.free(o)
+ # `ok` and the bytes, or why it did not work.
+ give bad!=0?t:"ok"+t
+
+to rt_host(what:text,t:text)->text
+ match what
+  "answer":share(S_ANSWER,int(mem.give(piece(mem.at(t)+16,size_of(t)))))
+  "own":give "1048576"
+  "symbols":give own_symbols().replace("\t","\n")
+  "version":give inside_texts("version",true)
+  "inside":give inside_texts(t,false)
+  "bytes":give t=="library"?bytes_as_text(uint(from_host(H_LIBRARY)),from_host(H_LIBRARY+8)):inside_texts(t,true)
+  "types"
+   b=type_bytes(t)
+   give b.finish
+  "object":give object_of(t)
+  "try":give try_part(t)
+  "stops":give "{shared_at(S_STOPS)}"
+  "keep"
+   lock(S_LEFT_LOCK)
+   p=uint(shared_at(S_LEFT))
+   share(S_LEFT,int(mem.give(piece(mem.at(t)+16,size_of(t)))))
+   unlock(S_LEFT_LOCK)
+   if p!=0:give mem.take(p)
+  "kept"
+   lock(S_LEFT_LOCK)
+   k=shared_text(S_LEFT)
+   unlock(S_LEFT_LOCK)
+   give k
+  # One line with its end; "" when there are no more.
+  "line":give rt_mem_typed_line()
+  "lines":give rt_typed_lines()
+  "input":give rt_typed_rest()
+  # `100` and the path of a file.
+  "tail"
+   i=t.find("\n")??0
+   give end_of_file(t[i+1..],parse_int(t[..i])??0)
+  # The address and the file for it: the number that the server answers, or an error.
+  "fetch"
+   i=t.find("\n")??t.len
+   give rt_web_fetch(t[..i],t[min(i+1,t.len)..])
+  "style":give rt_wrong_look(t)
+  "motion":give rt_motion_wrong(t)
+  "solid":give rt_wrong_solid(t)
+  "part":give rt_wrong_name(t)
+  "color":give rt_wrong_color(t)
+  "colors":give rt_color_names()
+  "path":give rt_path_wrong(t)
+  "pattern":give rt_pattern_error(t)
+  "flush":rt_mem_flush()
+  # Text without a new line after it.
+  "write"
+   rt_mem_flush()
+   tell_out(t)
+  "error"
+   rt_mem_flush()
+   rt_mem_tell(t)
+  "raw":give keys_alone(t=="on")?"":"no console"
+  "key":give next_key(parse_int(t)??0)
+  "width"
+   w=80
+   h=0
+   top=0
+   console_facts(mut w,mut h,mut top)
+   give "{w}"
+  "ctrl"
+   # Whoever started us may have turned ctrl+c off, and our commands would inherit that.
+   SetConsoleCtrlHandler(0,0)
+   SetConsoleCtrlHandler(dll.entry(pressed_ctrl_c),int(t=="on"))
+  else:give ""
+ give ""
+
+# ---- mathematics, from the library of C in Windows ----
+
+to c_sin(x:num)->num from "ucrtbase.dll sin"
+to rt_sin(x:num)->num:give c_sin(x)
+to c_cos(x:num)->num from "ucrtbase.dll cos"
+to rt_cos(x:num)->num:give c_cos(x)
+to c_tan(x:num)->num from "ucrtbase.dll tan"
+to rt_tan(x:num)->num:give c_tan(x)
+to c_atan2(x:num,y:num)->num from "ucrtbase.dll atan2"
+to rt_atan2(x:num,y:num)->num:give c_atan2(x,y)
+to c_exp(x:num)->num from "ucrtbase.dll exp"
+to rt_exp(x:num)->num:give c_exp(x)
+to c_log(x:num)->num from "ucrtbase.dll log"
+to rt_log(x:num)->num:give c_log(x)
+to c_pow(x:num,y:num)->num from "ucrtbase.dll pow"
+to rt_pow(x:num,y:num)->num:give c_pow(x,y)
+to c_fmod(x:num,y:num)->num from "ucrtbase.dll fmod"
+to rt_fmod(x:num,y:num)->num:give c_fmod(x,y)
+# One instruction, or a few, that the code generator writes here.
+to rt_round(x:num)->num:give round(x)
+to rt_ceil(x:num)->num:give ceil(x)

@@ -21,14 +21,17 @@ A compiler that is written in its own language needs a compiled copy of itself. 
 cargo build --release
 target/release/kin.exe parts seed compiler/seed.kin compiler/kin.seed
 cargo build --release
-cargo test -p kin
+target/release/kin.exe run tests/all.kin
 ```
 
 If the change alters the code that programs get, make the seed twice: the second one is made by the new compiler. If a new seed does not work, `git checkout compiler/kin.seed` brings the last good one back.
 
 ## What is still in Rust
 
-- Cranelift, which makes machine code for `kin run`, and the way to LLVM (which is C++) for `kin build`.
-- The linker, and the library that programs run on.
+Only what touches the two code generators, about 550 lines in `crates/kin`:
+
+- `jit.rs` gives register code to Cranelift, which makes machine code for `kin run`.
+- `llvm.rs` gives text to LLVM (which is C++), which makes an object file for `kin build`.
+- `main.rs` puts the library into memory and begins it. The rest, also the linker (`commands/image.kin`) and the start of programs (`library/start.kin`), is written in Kinetica. A program from `kin build` has nothing of Rust in it.
 
 The first compiler was written in Rust. It made the first seed and was removed when the one here had taken over all of its work; both had made this compiler byte for byte the same.

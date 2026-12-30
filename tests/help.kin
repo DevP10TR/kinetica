@@ -1,0 +1,219 @@
+# For the tests in this folder: folders of their own, programs with an input, raw connections.
+
+thing Job(handle:uint,id:int,name:text)
+thing Ran(out:text,err:text,code:int)
+
+to no_variable(name:text,no:uint)->flag from "kernel32.dll SetEnvironmentVariableW"
+to open_file(name:text,access:int,share_:int,about:uint,how:int,flags:int,no:uint)->uint from "kernel32.dll CreateFileW"
+to new_program(no:uint,line:text,a:uint,b:uint,keep:int,how:int,c:uint,dir:text,about:uint,made:uint)->flag from "kernel32.dll CreateProcessW"
+to close_handle(h:uint)->flag from "kernel32.dll CloseHandle"
+to wait_for(h:uint,ms:int)->int from "kernel32.dll WaitForSingleObject"
+to exit_code_of(h:uint,at:uint)->flag from "kernel32.dll GetExitCodeProcess"
+to end_program(h:uint,code:int)->flag from "kernel32.dll TerminateProcess"
+to WSAStartup(version:int,into:uint)->int from "ws2_32.dll"
+to new_socket(family:int,kind_:int,protocol:int)->uint from "ws2_32.dll socket"
+to socket_connect(s:uint,at:uint,size:int)->int from "ws2_32.dll connect"
+to socket_bind(s:uint,at:uint,size:int)->int from "ws2_32.dll bind"
+to socket_name(s:uint,at:uint,size:uint)->int from "ws2_32.dll getsockname"
+to socket_option(s:uint,level:int,name:int,at:uint,size:int)->int from "ws2_32.dll setsockopt"
+to socket_send(s:uint,t:text,size:int,how:int)->int from "ws2_32.dll send"
+to socket_recv(s:uint,at:uint,size:int,how:int)->int from "ws2_32.dll recv"
+to socket_close(s:uint)->int from "ws2_32.dll closesocket"
+
+to root_dir()->text:give current_dir()
+
+to must_have(path:text)->text:give (read_file(path)??"there is no {path}").replace("\r","")
+
+to scratch(name:text)->text
+ d=join_path(env("TEMP")??".","kin-test-{hash.secret(6)}-{name}")
+ make_dir(d)
+ give d
+
+# Windows may hold a file for a moment after its program has ended.
+to gone(d:text)
+ if not d.contains("kin-test-"):give
+ each i in 0..60
+  process.run("rmdir /s /q \"{d}\"")
+  if not file_exists(d):give
+  sleep(50)
+
+# As Windows wants a line: `"` with a `\` before it, and quotes around what has a space.
+to in_quotes(a:text)->text
+ if a!="" and not a.contains(" ") and not a.contains("\"") and not a.contains("\n") and not a.contains("\t"):give a
+ out=""
+ back=0
+ each c in a.chars
+  if c=="\"":out+="\\".repeat(back+1)
+  back=c=="\\"?back+1:0
+  out+=c
+ give "\"{out}{"\\".repeat(back)}\""
+
+# Begins a program in a folder. `with` are variables such as `KIN_LEAKS=1`; `KIN_LEAKS=` takes one
+# away. What it writes goes into files, so output and errors stay apart.
+to begin(dir:text,program:text,args_:[text],input:text,with:[text])->Job
+ name=join_path(env("TEMP")??".","kin-test-{hash.secret(8)}")
+ write_file(name+".in",input)
+ before:{text:text}={}
+ each w in with
+  k=w[..w.find("=")??0]
+  if let old=env(k):before[k]=old
+  if w.ends_with("="):no_variable(k,0)
+  else:set_env(k,w[k.len+1..])
+ shared_=dll.memory(24)
+ dll.write(shared_,4,24)
+ dll.write(shared_+16,4,1)
+ # Read or write, open or make; the others may read and delete it at the same time.
+ ends=[open_file(name+".in",0x80000000,7,shared_,3,128,0),open_file(name+".out",0x40000000,7,shared_,2,128,0),open_file(name+".err",0x40000000,7,shared_,2,128,0)]
+ about=dll.memory(104)
+ dll.write(about,4,104)
+ dll.write(about+60,4,0x100)
+ each i in 0..3:dll.write(about+80+uint(8*i),8,int(ends[i]))
+ made=dll.memory(24)
+ line="{in_quotes(program)} {args_.map(in_quotes).join(" ")}"
+ # Without a window of its own.
+ ok=new_program(0,line,0,0,1,0x08000000,0,dir,about,made)
+ each e in ends:close_handle(e)
+ each w in with
+  k=w[..w.find("=")??0]
+  if let old=before.get(k):set_env(k,old)
+  else:no_variable(k,0)
+ if not ok:write_file(name+".err","cannot start {line}: {dll.error()}")
+ else:close_handle(uint(dll.read(made+8,8)))
+ j=Job(handle:ok?uint(dll.read(made,8)):0,id:dll.read(made+16,4),name:name)
+ dll.free(shared_)
+ dll.free(about)
+ dll.free(made)
+ give j
+
+# What a program wrote, at its end.
+to done(j:Job)->Ran
+ code=-1
+ if j.handle!=0
+  wait_for(j.handle,0x7fffffff)
+  at=dll.memory(4)
+  exit_code_of(j.handle,at)
+  code=dll.read(at,4)
+  dll.free(at)
+  close_handle(j.handle)
+ r=Ran(out:must_have(j.name+".out"),err:must_have(j.name+".err"),code:code)
+ each e in [".in",".out",".err"]:delete_file(j.name+e)
+ give r
+
+to stopped(j:Job)
+ end_program(j.handle,1)
+ done(j)
+
+to all_of(r:Ran)->text:give r.out+r.err
+
+to run_in(dir:text,args_:[text])->Ran:give done(begin(dir,program_path(),args_,"",[]))
+to run_with(dir:text,args_:[text],with:[text])->Ran:give done(begin(dir,program_path(),args_,"",with))
+
+const USUAL=["KIN_LEAKS=1","KIN_SCREEN=40x10 wait200"]
+# In the folder of the project, and it tells what was not freed.
+to kin(args_:[text],input:text)->Ran:give done(begin(root_dir(),program_path(),args_,input,USUAL))
+
+# "" when all parts are there; else what is missing, and in what.
+to lacks(t:text,parts:[text])->text
+ each p in parts:if not t.contains(p):give "`{p}` is not in\n{t}"
+ give ""
+
+# "" when it failed and told this.
+to refuses(r:Ran,parts:[text])->text:give r.code==0?"it did not fail":lacks(all_of(r),parts)
+
+to put(dir:text,name:text,t:text):write_file(join_path(dir,name),t)
+
+to files_in(dir:text,end_:text)->[text]
+ out:[text]=[]
+ each e in list_dir(dir)??[]:if not e.is_dir and e.name.ends_with(end_):out.push(join_path(dir,e.name))
+ give out
+
+# ---- connections ----
+to place(port:int)->uint
+ at=dll.memory(16)
+ dll.write(at,1,2)
+ dll.write(at+2,1,port/256)
+ dll.write(at+3,1,port%256)
+ dll.write(at+4,1,127)
+ dll.write(at+7,1,1)
+ give at
+
+to free_port()->int
+ more=dll.memory(512)
+ WSAStartup(514,more)
+ s=new_socket(2,1,6)
+ at=dll.memory(16)
+ dll.write(at,1,2)
+ dll.write(at+4,1,127)
+ dll.write(at+7,1,1)
+ socket_bind(s,at,16)
+ dll.write(more,4,16)
+ socket_name(s,at,more)
+ port=(dll.read(at+2,1)&255)*256+(dll.read(at+3,1)&255)
+ socket_close(s)
+ dll.free(at)
+ dll.free(more)
+ give port
+
+# Waits until the server is there; 0 if it never is.
+to connected(port:int)->uint
+ more=dll.memory(512)
+ WSAStartup(514,more)
+ dll.write(more,4,5000)
+ at=place(port)
+ t=clock()
+ while clock()-t<20000
+  s=new_socket(2,1,6)
+  if socket_connect(s,at,16)==0
+   socket_option(s,0xffff,0x1006,more,4)
+   give s
+  socket_close(s)
+  sleep(25)
+ give 0
+
+to send_to(s:uint,t:text):socket_send(s,t,t.bytes.len,0)
+
+# Some more letters, or "" at the end.
+to some_from(s:uint)->text
+ at=dll.memory(4097)
+ n=socket_recv(s,at,4096,0)
+ t=n>0 and n<=4096?dll.read_text(at,false):""
+ dll.free(at)
+ give t
+
+to all_from(s:uint)->text
+ out=""
+ while true
+  t=some_from(s)
+  if t=="":break
+  out+=t
+ socket_close(s)
+ give out
+
+to answer_of(port:int,ask_:text)->text
+ s=connected(port)
+ if s==0:give "no server"
+ send_to(s,ask_)
+ give all_from(s)
+
+thing Answer(status:int,head:text,body:text)
+# One answer; what comes after it stays in `rest`. `with_body` is false for HEAD.
+to one_answer(s:uint,mut rest:text,with_body:flag)->Answer
+ while not rest.contains("\r\n\r\n")
+  t=some_from(s)
+  if t=="":give Answer(status:0,head:"closed before the head",body:"")
+  rest+=t
+ at=rest.find("\r\n\r\n")??0
+ lines_=rest[..at].split("\r\n")
+ rest=rest[at+4..]
+ head=lines_[1..].map(it.lower).join("\n")
+ size=0
+ each l in lines_[1..]:if l.lower.starts_with("content-length: "):size=parse_int(l[16..].trim)??0
+ body=""
+ if with_body
+  while rest.bytes.len<size
+   t=some_from(s)
+   if t=="":give Answer(status:0,head:"closed before the body",body:rest)
+   rest+=t
+  body=rest[..size]
+  rest=rest[size..]
+ give Answer(status:parse_int(lines_[0].split(" ")[1])??0,head:head,body:body)

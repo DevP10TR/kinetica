@@ -1,12 +1,24 @@
 //! LLVM text, which the compiler in Kinetica writes -> optimized object code.
 
+/// Gives the object file, or why there is none; then the result is 1. It stays in memory.
+pub extern "C" fn object(p: *const u8, n: usize, out: *mut usize) -> i64 {
+    let r = make(unsafe { crate::text(p, n) });
+    let bad = r.is_err() as i64;
+    let b = r.unwrap_or_else(|e| e.into_bytes()).leak();
+    unsafe {
+        out.write(b.as_ptr() as usize);
+        out.add(1).write(b.len());
+    }
+    bad
+}
+
 #[cfg(not(llvm))]
-pub fn object(_: &str) -> Result<Vec<u8>, String> {
+fn make(_: &str) -> Result<Vec<u8>, String> {
     Err("this kin was built without LLVM, so it can only `run`".into())
 }
 
 #[cfg(llvm)]
-pub fn object(ir: &str) -> Result<Vec<u8>, String> {
+fn make(ir: &str) -> Result<Vec<u8>, String> {
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::ptr::null_mut;
     type V = *mut c_void;
@@ -15,6 +27,7 @@ pub fn object(ir: &str) -> Result<Vec<u8>, String> {
         fn LLVMInitializeX86Target();
         fn LLVMInitializeX86TargetMC();
         fn LLVMInitializeX86AsmPrinter();
+        fn LLVMInitializeX86AsmParser();
         fn LLVMContextCreate() -> V;
         fn LLVMCreateMemoryBufferWithMemoryRangeCopy(p: *const c_char, n: usize, name: *const c_char) -> V;
         fn LLVMParseIRInContext(c: V, b: V, m: *mut V, e: *mut *mut c_char) -> c_int;
@@ -33,6 +46,7 @@ pub fn object(ir: &str) -> Result<Vec<u8>, String> {
         LLVMInitializeX86Target();
         LLVMInitializeX86TargetMC();
         LLVMInitializeX86AsmPrinter();
+        LLVMInitializeX86AsmParser();
         let mut err = null_mut();
         let src = CString::new(ir).unwrap();
         let buf = LLVMCreateMemoryBufferWithMemoryRangeCopy(src.as_ptr(), ir.len(), c"kin".as_ptr());

@@ -1,0 +1,491 @@
+# The shell, the commands and the debugger: `kin test tests/shell.kin`.
+use help
+
+test "the shell keeps state and survives errors"
+ r=kin([],r"""
+   x = 2
+   to twice(n: int) -> int
+       give n * 2
+
+   twice(x) + 1
+   xs = [1, 2]
+   xs.push(x)
+   xs
+   xs[9]
+   y = xs[7]
+   y
+   x = "now text"
+   x
+   to twice(n: int) -> int
+       give n * 20
+
+   twice(2)
+   each i in 0..2
+       say(i)
+
+   1 / 0
+   "still here"
+   """+"\n")
+ expect r.code==0
+ expect r.out.lines.filter(not it.starts_with("live objects")).join("\n")+"\n"==r"""
+   5
+   [1, 2, 2]
+   R03 shell:1:1 index 9 is outside a list of length 3
+   R03 shell:1:5 index 7 is outside a list of length 3
+   no command `y`; `help` shows them all
+   "now text"
+   40
+   0
+   1
+   R02 shell:1:1 division by zero
+   "still here"
+   """+"\n"
+
+test "the hook is silent when fine"
+ d=scratch("hook")
+ each code in [0,2]
+  put(d,"a.kin",code==0?"start\n    say(1)\n":"start\n    say(z)\n")
+  f=join_path(d,"a.kin").replace("\\","\\\\")
+  r=done(begin(d,program_path(),["hook"],"\{\"tool_input\":\{\"file_path\":\"{f}\"\}\}",[]))
+  expect r.code==code
+  expect (r.err=="")==(code==0)
+ gone(d)
+
+# Commands of the system and of `kin` work between lines of code.
+test "the shell runs commands"
+ d=scratch("commands")
+ make_dir(join_path(d,"a b"))
+ put(d,"hi.kin","start\n    say(\"file\", args())\n")
+ put(d,"act.bat","@set FROMBAT=yes\r\n")
+ # This is what `kin do` allows for agents.
+ r=done(begin(d,program_path(),[],r"""
+   x = 2
+   hi.kin a "b c"
+   run hi.kin
+   cd a b
+   cd
+   cd ..
+   echo one|findstr o
+   set QQ=5
+   echo %QQ%
+   act
+   echo %FROMBAT%
+   $env:ZZ = "zz"
+   echo %ZZ%
+   x + 2
+   nosuch --x
+   cd nowhere
+   check hi.kin
+   add new
+   copy hi.kin new
+   go new
+   run hi.kin
+   show hi.kin | findstr say
+   copy hi.kin
+   show
+   up
+   cd
+   add new
+   go back
+   up
+   show nothing
+   scan = 7
+   scan
+   $v = 41
+   function twice($x) {
+     $x * 2
+   }
+   $v + 1
+   twice 21
+   $env:QQ
+   Set-Location new; $env:NEW = 8
+   cd
+   echo %NEW%
+   """+"\n",["KIN_ALL=1"]))
+ out=r.out.lines.map(it.trim_end)
+ want=["file [\"a\", \"b c\"]","file []","DIR","one","5","yes","zz","4","no command `nosuch`","no folder `nowhere`","OK","new\\hi.kin","file []","    say(","hi 2.kin","hi 2.kin 30","hi.kin 30","BACK","`new` already","there is no file or folder `nothing`","7","42","42","5","NEW","8"]
+ expect "{out.len} {r.err}"=="{want.len} "
+ each i in 0..want.len
+  o=out[i]
+  w=want[i]
+  ok=o.starts_with(w)
+  if w=="DIR":ok=o.ends_with("a b")
+  if w=="NEW":ok=o.ends_with("new")
+  if w=="BACK":ok=not o.ends_with("new") and o.contains(":")
+  expect (ok?w:o)==w
+ gone(d)
+
+# The shell of a person has commands of its own, and only the programs that were added.
+test "our shell is its own"
+ d=scratch("ownshell")
+ make_dir(join_path(d,"src"))
+ put(d,"a.txt","one kin\ntwo\nthree kin\n")
+ put(d,"hello.bat","@echo hello %1\r\n")
+ r=done(begin(d,program_path(),[],r"""
+   dir
+   ipconfig
+   Get-Date
+   git status
+   nosuchthing a
+   cd src
+   move a.txt src
+   name src\a.txt b.txt
+   find KIN
+   files b.t
+   show src\b.txt | find two
+   find kin src > c.txt
+   find three c.txt
+   set QQ = 5
+   set QQ
+   link hi = hello.bat
+   hi Ann
+   hi Ann | find hello
+   bg hi Bob
+   wait
+   bg npm start
+   link dir = x y z
+   end nosuchprogram
+   x = 2
+   x + 1
+   size = 4
+   size + x
+   size src
+   """+"\n",["KIN_LINKS="+join_path(d,"links.txt"),"KIN_ALL="]))
+ out=r.out.lines.map(it.trim_end)
+ bad:[text]=[]
+ each w in ["no command `dir`; here it is `show`","no command `ipconfig`; here it is `net`","no command `Get-Date`","no command `nosuchthing`","no command `cd`; here it is `go FOLDER`","src\\a.txt","src\\b.txt","src\\b.txt:1: one kin","src\\b.txt:3: three kin","two","c.txt:2: src\\b.txt:3: three kin","5","hello Ann","no program `nosuchprogram` is running","3","6"]
+  if not out.any(it.starts_with(w)):bad.push(w)
+ expect bad==[]
+ expect out.filter(it=="hello Ann").len==2
+ expect lacks(r.out,["hello Bob"])==""
+ expect r.err==""
+ gone(d)
+
+# `kin do` runs any command, keeps the exit code, and goes on in the background when it takes long.
+test "agents run commands"
+ d=scratch("agents")
+ # Jobs are kept in the temporary folder.
+ with=["TEMP="+d,"TMP="+d]
+ expect run_with(d,["do","2 + 2"],with)==Ran(out:"4\n",err:"",code:0)
+ expect run_with(d,["do","echo hi| findstr h"],with)==Ran(out:"hi\n",err:"",code:0)
+ expect run_with(d,["do","exit 7"],with)==Ran(out:"exit 7\n",err:"",code:7)
+ expect run_with(d,["do","shwo"],with)==Ran(out:"no command `shwo`; did you mean `show`?\nexit 127\n",err:"",code:127)
+ expect run_with(d,["do","add new\ngo new\nadd in\nshow"],with)==Ran(out:"in\\\n",err:"",code:0)
+ r=run_with(d,["do","each i in 0..500\n    say(i)"],with)
+ expect r.code==0 and r.out.lines.len==61 and r.out.ends_with("499\n")
+ o=run_with(d,["out","1","49"],with).out
+ expect o.starts_with("50: 49\n") and o.lines.len==15
+ t=clock()
+ r=run_with(d,["do","-t","0","ping","-n","60","127.0.0.1"],with)
+ expect r.code==0
+ expect lacks(r.out,["still running as bg 2"])==""
+ expect lacks(run_with(d,["jobs"],with).out,["2 running  ping -n 60"])==""
+ expect run_with(d,["stop"],with)==Ran(out:"",err:"",code:0)
+ expect lacks(run_with(d,["bg"],with).out,["2 stopped"])==""
+ expect clock()-t<30000
+ expect run_with(d,["stop","2"],with)==Ran(out:"bg 2 has ended already\n",err:"",code:1)
+ expect run_with(d,["out","9"],with)==Ran(out:"there is no bg 9\n",err:"",code:1)
+ gone(d)
+
+test "opened programs keep their window"
+ d=scratch("open")
+ make_dir(join_path(d,"a b"))
+ put(d,"a b/start.kin","start\n    $ cd > here.txt\n    say \"ready\"\n    $ exit /b 4\n")
+ r=run_in(d,["open","a b/start.kin"])
+ expect lacks(r.out,["ready","Stopped by an error. Enter closes this window."])==""
+ expect lacks(r.err,[":4:5 exit 4"])==""
+ expect file_exists(join_path(d,"a b/here.txt"))
+ gone(d)
+
+# Work goes on while the program does something else, and `bg.stop` ends it.
+test "work runs in the background"
+ d=scratch("bg")
+ make_dir(join_path(d,"sub"))
+ put(d,"sub/x.txt","one\nneedle here\n")
+ put(d,"a.kin",r"""
+   start
+       t = clock()
+       ids = [1, 2, 3, 4, 5].map(to(i) bg.run("cmd /c echo a{i} & ping -n 2 127.0.0.1 >nul & echo b{i}"))
+       slow = bg.run("ping -n 60 127.0.0.1")
+       say clock() - t < 1000.0
+       text = ""
+       while ids.any(to(i) bg.running(i))
+           each i in ids
+               text += bg.read(i)
+           sleep(5)
+       say text.lines().len(), ids.all(to(i) bg.code(i) == 0)
+       bg.stop(slow)
+       f = bg.find("sub", "NEEDLE")
+       text = ""
+       while bg.running(f)
+           text += bg.read(f)
+           sleep(1)
+       say text.trim().split("\t")
+       say diff("a\nb\nc", "a\nx\nc"), clock() - t < 20000.0
+   """+"\n")
+ expect all_of(run_in(d,["run","a.kin"])).trim==r"""
+   true
+   10 true
+   ["sub\\x.txt", "2", "1", "needle here"]
+   ["  a", "- b", "+ x", "  c"] true
+   """
+ gone(d)
+
+# `--port 80` for programs, and commands of one's own.
+test "programs have options and links"
+ d=scratch("cli")
+ put(d,"a.kin",r"""
+   start
+       cli.about("Shows a folder")
+       port = cli.option("port p", "8787", "port of the page")
+       web = cli.on("web", "open the browser")
+       say port, web, cli.rest()
+   """+"\n")
+ r=run_in(d,["run","a.kin","-p","80","x","--web"])
+ expect r.code==0
+ expect lacks(all_of(r),["80 true [\"x\"]"])==""
+ expect refuses(run_in(d,["run","a.kin","--prt","80"]),["--port"])==""
+ expect lacks(all_of(run_in(d,["run","a.kin","--help"])),["Shows a folder","open the browser"])==""
+ links=join_path(d,"links.txt")
+ r=done(begin(d,program_path(),[],"link my app = a.kin\nadd sub\ngo sub\nmy app -p 7 y\nunlink my app\n",["KIN_LINKS="+links]))
+ expect lacks(r.out,["7 false [\"y\"]"])==""
+ expect not (read_file(links)??"").contains("my app")
+ gone(d)
+
+test "packages come and go"
+ d=scratch("packages")
+ app=join_path(d,"app")
+ make_dir(join_path(d,"shapes"))
+ make_dir(app)
+ put(d,"shapes/shapes.kin","to area(w: int, h: int) -> int\n    give w * h\n")
+ put(app,"main.kin","use shapes\nstart\n    say area(2, 3)\n")
+ with=["KIN_LEAKS=1"]
+ expect all_of(run_with(app,["add","../shapes"],with))=="shapes added; write `use shapes`\n"
+ expect all_of(run_with(app,["run","main.kin"],with))=="6\nlive objects: 0\n"
+ process.run("rmdir /s /q \"{app}\\packages\"")
+ expect all_of(run_with(app,["add"],with))=="shapes added\n"
+ expect all_of(run_with(app,["remove","shapes"],with))=="shapes removed\n"
+ expect all_of(run_with(app,["check","main.kin"],with)).starts_with("E124 ")
+ # The same files or none.
+ expect run_in(app,["add","../shapes"]).code==0
+ put(app,"packages/shapes/shapes.kin","to area(w: int, h: int) -> int\n    give 0\n")
+ expect lacks(all_of(run_in(app,["add"])),["was changed here"])==""
+ put(d,"shapes/shapes.kin","to area(w: int, h: int) -> int\n    give 1\n")
+ process.run("rmdir /s /q \"{app}\\packages\\shapes\"")
+ expect run_in(app,["add"]).code!=0 and not file_exists(join_path(app,"packages/shapes"))
+ # A list of somebody else cannot name a place outside.
+ put(app,"packages.txt","../../shapes\t../shapes\t\t\n")
+ expect rename_file(join_path(d,"shapes"),join_path(d,"shape"))
+ expect run_in(app,["add"]).code!=0
+ # A folder that is no package leaves nothing behind.
+ make_dir(join_path(d,"empty"))
+ expect run_in(app,["add","../empty"]).code!=0
+ left=list_dir(join_path(app,"packages"))
+ expect left!=none and (left??[]).empty
+ # It can neither remove something outside, nor run a command.
+ put(app,"packages.txt","..\\..\\empty\t../empty\t\t\nev\thttps://x\"&echo.>hacked&\"\t\t\n")
+ expect run_in(app,["remove","..\\..\\empty"]).code==0 and file_exists(join_path(d,"empty"))
+ expect run_in(app,["add"]).code!=0 and not file_exists(join_path(app,"hacked"))
+ gone(d)
+
+test "expenses are kept in a database"
+ d=scratch("expenses")
+ f=join_path(root_dir(),"examples\\expenses.kin")
+ with=["KIN_LEAKS=1"]
+ expect run_with(d,["run",f,"add","12.50","food","bread; 'milk'"],with).out.starts_with("added as 1\n")
+ expect run_with(d,["run",f,"add","7,5","books"],with).out.starts_with("added as 2\n")
+ expect lacks(run_with(d,["run",f,"list"],with).out,["bread; 'milk'","2 expenses, together 20.00"])==""
+ expect lacks(run_with(d,["run",f,"report"],with).out,["a usual expense: 10.00"])==""
+ expect all_of(run_with(d,["run",f,"remove","9"],with)).starts_with("there is no expense 9")
+ expect run_with(d,["run",f,"remove","1"],with).out.starts_with("removed")
+ expect run_with(d,["run",f,"save","x.csv"],with).out.starts_with("saved 1")
+ gone(d)
+
+# `kin into` puts the language into a folder, keeps what is there, and can be repeated.
+test "a project has its own Kinetica"
+ d=scratch("into")
+ put(d,"AGENTS.md","# Mine\r\nKeep this.\r\n")
+ put(d,"a.kin","start: say \"here\"\n")
+ r=run_in(d,["into"])
+ expect r.code==0 and r.out.starts_with("Added AGENTS.md and .kin to ") and r.out.ends_with("\nNext: kin code\n")
+ first=read_file(join_path(d,"AGENTS.md"))??""
+ expect first.starts_with("# Mine\nKeep this.\n\n<!-- kinetica")
+ expect lacks(first,[".kin/kin.exe","Work loop"])==""
+ # Its own copy works, and does the same again.
+ own=join_path(d,".kin\\kin.exe")
+ expect done(begin(d,own,["run","a.kin"],"",[])).out.trim=="here"
+ # The first versions put the logo on the folder; now it is an ordinary one.
+ put(d,".kin/desktop.ini","[.ShellClassInfo]\r\nIconResource=kin.exe,0\r\n")
+ expect done(begin(d,own,["into"],"",[])).code==0
+ expect not file_exists(join_path(d,".kin/desktop.ini"))
+ expect (read_file(join_path(d,"AGENTS.md"))??"")==first
+ expect (list_dir(d)??[]).len==3
+ # A folder that does not exist yet, and folders that are no projects.
+ expect run_in(d,["into","new/app"]).code==0 and file_exists(join_path(d,"new/app/.kin/kin.exe"))
+ each no in ["C:\\","C:\\Windows\\kin-test"]:expect refuses(run_in(d,["into",no]),["not a folder for a project"])==""
+ gone(d)
+
+# Into a folder and a key of the test; nothing of the real Windows changes.
+test "installing can be undone"
+ d=scratch("install")
+ with=["KIN_INSTALL_TEST="+d]
+ name=d.split("\\").last??""
+ base="HKCU\\Software\\KineticaTest\\"+name
+ classes=base+"\\Software\\Classes\\"
+ old="%SystemRoot%\\x;C:\\tools"
+ # A % that the system does not change.
+ put(d,"old.bat","@reg add \"{base}\\Environment\" /v Path /t REG_EXPAND_SZ /d \"{old.replace("%","%%")}\" /f\r\n")
+ process.run("\"{d}\\old.bat\"")
+ expect process.code()==0
+ expect run_with(d,["install"],with).code==0
+ # The first versions opened code in the editor with a double click.
+ process.run("reg add \"{classes}Kinetica.File\\shell\\open\\command\" /ve /d old /f")
+ expect process.code()==0
+ expect run_with(d,["install"],with).code==0
+ expect process.run("reg query \"{classes}Kinetica.File\\shell\" /ve 2>nul")==""
+ expect lacks(process.run("reg query \"{classes}Kinetica.Script\\shell\\open\\command\" /ve"),["open"])==""
+ expect file_exists(join_path(d,"Kinetica/kin.exe")) and file_exists(join_path(d,"Kinetica/terminal.exe"))
+ expect lacks(process.run("reg query \"{classes}Kinetica.File\\DefaultIcon\" /ve"),["kin.exe\",0"])==""
+ expect lacks(process.run("reg query \"{classes}Kinetica.Script\\DefaultIcon\" /ve"),["kin.exe\",1"])==""
+ path=process.run("reg query \"{base}\\Environment\" /v Path")
+ expect lacks(path,[old+";","REG_EXPAND_SZ"])==""
+ expect path.count("Kinetica")==1+base.count("Kinetica")
+ expect run_with(d,["install","off"],with).code==0
+ expect not file_exists(join_path(d,"Kinetica"))
+ expect not process.run("reg query \"{classes}.kin\" /ve 2>nul").contains("Kinetica.File")
+ expect process.run("reg query \"{base}\\Environment\" /v Path").trim_end.ends_with(old)
+ process.run("reg delete \"{base}\" /f")
+ gone(d)
+
+# From a server of the test: a damaged file changes nothing, a good one can be taken back.
+test "an update is checked and can be undone"
+ d=scratch("update")
+ put(d,"new.kin","start:say \"kin 9.9.9\"\n")
+ expect run_in(d,["build","new.kin"]).code==0
+ good=process.run("certutil -hashfile \"{d}\\new.exe\" SHA256").lines[1].trim
+ port=free_port()
+ zeros="0".repeat(64)
+ put(d,"bad.txt","{zeros}  kin.exe\n")
+ put(d,"good.txt","{zeros}  x.zip\n{good}  kin.exe\n")
+ put(d,"server.kin",r"""
+  start
+   if not web.open(PORT):exit(1)
+   while web.next()
+    p=web.path()
+    if p=="/bad/list" or p=="/good/list":web.send_json("[\{\"tag_name\":\"v0.0.9\"\},\{\"tag_name\":\"v9.9.9\"\}]")
+    else if p=="/old/list":web.send_json("[\{\"tag_name\":\"v0.0.9\"\}]")
+    else if p=="/bad/v9.9.9/SHA256SUMS.txt":web.send_file("bad.txt")
+    else if p=="/good/v9.9.9/SHA256SUMS.txt":web.send_file("good.txt")
+    else if p.ends_with("/v9.9.9/kin.exe"):web.send_file("new.exe")
+    else
+     web.status(404)
+     web.send_text("")
+  """.replace("PORT","{port}"))
+ server=begin(d,program_path(),["run","server.kin"],"",["KIN_WEB="])
+ socket_close(connected(port))
+ from_="KIN_UPDATE_TEST=http://127.0.0.1:{port}/"
+ exe=join_path(d,"kin.exe")
+ expect copy_file(program_path(),exe)
+ own=all_of(done(begin(d,exe,["version"],"",[])))
+ expect lacks(all_of(done(begin(d,exe,["update"],"",[from_+"old"]))),["is the newest"])==""
+ expect refuses(done(begin(d,exe,["update"],"",[from_+"bad"])),["damaged"])==""
+ expect all_of(done(begin(d,exe,["version"],"",[])))==own
+ r=done(begin(d,exe,["update"],"",[from_+"good"]))
+ expect "{r.code}"=="0"
+ expect lacks(all_of(r),["to 9.9.9"])==""
+ expect all_of(done(begin(d,exe,["version"],"",[]))).trim=="kin 9.9.9"
+ # The copy from before takes its place again.
+ expect rename_file(join_path(d,"kin.before"),join_path(d,"again.exe"))
+ expect rename_file(exe,join_path(d,"again.before"))
+ r=done(begin(d,join_path(d,"again.exe"),["update","back"],"",[from_]))
+ expect "{r.code}"=="0"
+ expect lacks(all_of(r),["9.9.9 is back"])==""
+ stopped(server)
+ gone(d)
+
+# Two things and what they cost.
+to shop()->text
+ give r"""
+   thing Item(name:text,price:num)
+
+   to total(items:[Item],off:num)->num
+    sum=0.0
+    each item in items
+     sum+=item.price
+     if item.price>3:sum-=off
+    give sum
+
+   start
+    items=[Item(name:"tea",price:2.5),Item(name:"cake",price:4.0)]
+    maybe:text?=none
+    bill=total(items,0.5)
+    say "bill {bill}"
+   """+"\n"
+
+to debugged(d:text,lines_:[text],input:text)->text
+ file=join_path(d,"shop.kin")
+ give kin(["debug",file]+lines_,input).out.replace(file+":","@")
+
+# Stops, steps and values; the program itself does the same as always.
+test "the debugger stops and shows"
+ d=scratch("debug")
+ put(d,"shop.kin",shop())
+ o=debugged(d,["7"],"sum\ncalls\nnope\ngo\nclear\nout\nall\ngo\n")
+ expect lacks(o,["@7 total if item.price>3","\n  off = 0.5\n","\n  item = Item(name: \"tea\", price: 2.5)\n","\n  @7 total\n  @13 start\n","no variable `nope`","\n  sum = 6.5\n","@14 start say","\n  maybe = none\n","\n  bill = 6.0\n"])==""
+ expect o.ends_with("bill 6.0\n")
+ # Next goes over a function, in goes into it.
+ o=debugged(d,[],"\n\n\n")
+ expect o.contains("@14 start") and not o.contains(" total sum")
+ expect lacks(debugged(d,["13"],"in\nquit\n"),["@4 total sum=0.0"])==""
+ expect debugged(d,["99"],"")==""
+ gone(d)
+
+# The same as VS Code asks for it: a program sends each request when the answer to the one before is there.
+test "editors can debug"
+ d=scratch("dap")
+ put(d,"shop.kin",shop())
+ file=join_path(d,"shop.kin").replace("\\","/")
+ source="\{\"source\":\{\"path\":\"{file}\"\},\"breakpoints\":"
+ put(d,"asks.txt",[
+  "launch\t\{\"program\":\"{file}\"\}\t\"initialized\"",
+  "setBreakpoints\t{source}[\{\"line\":7\}]\}\t\"verified\":true",
+  "configurationDone\t\{\}\t\"stopped\"",
+  "stackTrace\t\{\}\tstackFrames",
+  "variables\t\{\}\t\"variables\":",
+  "setBreakpoints\t{source}[]\}\t\"setBreakpoints\"",
+  "continue\t\{\}\t\"terminated\"",
+  "disconnect\t\{\}\t\"disconnect\""].join("\n"))
+ put(d,"feed.kin",r"""
+  to GetStdHandle(n:int)->uint from "kernel32.dll"
+  to WriteFile(h:uint,t:text,n:int,wrote:uint,no:uint)->flag from "kernel32.dll"
+  start
+   n=dll.memory(8)
+   from_=0
+   asks=(read_file("asks.txt")??"").split("\n")
+   each i in 0..asks.len
+    v=asks[i].split("\t")
+    m="\{\"seq\":1,\"type\":\"request\",\"command\":\"{v[0]}\",\"arguments\":{v[1]}\}"
+    t="Content-Length: {m.bytes.len}\r\n\r\n{m}"
+    WriteFile(GetStdHandle(-11),t,t.bytes.len,n,0)
+    t0=clock()
+    while clock()-t0<20000
+     all=(read_file("told.txt")??"")[from_..]
+     if let at=all.find(v[2])
+      # The whole message, which can be longer than the word.
+      sleep(100)
+      all=(read_file("told.txt")??"")[from_..]
+      write_file("answer{i}.txt",all)
+      from_+=at+v[2].len
+      break
+     sleep(5)
+  """)
+ k=program_path()
+ id=bg.run("cd /d \"{d}\" & \"{k}\" run feed.kin | \"{k}\" debug-server > told.txt")
+ while bg.running(id):sleep(5)
+ a=[0,1,2,3,4,5,6,7]
+ answers=a.map(read_file(join_path(d,"answer{it}.txt"))??"no answer {it}")
+ expect answers.filter(it.starts_with("no answer"))==[]
+ expect lacks(answers[3],["\"line\":7","\"line\":13"])==""
+ expect lacks(answers[4],["\"name\":\"sum\",\"value\":\"2.5\""])==""
+ expect lacks(answers[6],["bill 6.0","\"exitCode\":0"])==""
+ gone(d)

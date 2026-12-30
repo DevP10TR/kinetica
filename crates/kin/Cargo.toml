@@ -4,9 +4,7 @@ version = "0.9.0"
 edition = "2024"
 
 [dependencies]
-kinrt = { path = "../runtime", package = "kin-runtime" }
 cranelift = "0.139.1"
 cranelift-jit = "0.139.1"
 cranelift-module = "0.139.1"
 cranelift-native = "0.139.1"
-crossterm = "0.29"

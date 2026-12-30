@@ -1,6 +1,8 @@
 # `kin run`, `debug`, `test`, `build`, `open`, `code` and `doc`. The engine in kin.exe only gets
 # finished code: it makes machine code of it and starts it.
 use live
+use image
+use pack
 
 to DuplicateHandle(p:uint,h:uint,q:uint,out:uint,rights:int,inherit:int,how:int)->flag from "kernel32.dll"
 to GetExitCodeProcess(h:uint,m:uint)->flag from "kernel32.dll"
@@ -140,7 +142,7 @@ to test_word(env_:Names,file:text,word:text)->int
   r=translate(p,s,p.funs,false)
   each n in r.tests
    if not n.contains(word):continue
-   e=kin.host("try",(engine_parts(r)+[engine_part("entry",["test "+n]),engine_part("seconds",["60"])]).join(SECTION))
+   e=kin.host("try",(engine_parts(r)+[engine_part("entry",["test "+n]),engine_part("seconds",[env("KIN_TEST_SECONDS")??"60"])]).join(SECTION))
    if e=="":good+=1
    else
     bad+=1
@@ -158,12 +160,16 @@ to llvm_text(r:Ready)->text
 
 # ---- the library that programs run on ----
 
+# Types and constants of the compiler have numbers from here on, for it works next to a program
+# that may be running; those of the library begin at twice as much.
+const OWN=1048576
+
 # Its functions `rt_NAME` take the place of those called NAME in kin.exe. Their types get
 # numbers of their own, like those of the compiler.
-to library_parts(env_:Names,s:Sources,out:text)->[text]
+to make_library(env_:Names,s:Sources,out:text)
  p=checked(env_,s)
  if not p.out.empty:stop_with(shown_problem(p.out[0],names_of(s),0))
- own=2*(parse_int(kin.host("own",""))??0)
+ own=2*OWN
  w=Whole_(first_const:own,bare:true)
  w.types.first=own
  lower_all(mut w,p.funs)
@@ -179,7 +185,18 @@ to library_parts(env_:Names,s:Sources,out:text)->[text]
  hot=hot_code(w.funs)
  if not write_file(out+".hot",hot):stop_with("cannot write {error()}")
  code=code_text(w)
- give [engine_part("llvm",[write_llvm(read_code(symbol_lines()+"\n"+windows_lines(w.funs)+"\n"+exports.join("\n")+"\n"+code))]),engine_part("types",[types]),engine_part("names",[names.join("\t")]),engine_part("out",[out])]
+ ir=write_llvm(read_code(symbol_lines()+"\n"+windows_lines(w.funs)+"\n"+exports.join("\n")+"\n"+code))
+ save_image(make_image(object_of(ir),kin.host("types",types),names.join("\t"),true,{}).bytes,out)
+
+# LLVM makes the object file.
+to object_of(ir:text)->text
+ o=kin.host("object",ir)
+ if not o.starts_with("ok"):stop_with("cannot build: {o}")
+ give bytes_of(o,2,size_in(o)-2)
+
+to save_image(t:text,out:text)
+ if not write_file(out,t):stop_with("cannot write {error()}")
+ say "OK {out} ({(file_size(out)??0)/1024} KB)"
 
 # The functions of Windows that are called, with the kinds of their values.
 to windows_lines(funs:[Body_])->text
@@ -195,7 +212,9 @@ to windows_lines(funs:[Body_])->text
 const HOT_SIZE=400
 # Not these: the first two are one instruction already, and a rare step does not belong into the
 # middle of a loop.
-const ALONE=["rt_num_bits","rt_bits_num","rt_list_grow"]
+const ALONE=["rt_num_bits","rt_bits_num","rt_round","rt_ceil","rt_list_grow"]
+# These steps are in the code of the library alone.
+const ONLY_THERE=["mem_dll","mem_dll_num","mem_cpu","mem_image"]
 
 to hot_code(funs:[Body_])->text
  by:{text:Body_}={}
@@ -214,7 +233,7 @@ to hot_code(funs:[Body_])->text
      # Another function that others call too stands alone.
      ICall(d,n,v):if not n.starts_with("rt_") and not all.contains(n):all.push(n)
      ILit,IAddr:fine=false
-     IRt(d,n,v):if n.contains("!"):fine=false
+     IRt(d,n,v):if n.contains("!") or ONLY_THERE.contains(n):fine=false
      else:continue
    i+=1
   if fine and size<=HOT_SIZE:each n in all:good[n]=true
@@ -257,7 +276,7 @@ to hot_name(l:text,funs:{text:text})->text
  n="*rt_"+l[(l.find(" : ")??0)+3..]
  give funs.contains(n)?n:""
 
-to symbol_lines()->text:give kin.host("symbols","").lines.map("symbol "+it).join("\n")
+to symbol_lines()->text:give (kin.host("symbols","").lines.filter(not it.starts_with("mem_slot ") and not it.starts_with("mem_place "))+PLACES).map("symbol "+it).join("\n")
 
 # Whether the program has a window and no text of its own, so that it starts without a console.
 to has_only_window(r:Ready)->flag
@@ -267,6 +286,12 @@ to has_only_window(r:Ready)->flag
  v=calls.keys
  uses=to(n:text) v.any(it.starts_with(n))
  give (uses("window_") or uses("app_") and not uses("app_terminal")) and not uses("screen_") and not uses("shell_") and not uses("input")
+
+# Functions of the library by their numbers, so that a program does not look for their names.
+to library_numbers()->{text:int}
+ out:{text:int}={}
+ each l in kin.host("symbols","").lines:out[l[..l.find(" ")??0]]=out.len
+ give out
 
 to build_word(env_:Names,a:[text])->int
  file=""
@@ -284,9 +309,8 @@ to build_word(env_:Names,a:[text])->int
  if out==""
   name=last_name(file)
   out=file[..file.len-name.len]+(name.find_last(".")==none?name:name[..name.find_last(".")??0])+".exe"
- parts=[engine_part("llvm",[llvm_text(r)]),engine_part("types",[r.types]),engine_part("names",[names_of(r.sources).join("\t")]),engine_part("out",[out]),engine_part("window",has_only_window(r)?["1"]:[""])]
- e=kin.host("build",parts.join(SECTION))
- if e!="":stop_with(e)
+ image=make_image(object_of(llvm_text(r)),kin.host("types",r.types),names_of(r.sources).join("\t"),false,library_numbers())
+ if not write_file(out,make_exe(kin.host("bytes","library"),image,kin.host("bytes","icon"),has_only_window(r))):stop_with("cannot build: cannot write {error()}")
  kb=(file_size(out)??0)/1024
  say_done("OK {out} ({kb} KB)","Built {out}, {kb} KB")
  give 0
@@ -294,6 +318,12 @@ to build_word(env_:Names,a:[text])->int
 # `kin parts`: what is inside, for those who work on Kinetica itself.
 to parts_word(env_:Names,a:[text])->int
  if a.len<2:stop_with("which file? for example: kin parts llvm main.kin")
+ if a[0]=="texts"
+  save_image(texts_together(),a[1])
+  give 0
+ if a[0]=="icons"
+  save_image(icon_file([raw_file("crates/kin/icon/kinetica.ico"),raw_file("crates/kin/icon/script.ico")]),a[1])
+  give 0
  s=load_program(a[1])
  o=""
  match a[0]
@@ -302,32 +332,28 @@ to parts_word(env_:Names,a:[text])->int
   "errors":o=checked(env_,s).out.map(shown_problem(it,names_of(s),0)+"\n").join("")
   "library"
    if a.len<3:stop_with("where to? for example: kin parts library library/all.kin library/kin.library")
-   e=kin.host("seed",library_parts(env_,s,a[2]).join(SECTION))
-   if e!="":stop_with(e)
-   say "OK {a[2]} ({(file_size(a[2])??0)/1024} KB)"
+   make_library(env_,s,a[2])
    give 0
   "seed"
    if a.len<3:stop_with("where to? for example: kin parts seed compiler/seed.kin compiler/kin.seed")
-   e=kin.host("seed",seed_parts(env_,s,a[2]).join(SECTION))
-   if e!="":stop_with(e)
-   say "OK {a[2]} ({(file_size(a[2])??0)/1024} KB)"
+   make_seed(env_,s,a[2])
    give 0
-  else:stop_with("a part is code, errors, llvm, library or seed")
+  else:stop_with("a part is code, errors, icons, llvm, library, seed or texts")
  if a.len<3:kin.host("write",o)
  else if not write_file(a[2],o):stop_with("cannot write {error()}")
  give 0
 
 # The code of the compiler and of these commands. Its types get numbers of their own.
-to seed_parts(env_:Names,s:Sources,out:text)->[text]
+to make_seed(env_:Names,s:Sources,out:text)
  p=checked(env_,s)
  if not p.out.empty:stop_with(shown_problem(p.out[0],names_of(s),0))
- own=parse_int(kin.host("own",""))??0
+ own=OWN
  w=Whole_(first_const:own)
  w.types.first=own
  lower_all(mut w,p.funs.filter(not it.name.starts_with("test ")))
  types=type_lines(mut w.types,p.env.things,p.env.kinds).join("\n")
  r=Ready(code:code_text(w),types:types,sources:s,tests:[])
- give [engine_part("llvm",[llvm_text(r)]),engine_part("types",[types]),engine_part("out",[out])]
+ save_image(make_image(object_of(llvm_text(r)),kin.host("types",types),"",false,{}).bytes,out)
 
 # ---- programs that kin.exe has inside ----
 

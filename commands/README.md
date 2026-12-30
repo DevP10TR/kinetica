@@ -18,9 +18,11 @@
 | typing a line: history, tab, jobs below | `typing.kin` |
 | one PowerShell that stays | `session.kin` |
 | `kin debug-server`, for VS Code and others | `debugger.kin` |
+| the linker: writes `.exe` files, the library and the seed | `image.kin` |
+| the guide and other texts inside of `kin.exe`, made with `kin parts texts compiler/kin.texts` | `pack.kin` |
 | what they ask Windows for | `windows.kin` |
 | paths and programs, for all of them | `places.kin` |
 
-`main.kin` gets the words after `kin`. When a program has to run it gives finished code to the engine in `kin.exe` (`crates/kin/src/engine.rs`), which makes machine code of it. All of this is compiled into the same file as the compiler, `compiler/kin.seed`: after a change make it again, as [the compiler](../compiler/README.md) tells.
+`main.kin` gets the words after `kin`. When a program has to run it gives finished code to `kin.exe` (`crates/kin/src/jit.rs`), where Cranelift makes machine code of it. All of this is compiled into the same file as the compiler, `compiler/kin.seed`: after a change make it again, as [the compiler](../compiler/README.md) tells.
 
 `kin test commands/tests.kin` runs their tests.

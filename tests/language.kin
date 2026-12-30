@@ -1,0 +1,517 @@
+# What programs do and say: `kin test tests/language.kin`.
+use help
+
+test "programs print what they should and free everything"
+ jobs=files_in("tests/run",".kin").map(begin(root_dir(),program_path(),["run",it],"",USUAL))
+ names=files_in("tests/run",".kin")
+ expect jobs.len>0
+ each i in 0..jobs.len
+  r=done(jobs[i])
+  expect "{names[i]}\n{r.out}"=="{names[i]}\n{must_have(names[i].replace(".kin",".out"))}"
+  expect "{names[i]} {r.err}{r.code}"=="{names[i]} live objects: 0\n0"
+
+test "errors are exact"
+ names=files_in("tests/errors",".kin")
+ expect names.len>0
+ jobs=names.map(begin(root_dir(),program_path(),["run",it],"",USUAL))
+ each i in 0..jobs.len
+  r=done(jobs[i])
+  expect r.code!=0
+  expect "# expect: "+(all_of(r).lines.first??"").replace(names[i],"FILE")==must_have(names[i]).lines[0]
+
+test "the calculator works"
+ r=kin(["run","examples/calculator.kin"],r"""
+   2 + 3 * 4
+   (2 + 3) * -4
+   ans / 8
+   1 / 0
+   2 +
+   7 )
+   0.1 + 0.2
+   exit
+   """+"\n")
+ got=r.out.lines[1..]
+ want=["> 14.0","> -20.0","> -2.5","> error: cannot divide by zero","> error: unexpected end","> error: unexpected )","> 0.30000000000000004","> "]
+ expect got.len>=7
+ expect got==want[..got.len]
+ expect r.err=="live objects: 0\n"
+
+test "the guessing game ends"
+ input=""
+ each n in 1..=100:input+="{n}\n"
+ r=kin(["run","examples/guess.kin"],input)
+ expect r.code==0
+ expect lacks(r.out,["Yes!"])==""
+
+to live_program(d:text)->int
+ put(d,"feed.kin",r"""
+  to GetStdHandle(n:int)->uint from "kernel32.dll"
+  to WriteFile(h:uint,t:text,n:int,wrote:uint,no:uint)->flag from "kernel32.dll"
+  start
+   n=dll.memory(8)
+   each name in ["one.txt","two.txt"]
+    t=read_file(name)??""
+    WriteFile(GetStdHandle(-11),t,t.len,n,0)
+    while name=="one.txt" and not file_exists("go"):sleep(5)
+  """)
+ # `later` does not exist yet, which is fine. The wrong type is not.
+ put(d,"one.txt","start\n    later()\n    x: int = \"a\"\n    say(x)\n")
+ put(d,"two.txt","\nto later()\n    say(1)\n")
+ k=program_path()
+ give bg.run("cd /d \"{d}\" & \"{k}\" run feed.kin | \"{k}\" live --stream a.kin > told.txt 2>&1")
+
+test "live reports before the file is finished"
+ d=scratch("live")
+ j=live_program(d)
+ t=clock()
+ while not must_have(join_path(d,"told.txt")).contains("\n") and clock()-t<20000:sleep(5)
+ expect must_have(join_path(d,"told.txt")).lines[0]=="E204 a.kin:3:14 expected int, got text"
+ # The file is written at the end.
+ expect not file_exists(join_path(d,"a.kin"))
+ put(d,"go","")
+ while bg.running(j):sleep(5)
+ # Nothing is repeated.
+ expect must_have(join_path(d,"told.txt"))=="E204 a.kin:3:14 expected int, got text\n  fix F1: parse_int(...) ?? 0\n"
+ expect bg.code(j)!=0
+ expect run_in(d,["fix","F1"])==Ran(out:"OK\n",err:"",code:0)
+ expect run_in(d,["check","a.kin"])==Ran(out:"OK\n",err:"",code:0)
+ gone(d)
+
+test "fixes keep their numbers"
+ d=scratch("fix")
+ put(d,"a.kin",r"""
+   to add(xs: [int])
+       xs.append(1)
+
+   start
+       count = 1
+       say(cuont)
+       y: text = 5
+       add([y.len()])
+   """+"\n")
+ expect all_of(run_in(d,["check","a.kin"])).count("fix F")==3
+ t=all_of(run_in(d,["fix","F2"]))
+ expect not t.contains("cuont")
+ expect lacks(t,["fix F3: text(...)"])==""
+ expect refuses(run_in(d,["fix","F3"]),["fix F1"])==""
+ expect refuses(run_in(d,["fix","F2"]),["does not exist"])==""
+ # A chain: append -> push -> `mut` parameter -> `mut` at the call.
+ put(d,"b.kin",r"""
+   def add(xs: [int])
+       xs.append(1)
+
+   start:
+       a = [1]
+       add(a)
+       say(a.length)
+   """+"\n")
+ expect run_in(d,["fix","b.kin"])==Ran(out:"OK\n",err:"",code:0)
+ expect must_have(join_path(d,"b.kin"))==r"""
+   to add(mut xs: [int])
+       xs.push(1)
+
+   start
+       a = [1]
+       add(mut a)
+       say(a.len)
+   """+"\n"
+ gone(d)
+
+# `kin short` and `kin nice` give the same program, and `nice` gives back what was written.
+test "both forms are one program"
+ d=scratch("form")
+ put(d,"a.kin",r"""
+   # Points.
+   thing Point
+       x: int
+       y: int = 7   # a note
+
+   thing Size
+       w: int
+       len: int
+
+   to sign(n: int) -> text
+       if n < 0
+           give "minus"
+       else if n == 0
+           give "zero"
+       # The rest.
+       give "plus"
+
+   start
+       s = Size(w: 1, len: 2)
+       xs = [
+           1,  # one
+           2,
+       ]
+       match xs.len()
+           2
+               say sign(-3), -xs[0] - 1, s.len
+           else
+               say "no"
+       say xs.slice(0, 1), xs.slice(1, 2), xs.first() ?? 0
+       word = xs.len() > 1 ? "many" : "one"
+       say word.upper(), xs.map(to(x) x * 2)
+   """+"\n")
+ want=r"""
+   # Points.
+   thing Point
+    x:int
+    y:int=7 # a note
+
+   thing Size(w:int,len:int)
+
+   to sign(n:int)->text
+    if n<0:give "minus"
+    else if n==0:give "zero"
+    # The rest.
+    give "plus"
+
+   start
+    s=Size(w:1,len:2)
+    xs=[1,  # one
+     2,]
+    match xs.len()
+     2:say sign(-3),-xs[0]-1,s.len
+     else:say "no"
+    say xs[..1],xs[1..2],xs.first??0
+    word=xs.len()>1?"many":"one"
+    say word.upper,xs.map(to(x) x*2)
+   """+"\n"
+ expect run_in(d,["short","a.kin"])==Ran(out:want,err:"",code:0)
+ first=run_in(d,["run","a.kin"]).out
+ expect first=="minus -2 2\n[1] [2] 1\nMANY [2, 4]\n"
+ expect run_in(d,["short","a.kin","-w"])==Ran(out:"",err:"",code:0)
+ expect run_in(d,["run","a.kin"]).out==first
+ expect run_in(d,["nice","a.kin","-w"])==Ran(out:"",err:"",code:0)
+ expect run_in(d,["run","a.kin"]).out==first
+ expect run_in(d,["short","a.kin"]).out==want
+ gone(d)
+
+test "one function can be read and replaced"
+ d=scratch("edit")
+ f=join_path(d,"a.kin")
+ put(d,"a.kin",r"""
+   # A file.
+   use maths
+
+   # Twice.
+   to two(x: int) -> int
+       give x * 2
+
+   # Three times.
+   to three(x: int) -> int
+       give x * 3
+
+   start
+       say two(2), three(2)
+   """+"\n")
+ expect kin(["read",f],"").out==r"""
+   2 use maths
+   5 to two(x: int) -> int
+   9 to three(x: int) -> int
+   12 start
+   """+"\n"
+ expect kin(["read",f,"two"],"").out=="# Twice.\nto two(x: int) -> int\n    give x * 2\n"
+ expect lacks(kin(["read",f,"twoo"],"").err,["did you mean `two`"])==""
+ # A changed one, a new one, and a new `use`.
+ expect kin(["edit",f],r"""
+   use lists
+   to two(x: int) -> int
+       give x + x
+   to four(x: int) -> int: give x * 4
+   """).out=="OK\n"
+ before=r"""
+   # A file.
+   use maths
+   use lists
+
+   # Twice.
+   to two(x: int) -> int
+       give x + x
+
+   # Three times.
+   to three(x: int) -> int
+       give x * 3
+
+   start
+       say two(2), three(2)
+
+   to four(x: int) -> int: give x * 4
+   """+"\n"
+ expect must_have(f)==before
+ # Broken code changes nothing.
+ expect refuses(kin(["edit",f],"to two(x: int) -> int\n    give x +\n"),["input:2:13","not written"])==""
+ expect must_have(f)==before
+ # An error in another place is told at once.
+ expect refuses(kin(["edit",f,"drop","three"],""),["E219"])==""
+ expect not must_have(f).contains("three(x")
+ gone(d)
+
+# A file runs, is built, and gives the same; the exe says nothing about objects.
+to both_ways(d:text,want:text)->text
+ r=run_with(d,["run","a.kin"],["KIN_LEAKS=1"])
+ if r!=Ran(out:want,err:"live objects: 0\n",code:0):give "run: {all_of(r)}"
+ r=run_in(d,["build","a.kin","-o","a.exe"])
+ if r.code!=0:give all_of(r)
+ r=done(begin(d,join_path(d,"a.exe"),[],"",[]))
+ give r==Ran(out:want,err:"",code:0)?"":"build: {all_of(r)}"
+
+# Programs that `kin check` or `kin run` must refuse, each with how its message begins; what it did not refuse.
+to not_refused(command:text,cases:[Case])->[text]
+ d=scratch("cases")
+ bad:[text]=[]
+ jobs:[Job]=[]
+ each c in cases
+  own=join_path(d,"{jobs.len}")
+  make_dir(own)
+  put(own,"b.kin",c.code)
+  jobs.push(begin(own,program_path(),[command,"b.kin"],"",[]))
+ each i in 0..cases.len
+  r=done(jobs[i])
+  if r.code==0 or not all_of(r).starts_with(cases[i].error_):bad.push("{cases[i].error_}: {all_of(r)}")
+ gone(d)
+ give bad
+
+thing Case(error_:text,code:text)
+
+test "functions are values and errors go up"
+ d=scratch("values")
+ copy_file("tests/values.kin",join_path(d,"a.kin"))
+ expect both_ways(d,must_have("tests/values.out"))==""
+ expect not_refused("check",[
+  Case(error_:"E236 b.kin:2:10",code:"to f() -> int\n    give parse_int(\"\")?\n\nstart\n    say f()\n"),
+  Case(error_:"E236 b.kin:2:23",code:"start\n    say [1].map(to(x) parse_int(\"1\")?)\n"),
+  Case(error_:"E204 b.kin:2:9",code:"start\n    say 3?\n"),
+  Case(error_:"E301 b.kin:4:9",code:"start\n    n = 1\n    to f()\n        n = 2\n    f()\n"),
+  Case(error_:"E215 b.kin:2:14",code:"start\n    to f(mut x: int)\n        x = 2\n"),
+  Case(error_:"E206 b.kin:2:8",code:"start\n    to f(x: int) -> int\n        if x > 1: give 2\n    say f(1)\n"),
+  Case(error_:"E219 b.kin:3:9",code:"start\n    xs = [1]\n    say xs[0](2)\n"),
+  Case(error_:"E227 b.kin:2:9",code:"start\n    t = bg ask(\"a\")\n    say t.wait\n"),
+  Case(error_:"E212 b.kin:3:9",code:"start\n    fs = [to(x: int) x]\n    say fs[0](1, 2)\n")
+ ])==[]
+ # In `start` the program stops and says why.
+ put(d,"b.kin",r"""
+   start
+       t = bg read_file("no")
+       if t.wait == none: say "no file"
+       say parse_int("7")?
+       say read_file("nofile")?
+   """+"\n")
+ r=run_in(d,["run","b.kin"])
+ expect r.code!=0
+ expect r.out=="no file\n7\n"
+ expect r.err.starts_with("R13 b.kin:5:9 there is no value: nofile")
+ gone(d)
+
+test "the short notation works"
+ d=scratch("notation")
+ copy_file("tests/notation.kin",join_path(d,"a.kin"))
+ expect both_ways(d,must_have("tests/notation.out"))==""
+ expect run_in(d,["test","a.kin"]).code==0
+ expect not_refused("check",[
+  Case(error_:"E112",code:"start\n    if true:\n        say 1\n"),
+  Case(error_:"E121",code:"start\n    s = \"abc\"\n    say s[0:2]\n"),
+  Case(error_:"E204",code:"start\n    x = 1 > 0 ? \"a\" : 2\n    say x\n"),
+  Case(error_:"E110",code:"start\n    x = 1 > 0 ? \"a\"\n    say x\n"),
+  Case(error_:"E207",code:"start\n    xs = [1]\n    xs.len\n"),
+  Case(error_:"E218",code:"start\n    xs = [1]\n    say xs.size\n")
+ ])==[]
+ gone(d)
+
+# Functions for any type, long texts, bits and joined lists, in both kinds of programs.
+test "any type, long texts and bits"
+ d=scratch("any")
+ copy_file("tests/any.kin",join_path(d,"a.kin"))
+ expect both_ways(d,must_have("tests/any.out"))==""
+ expect not_refused("run",[
+  Case(error_:"E235 b.kin:5:9",code:"to f(xs: [T]) -> T?\n    give xs.first()\n\nstart\n    say f([])\n"),
+  Case(error_:"E211 b.kin:2:10",code:"to f(a: T) -> T\n    give a - a\n\nstart\n    say f(\"x\")\n"),
+  Case(error_:"E201 b.kin:1:17",code:"to f(a: int) -> T\n    give a\n\nstart\n    say f(1)\n"),
+  Case(error_:"E104 b.kin:2:9",code:"start\n    say 0xfg\n"),
+  Case(error_:"E211 b.kin:2:9",code:"start\n    say 1.5 & 2.0\n"),
+  Case(error_:"E109 b.kin:4:7",code:"start\n    say \"\"\"\n        a\n      b\n        \"\"\"\n"),
+  Case(error_:"R12 b.kin:3:9",code:"start\n    n = 64\n    say 1 << n\n")
+ ])==[]
+ gone(d)
+
+test "tests tell only failures"
+ d=scratch("tests")
+ make_dir(join_path(d,"lib"))
+ put(d,"lib/up.kin",r"""
+   to up(x: int) -> int
+       give x + 1
+
+   test "one up"
+       expect up(1) == 2
+   """+"\n")
+ main=r"""
+   use lib/up
+
+   start
+       say(up(1))
+
+   test "main"
+       expect up.up(2) == {n}
+   """+"\n"
+ put(d,"main.kin",main.replace("\{n}","3"))
+ expect run_in(d,["test"])==Ran(out:"OK 2 tests\n",err:"",code:0)
+ expect run_in(d,["test","main.kin","main"])==Ran(out:"OK 1 tests\n",err:"",code:0)
+ expect run_in(d,["run","main.kin"])==Ran(out:"2\n",err:"",code:0)
+ put(d,"main.kin",main.replace("\{n}","4"))
+ expect run_in(d,["test","main.kin"])==Ran(out:"FAILED main\n  T01 main.kin:7:5 expected 4, got 3\n1 failed, 1 passed\n",err:"",code:1)
+ gone(d)
+
+test "old words are converted"
+ d=scratch("convert")
+ old=r"""
+   import lib/up
+
+   enum Kind
+       A
+       B(n: i64)
+
+   struct P
+       name: str
+
+   fn f(xs: [f64], g: fn(f64) -> bool) -> str?
+       for x in xs
+           if g(x)
+               return str(x)
+       return none
+
+   fn main()
+       name = input("Name: ")
+       print("Hi {str(1)}")
+       print(f([1.5], fn(x) x > 1.0) ?? "-", name)
+       print()
+       xs = [2, 1]
+       xs.sort(fn(x) -x) # fn stays
+   """+"\n"
+ new=r"""
+   use lib/up
+
+   kind Kind
+       A
+       B(n: int)
+
+   thing P
+       name: text
+
+   to f(xs: [num], g: to(num) -> flag) -> text?
+       each x in xs
+           if g(x)
+               give text(x)
+       give none
+
+   start
+       name = ask "Name: "
+       say "Hi {text(1)}"
+       say f([1.5], to(x) x > 1.0) ?? "-", name
+       say ""
+       xs = [2, 1]
+       xs.sort(to(x) -x) # fn stays
+   """+"\n"
+ put(d,"a.kin",old)
+ put(d,"a.md","fn main()\n```kin\n{old}```\n")
+ expect run_in(d,["convert","a.kin","a.md"]).code==0
+ expect must_have(join_path(d,"a.kin"))==new
+ expect must_have(join_path(d,"a.md"))=="fn main()\n```kin\n{new}```\n"
+ gone(d)
+
+# Modes were joined: the old names are one error, whose fix changes all of them.
+test "old names of modes are converted"
+ d=scratch("modes")
+ old=r"""
+   start
+    window.open("x",1,1)
+    while window.show():scene.box(1,1,1,"red")
+    window.close()
+
+   to serve()
+    while web.next():web.text("hi {web.path()}")
+
+   to mine(page:text)->int:give page.len()
+   """+"\n"
+ new=r"""
+   start
+    draw.open("x",1,1)
+    while draw.show():world.box(1,1,1,"red")
+    draw.quit()
+
+   to serve()
+    while web.next():web.send_text("hi {web.path()}")
+
+   to mine(page:text)->int:give page.len()
+   """+"\n"
+ put(d,"a.kin",old)
+ expect refuses(run_in(d,["check","a.kin"]),["E125 a.kin:2:2 `window.open` is written `draw.open`","`web.text` is written `web.send_text`"])==""
+ expect run_in(d,["fix","all"]).code==0
+ expect must_have(join_path(d,"a.kin"))==new
+ put(d,"a.kin",old)
+ expect run_in(d,["convert","a.kin"]).code==0
+ expect must_have(join_path(d,"a.kin"))==new
+ gone(d)
+
+# Whole numbers, fractions, texts and memory go to libraries and back; mistakes have a place.
+test "functions of a dll work"
+ d=scratch("dll")
+ put(d,"a.kin",r"""
+   to power(x:num,y:num)->num from "msvcrt.dll pow"
+   to lstrlenW(s:text)->int from "kernel32.dll"
+   to strlen(s:text)->uint from "msvcrt.dll"
+   to upper(s:text)->text from "user32.dll CharUpperW"
+   to print_into(into:uint,size:int,form:text,a:int,b:num,c:text,d:int,e:num)->int from "msvcrt.dll _snprintf"
+   to nap(ms:int) from "kernel32.dll Sleep"
+   to CloseHandle(h:uint)->flag from "kernel32.dll"
+
+   start
+    say power(2.0,10.0),lstrlenW("zażółć"),strlen("zażółć"),upper("zażółć")
+    m=dll.memory(64)
+    say print_into(m,64,"%d %.2f %s %d %.1f",-5,2.5,"abc",7,0.5),dll.read_text(m,false)
+    dll.write(m,4,-7)
+    say dll.read(m,4),CloseHandle(12345),dll.error()
+    nap(1)
+    dll.free(m)
+   """+"\n")
+ expect run_with(d,["run","a.kin"],["KIN_LEAKS=1"])==Ran(out:"1024.0 6 10 ZAŻÓŁĆ\n17 -5 2.50 abc 7 0.5\n-7 false 6\n",err:"live objects: 0\n",code:0)
+ expect not_refused("run",[
+  Case(error_:"R14 b.kin:1:",code:"to strlen(s:uint)->uint from \"msvcrt.dll\"\nstart\n say strlen(1000)\n"),
+  Case(error_:"R14 b.kin:1:21 kernel32.dll has no function nope",code:"to nope(s:int)->int from \"kernel32.dll\"\nstart\n say nope(1)\n"),
+  Case(error_:"R14 b.kin:1:21 not",code:"to nope(s:int)->int from \"not here.dll\"\nstart\n say nope(1)\n"),
+  Case(error_:"E110 b.kin:1:9",code:"to nope(s:[int])->int from \"a.dll\"\nstart:say 1\n"),
+  Case(error_:"R14 b.kin:3:",code:"start\n m=dll.memory(8)\n say dll.read(m+8,1)\n")
+ ])==[]
+ gone(d)
+
+# What the page about the rules of the language promises: programs that must stop or be refused.
+test "the rules hold"
+ r=kin(["test","docs/rules.kin"],"")
+ expect r.code==0 and r.out.starts_with("OK")
+ expect not_refused("run",[
+  Case(error_:"R01",code:"start\n n=9223372036854775807\n say n+1\n"),
+  Case(error_:"R01",code:"start\n u:uint=0\n say u-1\n"),
+  Case(error_:"R02",code:"start\n n=0\n say 1/n\n"),
+  Case(error_:"R03",code:"start\n xs=[1]\n say xs[-1]\n"),
+  Case(error_:"R04",code:"start\n x=1e300\n say int(x)\n"),
+  Case(error_:"R04",code:"start\n n=-1\n say uint(n)\n"),
+  Case(error_:"R08",code:"start\n m=\{1:2}\n say m[3]\n"),
+  Case(error_:"R12",code:"start\n n=64\n say 1<<n\n"),
+  Case(error_:"R13",code:"start\n x:int?=none\n say x?\n"),
+  Case(error_:"E120",code:"start\n x=1\n say 0<x<2\n"),
+  Case(error_:"E202",code:"to f(a:int)->int:give 1\nto f(a:text)->int:give 2\nstart:say 1\n"),
+  Case(error_:"E203",code:"thing T(t:T)\nstart:say 1\n"),
+  Case(error_:"E204",code:"start\n x=1\n x=2.0\n"),
+  Case(error_:"E204",code:"start\n n=1\n say n+1.0\n"),
+  Case(error_:"E204",code:"start\n if 1:say 2\n"),
+  Case(error_:"E206",code:"to f()->int\n if true:give 1\nstart:say f()\n"),
+  Case(error_:"E207",code:"start\n 3+4\n"),
+  Case(error_:"E209",code:"start\n xs=[]\n"),
+  Case(error_:"E211",code:"start\n say [1]<[2]\n"),
+  Case(error_:"E216",code:"start\n if true:y=1\n say y\n"),
+  Case(error_:"E230",code:"kind K(A,B)\nstart\n k=K.A\n match k\n  A:say 1\n"),
+  Case(error_:"E301",code:"to f(n:int)\n n=2\nstart:f(1)\n"),
+  Case(error_:"E301",code:"start\n each i in 0..2:i=1\n"),
+  Case(error_:"E303",code:"to f(mut xs:[int]):xs.push(1)\nstart\n xs=[1]\n f(xs)\n"),
+  Case(error_:"E304",code:"to f(mut a:[int],mut b:[int]):a.push(b.len)\nstart\n xs=[1]\n f(mut xs,mut xs)\n")
+ ])==[]

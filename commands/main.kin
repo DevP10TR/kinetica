@@ -50,8 +50,8 @@ to all_guides()->Guide
  g.topics=inside_files("topic").map(to(f) Topic(name:f.name,body:f.text))
  g.library=inside_files("module").map(to(f) Topic(name:f.name,body:f.text))
  g.errors=inside_file("errors").lines
- g.names=named_builtins(kin.host("names",""))
- g.texts=named_builtins(kin.host("texts",""))
+ g.names=named_builtins(NAMES_OURS)
+ g.texts=named_builtins(NAMES_OF_TEXT)
  give g
 
 # What a command gives that says only why it failed.

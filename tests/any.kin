@@ -1,0 +1,89 @@
+thing Pair
+    a: int
+    b: text
+
+const HELP = """
+    usage: "x" {{y}}
+      two
+    """
+
+to first(xs: [T]) -> T?
+    if xs.len() == 0
+        give none
+    give xs[0]
+
+to keep(xs: [T], ok: to(T) -> flag) -> [T]
+    out: [T] = []
+    each x in xs
+        if ok(x)
+            out.push(x)
+    give out
+
+to change(xs: [T], f: to(T) -> R) -> [R]
+    out: [R] = []
+    each x in xs
+        out.push(f(x))
+    give out
+
+to put(mut m: {K: [V]}, k: K, v: V)
+    l = m.get(k) ?? []
+    l.push(v)
+    m[k] = l
+
+to biggest(xs: [T], by: to(T) -> int) -> T?
+    best = first(xs)
+    each x in xs
+        if let b = best
+            if by(x) > by(b)
+                best = x
+    give best
+
+to big(p: Pair) -> flag
+    give p.a > 1
+
+to pair(p: Pair) -> int
+    give p.a
+
+to same(a: T, b: T) -> flag
+    give a == b
+
+start
+    say first([1, 2]) ?? 0, first(["a"]) ?? "", first([[1.5]]) ?? []
+    ps = [Pair(a: 1, b: "x"), Pair(a: 3, b: "y"), Pair(a: 2, b: "z")]
+    say keep(ps, big)
+    say ps.keep(to(p) p.a < 3).change(to(p) p.b)
+    say change([1, 2, 3], to(x) x * 2), change([1, 2], to(x) "{x}!")
+    m: {text: [int]} = {}
+    put(mut m, "a", 1)
+    m.put("a", 2)
+    m.put("b", 3)
+    say m
+    say biggest(ps, pair)
+    say same(1, 2), same("a", "a")
+    n = 7
+    t = """
+        <b>{n}</b> "quoted" \{ok\}
+          in
+
+        end {n * 2}
+        """
+    say t
+    say r"""
+        \d+ {n}
+        """
+    say HELP
+    say 0xff, 0b1010, 0xFFFF_FFFF, 0xff & 0x0f, 1 << 10, -16 >> 2, 6 ^ 3, 6 | 1, ~5
+    u: uint = 0xffff_ffff_ffff_ffff
+    v: uint = 1
+    say u, v << 63, ~v, (v << 63) >> 63
+    h = 5
+    h <<= 3
+    h |= 1
+    h ^= 2
+    h &= 0xff
+    say h, 1 + 2 << 3, 5 & 3 == 1
+    xs = [1, 2] + [3]
+    xs += xs
+    ys = xs
+    ys += [9]
+    say xs, ys, ["a"] + ["b", "c"]

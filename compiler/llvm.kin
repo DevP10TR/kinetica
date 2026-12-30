@@ -137,9 +137,107 @@ to write_llvm(c:Code)->text
  o.push("!20 = !\{!\"branch_weights\", i32 1, i32 100000\}\n")
  give o.join("")
 
+# Where the library is entered, by the first value: 0 and 1 give its functions, for an old
+# processor and a new one.
+const BEGINNINGS={2:"begin",3:"thread_changes",4:"begin_commands"}
+
+# The few steps that no function can do. `kin_late` keeps what a function gets while its address
+# is looked for; `kin_dll` puts every value where whole numbers go and where fractions go, so that
+# it fits any function of C.
+const STEPS=r"""
+  @kin_image = external dso_local global i8
+  declare i64 @kin_dll(i64, i64, i64)
+  declare double @kin_dll_num(i64, i64, i64)
+  declare void @kin_cpu(i64, i64, i64)
+  module asm ".intel_syntax noprefix"
+  module asm ".text"
+  module asm ".globl kin_late"
+  module asm "kin_late:"
+  module asm "push rcx"
+  module asm "push rdx"
+  module asm "push r8"
+  module asm "push r9"
+  module asm "sub rsp, 104"
+  module asm "movups [rsp + 32], xmm0"
+  module asm "movups [rsp + 48], xmm1"
+  module asm "movups [rsp + 64], xmm2"
+  module asm "movups [rsp + 80], xmm3"
+  module asm "mov rcx, r10"
+  module asm "call kin_find"
+  module asm "movups xmm0, [rsp + 32]"
+  module asm "movups xmm1, [rsp + 48]"
+  module asm "movups xmm2, [rsp + 64]"
+  module asm "movups xmm3, [rsp + 80]"
+  module asm "add rsp, 104"
+  module asm "pop r9"
+  module asm "pop r8"
+  module asm "pop rdx"
+  module asm "pop rcx"
+  module asm "jmp rax"
+  module asm ".globl kin_dll"
+  module asm ".globl kin_dll_num"
+  module asm "kin_dll:"
+  module asm "kin_dll_num:"
+  module asm "push rbp"
+  module asm "push rsi"
+  module asm "push rdi"
+  module asm "mov rbp, rsp"
+  module asm "mov r10, rcx"
+  module asm "mov rsi, rdx"
+  module asm "mov rcx, r8"
+  module asm "lea rax, [r8 + 5]"
+  module asm "and rax, -2"
+  module asm "shl rax, 3"
+  module asm "sub rsp, rax"
+  module asm "mov rdi, rsp"
+  module asm "cld"
+  module asm "rep movsq"
+  module asm "mov rcx, [rsp]"
+  module asm "mov rdx, [rsp + 8]"
+  module asm "mov r8, [rsp + 16]"
+  module asm "mov r9, [rsp + 24]"
+  module asm "movsd xmm0, qword ptr [rsp]"
+  module asm "movsd xmm1, qword ptr [rsp + 8]"
+  module asm "movsd xmm2, qword ptr [rsp + 16]"
+  module asm "movsd xmm3, qword ptr [rsp + 24]"
+  module asm "call r10"
+  module asm "mov rsp, rbp"
+  module asm "pop rdi"
+  module asm "pop rsi"
+  module asm "pop rbp"
+  module asm "ret"
+  module asm ".globl kin_cpu"
+  module asm "kin_cpu:"
+  module asm "push rbx"
+  module asm "mov r9, r8"
+  module asm "mov rax, rcx"
+  module asm "mov rcx, rdx"
+  module asm "cmp eax, -1"
+  module asm "je 1f"
+  module asm "cpuid"
+  module asm "jmp 2f"
+  module asm "1:"
+  module asm "xor ecx, ecx"
+  module asm "xgetbv"
+  module asm "2:"
+  module asm "mov [r9], eax"
+  module asm "mov [r9 + 4], ebx"
+  module asm "mov [r9 + 8], ecx"
+  module asm "mov [r9 + 12], edx"
+  module asm "pop rbx"
+  module asm "ret"
+  module asm ".att_syntax"
+
+  """
+
 # The library begins with writing the addresses of its functions into a table.
 to write_exports(c:Code,mut o:[text])
- o.push("define void @kin_entry(i64 %m, ptr %t) nounwind \{\n  %c = icmp ne i64 %m, 0\n  br i1 %c, label %new, label %old\n")
+ o.push(STEPS)
+ o.push("define i64 @kin_find(i64 %at) nounwind \{\n  %r = call i64 {real_name("<entry rt_find_late>",0)}(i64 %at)\n  ret i64 %r\n\}\n")
+ o.push("define void @kin_entry(i64 %m, ptr %t) nounwind \{\n  %a = ptrtoint ptr %t to i64\n  switch i64 %m, label %new [ i64 0, label %old\n")
+ each k,_ in BEGINNINGS:o.push("    i64 {k}, label %go{k}\n")
+ o.push("  ]\n")
+ each k,f in BEGINNINGS:o.push("go{k}:\n  call void {real_name("<entry rt_{f}>",0)}(i64 %a)\n  ret void\n")
  each level in 0..LEVELS.len
   o.push(level==1?"new:\n":"old:\n")
   each i in 0..c.exports.len
@@ -395,6 +493,12 @@ to at_once(mut w:Writer,result:text,name:text,given:text)->flag
   "num_bits","bits_num"
    r=w.fresh()
    w.line(name=="num_bits"?"{r} = bitcast {given} to i64":"{r} = bitcast {given} to double")
+   w.store(result,r)
+  "mem_image":w.store(result,"ptrtoint (ptr @kin_image to i64)")
+  "mem_cpu":w.line("call void @kin_cpu({given})")
+  "mem_dll","mem_dll_num"
+   r=w.fresh()
+   w.line("{r} = call {name=="mem_dll"?"i64 @kin_dll":"double @kin_dll_num"}({given})")
    w.store(result,r)
   "round","ceil"
    r=w.fresh()

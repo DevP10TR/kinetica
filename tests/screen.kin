@@ -1,0 +1,447 @@
+# Apps in the terminal and in windows, driven by scripts of keys: `kin test tests/screen.kin`.
+use help
+
+to manager(d:text,keys:text)->text
+ r=done(begin(d,join_path(d,"files.exe"),[join_path(d,"work")],"",["KIN_LEAKS=1","KIN_SCREEN=90x16 "+keys]))
+ if r.code!=0:give "FAILED {keys}: {all_of(r)}"
+ if keys.ends_with(" q") and r.err.trim!="live objects: 0":give "LEFT {keys}: {r.err}"
+ give r.out
+
+to edge(t:text)->int:give (t.lines.first??"").find("╮")??-1
+
+# Drives the file manager through a script of keys and reads its frames.
+test "the file manager works"
+ d=scratch("files")
+ w=join_path(d,"work")
+ make_dir(w)
+ make_dir(join_path(w,"alpha"))
+ make_dir(join_path(w,"alpha/inner"))
+ put(w,"alpha/deep.txt","deep text\n")
+ put(w,"notes.txt","first line\nsecond line\n")
+ put(w,"zażółć.md","# Nagłówek\n")
+ r=kin(["build","examples/files.kin","-o",join_path(d,"files.exe")],"")
+ expect r.code==0
+ # The window is still opening in the second frame, and fully open later.
+ first=manager(d,"wait1 print q")
+ full=manager(d,"wait40 print q")
+ expect edge(first)>=0 and edge(first)<edge(full)
+ expect lacks(full,["alpha","folder","notes.txt","zażółć.md","3 items","Name"])==""
+ expect lacks(manager(d,"down wait30 print q"),["second line"])==""
+ inside=manager(d,"enter wait30 print q")
+ expect lacks(inside,["inner","deep.txt"])==""
+ expect not inside.contains("notes.txt")
+ # Going back selects the directory we came from.
+ expect lacks(manager(d,"enter wait2 backspace wait30 print q"),["2 items"])==""
+ filtered=manager(d,"/ n o t wait30 print enter wait2 q")
+ expect lacks(filtered,["Filter: not"])==""
+ expect not filtered.contains("alpha")
+ # Row 0 is the header line at y = 1, so y = 3 is the second entry.
+ expect lacks(manager(d,"wait30 @5,3 wait2 print q"),["first line"])==""
+ expect not manager(d,"n m a d e enter wait2 q").starts_with("FAILED")
+ expect list_dir(join_path(w,"made"))!=none
+ expect lacks(manager(d,"n a : b enter wait2 print q"),["not allowed"])==""
+ expect not manager(d,"end r backspace backspace backspace . t x t enter wait2 q").starts_with("FAILED")
+ expect file_exists(join_path(w,"zażółć.txt"))
+ # Renaming never overwrites another file.
+ put(w,"aaa.txt","keep")
+ put(w,"aab.txt","other")
+ expect lacks(manager(d,"/ a a b enter r backspace backspace backspace backspace backspace a . t x t enter wait2 print q"),["cannot do that"])==""
+ expect must_have(join_path(w,"aaa.txt"))=="keep"
+ # Deleting asks first, and does not remove a directory that has content.
+ expect not manager(d,"/ a a b enter d x wait2 q").starts_with("FAILED")
+ expect file_exists(join_path(w,"aab.txt"))
+ expect not manager(d,"/ a a b enter d y wait2 q").starts_with("FAILED")
+ expect not file_exists(join_path(w,"aab.txt"))
+ expect lacks(manager(d,"d y wait2 print q"),["cannot delete"])==""
+ expect file_exists(join_path(w,"alpha/deep.txt"))
+ # Any size of terminal is fine.
+ r=done(begin(d,join_path(d,"files.exe"),[w],"",["KIN_SCREEN=3x2 down n x esc wait30 q"]))
+ expect "{r.code} {r.err}"=="0 "
+ gone(d)
+
+# A window driven by a script gives the same in both engines.
+test "windows follow a script"
+ d=scratch("window")
+ put(d,"w.kin",r"""
+   start
+       draw.open("T", 300, 200)
+       x = 0.0
+       while draw.show()
+           k = draw.key()
+           if k != ""
+               say("key", k)
+           if k == "q"
+               break
+           if draw.held("right")
+               x += 10.0
+           if draw.clicked()
+               say(draw.mouse_x(), draw.mouse_y())
+           draw.clear("black")
+           draw.rect(x, 0, 100, 200, "red")
+       say(x, draw.width(), draw.height())
+   """+"\n")
+ expect kin(["build",join_path(d,"w.kin"),"-o",join_path(d,"w.exe")],"").code==0
+ with=["KIN_LEAKS=1","KIN_WINDOW=200x100 hold:right wait4 release:right @7,9 ctrl+c look q"]
+ a=done(begin(d,join_path(d,"w.exe"),[],"",with))
+ expect a==run_with(d,["run","w.kin"],with)
+ expect a.err=="live objects: 0\n"
+ l=a.out.lines
+ expect l[..3]==["7.0 9.0","key ctrl+c","k".repeat(20)+"r".repeat(40)+"k".repeat(20)]
+ expect l[l.len-2..]==["key q","50.0 200.0 100.0"]
+ expect done(begin(d,join_path(d,"w.exe"),[],"",["KIN_LEAKS=1","KIN_WINDOW=close"])).out.starts_with("0.0 ")
+ gone(d)
+
+# Runs one program with a script; what it says, then its errors.
+to scripted(d:text,code:text,with:[text])->Ran
+ put(d,"a.kin",code)
+ give run_with(d,["run","a.kin"],with)
+
+# The parts of `app` react to typing, clicks and the keyboard.
+test "apps answer clicks and keys"
+ d=scratch("app")
+ # Types into the field, presses the button with the mouse and then with the keys.
+ r=scripted(d,r"""
+   start
+       kui.open("T", 400, 400)
+       text = ""
+       n = 0
+       on = false
+       pick = 0
+       while kui.show()
+           text = kui.input("Name", text)
+           if kui.button("Go")
+               n += 1
+           on = kui.check("On", on)
+           pick = kui.list("l", ["a", "b", "c"], pick, 90)
+       say(text, n, on, pick)
+   """+"\n",["KIN_LEAKS=1","KIN_WINDOW=400x400 wait2 @100,30 ż ó backspace x wait1 @100,75 wait1 enter tab space @60,190 wait2 close"])
+ expect "{r.out.trim}|{r.err.trim}"=="żx 2 true 2|live objects: 0"
+ gone(d)
+
+test "terminals with pictures get small icons"
+ d=scratch("icons")
+ code=r"""
+   start
+       p = ["M4 12h16"]
+       say "\e[31m" + icon(p, "-") + " text"
+       say icon(p, "-", size: 2)
+       say icon(p, "-").len()
+   """+"\n"
+ out=scripted(d,code,["KIN_SIXEL=1"]).out
+ # One picture for a small icon, one for each line of the larger one, and lengths stay true.
+ expect out.count("\eP0;1;0q\"1;1;20;20")==1
+ expect out.count("\eP0;1;0q\"1;1;40;20")==2
+ expect lacks(out,["#1;2;36;5;8","\e[2C text\n"])==""
+ expect out.ends_with("\n2\n")
+ expect scripted(d,code,["KIN_SIXEL=0"]).out=="\e[31m-  text\n-   \n    \n2\n"
+ gone(d)
+
+test "screens are saved as pictures"
+ d=scratch("save")
+ r=scripted(d,r"""
+   start
+       draw.canvas(10, 10, 1)
+       draw.rect(0, 0, 10, 10, "#ff0000")
+       say draw.save("in.png")
+       draw.canvas(40, 40, 1)
+       say draw.picture(0, 0, 20, 0, "in.png"), draw.picture(0, 0, 0, 0, "none.png")
+       shell.grid("T")
+       while shell.next_key() != "q"
+           shell.fill(0, 0, 10, 3, "on #0000ff")
+           shell.paint(0, 0, 4, 2)
+           shell.icon(6, 0, 1, "white", ["M0 12h24"], "-")
+           shell.show()
+       shell.close()
+       draw.canvas(100, 60, 1)
+       draw.picture(0, 0, 0, 0, "out.png")
+       say draw.look(10)
+   """+"\n",["KIN_SCREEN=10x3 wait1 save:out.png print q"])
+ # Half of the picture is empty, there the screen shows through.
+ expect r.out=="true\ntrue false\nsaved out.png\n▀▀    -\n\n\nrrbbbbkkbb\nbbbbbbbbbb\nbbbbbbbbbb\n(r red, b blue, k black)\n\n"
+ gone(d)
+
+# Styles color the parts, the line at the top can go away, and a picture keeps the color under it.
+test "apps have styles"
+ d=scratch("style")
+ r=scripted(d,r"""
+   start
+       draw.canvas(20, 20, 1)
+       draw.rect(0, 0, 10, 20, "#ff0000")
+       say draw.save("half.png")
+       kui.style("bar", "hidden")
+       kui.style("page", "on #000000")
+       text = ""
+       talk: [text] = []
+       kui.terminal("T")
+       while kui.show()
+           kui.box("on #0000ff")
+           say kui.picture("half.png", 20)
+           kui.end()
+           text = kui.prompt("Ask", text)
+           if kui.sent()
+               talk.push(text)
+               text = ""
+       say talk
+       draw.canvas(200, 200, 1)
+       draw.picture(0, 0, 0, 0, "out.png")
+       say draw.look(40)
+   """+"\n",["KIN_SCREEN=20x10 wait3 h i shift+enter y enter wait2 save:out.png ctrl+q"])
+ expect lacks(all_of(r),["[\"hi\\ny\"]"])==""
+ # Red is the left half of the picture; its clear half and the box are blue.
+ look=r.out[r.out.find_last("]")??0..]
+ expect look.contains("rb") and not look.contains("rk")
+ each v in [["buton","red","there is no part `buton`"],["button","rond 3","`rond` is not a word of a style"],["button","round x","`round` needs a number"]]
+  put(d,"b.kin","start\n    kui.style(\"{v[0]}\", \"{v[1]}\")\n")
+  expect refuses(run_in(d,["check","b.kin"]),["E234",v[2]])==""
+ gone(d)
+
+to wide(l:text)->int:give (l.find_last("b")??0)-(l.find("b")??0)+1
+
+# A floating box covers only its round shape, takes the clicks on it and gives none to what is under it.
+test "boxes float"
+ d=scratch("float")
+ # Two clicks on the box, one of them on its button, and one on a button beside it.
+ r=scripted(d,r"""
+   start
+       kui.style("bar", "hidden")
+       kui.style("page", "on #ff0000")
+       under = 0
+       yes = 0
+       kui.terminal("T")
+       while kui.show()
+           kui.style("button", "white on #ff0000")
+           each i in 0..3
+               if kui.button("under {i} ------------------------------")
+                   under += 1
+           kui.box("floating wide 200 on #0000ff round 40")
+           if kui.button("Yes")
+               yes += 1
+           kui.text(" ")
+           kui.text(" ")
+           kui.end()
+       say under, yes
+       draw.canvas(400, 200, 1)
+       draw.picture(0, 0, 0, 0, "out.png")
+       say draw.look(40)
+   """+"\n",["KIN_SCREEN=40x10 wait3 save:out.png @12,3 wait1 @25,6 wait1 @4,2 wait1 ctrl+q"])
+ expect lacks(all_of(r),["\n1 1\n"])==""
+ rows=r.out.lines.filter(it.contains("bbbb"))
+ # Its first line is shorter than the middle one: there the corners show what is under them.
+ expect rows.len>2
+ expect wide(rows[0])<14
+ expect rows.any(wide(it)>=17)
+ gone(d)
+
+# Panels, code, a search and commands of a bigger app, in a terminal and in a window.
+test "editors can be made"
+ d=scratch("editor")
+ src=r"""
+   start
+       t = "start\n    say 1"
+       n = 0
+       kui.NEW
+       while kui.show()
+           do = kui.commands(["Go  ctrl+g", "Files  f2"])
+           if do == 0
+               say "go"
+           if do == 1
+               kui.pop("files")
+           kui.columns("m", [100, 0])
+           kui.pane("LEFT")
+           kui.end()
+           kui.pane("")
+           n = kui.files(["a.kin", "b.kin"], n)
+           gone = kui.closed()
+           if gone >= 0
+               say "closed {gone}"
+           t = kui.code("a", t, "kin", 0)
+           kui.end()
+           kui.end()
+           pick = kui.palette("files", "Find", ["one.txt", "two.txt", "three.txt"])
+           if pick >= 0
+               say "picked {pick}"
+       say t
+   """+"\n"
+ # The border goes from column 10 to 16, and the cross of the first tab moves with it.
+ r=scripted(d,src.replace("NEW","terminal(\"T\")"),["KIN_SCREEN=50x10 wait2 @20,3 end enter h i ctrl+z ctrl+y ctrl+g f2 t h r enter press:10,5 move:16,5 up:16,5 @24,0 print ctrl+q"])
+ expect lacks(all_of(r),["go\n","picked 2","closed 0"," LEFT","│ a.kin","    hi"])==""
+ r=scripted(d,src.replace("NEW","window(\"T\", 500, 200)"),["KIN_WINDOW=500x200 wait2 @200,70 end enter h i f2 t h r enter save:a.png close"])
+ expect lacks(all_of(r),["picked 2","    hi"])==""
+ expect file_exists(join_path(d,"a.png"))
+ put(d,"c.kin","start\n    kui.open(\"x\", 200, 200)\n    kui.pane(\"\")\n")
+ expect lacks(run_with(d,["run","c.kin"],["KIN_WINDOW=200x200 close"]).err,["R11 c.kin:3:"])==""
+ gone(d)
+
+test "solids move on their own"
+ d=scratch("solids")
+ r=scripted(d,r"""
+
+   to near(a:num,b:num)->flag:give abs(a-b)<0.02
+
+   start
+    world.open("t")
+    a=world.add("box 2 red",0,0,0)
+    world.watch(a)
+    b=world.add("ball 0.5 blue shine 0.5",5,0,0)
+    moon=world.add("ball 0.1 white",6,0.4,0)
+    moon.join(b)
+    dog=world.add("box 1 2 1 #00ff00",-9,0,0)
+    dog.follow(a,1000)
+    b.go(1.4,0,0,160)
+    b.turn(0,90,0)
+    say "{b.moving} {a.hits(b)}"
+    i=0
+    while world.show()
+     i+=1
+     if a.clicked:say "clicked {i}"
+     if i==12
+      say "{b.moving} {a.hits(b)} {near(b.x,1.4)}"
+      say "{near(moon.x,1.4)} {near(moon.z,-1.0)} {near(moon.y,0.4)}"
+      say "{dog.hits(a)} {dog.x<-1.0}"
+      b.jump(3,320)
+     if i==22:say "high {near(b.y,3)} {a.hits(b)}"
+     if i==23
+      a.remove()
+      say "gone {a.hits(b)}"
+   """+"\n",["KIN_LEAKS=1","KIN_WINDOW=400x400 wait13 @200,200 wait20"])
+ expect all_of(r)=="true false\nfalse true true\ntrue true true\ntrue true\nclicked 14\nhigh true false\ngone false\nscript ended\n"
+ gone(d)
+
+test "a wrong look is an error"
+ d=scratch("look")
+ put(d,"a.kin",r"""
+   to v():web.motion("rise 5 zoom")
+   start
+    b=world.add("bal 2 red",0,0,0)
+    b.jmp(2,1)
+    web.run(1,v)
+   """+"\n")
+ put(d,"b.kin","start\n look=\"box 0 red\"\n b=world.add(look,0,0,0)\n")
+ expect refuses(run_in(d,["check","a.kin"]),["E234 a.kin:1:19 `zoom` is not a word of a motion","E234 a.kin:3:14 `bal` is not a shape","Solid has no method `jmp`"])==""
+ expect refuses(run_in(d,["run","b.kin"]),["R09","must be above 0"])==""
+ gone(d)
+
+test "the shell is plain text for a program"
+ d=scratch("shell_lines")
+ put(d,"a.kin",r"""
+   start
+    n=shell.choose("Which?",["Tea","Coffee"])
+    say shell.color("picked {n}","bold green on black")
+    shell.progress("half",0.5)
+    shell.progress("all",1)
+    shell.table(["File","Size"],[["a.txt","12"],["żółw.txt","4"]])
+    shell.clear()
+    say shell.choose("Which?",["Tea"])
+   """+"\n")
+ expect done(begin(d,program_path(),["run","a.kin"],"2\n7\n",[])).out==r"""
+   Which?
+   1  Tea
+   2  Coffee
+   picked 1
+   100%  all
+   File      Size
+   a.txt     12
+   żółw.txt  4
+   Which?
+   1  Tea
+   -1
+   """+"\n"
+ # Drawing by places was a part of `kui` before.
+ put(d,"b.kin",r"""
+   start
+    kui.grid("T")
+    while kui.show()
+     kui.put(0,0,"{kui.width()}","")
+     if kui.next_key()=="q":break
+    kui.close()
+   """+"\n")
+ old=r"""
+   start
+    kui.open("T",300,200)
+    while kui.show():kui.text("{kui.width()}")
+   """+"\n"
+ put(d,"c.kin",old)
+ expect refuses(run_in(d,["check","b.kin"]),["`kui.grid` is written `shell.grid`"])==""
+ run_in(d,["convert","b.kin","c.kin"])
+ new=must_have(join_path(d,"b.kin"))
+ expect not new.contains("kui.")
+ expect lacks(new,["while shell.show()"])==""
+ expect must_have(join_path(d,"c.kin"))==old
+ expect run_in(d,["check","b.kin"])==Ran(out:"OK\n",err:"",code:0)
+ gone(d)
+
+# Round panels with room inside, gaps in place of borders, and panels in panels.
+test "panels can be round"
+ d=scratch("round")
+ r=scripted(d,r"""
+   start
+    kui.style("split","hidden")
+    kui.style("pane","on #131822 round 14 pad 10")
+    kui.style("tab","round 12")
+    kui.terminal("T")
+    while kui.show()
+     kui.columns("m",[100,0])
+     kui.pane("LEFT")
+     kui.end()
+     kui.stack("r",[0,80])
+     kui.pane("")
+     n=kui.files(["a.kin","b.kin"],0)
+     if n==1:say "second"
+     kui.end()
+     kui.pane("LOW")
+     kui.text("below")
+     kui.end()
+     kui.end()
+     kui.end()
+   """+"\n",["KIN_SCREEN=50x14 wait2 @24,2 print ctrl+q"])
+ out=r.out
+ expect lacks(all_of(r),["second"])==""
+ expect not out.contains("│") and not out.contains("─")
+ l=out.lines.filter(not it.contains("second"))
+ # The cross is a picture of two cells.
+ expect l[1].starts_with(" LEFT")
+ expect lacks(l[2],[" a.kin ×"," b.kin"])==""
+ low=-1
+ each i in 0..l.len:if low<0 and l[i].contains(" LOW"):low=i
+ expect low>=0
+ expect lacks(l[low+1],[" below"])==""
+ gone(d)
+
+test "a label keeps the colors under it"
+ d=scratch("label")
+ put(d,"b.kin",r"""
+   start
+    draw.canvas(800,240,1)
+    draw.picture(0,0,800,240,"out.png")
+    say draw.look(80)
+   """+"\n")
+ r=scripted(d,r"""
+   start
+    kui.style("page","white on #000000")
+    kui.style("input","on #0000ff border #ff0000 round 12")
+    kui.terminal("T")
+    while kui.show():kui.input("Search","")
+   """+"\n",["KIN_SCREEN=40x6 wait2 print save:out.png ctrl+q"])
+ expect lacks(r.out,["─ Search ─"])==""
+ l=run_in(d,["run","b.kin"]).out.lines
+ # The line has a gap for the label, but over it is still the page and under it the field.
+ at=-1
+ each i in 0..l.len:if at<0 and l[i].contains("bbbbbbbb"):at=i
+ expect at>0
+ expect l[at-1][8..10]+l[at][8..10]=="kkbb"
+ gone(d)
+
+# A program that asks for it ends itself, so it can save first.
+test "an app can ask before it closes"
+ d=scratch("quit")
+ r=scripted(d,r"""
+   start
+    n=0
+    kui.terminal("T")
+    while kui.show()
+     if kui.quit():n+=1
+     if n==2:break
+    say "asked {n}"
+   """+"\n",["KIN_SCREEN=20x4 wait1 ctrl+q wait2 ctrl+q wait2"])
+ expect lacks(all_of(r),["asked 2"])==""
+ gone(d)

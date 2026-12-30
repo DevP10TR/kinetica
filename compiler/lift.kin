@@ -1,4 +1,4 @@
-# `f()?`: takes the value, or ends the function when there is none. The same as crates/kin/src/lift.rs.
+# `f()?`: takes the value, or ends the function when there is none.
 #
 # The rest of a value may already hold something at that point. So each `?` becomes a statement
 # of its own before the one that has it, and what stands left of it is kept in hidden variables,
