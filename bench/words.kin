@@ -1,0 +1,15 @@
+start
+    vocab = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "omicron", "pi", "rho", "sigma", "tau", "upsilon"]
+    parts: [text] = []
+    each i in 0..200000
+        parts.push(vocab[(i * 7 + 3) % vocab.len])
+    doc = parts.join(" ")
+    t = clock()
+    counts: {text: int} = {}
+    each w in doc.split(" ")
+        counts[w] = (counts.get(w) ?? 0) + 1
+    total = 0
+    each k, v in counts
+        total += k.len * v
+    ms = clock() - t
+    say "{total}", "{ms:.0}"

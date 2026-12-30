@@ -1,0 +1,21 @@
+thing Item
+    id: int
+    name: text
+    vals: [int]
+
+start
+    items: [Item] = []
+    each i in 0..85000
+        items.push(Item(id: i, name: "item_{i}", vals: [i % 10, (i * 3) % 10, (i * 7) % 10]))
+    raw = json.write(items)
+    t = clock()
+    parsed: [Item]? = json.read(raw)
+    total = 0
+    if let ps = parsed
+        out = json.write(ps)
+        each it in ps
+            total += it.id
+        if out.len > 0
+            total += ps.len
+    ms = clock() - t
+    say "{total}", "{ms:.0}"

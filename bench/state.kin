@@ -1,0 +1,33 @@
+thing State
+    step: int
+    total: int
+    xs: [int]
+    ys: [int]
+
+to update_xs(xs: [int], step: int) -> [int]
+    out = xs
+    idx = step % out.len
+    out[idx] = (out[idx] * 3 + step) % 10000
+    give out
+
+to next_state(s: State) -> State
+    out = s
+    out.step = out.step + 1
+    out.xs = update_xs(out.xs, out.step)
+    idx = out.step % out.ys.len
+    out.ys[idx] = out.ys[idx] + out.xs[idx]
+    out.total = out.total + out.ys[idx]
+    give out
+
+start
+    xs: [int] = []
+    ys: [int] = []
+    each i in 0..64
+        xs.push(i + 1)
+        ys.push(i * 2)
+    s = State(step: 0, total: 0, xs: xs, ys: ys)
+    t = clock()
+    each i in 0..20000
+        s = next_state(s)
+    ms = clock() - t
+    say "{s.total}", "{ms:.0}"

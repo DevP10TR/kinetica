@@ -1,0 +1,26 @@
+thing Node
+    val: int
+    kids: [Node]
+
+to build_tree(depth: int, seed: int) -> Node
+    if depth == 0
+        give Node(val: seed % 97, kids: [])
+    kids: [Node] = []
+    each i in 0..3
+        kids.push(build_tree(depth - 1, seed * 3 + i + 1))
+    give Node(val: seed % 97, kids: kids)
+
+to walk_tree(n: Node) -> int
+    s = n.val
+    each k in n.kids
+        s += walk_tree(k)
+    give s
+
+start
+    t = clock()
+    root = build_tree(10, 1)
+    total = 0
+    each r in 0..5
+        total += walk_tree(root)
+    ms = clock() - t
+    say "{total}", "{ms:.0}"

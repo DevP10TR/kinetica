@@ -1,0 +1,42 @@
+to step_board(b: [[int]], n: int) -> [[int]]
+    next: [[int]] = []
+    each r in 0..n
+        row: [int] = []
+        each c in 0..n
+            nb = 0
+            each dr in -1..2
+                each dc in -1..2
+                    if dr != 0 or dc != 0
+                        rr = (r + dr + n) % n
+                        cc = (c + dc + n) % n
+                        nb += b[rr][cc]
+            alive = b[r][c]
+            if alive == 1 and (nb == 2 or nb == 3)
+                row.push(1)
+            else if alive == 0 and nb == 3
+                row.push(1)
+            else
+                row.push(0)
+        next.push(row)
+    give next
+
+start
+    n = 128
+    board: [[int]] = []
+    each r in 0..n
+        row: [int] = []
+        each c in 0..n
+            if (r * 31 + c * 17) % 5 == 0
+                row.push(1)
+            else
+                row.push(0)
+        board.push(row)
+    t = clock()
+    each step in 0..40
+        board = step_board(board, n)
+    alive = 0
+    each r in 0..n
+        each c in 0..n
+            alive += board[r][c]
+    ms = clock() - t
+    say "{alive}", "{ms:.0}"
