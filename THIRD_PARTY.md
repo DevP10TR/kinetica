@@ -55,7 +55,6 @@
 | target-lexicon | 0.13.6 | Apache-2.0 WITH LLVM-exception |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 |
-| unicode-width | 0.2.3 | MIT OR Apache-2.0 |
 | wasmtime-internal-core | 52.0.1 | Apache-2.0 WITH LLVM-exception |
 | wasmtime-internal-jit-icache-coherence | 52.0.1 | Apache-2.0 WITH LLVM-exception |
 | winapi | 0.3.9 | MIT/Apache-2.0 |
@@ -276,7 +275,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## arbitrary, bitflags, bumpalo, cfg-if, document-features, equivalent, fnv, gimli, hashbrown, indexmap, lock_api, log, parking_lot, parking_lot_core, scopeguard, smallvec, unicode-segmentation, unicode-width
+## arbitrary, bitflags, bumpalo, cfg-if, document-features, equivalent, fnv, gimli, hashbrown, indexmap, lock_api, log, parking_lot, parking_lot_core, scopeguard, smallvec, unicode-segmentation
 
 ```text
 Apache License
@@ -1013,7 +1012,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## gimli, unicode-segmentation, unicode-width
+## gimli, unicode-segmentation
 
 ```text
 Copyright (c) 2015 The Rust Project Developers

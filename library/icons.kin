@@ -156,7 +156,7 @@ to icon_text(paths:text,other:text,size_:int)->text
  half=(size-1)/2
  out:[text]=[]
  # A window draws the letters itself.
- if how==HOW_TEXT and not mem.has_window()
+ if how==HOW_TEXT and not shared_at(S_APP_WINDOW)!=0
   each i in 0..size:out.push(i==half?other+" ".repeat(max(0,2*size-text_columns(other))):" ".repeat(2*size))
   give out.join("\n")
  b=buffer()
@@ -208,14 +208,14 @@ to icon_picture(mut v:Icons,c:int,cells_:int,front:int,back:int)->text
  paths=p[0]
  line_=parse_int(p[1])??0
  side=20*(parse_int(p[2])??1)
- d=mem.canvas(side,side,num(side)/24.0)
- mem.canvas_icon(d,0.0,0.0,24.0,hex_color(front),paths)
+ d=new_canvas(side,side,num(side)/24.0,false)
+ draw_icon_lines(d,0.0,0.0,24.0,hex_color(front),paths.split("|"))
  w=min(side,10*cells_)
  # Seven steps between the color of the icon and the color behind it make smooth edges.
  # One color is exact; only an icon with colors of its own is read back from the dots.
  many=paths.contains("#")
  px=mem.make(80*w+8)
- from_=mem.canvas_dots(d)
+ from_=canvas_dots(d)
  each i in 0..20*w
   q=mem.get4(from_+uint(4*((line_*20+i/w)*side+i%w)),0)
   a=q>>24
@@ -228,7 +228,7 @@ to icon_picture(mut v:Icons,c:int,cells_:int,front:int,back:int)->text
     one=many?min(255,(q>>k&255)*255/a):front>>k&255
     o|=(one*n+(back>>k&255)*(7-n))/7<<k
   mem.put4(px+uint(4*i),0,o)
- mem.canvas_drop(d)
+ drop_canvas(d)
  t=sixel_text(px,w,20)
  mem.free(px)
  if v.ready.len>4000:v.ready.clear()

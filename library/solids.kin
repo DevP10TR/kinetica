@@ -1,0 +1,686 @@
+# Solids of `world`: bodies that stay in the world and move on their own, with a camera for the
+# mouse. A solid stands at x, y, z with its bottom; it turns around its middle.
+use base
+use canvas
+use look
+use paths
+use space
+use tables
+use windows
+
+const S_SOLIDS=704
+const S_SOLIDS_AT=712
+
+# A solid. Its shape and its sizes; its triangles around the middle, and half of its size.
+const B_SHAPE=0
+const B_SIZES=8
+const B_TRIS=32
+const B_COUNT=40
+const B_HALF=48
+const B_POS=72
+const B_TURN=96
+const B_SPIN=120
+const B_GROW=128
+# Height, milliseconds of one jump, time in it
+const B_JUMP=136
+# Whether it goes, from where, to where, in how many milliseconds, and for how long already
+const B_GOES=160
+const B_FROM=168
+const B_TO=192
+const B_ALL=216
+const B_TIME=224
+# What it goes after, -1 for nothing, and how fast
+const B_AFTER=232
+const B_SPEED=240
+# What it is fixed to, or -1; its place is then that of its middle as seen from there.
+const B_JOIN=248
+const B_GONE=256
+const B_FLAT=264
+const B_SHINE=272
+const B_ALPHA=280
+# A color as three numbers, and the word that said it
+const B_COLOR=288
+const B_WORD=312
+const B_SIZE=320
+
+# The world of them: the row of solids, and the sky.
+const V_ROW=0
+const V_SKY=24
+# Turned around the target, above the ground, away from it; whether the camera has its place
+const V_VIEW=32
+const V_PLACED=56
+const V_TARGET=64
+const V_WATCH=88
+const V_OVER=96
+const V_CLICKED=104
+const V_MOUSE=112
+const V_SIZE=128
+
+const A_BOX=1
+const A_BALL=2
+const A_TUBE=3
+const A_CONE=4
+const A_RING=5
+const A_FLOOR=6
+const A_LAMP=7
+const A_MODEL=8
+
+const SHAPES_OF="box SIZE or box W H D, ball R, tube R H, cone R H, ring R THICK, floor SIZE, model FILE.obj, lamp STRENGTH"
+
+# The words of `world.add`, read; `wrong` tells what cannot be.
+thing Words(shape:int=0,sizes:[num]=[],file:text="",colors:[text]=[],shine:num=0.0,see:num=0.0,flat:flag=false,wrong:text="")
+
+to read_words(t:text)->Words
+ o=Words()
+ w=split_words(t)
+ name=w.len>0?w[0]:""
+ i=1
+ if name=="model"
+  if w.len<2
+   o.wrong="`model` needs a file after it, like `model ship.obj`"
+   give o
+  o.shape=A_MODEL
+  o.file=own(w[1])
+  i=2
+ else
+  while i<w.len
+   if let v=parse_num(w[i])
+    if not (v>0.0 and v<=1000000.0)
+     o.wrong="the size {short(v)} of a `{name}` must be above 0"
+     give o
+    o.sizes.push(v)
+   else:break
+   i+=1
+  n=o.sizes.len
+  known=true
+  match name
+   "box"
+    if n==1
+     o.sizes.push(o.sizes[0])
+     o.sizes.push(o.sizes[0])
+    if n is 1 or 3:o.shape=A_BOX
+   "ball":if n==1:o.shape=A_BALL
+   "tube":if n==2:o.shape=A_TUBE
+   "cone":if n==2:o.shape=A_CONE
+   "ring":if n==2:o.shape=A_RING
+   "floor":if n==1:o.shape=A_FLOOR
+   "lamp":if n==1:o.shape=A_LAMP
+   else:known=false
+  if o.shape==0
+   o.wrong=known?"`{name}` cannot have {n} sizes: {SHAPES_OF}":"`{name}` is not a shape: {SHAPES_OF}"
+   give o
+ while i<w.len
+  k=w[i]
+  i+=1
+  if k=="shine" or k=="see"
+   v=i<w.len?parse_num(w[i])??-1.0:-1.0
+   i+=1
+   if not (v>=0.0 and v<=1.0)
+    o.wrong="`{k}` needs a number from 0 to 1 after it, like `{k} 0.5`"
+    give o
+   if k=="shine":o.shine=v
+   else:o.see=v
+  else if k=="flat":o.flat=true
+  else if o.colors.len<2 and color_whole(theme_part(k))>=0:o.colors.push(own(k))
+  else
+   o.wrong="`{k}` is not a word of a solid: after the shape come a color, shine N, see N, flat"
+   give o
+ give o
+
+to rt_wrong_solid(t:text)->text:give read_words(t).wrong
+
+# ---- the state ----
+
+to solids()->uint
+ lock(S_SOLIDS)
+ v=uint(shared_at(S_SOLIDS_AT))
+ if v==0
+  v=empty_memory(V_SIZE)
+  put3(v,V_VIEW,25.0,25.0,0.0)
+  mem.put(v,V_WATCH,-1)
+  mem.put(v,V_OVER,-1)
+  mem.put(v,V_CLICKED,-1)
+  share(S_SOLIDS_AT,int(v))
+ give v
+
+to leave_solids():unlock(S_SOLIDS)
+
+to drop_solids()
+ v=solids()
+ share(S_SOLIDS_AT,0)
+ leave_solids()
+ each i in 0..mem.get(v,V_ROW+8)
+  b=solid_at(v,i)
+  mem.free(uint(mem.get(b,B_TRIS)))
+  drop_word(b,B_WORD)
+  mem.free(b)
+ drop_word(v,V_SKY)
+ mem.free(uint(mem.get(v,V_ROW)))
+ mem.free(v)
+
+to solid_at(v:uint,i:int)->uint:give uint(mem.get(uint(mem.get(v,V_ROW)),8*i))
+to solid_count(v:uint)->int:give mem.get(v,V_ROW+8)
+to is_gone(v:uint,i:int)->flag:give mem.get(solid_at(v,i),B_GONE)!=0
+
+to drop_word(p:uint,at:int)
+ q=uint(mem.get(p,at))
+ mem.put(p,at,0)
+ if q!=0:drop_text(q)
+
+to set_word(p:uint,at:int,t:text)
+ drop_word(p,at)
+ mem.put(p,at,int(mem.give(own(t))))
+
+to word_at(p:uint,at:int,other:text)->text
+ q=uint(mem.get(p,at))
+ if q==0:give other
+ t:text=mem.look(q)
+ give own(t)
+
+# The solid of a `Solid`, or 0 when it is gone; `leave_solids` comes after it.
+to solid_of(p:uint,mut v:uint,mut i:int)->uint
+ v=solids()
+ i=mem.get(p,8)
+ if i<0 or i>=solid_count(v):give 0
+ b=solid_at(v,i)
+ give mem.get(b,B_GONE)!=0?0:b
+
+to copy3(o:uint,at:int,p:uint,from_:int):copy_bytes(o+uint(at),p+uint(from_),24)
+
+# ---- the body ----
+
+# Makes the triangles of a solid around its middle. False when its model cannot be read.
+to make_body(b:uint,file:text,second_:uint)->flag
+ z=new_space()
+ copy3(z,Z_COLOR,b,B_COLOR)
+ mem.put_num(z,Z_NOW_SHINE,mem.num(b,B_SHINE))
+ mem.put_num(z,Z_NOW_ALPHA,mem.num(b,B_ALPHA))
+ x=mem.num(b,B_SIZES)
+ y=mem.num(b,B_SIZES+8)
+ match mem.get(b,B_SHAPE)
+  1:add_box(z,x,y,mem.num(b,B_SIZES+16))
+  2:add_ball(z,x)
+  3:add_tube(z,x,y)
+  4:add_cone(z,x,y)
+  5:add_ring(z,x,y)
+  6:add_floor(z,x,b+B_COLOR,second_)
+  8
+   space()
+   n=load_model(file)
+   if n>=0:push_model(z,n)
+   leave_space()
+   if n<0
+    drop_space(z)
+    give false
+  else:mem.put(z,Z_TRIS+8,0)
+ n=mem.get(z,Z_TRIS+8)
+ p=uint(mem.get(z,Z_TRIS))
+ mem.put(z,Z_TRIS,0)
+ drop_space(z)
+ each k in 0..3
+  a=1e300
+  e=-1e300
+  each i in 0..n
+   each j in 0..3
+    c=mem.num4(p+uint(i*TRI),12*j+4*k)
+    if c<a:a=c
+    if c>e:e=c
+  if n>0
+   mid=(a+e)*0.5
+   each i in 0..n
+    each j in 0..3
+     q=p+uint(i*TRI+12*j+4*k)
+     mem.put_num4(q,0,mem.num4(q,0)-mid)
+   mem.put_num(b,B_HALF+8*k,(e-a)*0.5)
+  else:mem.put_num(b,B_HALF+8*k,0.0)
+ mem.free(uint(mem.get(b,B_TRIS)))
+ mem.put(b,B_TRIS,int(p))
+ mem.put(b,B_COUNT,n)
+ give true
+
+# The second color of a floor; a bit darker than the first when there is none.
+to second_color(b:uint,t:text)->uint
+ o=mem.make(24)
+ if t!="":color3(o,0,t)
+ else:put3(o,0,mem.num(b,B_COLOR)*0.86,mem.num(b,B_COLOR+8)*0.86,mem.num(b,B_COLOR+16)*0.86)
+ give o
+
+to rt_scene_add(look_:text,x:num,y:num,z:num,pos:int)->uint
+ w=read_words(look_)
+ if w.wrong!="":mem.fail("R09",pos,w.wrong)
+ b=empty_memory(B_SIZE)
+ mem.put(b,B_SHAPE,w.shape)
+ each i in 0..w.sizes.len:mem.put_num(b,B_SIZES+8*i,w.sizes[i])
+ if w.colors.len>0
+  color3(b,B_COLOR,w.colors[0])
+  set_word(b,B_WORD,w.colors[0])
+ else:put3(b,B_COLOR,w.shape==A_LAMP?1.0:0.8,w.shape==A_LAMP?1.0:0.8,w.shape==A_LAMP?1.0:0.8)
+ mem.put_num(b,B_SHINE,w.shine)
+ mem.put_num(b,B_ALPHA,1.0-w.see)
+ mem.put(b,B_FLAT,int(w.flat))
+ mem.put_num(b,B_GROW,1.0)
+ mem.put(b,B_AFTER,-1)
+ mem.put(b,B_JOIN,-1)
+ put3(b,B_POS,near_place(x,0.0),near_place(y,0.0),near_place(z,0.0))
+ q=second_color(b,w.colors.len>1?w.colors[1]:"")
+ ok=make_body(b,w.file,q)
+ mem.free(q)
+ if not ok:mem.fail("R09",pos,"cannot read the model {w.file}")
+ v=solids()
+ make_room(v,1,8)
+ n=solid_count(v)
+ mem.put(uint(mem.get(v,V_ROW)),8*n,int(b))
+ mem.put(v,V_ROW+8,n+1)
+ leave_solids()
+ o=mem.object(2)
+ mem.put(o,8,n)
+ give o
+
+to near_place(v:num,other:num)->num:give is_real(v)?fine_place(v):other
+
+# ---- where things are ----
+
+# Where the middle of a solid is and how it is turned, without its size.
+to place_of(v:uint,i:int,o:uint)
+ b=solid_at(v,i)
+ up=0.0
+ if mem.num(b,B_JUMP+8)>0.0
+  p=mem.num(b,B_JUMP+16)/mem.num(b,B_JUMP+8)
+  up=mem.num(b,B_JUMP)*4.0*p*(1.0-p)
+ m=mem.make(96)
+ q=mem.make(96)
+ turn_table(1,mem.num(b,B_TURN+8),o)
+ turn_table(0,mem.num(b,B_TURN),m)
+ times_table(o,m,q)
+ turn_table(2,mem.num(b,B_TURN+16),m)
+ times_table(q,m,o)
+ to_=mem.get(b,B_JOIN)
+ if to_<0:up+=mem.num(b,B_HALF+8)*mem.num(b,B_GROW)
+ put3(o,72,mem.num(b,B_POS),mem.num(b,B_POS+8)+up,mem.num(b,B_POS+16))
+ if to_>=0
+  place_of(v,to_,m)
+  times_table(m,o,q)
+  copy_bytes(o,q,96)
+ mem.free(m)
+ mem.free(q)
+
+# Half of the size in the world, along its axes.
+to reach_of(b:uint,m:uint,o:uint)
+ k=mem.num(b,B_GROW)
+ each j in 0..3
+  r=m+uint(24*j)
+  v=abs(mem.num(r,0))*mem.num(b,B_HALF)+abs(mem.num(r,8))*mem.num(b,B_HALF+8)+abs(mem.num(r,16))*mem.num(b,B_HALF+16)
+  mem.put_num(o,8*j,(mem.get(b,B_SHAPE)==A_BALL?mem.num(b,B_SIZES):v)*k)
+
+to do_hit(v:uint,a:int,b:int)->flag
+ if a==b or is_gone(v,a) or is_gone(v,b):give false
+ m=mem.make(240)
+ pa=solid_at(v,a)
+ pb=solid_at(v,b)
+ place_of(v,a,m)
+ reach_of(pa,m,m+192)
+ place_of(v,b,m+96)
+ reach_of(pb,m+96,m+216)
+ ball_a=mem.get(pa,B_SHAPE)==A_BALL
+ ball_b=mem.get(pb,B_SHAPE)==A_BALL
+ far_=0.0
+ apart=false
+ each k in 0..3
+  d=abs(mem.num(m,72+8*k)-mem.num(m,168+8*k))
+  ra=mem.num(m,192+8*k)
+  rb=mem.num(m,216+8*k)
+  if d>ra+rb:apart=true
+  # From a ball to the nearest place of the other one
+  if ball_a!=ball_b:d=high(d-(ball_a?rb:ra),0.0)
+  far_+=d*d
+ r=(ball_a?mem.num(m,192):0.0)+(ball_b?mem.num(m,216):0.0)
+ mem.free(m)
+ if not ball_a and not ball_b:give not apart
+ give sqrt(far_)<=r
+
+to follow_step(v:uint,i:int,ms:num)
+ b=solid_at(v,i)
+ to_=mem.get(b,B_AFTER)
+ if to_<0:give
+ if is_gone(v,to_)
+  mem.put(b,B_AFTER,-1)
+  give
+ if do_hit(v,i,to_):give
+ m=mem.make(192)
+ place_of(v,to_,m)
+ place_of(v,i,m+96)
+ wx=mem.num(m,72)-mem.num(m,168)
+ wz=mem.num(m,88)-mem.num(m,184)
+ mem.free(m)
+ far_=sqrt(wx*wx+wz*wz)
+ if far_<=0.0001:give
+ mem.put_num(b,B_TURN+8,atan2(wx,wz)*180.0/HALF_TURN)
+ x=mem.num(b,B_POS)
+ z=mem.num(b,B_POS+16)
+ k=low(mem.num(b,B_SPEED)*ms/1000.0,far_)/far_
+ mem.put_num(b,B_POS,x+wx*k)
+ mem.put_num(b,B_POS+16,z+wz*k)
+ if not do_hit(v,i,to_):give
+ # Back to where they only just touch.
+ out=0.0
+ inside=k
+ each _ in 0..16
+  half=(out+inside)/2.0
+  mem.put_num(b,B_POS,x+wx*half)
+  mem.put_num(b,B_POS+16,z+wz*half)
+  if do_hit(v,i,to_):inside=half
+  else:out=half
+ mem.put_num(b,B_POS,x+wx*inside)
+ mem.put_num(b,B_POS+16,z+wz*inside)
+
+to rest_of(a:num,b:num)->num:give a-b*(a<0.0?ceil(a/b):floor(a/b))
+
+to step_solids(v:uint,ms:num)
+ each i in 0..solid_count(v)
+  b=solid_at(v,i)
+  if mem.get(b,B_GONE)!=0:continue
+  follow_step(v,i,ms)
+  mem.put_num(b,B_TURN+8,rest_of(mem.num(b,B_TURN+8)+mem.num(b,B_SPIN)*ms/1000.0,360.0))
+  if mem.num(b,B_JUMP+8)>0.0:mem.put_num(b,B_JUMP+16,rest_of(mem.num(b,B_JUMP+16)+ms,mem.num(b,B_JUMP+8)))
+  if mem.get(b,B_GOES)!=0
+   t=mem.num(b,B_TIME)+ms
+   mem.put_num(b,B_TIME,t)
+   all=mem.num(b,B_ALL)
+   p=all>0.0?low(t/all,1.0):1.0
+   # Starts and ends softly.
+   k=p*p*(3.0-2.0*p)
+   each j in 0..3
+    a=mem.num(b,B_FROM+8*j)
+    mem.put_num(b,B_POS+8*j,a+(mem.num(b,B_TO+8*j)-a)*k)
+   if p>=1.0:mem.put(b,B_GOES,0)
+
+# The camera in front of everything that is there at the start.
+to put_camera(v:uint)
+ m=mem.make(120)
+ lo=[1e300,1e300,1e300]
+ hi=[-1e300,-1e300,-1e300]
+ any=false
+ each i in 0..solid_count(v)
+  b=solid_at(v,i)
+  if mem.get(b,B_GONE)!=0 or mem.get(b,B_SHAPE) is 6 or 7:continue
+  any=true
+  place_of(v,i,m)
+  reach_of(b,m,m+96)
+  each k in 0..3
+   lo[k]=low(lo[k],mem.num(m,72+8*k)-mem.num(m,96+8*k))
+   hi[k]=high(hi[k],mem.num(m,72+8*k)+mem.num(m,96+8*k))
+ far_=any?sqrt((hi[0]-lo[0])*(hi[0]-lo[0])+(hi[1]-lo[1])*(hi[1]-lo[1])+(hi[2]-lo[2])*(hi[2]-lo[2])):6.0
+ if mem.get(v,V_WATCH)>=0
+  place_of(v,mem.get(v,V_WATCH),m)
+  copy3(v,V_TARGET,m,72)
+ else if any:put3(v,V_TARGET,(lo[0]+hi[0])*0.5,(lo[1]+hi[1])*0.5,(lo[2]+hi[2])*0.5)
+ if mem.num(v,V_VIEW+16)<=0.0:mem.put_num(v,V_VIEW+16,high(far_*1.25,3.0))
+ mem.put(v,V_PLACED,1)
+ mem.free(m)
+
+# ---- what programs call ----
+
+to rt_scene_open(title:text):rt_window_open(title,960.0,600.0)
+
+to rt_scene_sky(c:text)
+ set_word(solids(),V_SKY,c)
+ leave_solids()
+
+# The camera: degrees around, degrees above the ground, distance (0: so that everything fits).
+to rt_scene_view(around:num,above:num,far_:num)
+ v=solids()
+ put3(v,V_VIEW,near_place(around,0.0),held_in(near_place(above,25.0),-89.0,89.0),fine_size(far_))
+ if mem.num(v,V_VIEW+16)<=0.0:mem.put(v,V_PLACED,0)
+ leave_solids()
+
+to rt_scene_watch(p:uint)
+ v=uint(0)
+ i=0
+ if solid_of(p,mut v,mut i)!=0:mem.put(v,V_WATCH,i)
+ leave_solids()
+
+# Moves everything and draws it. False when the window was closed.
+to rt_scene_show()->int
+ if rt_window_show()==0:give 0
+ x=rt_window_mouse_x()
+ y=rt_window_mouse_y()
+ down=rt_window_pressed()!=0
+ clicked=rt_window_clicked()!=0
+ wheel=rt_window_wheel()
+ ms=held_in(frame_step(),0.0,100.0)
+ v=solids()
+ step_solids(v,ms)
+ if mem.get(v,V_PLACED)==0:put_camera(v)
+ above=mem.num(v,V_VIEW+8)
+ if down and not clicked
+  mem.put_num(v,V_VIEW,mem.num(v,V_VIEW)-(x-mem.num(v,V_MOUSE))*0.4)
+  above=held_in(above+(y-mem.num(v,V_MOUSE+8))*0.4,low(-5.0,above),89.0)
+  mem.put_num(v,V_VIEW+8,above)
+ mem.put_num(v,V_MOUSE,x)
+ mem.put_num(v,V_MOUSE+8,y)
+ far_=mem.num(v,V_VIEW+16)
+ if wheel!=0.0:far_*=exp(wheel*log(0.9))
+ far_=held_in(far_,0.2,100000.0)
+ mem.put_num(v,V_VIEW+16,far_)
+ watch=mem.get(v,V_WATCH)
+ m=mem.make(96)
+ if watch>=0 and not is_gone(v,watch)
+  # It comes after the solid a little later, like a person with a camera.
+  place_of(v,watch,m)
+  a=mem.num(m,72)-mem.num(v,V_TARGET)
+  b=mem.num(m,80)-mem.num(v,V_TARGET+8)
+  c=mem.num(m,88)-mem.num(v,V_TARGET+16)
+  k=sqrt(a*a+b*b+c*c)>far_*3.0?1.0:1.0-exp(-ms/180.0)
+  put3(v,V_TARGET,mem.num(v,V_TARGET)+a*k,mem.num(v,V_TARGET+8)+b*k,mem.num(v,V_TARGET+16)+c*k)
+ begin_space(word_at(v,V_SKY,"#1b2430"))
+ z=space()
+ a=mem.num(v,V_VIEW)*HALF_TURN/180.0
+ b=above*HALF_TURN/180.0
+ copy3(z,Z_TARGET,v,V_TARGET)
+ put3(z,Z_EYE,mem.num(v,V_TARGET)+cos(b)*sin(a)*far_,mem.num(v,V_TARGET+8)+sin(b)*far_,mem.num(v,V_TARGET+16)+cos(b)*cos(a)*far_)
+ mem.put_num(z,Z_FOV,50.0)
+ mem.put_num(z,Z_GLOW,0.35)
+ mem.put(z,Z_SHADOW,1)
+ each i in 0..solid_count(v)
+  s=solid_at(v,i)
+  if mem.get(s,B_GONE)!=0:continue
+  place_of(v,i,m)
+  if mem.get(s,B_SHAPE)==A_LAMP
+   n=mem.get(z,Z_LAMPS)
+   add_lamp(z,mem.num(m,72),mem.num(m,80),mem.num(m,88),mem.num(s,B_SIZES),"white")
+   if n<MOST_LAMPS:copy3(z,Z_LAMP+56*n+24,s,B_COLOR)
+   continue
+  copy_bytes(z+Z_M,m,96)
+  grow_table(z,mem.num(s,B_GROW))
+  mem.put(z,Z_SMOOTH,int(mem.get(s,B_FLAT)==0))
+  mem.put_num(z,Z_NOW_ALPHA,mem.num(s,B_ALPHA))
+  mem.put_num(z,Z_NOW_SHINE,mem.num(s,B_SHINE))
+  mem.put(z,Z_NOW_NAME,i)
+  p=uint(mem.get(s,B_TRIS))
+  each _ in 0..mem.get(s,B_COUNT)
+   # Those of a floor have two colors.
+   each j in 0..3:mem.put_num(z,Z_COLOR+8*j,mem.num4(p,TRI_COLOR+4*j))
+   mem.put(z,Z_CLOSED,mem.get(p,TRI_CLOSED))
+   push_triangle(z,p)
+   p+=uint(TRI)
+ plain_table(z)
+ mem.put(z,Z_SMOOTH,1)
+ leave_space()
+ leave_solids()
+ mem.free(m)
+ rt_scene_draw()
+ over_=rt_scene_pick(x,y)
+ solids()
+ mem.put(v,V_OVER,over_)
+ mem.put(v,V_CLICKED,clicked?over_:-1)
+ leave_solids()
+ give 1
+
+# Shows the world until the window is closed.
+to rt_scene_play():while rt_scene_show()!=0:mem.check_stop()
+
+# ---- what a solid can do ----
+
+to rt_scene_solid_at(p:uint,x:num,y:num,z:num)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ if b!=0
+  put3(b,B_POS,near_place(x,0.0),near_place(y,0.0),near_place(z,0.0))
+  mem.put(b,B_GOES,0)
+ leave_solids()
+
+to rt_scene_solid_go(p:uint,x:num,y:num,z:num,ms:int)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ if b!=0
+  mem.put(b,B_GOES,1)
+  copy3(b,B_FROM,b,B_POS)
+  put3(b,B_TO,near_place(x,0.0),near_place(y,0.0),near_place(z,0.0))
+  mem.put_num(b,B_ALL,num(max(0,ms)))
+  mem.put_num(b,B_TIME,0.0)
+ leave_solids()
+
+to rt_scene_solid_moving(p:uint)->int
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ on=b!=0 and mem.get(b,B_GOES)!=0
+ leave_solids()
+ give int(on)
+
+to rt_scene_solid_turn(p:uint,x:num,y:num,z:num)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ if b!=0:put3(b,B_TURN,rest_of(near_place(x,0.0),360.0),rest_of(near_place(y,0.0),360.0),rest_of(near_place(z,0.0),360.0))
+ leave_solids()
+
+to rt_scene_solid_spin(p:uint,deg:num)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ if b!=0:mem.put_num(b,B_SPIN,near_place(deg,0.0))
+ leave_solids()
+
+to rt_scene_solid_jump(p:uint,high_:num,ms:int)
+ all=high_>0.0?num(max(0,ms)):0.0
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ # Said again in every frame it is the same jump.
+ if b!=0:put3(b,B_JUMP,fine_size(high_),all,all>0.0?rest_of(mem.num(b,B_JUMP+16),all):0.0)
+ leave_solids()
+
+to rt_scene_solid_follow(p:uint,q:uint,speed:num)
+ to_=mem.get(q,8)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ if b!=0
+  mem.put(b,B_AFTER,to_<solid_count(v) and to_!=i and speed>0.0?to_:-1)
+  mem.put_num(b,B_SPEED,fine_size(speed))
+ leave_solids()
+
+# Fixes a solid to another one, where it is now.
+to rt_scene_solid_join(p:uint,q:uint)
+ to_=mem.get(q,8)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ fine=b!=0 and to_<solid_count(v)
+ # Never in a circle.
+ u=to_
+ while fine and u>=0
+  if u==i:fine=false
+  else:u=mem.get(solid_at(v,u),B_JOIN)
+ if fine
+  m=mem.make(192)
+  place_of(v,to_,m)
+  place_of(v,i,m+96)
+  x=mem.num(m,168)-mem.num(m,72)
+  y=mem.num(m,176)-mem.num(m,80)
+  z=mem.num(m,184)-mem.num(m,88)
+  # The other way around is the turned table, because it has no size.
+  each k in 0..3:mem.put_num(b,B_POS+8*k,mem.num(m,8*k)*x+mem.num(m,24+8*k)*y+mem.num(m,48+8*k)*z)
+  mem.free(m)
+  mem.put(b,B_JOIN,to_)
+  mem.put(b,B_GOES,0)
+ leave_solids()
+
+to rt_scene_solid_size(p:uint,k:num)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ if b!=0:mem.put_num(b,B_GROW,fine_size(k))
+ leave_solids()
+
+to rt_scene_solid_color(p:uint,c:text)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ if b!=0 and word_at(b,B_WORD,"")!=c
+  set_word(b,B_WORD,c)
+  color3(b,B_COLOR,c)
+  if mem.get(b,B_SHAPE)==A_FLOOR
+   q=second_color(b,"")
+   make_body(b,"",q)
+   mem.free(q)
+  else
+   each k in 0..mem.get(b,B_COUNT):put3s(uint(mem.get(b,B_TRIS)+k*TRI),TRI_COLOR,mem.num(b,B_COLOR),mem.num(b,B_COLOR+8),mem.num(b,B_COLOR+16))
+ leave_solids()
+
+to rt_scene_solid_remove(p:uint)
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ if b!=0
+  # What was fixed to it stays where it was.
+  m=mem.make(96)
+  each k in 0..solid_count(v)
+   s=solid_at(v,k)
+   if mem.get(s,B_JOIN)!=i:continue
+   place_of(v,k,m)
+   put3(s,B_POS,mem.num(m,72),mem.num(m,80)-mem.num(s,B_HALF+8)*mem.num(s,B_GROW),mem.num(m,88))
+   mem.put(s,B_JOIN,-1)
+  mem.free(m)
+  mem.put(b,B_GONE,1)
+  mem.put(b,B_COUNT,0)
+ leave_solids()
+
+to rt_scene_solid_over(p:uint)->int
+ on=mem.get(solids(),V_OVER)==mem.get(p,8)
+ leave_solids()
+ give int(on)
+
+to rt_scene_solid_clicked(p:uint)->int
+ on=mem.get(solids(),V_CLICKED)==mem.get(p,8)
+ leave_solids()
+ give int(on)
+
+to rt_scene_solid_hits(p:uint,q:uint)->int
+ a=mem.get(p,8)
+ b=mem.get(q,8)
+ v=solids()
+ on=a<solid_count(v) and b<solid_count(v) and do_hit(v,a,b)
+ leave_solids()
+ give int(on)
+
+# The place of the bottom, also while it jumps or is fixed to another solid.
+to stands_at(p:uint,k:int)->num
+ v=uint(0)
+ i=0
+ b=solid_of(p,mut v,mut i)
+ r=0.0
+ if b!=0
+  m=mem.make(96)
+  place_of(v,i,m)
+  r=mem.num(m,72+8*k)-(k==1?mem.num(b,B_HALF+8)*mem.num(b,B_GROW):0.0)
+  mem.free(m)
+ leave_solids()
+ give round(r*100000.0)/100000.0
+
+to rt_scene_solid_x(p:uint)->num:give stands_at(p,0)
+to rt_scene_solid_y(p:uint)->num:give stands_at(p,1)
+to rt_scene_solid_z(p:uint)->num:give stands_at(p,2)

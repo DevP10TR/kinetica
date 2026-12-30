@@ -466,7 +466,7 @@ to find_key(mut k:Code,key_:text)->flag
   "ctrl+backspace"
    if second:k.find.with=""
    else:k.find.t=""
-  "ctrl+v":k.add_to_find(split_lines(mem.clipboard())[0])
+  "ctrl+v":k.add_to_find(split_lines(clipboard_text())[0])
   "ctrl+enter","alt+enter":k.replace_hits()
   "enter","down","f3"
    if key_=="enter" and second
@@ -527,12 +527,12 @@ to code_key(mut k:Code,key_:text,lang:text,page_:int)->flag
   "ctrl+l":k.select_line(l)
   "ctrl+c","ctrl+x"
    if not some_:k.select_line(l)
-   mem.set_clipboard(k.between(k.from_of,k.till_of))
+   set_clipboard(k.between(k.from_of,k.till_of))
    if key_.ends_with("x"):k.insert_code("",false)
    else if not some_
     k.cur=a
     k.anchor=a
-  "ctrl+v":k.insert_code(mem.clipboard(),false)
+  "ctrl+v":k.insert_code(clipboard_text(),false)
   "ctrl+z"
    if shift:k.redo_code()
    else:k.undo_code()

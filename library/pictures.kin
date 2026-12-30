@@ -1,0 +1,164 @@
+# Pictures that a program reads: files, through GDI+ of Windows, and the sixel text of a terminal.
+use base
+use files
+use look
+
+const S_PICTURES=568
+const S_PICTURES_AT=576
+const S_GDIPLUS=584
+
+# A picture in memory: how many use it, its width and height, then the pixels.
+const PICTURE_HEAD=24
+
+thing Pictures(known:{text:int}={})
+
+to GdiplusStartup(token:uint,how:uint,o:uint)->int from "gdiplus.dll"
+to GdipCreateBitmapFromFile(name:uint,o:uint)->int from "gdiplus.dll"
+to GdipGetImageWidth(b:uint,o:uint)->int from "gdiplus.dll"
+to GdipGetImageHeight(b:uint,o:uint)->int from "gdiplus.dll"
+to GdipBitmapLockBits(b:uint,r:uint,how:uint,format:int,o:uint)->int from "gdiplus.dll"
+to GdipBitmapUnlockBits(b:uint,o:uint)->int from "gdiplus.dll"
+to GdipDisposeImage(b:uint)->int from "gdiplus.dll"
+
+to blank_picture(w:int,h:int)->uint
+ p=empty_memory(PICTURE_HEAD+4*w*h)
+ mem.put(p,0,1)
+ mem.put(p,8,w)
+ mem.put(p,16,h)
+ give p
+
+to picture_wide(p:uint)->int:give mem.get(p,8)
+to picture_high(p:uint)->int:give mem.get(p,16)
+
+# A file, or `sixel:` and its text; 0 when there is none. Read once, and again when the file
+# changes. `let_picture` gives it back.
+to picture_of(name:text)->uint
+ key_=name
+ if not name.starts_with("sixel:")
+  f=facts(name)
+  if f.what<0:give 0
+  key_="{name}|{f.time}|{f.size}"
+ lock(S_PICTURES)
+ old=uint(shared_at(S_PICTURES_AT))
+ v=Pictures()
+ if old!=0:v=mem.take(old)
+ share(S_PICTURES_AT,0)
+ p=uint(v.known.get(key_)??0)
+ if p==0 and not v.known.contains(key_)
+  if v.known.len>500
+   each _,q in v.known:if q!=0:less_picture(uint(q))
+   v.known.clear()
+  p=name.starts_with("sixel:")?sixel_picture(name):file_picture(name)
+  v.known[own(key_)]=int(p)
+ if p!=0:mem.put(p,0,mem.get(p,0)+1)
+ share(S_PICTURES_AT,int(mem.give(v)))
+ unlock(S_PICTURES)
+ give p
+
+to less_picture(p:uint)
+ n=mem.get(p,0)-1
+ mem.put(p,0,n)
+ if n==0:mem.free(p)
+
+to let_picture(p:uint)
+ lock(S_PICTURES)
+ less_picture(p)
+ unlock(S_PICTURES)
+
+to drop_pictures()
+ lock(S_PICTURES)
+ old=uint(shared_at(S_PICTURES_AT))
+ share(S_PICTURES_AT,0)
+ if old!=0
+  v:Pictures=mem.take(old)
+  each _,q in v.known:if q!=0:less_picture(uint(q))
+ unlock(S_PICTURES)
+
+# The numbers of a sixel command, at most 8.
+to sixel_numbers(t:text,mut i:int)->[int]
+ v=[0]
+ n=size_of(t)
+ while i<n
+  c=byte_of(t,i)
+  if c==59:v.push(0)
+  else if c>=48 and c<=57:v[v.len-1]=min(v[v.len-1]*10+c-48,1048576)
+  else:break
+  i+=1
+ give v
+
+to sixel_picture(t:text)->uint
+ n=size_of(t)
+ i=6
+ w=0
+ h=0
+ p:uint=0
+ colors_=[0xff000000;256]
+ x=0
+ y=0
+ c=0
+ times=1
+ while i<n
+  k=byte_of(t,i)
+  i+=1
+  if k>=63 and k<=126
+   from_=x
+   till=x+min(times,max(0,w-x))
+   each j in 0..6
+    if (k-63)>>j&1==0 or y+j>=h:continue
+    q=p+PICTURE_HEAD+uint(4*((y+j)*w))
+    each z in from_..till:mem.put4(q+uint(4*z),0,colors_[c])
+   x=till
+   times=1
+   continue
+  match k
+   34
+    v=sixel_numbers(t,mut i)
+    if v.len<4 or v[2]==0 or v[3]==0 or v[2]>8192 or v[3]>8192
+     mem.free(p)
+     give 0
+    w=v[2]
+    h=v[3]
+    mem.free(p)
+    p=blank_picture(w,h)
+   35
+    v=sixel_numbers(t,mut i)
+    c=min(v[0],255)
+    if v.len==5 and v[1]==2:colors_[c]=0xff000000|min(v[2],100)*255/100<<16|min(v[3],100)*255/100<<8|min(v[4],100)*255/100
+   33:times=sixel_numbers(t,mut i)[0]
+   36:x=0
+   45
+    x=0
+    y+=6
+   else:continue
+ give p
+
+to file_picture(name:text)->uint
+ m=empty_memory(96)
+ if shared_at(S_GDIPLUS)==0
+  mem.put4(m,8,1)
+  GdiplusStartup(m,m+8,0)
+  share(S_GDIPLUS,1)
+  mem.put4(m,8,0)
+ w=wide(name)
+ bad=GdipCreateBitmapFromFile(w,m)&0xffffffff!=0
+ mem.free(w)
+ o:uint=0
+ if not bad
+  b=uint(mem.get(m,0))
+  GdipGetImageWidth(b,m+8)
+  GdipGetImageHeight(b,m+12)
+  wide_=mem.get4(m,8)
+  high_=mem.get4(m,12)
+  mem.put4(m,24,wide_)
+  mem.put4(m,28,high_)
+  # 32 bits, multiplied by alpha.
+  if wide_>0 and high_>0 and wide_<=16384 and high_<=16384 and GdipBitmapLockBits(b,m+16,1,0xe200b,m+32)&0xffffffff==0
+   o=blank_picture(wide_,high_)
+   step=mem.get4(m,40)
+   if step>=0x80000000:step-=0x100000000
+   from_=mem.get(m,48)
+   each y in 0..high_:copy_bytes(o+PICTURE_HEAD+uint(4*wide_*y),uint(from_+y*step),4*wide_)
+   GdipBitmapUnlockBits(b,m+32)
+  GdipDisposeImage(b)
+ mem.free(m)
+ give o

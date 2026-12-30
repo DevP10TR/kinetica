@@ -892,7 +892,7 @@ to rt_page_icon(size:num,color:text,paths:[text])
 # The picture that `draw` made, as a part of the page.
 to rt_page_drawing(w:num)
  if rt_page_inside()==0:give
- s=mem.drawing(w)
+ s=page_drawing(w)
  if s=="":give
  v=me()
  n=(v.page.ids.get("drawing")??0)+1

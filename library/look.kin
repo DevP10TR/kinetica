@@ -153,6 +153,9 @@ to wrong_part(name:text)->text
  if first_!="" and (" "+LOOK_PARTS+" ").contains(" {first_} "):give ""
  give "there is no part `{first_}`: {LOOK_PARTS}"
 
+to rt_wrong_look(t:text)->text:give read_look(t).wrong
+to rt_wrong_name(name:text)->text:give wrong_part(name)
+
 to readable_on(back:int)->int
  give (back>>16&255)*3+(back>>8&255)*6+(back&255)>1500?0x1101014:0x1ffffff
 

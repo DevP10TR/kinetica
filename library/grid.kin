@@ -154,17 +154,17 @@ to begin_window_grid(title:text,w:num,h:num)
  lock(S_GRID)
  if shared_at(S_GRID_AT)==0
   share(S_CELLS,1)
-  draw.open(title,w,h)
-  d=mem.canvas_main()
+  rt_window_open(title,w,h)
+  d=main_canvas()
   cw=cell_wide(d)
   ch=2*cw
   ch=cell_high(d)
-  share(S_GRID_AT,int(mem.give(blank_grid(max(10,mem.canvas_wide(d)/cw),max(4,mem.canvas_high(d)/ch),IN_WINDOW))))
+  share(S_GRID_AT,int(mem.give(blank_grid(max(10,dots_wide(d)/cw),max(4,dots_high(d)/ch),IN_WINDOW))))
  unlock(S_GRID)
 
 # Pixels of a cell in a window
-to cell_wide(d:uint)->int:give max(1,int(round(10.0*mem.canvas_scale(d))))
-to cell_high(d:uint)->int:give max(1,int(round(20.0*mem.canvas_scale(d))))
+to cell_wide(d:uint)->int:give max(1,int(round(10.0*dots_per(d))))
+to cell_high(d:uint)->int:give max(1,int(round(20.0*dots_per(d))))
 
 to rt_screen_is_on()->int:give int(shared_at(S_GRID_KIND)!=0)
 
@@ -175,7 +175,7 @@ to rt_screen_restore()
  share(S_GRID_KIND,0)
  if kind_==IN_WINDOW
   share(S_CELLS,0)
-  draw.quit()
+  rt_window_close()
  else if kind_==IN_TERMINAL
   tell_out("\e[0m\e[?25h\e[?1049l")
   SetConsoleMode(console_in(),uint(shared_at(S_OLD_MODE)|7))
@@ -368,15 +368,15 @@ to fill_dots(px:uint,w:int,x0:int,y0:int,x1:int,y1:int,v:int)
 
 # Draws the lines of cells that `lines_` tells, with cells of so many pixels.
 to paint_cells(c:Grid,d:uint,cw:int,ch:int,lines_:[flag])
- k=mem.canvas_scale(d)
+ k=dots_per(d)
  cx=num(cw)/k
  cy=num(ch)/k
- size=cx/mem.canvas_letter(d)
- up=(cy-mem.canvas_line(d,size))/2.0
+ size=cx/letter_width(77,1.0,MONO)
+ up=(cy-line_height(size,MONO))/2.0
  one=1.0/k
- dw=mem.canvas_wide(d)
- dh=mem.canvas_high(d)
- px=mem.canvas_dots(d)
+ dw=dots_wide(d)
+ dh=dots_high(d)
+ px=canvas_dots(d)
  letter_on=false
  each y in 0..c.h
   if not lines_[y]:continue
@@ -403,8 +403,8 @@ to paint_cells(c:Grid,d:uint,cw:int,ch:int,lines_:[flag])
     color=hex_color(f&0xffffff)
     style=(a&BOLD!=0?"bold mono ":"mono ")+color
    if mem.get4(p,C_PICTURE)==0 and letter!=32 and letter!=0 and icon_lines(letter)==0
-    mem.canvas_text(d,num(x)*cx,num(y)*cy+up,chr(letter),size,style)
-   if a&UNDER!=0:mem.canvas_rect(d,num(x)*cx,num(y)*cy+cy-2.0*one,cx,one,color)
+    ui_text(d,num(x)*cx,num(y)*cy+up,chr(letter),size,style)
+   if a&UNDER!=0:ui_rect(d,num(x)*cx,num(y)*cy+cy-2.0*one,cx,one,0.0,color)
  each o in c.find_covers
   y=o.at/c.w
   if not lines_[y]:continue
@@ -416,17 +416,17 @@ to paint_cells(c:Grid,d:uint,cw:int,ch:int,lines_:[flag])
    v=rt_icon_shape(o.letter).split(";")
    line_=parse_int(v[1])??0
    side=20*(parse_int(v[2])??1)
-   e=mem.canvas(side,side,1.0)
-   mem.canvas_icon(e,0.0,0.0,num(side),hex_color(seen_front(c.now+uint(o.at*CELL))),v[0])
+   e=new_canvas(side,side,1.0,false)
+   draw_icon_lines(e,0.0,0.0,num(side),hex_color(seen_front(c.now+uint(o.at*CELL))),v[0].split("|"))
    w=min(side,10*o.n)
    px2=mem.make(80*w+8)
-   each j in 0..20:copy_bytes(px2+uint(4*w*j),mem.canvas_dots(e)+uint(4*side*(line_*20+j)),4*w)
-   mem.canvas_image(d,x0,y0,same?0.0:cx*num(w)/10.0,same?0.0:cy,px2,w,20)
-   mem.canvas_drop(e)
+   each j in 0..20:copy_bytes(px2+uint(4*w*j),canvas_dots(e)+uint(4*side*(line_*20+j)),4*w)
+   draw_dots(d,x0,y0,same?0.0:cx*num(w)/10.0,same?0.0:cy,px2,w,20)
+   drop_canvas(e)
    mem.free(px2)
   else
    px3=dots_of(c.pictures[o.id],o.part,o.n)
-   mem.canvas_image(d,x0,y0,same?0.0:num(o.n)*cx,same?0.0:cy,px3,10*o.n,20)
+   draw_dots(d,x0,y0,same?0.0:num(o.n)*cx,same?0.0:cy,px3,10*o.n,20)
    mem.free(px3)
  if not letter_on:give
  each y in 0..c.h
@@ -434,27 +434,27 @@ to paint_cells(c:Grid,d:uint,cw:int,ch:int,lines_:[flag])
   each x in 0..c.w
    p=c.cell_at(x,y)
    if mem.get4(p,C_PICTURE)!=0 and mem.get4(p,C_ATTR)&ON_PICTURE!=0
-    mem.canvas_text(d,num(x)*cx,num(y)*cy+up,chr(mem.get4(p,C_LETTER)),size,"mono "+hex_color(seen_front(p)))
+    ui_text(d,num(x)*cx,num(y)*cy+up,chr(mem.get4(p,C_LETTER)),size,"mono "+hex_color(seen_front(p)))
 
 # The screen as a picture, for a look at it without a terminal.
 to save_grid(c:Grid,file:text)->flag
- d=mem.canvas(c.w*10,c.h*20,1.0)
+ d=new_canvas(c.w*10,c.h*20,1.0,false)
  c.paint_cells(d,10,20,[true;c.h])
- ok=mem.canvas_save(d,file)
- mem.canvas_drop(d)
+ ok=save_canvas(d,file)
+ drop_canvas(d)
  give ok
 
 # One letter as 10 x 20 dots, drawn on `px` or on a color.
 to letter_dots(px:uint,back:int,letter:int,front:int,bold:flag)->uint
- d=mem.canvas(10,20,1.0)
- dots=mem.canvas_dots(d)
+ d=new_canvas(10,20,1.0,false)
+ dots=canvas_dots(d)
  if px!=0:each i in 0..200:mem.put4(dots+uint(4*i),0,mem.get4(px+uint(4*i),0)|0xff000000)
- else:mem.canvas_rect(d,0.0,0.0,10.0,20.0,hex_color(back))
- size=10.0/mem.canvas_letter(d)
- mem.canvas_text(d,0.0,(20.0-mem.canvas_line(d,size))/2.0,chr(letter),size,(bold?"bold mono ":"mono ")+hex_color(front))
+ else:ui_rect(d,0.0,0.0,10.0,20.0,0.0,hex_color(back))
+ size=10.0/letter_width(77,1.0,MONO)
+ ui_text(d,0.0,(20.0-line_height(size,MONO))/2.0,chr(letter),size,(bold?"bold mono ":"mono ")+hex_color(front))
  o=mem.make(808)
  copy_bytes(o,dots,800)
- mem.canvas_drop(d)
+ drop_canvas(d)
  give o
 
 # What a cell shows as dots, if it is more than a color: a letter or a piece of a picture. 0: only
@@ -761,9 +761,9 @@ to put_canvas(mut c:Grid,d:uint,x:int,y:int,w_:int,h_:int,top:int,still:flag)->i
  w=max(0,min(w_,1000))
  h=max(0,min(h_,1000))
  if w==0 or h==0:give 0
- px=mem.canvas_dots(d)
- dw=mem.canvas_wide(d)
- dh=mem.canvas_high(d)
+ px=canvas_dots(d)
+ dw=dots_wide(d)
+ dh=dots_high(d)
  id=0
  p:uint=0
  any=mem.make(w*h+8)
@@ -1057,11 +1057,11 @@ to set_size(mut c:Grid,w:int,h:int)
 
 # The cells in a window of our own; only lines that changed are drawn again.
 to show_window(mut c:Grid)
- if not mem.window_ready():give
- d=mem.canvas_main()
- dw=mem.canvas_wide(d)
- dh=mem.canvas_high(d)
- px=mem.canvas_dots(d)
+ if not shared_at(S_DRAW_AT)!=0:give
+ d=main_canvas()
+ dw=dots_wide(d)
+ dh=dots_high(d)
+ px=canvas_dots(d)
  cw=cell_wide(d)
  ch=cell_high(d)
  same=c.rw==dw and c.rh==dh
@@ -1093,26 +1093,26 @@ to show_window(mut c:Grid)
    c.rh=dh
   copy_bytes(c.ready,px,4*dw*dh)
  c.swap_cells()
- if not draw.show()
+ if rt_window_show()==0
   c.closed=true
   share(S_GRID_KIND,IN_WINDOW)
   give
  while true
-  k=draw.key()
+  k=rt_window_key()
   if k=="":break
   c.keys.push(k)
- d=mem.canvas_main()
- k=mem.canvas_scale(d)
+ d=main_canvas()
+ k=dots_per(d)
  cw=cell_wide(d)
  ch=cell_high(d)
- c.mx=int(floor(draw.mouse_x()*k/num(cw)))
- c.my=int(floor(draw.mouse_y()*k/num(ch)))
- c.clicked=draw.clicked()
- c.down=draw.pressed()
- c.right=draw.right_clicked()
- wheel=draw.wheel()
+ c.mx=int(floor(rt_window_mouse_x()*k/num(cw)))
+ c.my=int(floor(rt_window_mouse_y()*k/num(ch)))
+ c.clicked=rt_window_clicked()!=0
+ c.down=rt_window_pressed()!=0
+ c.right=rt_window_right_clicked()!=0
+ wheel=rt_window_wheel()
  each _ in 0..int(min(ceil(abs(wheel)),20.0)):c.keys.push(wheel>0.0?"wheelup":"wheeldown")
- c.set_size(max(10,mem.canvas_wide(d)/cw),max(4,mem.canvas_high(d)/ch))
+ c.set_size(max(10,dots_wide(d)/cw),max(4,dots_high(d)/ch))
 
 # ---- scripts ----
 
@@ -1249,7 +1249,7 @@ to rt_screen_icon(x:int,y:int,size:int,k:text,paths:[text],other:text)
 
 # What was drawn with `draw`
 to rt_screen_picture(x:int,y:int,w:int,h:int)
- d=mem.canvas_main()
+ d=main_canvas()
  c=take_grid()
  c.put_canvas(d,x,y,w,h,0,false)
  keep_grid(c)

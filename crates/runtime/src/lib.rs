@@ -14,37 +14,21 @@
 
 #[macro_use]
 pub mod loader;
-pub mod app;
-pub mod draw;
 pub mod debug;
 mod dll;
 pub mod map;
-pub mod scene;
-mod image;
-mod marks;
-pub mod style;
 pub mod host;
-mod bridge;
 mod memory;
 pub use memory::visited;
 mod tasks;
 mod threads;
-mod window;
 
-use draw::{
-    draw_canvas, draw_circle, draw_clear, draw_close, draw_curve, draw_fill, draw_icon, draw_line, draw_look, draw_path, draw_picture, draw_pop, draw_push, draw_rect, draw_round, draw_save, draw_scale, draw_shift,
-    draw_font, draw_snap, draw_start, draw_stroke, draw_text, draw_text_height, draw_text_width, draw_to, draw_turn,
-};
-use app::*;
 use dll::*;
 use debug::{debug_enter, debug_leave, debug_line, debug_round, debug_var, debug_wait};
-use bridge::*;
 use memory::*;
-use scene::*;
 use host::host;
 use tasks::{none_failed, task_done, task_join, task_start, task_wait};
 use threads::*;
-use window::*;
 use std::alloc::{Layout, alloc, dealloc, realloc};
 use std::io::{BufRead, IsTerminal, Write};
 use std::sync::Mutex;
@@ -275,7 +259,10 @@ pub fn fail(code: &str, pos: i64, msg: &str) -> ! {
         h(text);
     } else {
         eprintln!("{text}");
-        window::alert(&text);
+        {
+            let t = mk_str(&text);
+            lib!(window_alert(t => P) -> ());
+        }
         std::process::exit(1);
     }
     loop {
@@ -1303,17 +1290,6 @@ extern "C" fn print(s: P) {
         flush();
     }
 }
-/// The lines, which line of it and how many it has, for a letter that stands for an icon.
-pub fn icon_shape(c: char) -> Option<(String, usize, usize)> {
-    if !('\u{e000}'..'\u{f770}').contains(&c) {
-        return None;
-    }
-    let p = lib!(icon_shape(c as i64 => i64) -> P);
-    let t = unsafe { st(p) }.to_string();
-    unsafe { release_str(p) };
-    let mut p = t.splitn(3, ';');
-    Some((p.next()?.into(), p.next()?.parse().ok()?, p.next()?.parse().ok()?))
-}
 extern "C" fn input(prompt: P, pos: i64) -> P {
     OUT.lock().unwrap().extend_from_slice(unsafe { st(prompt) }.as_bytes());
     flush();
@@ -1356,9 +1332,9 @@ pub fn now_ms() -> f64 {
     T.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 /// Time in a scripted window, where every frame takes 16 ms. 0 means real time.
-static SCRIPTED: AtomicU64 = AtomicU64::new(0);
-pub fn pass_time(ms: f64) {
-    SCRIPTED.store((f64::from_bits(SCRIPTED.load(Relaxed)) + ms).to_bits(), Relaxed);
+/// `library/windows.kin` counts it.
+fn scripted() -> f64 {
+    f64::from_bits(memory::shared_word(648) as u64)
 }
 /// The letter with a number; an empty text if there is none.
 extern "C" fn chr(n: i64) -> P {
@@ -1405,13 +1381,19 @@ extern "C" fn ceil(x: f64) -> f64 {
     x.ceil()
 }
 extern "C" fn clock() -> f64 {
-    let t = SCRIPTED.load(Relaxed);
-    if t != 0 { f64::from_bits(t) } else { now_ms() }
+    let t = scripted();
+    if t != 0.0 { t } else { now_ms() }
 }
 extern "C" fn sleep(ms: i64) {
     flush();
     std::thread::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
     check_stop();
+}
+/// A line from the input, "" at its end.
+extern "C" fn mem_typed_line() -> P {
+    let mut t = String::new();
+    let _ = std::io::stdin().read_line(&mut t);
+    mk_str(&t)
 }
 extern "C" fn args() -> P {
     str_list(ARGS.lock().unwrap().iter().map(|s| s.as_str()))
@@ -1450,53 +1432,15 @@ pub fn own_symbols() -> Vec<Symbol> {
         str_find "ii>i" str_replace "iii>i" str_split "ii>i" str_lines "i>i" str_chars "i>i" str_slice "iii>i"
         str_repeat "iii>i" str_pad_left "ii>i" str_pad_right "ii>i" print "i>" input "ii>i" parse_i64 "i>i"
         parse_f64 "i>i" random "iii>i" clock ">f" sleep "i>" args ">i" exit "i>" 
-        
         pow "ff>f" fmod "ff>f"
         chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" 
-        
- mem_shared ">i" mem_thread ">i" mem_kind "i>i" mem_fail "iii>" mem_flush ">" mem_tell "i>" mem_prepare ">" mem_stopping ">i" mem_forever "i>i" mem_drawing "f>i" mem_typed_line ">i" mem_clipboard ">i" mem_set_clipboard "i>" mem_canvas "iif>i" mem_canvas_drop "i>" mem_canvas_main ">i" mem_canvas_dots "i>i" mem_canvas_wide "i>i" mem_canvas_high "i>i" mem_canvas_scale "i>f" mem_canvas_icon "ifffii>" mem_canvas_rect "iffffi>" mem_canvas_text "iffifi>" mem_canvas_letter "i>f" mem_canvas_line "if>f" mem_canvas_image "iffffiii>" mem_canvas_save "ii>i" mem_picture "ii>i" mem_has_window ">i" mem_window_frame "ii>" mem_window_border "i>" mem_window_stays "i>" mem_window_leaves ">i" mem_window_ready ">i" mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
+ mem_shared ">i" mem_thread ">i" mem_kind "i>i" mem_fail "iii>" mem_flush ">" mem_tell "i>" mem_prepare ">" mem_stopping ">i" mem_forever "i>i" mem_typed_line ">i" mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
         host "ii>i" dll_wide "i>i" dll_plain "i>i" dll_whole "i>i" dll_uint "iiii>i" dll_int "iiii>i" dll_flag "iiii>i" dll_nothing "iiii>" dll_num "iiii>f" dll_text "iiii>i" dll_error ">i" dll_memory "ii>i" dll_free "i>" dll_read "iii>i" dll_write "iiii>" dll_read_text "iii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
-        
         bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" 
-        window_open_bare "iff>" window_drag_area "ffff>" window_minimize ">" window_maximize ">" window_maximized ">i"
-        window_right_clicked ">i" window_pointer "i>" window_open "iff>" window_show ">i" window_close ">" window_title "i>" window_width ">f" window_height ">f"
-        window_key ">i" window_held "i>i" window_mouse_x ">f" window_mouse_y ">f" window_clicked ">i"
-        window_pressed ">i" window_wheel ">f" window_focused ">i" clipboard_get ">i" clipboard_set "i>i"
-        draw_canvas "fff>" draw_clear "i>" draw_rect "ffffi>" draw_round "fffffi>" draw_circle "fffi>" draw_line "fffffi>"
-        app_open "iff>" app_show ">i" app_close ">" app_theme "i>" app_accent "i>" app_title "i>" app_text "i>" app_space "f>" app_line ">"
-        app_button "i>i" app_link "i>i" app_input "ii>i" app_area "iii>i" app_check "ii>i" app_toggle "ii>i"
-        app_slider "ifff>f" app_choose "iii>i" app_tabs "ii>i" app_list "iiif>i" app_table "iiiif>i"
-        app_progress "f>" app_message "i>" app_row ">" app_card ">" app_side "f>" app_end ">"
-        draw_start "ff>" draw_to "ff>" draw_curve "ffffff>" draw_close ">" draw_fill "i>" draw_stroke "fi>"
-        draw_text "ffifi>" draw_text_width "ifi>f" draw_text_height "fi>f" draw_font "i>i" draw_snap "f>f" draw_push ">" draw_pop ">" draw_shift "ff>"
-        draw_icon "fffii>" draw_path "i>" draw_picture "ffffi>i" draw_turn "f>" draw_scale "f>" draw_save "i>i" draw_look "i>i"
-        scene_start "i>i" scene_camera "ffffff>i" scene_zoom "f>i" scene_light "ffff>i" scene_glow "f>i" scene_lamp "ffffi>i"
-        scene_box "fffi>i" scene_ball "fi>i" scene_tube "ffi>i" scene_cone "ffi>i" scene_ring "ffi>i" scene_floor "fii>i"
-        scene_triangle "fffffffffi>i" scene_mesh "iii>i" scene_line "fffffffi>i"
-        scene_push ">i" scene_pop ">i" scene_shift "fff>i" scene_turn_x "f>i" scene_turn_y "f>i" scene_turn_z "f>i" scene_scale "f>i"
-        scene_shine "f>i" scene_smooth "i>i" scene_see "f>i" scene_shadow "i>i" scene_draw ">i"
-        scene_pick "ff>i" scene_name "i>i" scene_save "i>i" scene_load "i>i" scene_model "ii>i"
-        scene_open "i>" scene_sky "i>" scene_view "fff>" scene_watch "i>" scene_add "ifffi>i" scene_show ">i" scene_play ">"
-        scene_solid_at "ifff>" scene_solid_go "ifffi>" scene_solid_moving "i>i" scene_solid_turn "ifff>" scene_solid_spin "if>" scene_solid_jump "ifi>"
-        scene_solid_follow "iif>" scene_solid_join "ii>" scene_solid_size "if>" scene_solid_color "ii>" scene_solid_remove "i>" scene_solid_over "i>i"
-        scene_solid_clicked "i>i" scene_solid_hits "ii>i" scene_solid_x "i>f" scene_solid_y "i>f" scene_solid_z "i>f"
-        
-        
-        
-        
         const_get "i>i" const_set "iii>i" 
         parallel "iiiii>i"
-        
         check_stop ">" 
-        
-        
-        
-        app_style "iii>" app_box "ii>" app_bubble "ii>" app_markdown "i>" app_steps "iiii>i" app_prompt "ii>i" app_sent ">i" app_status "ii>" app_picture "if>i" app_chart "if>" none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
-        
-        
-        
-        
-         
+        none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
     }
 }
 

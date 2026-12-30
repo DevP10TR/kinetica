@@ -1,0 +1,1122 @@
+# Drawing with smooth edges: shapes, curves and text, on a window or on a picture in memory that
+# can be saved as SVG or PNG. Every shape becomes a path and every path is filled by `areas.kin`,
+# so all of them can be moved, turned and scaled, and the SVG has the same shapes.
+use areas
+use base
+use files
+use fonts
+use icons
+use look
+use paths
+use pictures
+use tables
+
+const S_DRAW=552
+const S_DRAW_AT=560
+# The picture of a visitor of a website, for each thread
+const T_DRAW=32
+
+# A canvas: its pixels, 0xAARRGGBB with colors multiplied by alpha, and their number; pixels for
+# one unit; the table that moves, turns and scales: x'=a x+c y+e, y'=b x+d y+f.
+const D_PX=0
+const D_W=8
+const D_H=16
+const D_SCALE=24
+const D_M=32
+# What `areas.kin` keeps
+const D_WORK=80
+# Rows as `make_room` has them: the path of the program, saved tables, parts of the shape that is
+# drawn now, its points, and how many points every line of it has.
+const D_PATH=144
+const D_SAVED=168
+const D_NOW=192
+const D_POINTS=216
+const D_ENDS=240
+# The SVG elements, for a picture in memory
+const D_SVG=264
+const D_CHANGES=272
+# A paint as `areas.kin` wants it
+const D_PAINT=280
+const D_SIZE=368
+
+to new_canvas(w:int,h:int,scale:num,svg:flag)->uint
+ d=empty_memory(D_SIZE)
+ mem.put(d,D_PX,int(empty_memory(4*w*h)))
+ mem.put(d,D_W,w)
+ mem.put(d,D_H,h)
+ mem.put_num(d,D_SCALE,scale)
+ if svg:mem.put(d,D_SVG,int(mem.give(buffer())))
+ start_frame(d)
+ give d
+
+to drop_canvas(d:uint)
+ rt_area_end(d+D_WORK)
+ end_svg(d)
+ each at in [D_PX,D_PATH,D_SAVED,D_NOW,D_POINTS,D_ENDS]:mem.free(uint(mem.get(d,at)))
+ mem.free(d)
+
+to end_svg(d:uint)
+ p=uint(mem.get(d,D_SVG))
+ mem.put(d,D_SVG,0)
+ if p==0:give
+ b:Buffer=mem.take(p)
+ mem.free(b.p)
+
+to start_frame(d:uint)
+ k=mem.num(d,D_SCALE)
+ set_table(d,k,0.0,0.0,k,0.0,0.0)
+ mem.put(d,D_SAVED+8,0)
+ mem.put(d,D_PATH+8,0)
+
+# A new size, for a window.
+to resize_canvas(d:uint,w:int,h:int,scale:num)
+ mem.free(uint(mem.get(d,D_PX)))
+ mem.put(d,D_PX,int(mem.make(4*w*h+8)))
+ mem.put(d,D_W,w)
+ mem.put(d,D_H,h)
+ mem.put_num(d,D_SCALE,scale)
+ fill_dots(uint(mem.get(d,D_PX)),w,0,0,w,h,0xff000000)
+ end_svg(d)
+ start_frame(d)
+
+to dots_wide(d:uint)->int:give mem.get(d,D_W)
+to dots_high(d:uint)->int:give mem.get(d,D_H)
+to canvas_dots(d:uint)->uint:give uint(mem.get(d,D_PX))
+to dots_per(d:uint)->num:give mem.num(d,D_SCALE)
+# Width and height in units
+to canvas_wide(d:uint)->num:give num(mem.get(d,D_W))/mem.num(d,D_SCALE)
+to canvas_high(d:uint)->num:give num(mem.get(d,D_H))/mem.num(d,D_SCALE)
+
+to set_table(d:uint,a:num,b:num,c:num,e:num,x:num,y:num)
+ mem.put_num(d,D_M,a)
+ mem.put_num(d,D_M+8,b)
+ mem.put_num(d,D_M+16,c)
+ mem.put_num(d,D_M+24,e)
+ mem.put_num(d,D_M+32,x)
+ mem.put_num(d,D_M+40,y)
+
+to move_table(d:uint,a:num,b:num,c:num,e:num,x:num,y:num)
+ m0=mem.num(d,D_M)
+ m1=mem.num(d,D_M+8)
+ m2=mem.num(d,D_M+16)
+ m3=mem.num(d,D_M+24)
+ set_table(d,m0*a+m2*b,m1*a+m3*b,m0*c+m2*e,m1*c+m3*e,m0*x+m2*y+mem.num(d,D_M+32),m1*x+m3*y+mem.num(d,D_M+40))
+
+to save_table(d:uint)
+ make_room(d+D_SAVED,1,48)
+ n=mem.get(d,D_SAVED+8)
+ copy_bytes(uint(mem.get(d,D_SAVED))+uint(48*n),d+D_M,48)
+ mem.put(d,D_SAVED+8,n+1)
+
+to last_table(d:uint)
+ n=mem.get(d,D_SAVED+8)
+ if n==0
+  k=mem.num(d,D_SCALE)
+  set_table(d,k,0.0,0.0,k,0.0,0.0)
+  give
+ copy_bytes(d+D_M,uint(mem.get(d,D_SAVED))+uint(48*(n-1)),48)
+ mem.put(d,D_SAVED+8,n-1)
+
+to x_of(d:uint,x:num,y:num)->num:give mem.num(d,D_M)*x+mem.num(d,D_M+16)*y+mem.num(d,D_M+32)
+to y_of(d:uint,x:num,y:num)->num:give mem.num(d,D_M+8)*x+mem.num(d,D_M+24)*y+mem.num(d,D_M+40)
+# How much lengths grow
+to growth(d:uint)->num:give sqrt(abs(mem.num(d,D_M)*mem.num(d,D_M+24)-mem.num(d,D_M+8)*mem.num(d,D_M+16)))
+to is_straight(d:uint)->flag:give mem.num(d,D_M+8)==0.0 and mem.num(d,D_M+16)==0.0
+
+# ---- colors ----
+
+# 0xRRGGBBAA of a word at an address, or -1.
+to color_at(p:uint,n:int)->int
+ a=mem.get1(p,0)
+ if a==35 and (n is 7 or 9)
+  v=0
+  each i in 1..n
+   h=hex_value(mem.get1(p+uint(i),0))
+   if h<0:give color_of_theme(p,n)
+   v=v<<4|h
+  give n==7?v<<8|255:v
+ # Words that are never a color
+ if n==2 or n==4 and (a==98 and mem.get1(p,1)==111 or a==109):give -1
+ give color_of_theme(p,n)
+
+to color_of_theme(p:uint,n:int)->int
+ t=piece(p,n)
+ # `#0f172a|#e6edf3`: one for the light theme and one for the dark theme
+ if let k=t.find("|"):t=shared_at(S_LIGHT)!=0?own(t[..k]):own(t[k+1..])
+ give color_whole(t)
+
+# Reads the colors of a style into the paint of a canvas, and how letters look.
+to set_paint(d:uint,t:text)->int
+ p=mem.at(t)+16
+ n=size_of(t)
+ face=0
+ found=0
+ i=0
+ while i<n
+  while i<n and mem.get1(p+uint(i),0)<=32:i+=1
+  a=i
+  while i<n and mem.get1(p+uint(i),0)>32:i+=1
+  if i==a:break
+  w=p+uint(a)
+  k=i-a
+  if k==4 and mem.get4(w,0)==0x6f6e6f6d:face|=MONO
+  else if k==4 and mem.get4(w,0)==0x646c6f62:face|=HEAVY
+  else if k==6 and mem.get4(w,0)==0x6c617469 and mem.get2(w,4)==0x6369:face|=SLOPED
+  else if found<2
+   c=color_at(w,k)
+   if c>=0
+    put_color(d+D_PAINT+uint(32*found),c)
+    found+=1
+ if found==0:put_color(d+D_PAINT,0xffffffff)
+ mem.put_num(d,D_PAINT+64,found==2?1.0:0.0)
+ mem.put_num(d,D_PAINT+72,t.ends_with(" across")?1.0:0.0)
+ if found<2:copy_bytes(d+D_PAINT+32,d+D_PAINT,32)
+ give face
+
+# Rounded to 32 bits, as the pixels were always counted.
+to put_color(p:uint,c:int)
+ each i in 0..4
+  mem.put_num4(p,8*i,num(c>>(24-8*i)&255)/255.0)
+  mem.put_num(p,8*i,mem.num4(p,8*i))
+
+# ---- shapes ----
+
+to clear_now(d:uint):mem.put(d,D_NOW+8,0)
+
+to add_part_to(d:uint,row:uint,kind_:int,a:num,b:num,c:num,e:num,x:num,y:num)
+ push_part(row,kind_,x_of(d,a,b),y_of(d,a,b),x_of(d,c,e),y_of(d,c,e),x_of(d,x,y),y_of(d,x,y))
+
+to go_to(d:uint,x:num,y:num):add_part_to(d,d+D_NOW,MOVE_TO,x,y,0.0,0.0,0.0,0.0)
+to line_to(d:uint,x:num,y:num):add_part_to(d,d+D_NOW,LINE_TO,x,y,0.0,0.0,0.0,0.0)
+to curve_to(d:uint,a:num,b:num,c:num,e:num,x:num,y:num):add_part_to(d,d+D_NOW,CURVE_TO,a,b,c,e,x,y)
+to close_now(d:uint):push_part(d+D_NOW,CLOSE_IT,0.0,0.0,0.0,0.0,0.0,0.0)
+
+# A quarter circle as a curve
+const QUARTER=0.55228475
+
+to round_shape(d:uint,x:num,y:num,w:num,h:num,rx:num,ry:num)
+ a=rx*(1.0-QUARTER)
+ b=ry*(1.0-QUARTER)
+ r=x+w
+ e=y+h
+ clear_now(d)
+ go_to(d,x+rx,y)
+ line_to(d,r-rx,y)
+ curve_to(d,r-a,y,r,y+b,r,y+ry)
+ line_to(d,r,e-ry)
+ curve_to(d,r,e-b,r-a,e,r-rx,e)
+ line_to(d,x+rx,e)
+ curve_to(d,x+a,e,x,e-b,x,e-ry)
+ line_to(d,x,y+ry)
+ curve_to(d,x,y+b,x+a,y,x+rx,y)
+ close_now(d)
+
+to far_between(ax:num,ay:num,bx:num,by:num)->num:give sqrt((ax-bx)*(ax-bx)+(ay-by)*(ay-by))
+
+# Turns the parts at `row` into lines of points.
+to flatten(d:uint,row:uint)
+ parts_=uint(mem.get(row,0))
+ mem.put(d,D_POINTS+8,0)
+ mem.put(d,D_ENDS+8,0)
+ n=0
+ lines_=0
+ from_=0
+ open_=false
+ p=uint(mem.get(d,D_POINTS))
+ each i in 0..mem.get(row,8)
+  if n+64>mem.get(d,D_POINTS+16)
+   mem.put(d,D_POINTS+8,n)
+   make_room(d+D_POINTS,64,16)
+   p=uint(mem.get(d,D_POINTS))
+  if lines_+2>mem.get(d,D_ENDS+16)
+   mem.put(d,D_ENDS+8,lines_)
+   make_room(d+D_ENDS,2,8)
+  s=parts_+uint(i*PART)
+  match mem.get(s,0)
+   0
+    if n-from_>1
+     mem.put(uint(mem.get(d,D_ENDS))+uint(8*lines_),0,n-from_)
+     lines_+=1
+     from_=n
+    n=from_
+    copy_bytes(p+uint(16*n),s+8,16)
+    n+=1
+    open_=true
+   1
+    if open_
+     copy_bytes(p+uint(16*n),s+8,16)
+     n+=1
+   2
+    if open_
+     q=p+uint(16*n)
+     x0=mem.num(q-16,0)
+     y0=mem.num(q-16,8)
+     ax=mem.num(s,8)
+     ay=mem.num(s,16)
+     bx=mem.num(s,24)
+     by=mem.num(s,32)
+     cx=mem.num(s,40)
+     cy=mem.num(s,48)
+     way=sqrt(far_between(x0,y0,ax,ay)+far_between(ax,ay,bx,by)+far_between(bx,by,cx,cy))*1.2
+     k=way>3.0?(way<60.0?int(way):60):3
+     each j in 1..=k
+      t=num(j)/num(k)
+      u=1.0-t
+      k0=u*u*u
+      k1=3.0*u*u*t
+      k2=3.0*u*t*t
+      k3=t*t*t
+      mem.put_num(q,0,k0*x0+k1*ax+k2*bx+k3*cx)
+      mem.put_num(q,8,k0*y0+k1*ay+k2*by+k3*cy)
+      q+=16
+     n+=k
+   else
+    if open_
+     copy_bytes(p+uint(16*n),p+uint(16*from_),16)
+     n+=1
+     mem.put(uint(mem.get(d,D_ENDS))+uint(8*lines_),0,n-from_)
+     lines_+=1
+     copy_bytes(p+uint(16*n),p+uint(16*from_),16)
+     from_=n
+     n+=1
+ if n-from_>1
+  mem.put(uint(mem.get(d,D_ENDS))+uint(8*lines_),0,n-from_)
+  lines_+=1
+ else:n=from_
+ mem.put(d,D_POINTS+8,n)
+ mem.put(d,D_ENDS+8,lines_)
+
+to fill_row(d:uint,row:uint)
+ flatten(d,row)
+ rt_area_fill(d+D_WORK,uint(mem.get(d,D_POINTS)),uint(mem.get(d,D_ENDS)),mem.get(d,D_ENDS+8),mem.get(d,D_POINTS+8),canvas_dots(d),dots_wide(d),dots_high(d),d+D_PAINT)
+ if mem.get(d,D_SVG)!=0:record(d,row,-1.0)
+
+to stroke_row(d:uint,row:uint,wide_:num)
+ r=high(wide_*growth(d)/2.0,0.25)
+ flatten(d,row)
+ rt_area_line(d+D_WORK,uint(mem.get(d,D_POINTS)),uint(mem.get(d,D_ENDS)),mem.get(d,D_ENDS+8),mem.get(d,D_POINTS+8),r,canvas_dots(d),dots_wide(d),dots_high(d),d+D_PAINT)
+ if mem.get(d,D_SVG)!=0:record(d,row,2.0*r)
+
+# ---- the record for SVG ----
+
+to svg_number(v:num)->text
+ t="{v:.3}"
+ n=size_of(t)
+ while n>0 and byte_of(t,n-1)==48:n-=1
+ if n>0 and byte_of(t,n-1)==46:n-=1
+ give part_of(t,0,n)
+
+to svg_place(mut o:Buffer,p:uint,k:num)
+ o.put_text(svg_number(mem.num(p,0)/k))
+ o.add_byte(32)
+ o.put_text(svg_number(mem.num(p,8)/k))
+
+to paint_hex(p:uint)->text
+ v=0
+ each i in 0..3:v=v<<8|int(round(mem.num(p,8*i)*255.0))
+ give hex_color(v)
+
+to clear_part(p:uint,name:text)->text:give mem.num(p,24)<1.0?" {name}=\"{mem.num(p,24):.3}\"":""
+
+# `wide_` below 0: filled.
+to record(d:uint,row:uint,wide_:num)
+ o:Buffer=mem.take(uint(mem.get(d,D_SVG)))
+ mem.put(d,D_SVG,0)
+ k=mem.num(d,D_SCALE)
+ a=d+D_PAINT
+ what=wide_<0.0?"fill":"stroke"
+ color=paint_hex(a)
+ clear_=clear_part(a,what+"-opacity")
+ if mem.num(a,64)!=0.0
+  id=mem.get(d,D_CHANGES)+1
+  mem.put(d,D_CHANGES,id)
+  o.put_text("  <linearGradient id=\"g{id}\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop stop-color=\"{color}\"{clear_part(a,"stop-opacity")}/><stop offset=\"1\" stop-color=\"{paint_hex(a+32)}\"{clear_part(a+32,"stop-opacity")}/></linearGradient>\n")
+  color="url(#g{id})"
+  clear_=""
+ o.put_text("  <path d=\"")
+ each i in 0..mem.get(row,8)
+  s=uint(mem.get(row,0))+uint(i*PART)
+  match mem.get(s,0)
+   0:o.add_byte(77)
+   1:o.add_byte(76)
+   2:o.add_byte(67)
+   else
+    o.add_byte(90)
+    continue
+  o.svg_place(s+8,k)
+  if mem.get(s,0)==2
+   o.add_byte(32)
+   o.svg_place(s+24,k)
+   o.add_byte(32)
+   o.svg_place(s+40,k)
+ if wide_<0.0:o.put_text("\" fill=\"{color}\"{clear_}/>\n")
+ else:o.put_text("\" fill=\"none\" stroke=\"{color}\"{clear_} stroke-width=\"{svg_number(wide_/k)}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n")
+ mem.put(d,D_SVG,int(mem.give(o)))
+
+to add_svg(d:uint,t:text)
+ o:Buffer=mem.take(uint(mem.get(d,D_SVG)))
+ mem.put(d,D_SVG,0)
+ o.put_text(t)
+ mem.put(d,D_SVG,int(mem.give(o)))
+
+# The picture as SVG, with `more_` in its first tag; "" when it has none.
+to svg_of(d:uint,more_:text)->text
+ if mem.get(d,D_SVG)==0:give ""
+ p=mem.get(d,D_SVG)
+ o:Buffer=mem.look(uint(p))
+ give "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {short(canvas_wide(d))} {short(canvas_high(d))}\"{more_}>\n{piece(o.p,o.n)}</svg>\n"
+
+# ---- text ----
+
+# Block letters fill parts of a cell, without a gap to the next one: left, top, right, bottom and
+# how solid it is go to `o`.
+to block_part(c:int,o:uint)->flag
+ a=0.0
+ b=0.0
+ r=1.0
+ e=1.0
+ k=1.0
+ if c==0x2580:e=0.5
+ else if c<=0x2588:b=1.0-num(c-0x2580)/8.0
+ else if c<=0x258f:r=num(0x2590-c)/8.0
+ else if c==0x2590:a=0.5
+ else if c<=0x2593:k=num(c-0x2590)/4.0
+ # Fine lines at the upper and at the right edge
+ else if c==0x2594:e=0.06
+ else if c==0x2595:a=0.88
+ else:give false
+ mem.put_num(o,0,a)
+ mem.put_num(o,8,b)
+ mem.put_num(o,16,r)
+ mem.put_num(o,24,e)
+ mem.put_num(o,32,k)
+ give true
+
+# The path of an own shape of a private letter, how many lines the icon has, and which one it is.
+to own_shape(c:int,mut line_:int,mut lines_:int)->text
+ t=rt_icon_shape(c)
+ if t=="":give ""
+ b=t.find_last(";")??0
+ a=t[..b].find_last(";")??0
+ line_=parse_int(t[a+1..b])??0
+ lines_=parse_int(t[b+1..])??1
+ give own(t[..a])
+
+# Text with its top left corner at x and y.
+to draw_letters(d:uint,x_:num,y_:num,t:text,size:num,style:text)
+ face=set_paint(d,style)
+ lock(S_FONTS)
+ up=height_of(face,0)*size
+ x=x_
+ y=y_+up
+ m0=mem.num(d,D_M)
+ m3=mem.num(d,D_M+24)
+ straight=is_straight(d)
+ real=size*m0
+ quick=straight and mem.get(d,D_SVG)==0 and m0==m3 and m0>0.0 and real<200.0
+ top=y-up
+ high_=ceil((up+height_of(face,1)*size)*m3)/m3
+ px=canvas_dots(d)
+ w=dots_wide(d)
+ h=dots_high(d)
+ p=mem.at(t)+16
+ z=p+uint(size_of(t))
+ while p<z
+  c=letter_at(p)
+  p+=uint(letter_wide(c))
+  if is_icon(c)
+   line_=0
+   lines_=1
+   unlock(S_FONTS)
+   own_=own_shape(c,mut line_,mut lines_)
+   # An icon is as high as the line, and stands on two narrow letters.
+   if own_!="" and line_==0
+    draw_icon_lines(d,x,top,high_*num(lines_),style,own_.split("|"))
+    set_paint(d,style)
+   lock(S_FONTS)
+   if own_!=""
+    x+=high_-advance_of(face,32)*size*num(2*lines_-1)
+    continue
+  g=shape_of(face,c)
+  adv=mem.num(g,0)*size
+  if c>=0x2580 and c<=0x2595 and face&MONO!=0 and straight
+   o=mem.make(40)
+   block_part(c,o)
+   a0=round(x_of(d,x+mem.num(o,0)*adv,0.0))
+   b0=round(y_of(d,0.0,top+mem.num(o,8)*high_))
+   a1=round(x_of(d,x+mem.num(o,16)*adv,0.0))
+   b1=round(y_of(d,0.0,top+mem.num(o,24)*high_))
+   old=mem.num(d,D_PAINT+24)
+   mem.put_num(d,D_PAINT+24,old*mem.num(o,32))
+   mem.free(o)
+   clear_now(d)
+   box_now(d,a0,b0,a1,b1)
+   fill_row(d,d+D_NOW)
+   mem.put_num(d,D_PAINT+24,old)
+  else if c!=32
+   if quick
+    ax=x_of(d,x,y)
+    ay=y_of(d,x,y)
+    part_=int((ax-floor(ax))*4.0)
+    key_=(c<<3|face)<<2|part_
+    q=mask_place(key_,real)
+    k=uint(mem.get(q,16))
+    if k==0
+     k=make_mask(d,g,real,part_)
+     mem.put(q,0,key_)
+     mem.put_num(q,8,real)
+     mem.put(q,16,int(k))
+     share(S_MASKS,shared_at(S_MASKS)+1)
+    if k>1:rt_area_blend(k+32,mem.get(k,16),mem.get(k,24),mem.get(k,0)+int(floor(ax)),mem.get(k,8)+int(round(ay)),px,w,h,d+D_PAINT)
+   else
+    clear_now(d)
+    save_table(d)
+    move_table(d,size,0.0,0.0,size,x,y)
+    add_shape(d,g)
+    last_table(d)
+    fill_row(d,d+D_NOW)
+  x+=adv
+ unlock(S_FONTS)
+
+to box_now(d:uint,a:num,b:num,r:num,e:num)
+ row=d+D_NOW
+ push_part(row,MOVE_TO,a,b,0.0,0.0,0.0,0.0)
+ push_part(row,LINE_TO,r,b,0.0,0.0,0.0,0.0)
+ push_part(row,LINE_TO,r,e,0.0,0.0,0.0,0.0)
+ push_part(row,LINE_TO,a,e,0.0,0.0,0.0,0.0)
+ push_part(row,CLOSE_IT,0.0,0.0,0.0,0.0,0.0,0.0)
+
+to add_shape(d:uint,g:uint):add_parts(d,g+16,mem.get(g,8),d+D_NOW)
+
+to add_parts(d:uint,s:uint,n:int,row:uint)
+ each i in 0..n
+  p=s+uint(i*PART)
+  add_part_to(d,row,mem.get(p,0),mem.num(p,8),mem.num(p,16),mem.num(p,24),mem.num(p,32),mem.num(p,40),mem.num(p,48))
+
+# A letter that is ready to be put on pixels, see `MASK_ROW`; 1 when there is nothing to see.
+to make_mask(d:uint,g:uint,real:num,part_:int)->uint
+ # Drawn in the middle of an area that is surely big enough.
+ mid=ceil(real*3.0)
+ save_table(d)
+ set_table(d,real,0.0,0.0,real,mid+num(part_)/4.0,mid)
+ clear_now(d)
+ add_shape(d,g)
+ last_table(d)
+ flatten(d,d+D_NOW)
+ work=d+D_WORK
+ if rt_area_mask(work,uint(mem.get(d,D_POINTS)),uint(mem.get(d,D_ENDS)),mem.get(d,D_ENDS+8),mem.get(d,D_POINTS+8),int(mid)*3,int(mid)*2)==0:give 1
+ w=mem.get(work,WIDTH)
+ h=mem.get(work,HEIGHT)
+ k=mem.make(32+4*w*h)
+ mem.put(k,0,mem.get(work,LEFT)-int(mid))
+ mem.put(k,8,mem.get(work,TOP)-int(mid))
+ mem.put(k,16,w)
+ mem.put(k,24,h)
+ rt_area_copy(work,k+32)
+ give k
+
+# How much room a text takes in a line, with icons.
+to letters_width(t:text,size:num,face:int)->num
+ lock(S_FONTS)
+ w=0.0
+ p=mem.at(t)+16
+ z=p+uint(size_of(t))
+ while p<z
+  c=letter_at(p)
+  p+=uint(letter_wide(c))
+  if is_icon(c)
+   line_=0
+   lines_=0
+   unlock(S_FONTS)
+   own_=own_shape(c,mut line_,mut lines_)
+   lock(S_FONTS)
+   if own_!=""
+    w+=(height_of(face,0)+height_of(face,1))*size-advance_of(face,32)*size*num(2*lines_-1)
+    continue
+  w+=advance_of(face,c)*size
+ unlock(S_FONTS)
+ give w
+
+to letter_width(c:int,size:num,face:int)->num
+ lock(S_FONTS)
+ w=advance_of(face,c)*size
+ unlock(S_FONTS)
+ give w
+
+to line_height(size:num,face:int)->num
+ lock(S_FONTS)
+ h=(height_of(face,0)+height_of(face,1))*size
+ unlock(S_FONTS)
+ give h
+
+to face_in(style:text)->int
+ f=0
+ each w in split_words(style)
+  match w
+   "mono":f|=MONO
+   "bold":f|=HEAVY
+   "italic":f|=SLOPED
+   else:continue
+ give f
+
+# ---- icons and pictures ----
+
+# A line of a ready icon can have a color of its own: `#ffffff M4 12h16`. Where the path begins, or 0.
+to own_color_end(t:text)->int
+ if size_of(t)<9 or byte_of(t,0)!=35:give 0
+ i=t.find(" ")??0
+ give i>=7?i+1:0
+
+# Lines of an icon, 24 units wide, without a record for SVG.
+to draw_icon_lines(d:uint,x:num,y:num,size:num,style:text,paths_:[text])
+ save_table(d)
+ k=size/24.0
+ move_table(d,k,0.0,0.0,k,x,y)
+ svg=mem.get(d,D_SVG)
+ mem.put(d,D_SVG,0)
+ raw=empty_memory(24)
+ each t in paths_
+  a=own_color_end(t)
+  set_paint(d,a>0?part_of(t,0,a-1):style)
+  mem.put(raw,8,0)
+  read_path(a>0?part_of(t,a,size_of(t)):t,raw)
+  clear_now(d)
+  add_parts(d,uint(mem.get(raw,0)),mem.get(raw,8),d+D_NOW)
+  stroke_row(d,d+D_NOW,2.0)
+ mem.free(uint(mem.get(raw,0)))
+ mem.free(raw)
+ mem.put(d,D_SVG,svg)
+ last_table(d)
+
+to is_real(x:num)->flag:give x-x==0.0
+
+to least(a:num,b:num,c:num,e:num)->num:give low(low(a,b),low(c,e))
+to most_of(a:num,b:num,c:num,e:num)->num:give high(high(a,b),high(c,e))
+to in_dots(x:num,n:int)->int:give x>0.0?(x<num(n)?int(x):n):0
+
+# Pixels in a rectangle; 0 for width or height keeps the form.
+to draw_dots(d:uint,x:num,y:num,w_:num,h_:num,from_:uint,iw:int,ih:int)
+ w=w_
+ h=h_
+ if w<=0.0 and h<=0.0
+  w=num(iw)
+  h=num(ih)
+ else if h<=0.0:h=w*num(ih)/num(iw)
+ else if w<=0.0:w=h*num(iw)/num(ih)
+ save_table(d)
+ # From the picture to the pixels, and back.
+ move_table(d,w/num(iw),0.0,0.0,h/num(ih),x,y)
+ m0=mem.num(d,D_M)
+ m1=mem.num(d,D_M+8)
+ m2=mem.num(d,D_M+16)
+ m3=mem.num(d,D_M+24)
+ m4=mem.num(d,D_M+32)
+ m5=mem.num(d,D_M+40)
+ last_table(d)
+ det=m0*m3-m1*m2
+ if not is_real(det) or abs(det)<0.000000000001:give
+ iwn=num(iw)
+ ihn=num(ih)
+ ax=m0*iwn
+ bx=m2*ihn
+ ay=m1*iwn
+ by=m3*ihn
+ dw=dots_wide(d)
+ dh=dots_high(d)
+ x0=in_dots(floor(least(m4,m4+ax,m4+bx,m4+ax+bx)),dw)
+ x1=in_dots(ceil(most_of(m4,m4+ax,m4+bx,m4+ax+bx)),dw)
+ y0=in_dots(floor(least(m5,m5+ay,m5+by,m5+ay+by)),dh)
+ y1=in_dots(ceil(most_of(m5,m5+ay,m5+by,m5+ay+by)),dh)
+ # A smaller picture takes the average of several points.
+ n=int(low(high(ceil(1.0/sqrt(abs(det))),1.0),8.0))
+ smooth=abs(det)>1.0001
+ px=canvas_dots(d)
+ part_=1.0/num(n)
+ each py in y0..y1
+  each qx in x0..x1
+   a=0.0
+   r=0.0
+   g=0.0
+   b=0.0
+   any=false
+   each k in 0..n*n
+    e=num(qx)+(num(k%n)+0.5)*part_-m4
+    f=num(py)+(num(k/n)+0.5)*part_-m5
+    u=(m3*e-m2*f)/det
+    v=(m0*f-m1*e)/det
+    if u<0.0 or v<0.0 or u>=iwn or v>=ihn:continue
+    any=true
+    if smooth
+     u=high(u-0.5,0.0)
+     v=high(v-0.5,0.0)
+     i=int(u)
+     j=int(v)
+     fx=u-num(i)
+     fy=v-num(j)
+     i2=min(i+1,iw-1)
+     j2=min(j+1,ih-1)
+     p0=mem.get4(from_+uint(4*(j*iw+i)),0)
+     p1=mem.get4(from_+uint(4*(j*iw+i2)),0)
+     p2=mem.get4(from_+uint(4*(j2*iw+i)),0)
+     p3=mem.get4(from_+uint(4*(j2*iw+i2)),0)
+     k0=(1.0-fx)*(1.0-fy)
+     k1=fx*(1.0-fy)
+     k2=(1.0-fx)*fy
+     k3=fx*fy
+     a+=num(p0>>24)*k0+num(p1>>24)*k1+num(p2>>24)*k2+num(p3>>24)*k3
+     r+=num(p0>>16&255)*k0+num(p1>>16&255)*k1+num(p2>>16&255)*k2+num(p3>>16&255)*k3
+     g+=num(p0>>8&255)*k0+num(p1>>8&255)*k1+num(p2>>8&255)*k2+num(p3>>8&255)*k3
+     b+=num(p0&255)*k0+num(p1&255)*k1+num(p2&255)*k2+num(p3&255)*k3
+    else
+     p=mem.get4(from_+uint(4*(int(v)*iw+int(u))),0)
+     a+=num(p>>24)
+     r+=num(p>>16&255)
+     g+=num(p>>8&255)
+     b+=num(p&255)
+   if not any:continue
+   c=num(n*n)
+   s=int(a/c+0.5)<<24|int(r/c+0.5)<<16|int(g/c+0.5)<<8|int(b/c+0.5)
+   q=px+uint(4*(py*dw+qx))
+   mem.put4(q,0,over(mem.get4(q,0),s,255-(s>>24)))
+
+# ---- a look at the picture ----
+
+# The average color of an area as 0xAARRGGBB, with the alpha taken out of the others.
+to average(d:uint,x0:num,y0:num,x1:num,y1:num)->int
+ w=dots_wide(d)
+ a=min(int(x0),w)
+ b=min(int(y0),dots_high(d))
+ c=min(int(ceil(x1)),w)
+ e=min(int(ceil(y1)),dots_high(d))
+ sa=0
+ sr=0
+ sg=0
+ sb=0
+ each y in b..e
+  p=canvas_dots(d)+uint(4*(y*w))
+  each x in a..c
+   v=mem.get4(p+uint(4*x),0)
+   sa+=v>>24
+   sr+=v>>16&255
+   sg+=v>>8&255
+   sb+=v&255
+ n=max(0,c-a)*max(0,e-b)
+ if n==0 or sa==0:give 0
+ give sa/n<<24|min(255,sr*255/sa)<<16|min(255,sg*255/sa)<<8|min(255,sb*255/sa)
+
+# The picture as text, one letter for the closest color.
+to look_at(d:uint,cols_:int)->text
+ cols=max(1,min(cols_,200))
+ cw=num(dots_wide(d))/num(cols)
+ rows=max(1,int(round(num(dots_high(d))/cw/2.0)))
+ rh=num(dots_high(d))/num(rows)
+ signs=["k","r","g","y","b","m","c","w","a","o","i","p","n"]
+ names=["black","red","green","yellow","blue","magenta","cyan","white","gray","orange","pink","purple","brown"]
+ colors_=names.map(color_named(it))
+ used:[text]=[]
+ o=buffer()
+ each y in 0..rows
+  l=buffer()
+  each x in 0..cols
+   s=average(d,num(x)*cw,num(y)*rh,num(x+1)*cw,num(y+1)*rh)
+   if s>>24<64
+    l.add_byte(32)
+    continue
+   best=0
+   far_=1000000
+   each i in 0..13
+    c=colors_[i]
+    r=(c>>16&255)-(s>>16&255)
+    g=(c>>8&255)-(s>>8&255)
+    b=(c&255)-(s&255)
+    n=r*r+g*g+b*b
+    if n<far_
+     far_=n
+     best=i
+   name="{signs[best]} {names[best]}"
+   if not used.contains(name):used.push(name)
+   l.put_text(signs[best])
+  o.put_text(rt_str_trim_end(l.finish))
+  o.add_byte(10)
+ o.put_text("({used.len==0?"empty":used.join(", ")})\n")
+ give o.finish
+
+to save_canvas(d:uint,file:text)->flag
+ if file.ends_with(".svg")
+  t=svg_of(d,"")
+  give t!="" and write_all(file,mem.at(t)+16,size_of(t),false)!=0
+ if not file.ends_with(".png"):give false
+ b=png_of(d)
+ ok=write_all(file,b.p,b.n,false)!=0
+ mem.free(b.p)
+ give ok
+
+to turned4(v:int)->int:give (v&255)<<24|(v>>8&255)<<16|(v>>16&255)<<8|v>>24&255
+
+to add4(mut o:Buffer,v:int)
+ o.room(4)
+ mem.put4(o.p+uint(o.n),0,turned4(v))
+ o.n+=4
+
+to end_png_part(mut o:Buffer,from_:int,table_:uint)
+ c=0xffffffff
+ p=o.p+uint(from_)
+ z=o.p+uint(o.n)
+ while p<z
+  c=mem.get4(table_+uint(4*((c^mem.get1(p,0))&255)),0)^c>>8
+  p+=1
+ o.add4(c^0xffffffff)
+
+to png_of(d:uint)->Buffer
+ w=dots_wide(d)
+ h=dots_high(d)
+ table_=mem.make(1024)
+ each n in 0..256
+  c=n
+  each _ in 0..8:c=c&1!=0?0xedb88320^c>>1:c>>1
+  mem.put4(table_+uint(4*n),0,c)
+ o=buffer()
+ row=4*w+1
+ all=row*h
+ o.room(all+all/65535*5+200)
+ mem.put(o.p,0,0x0a1a0a0d474e5089)
+ o.n=8
+ o.add4(13)
+ o.put_text("IHDR")
+ o.add4(w)
+ o.add4(h)
+ o.add4(0x08060000)
+ o.add_byte(0)
+ o.end_png_part(12,table_)
+ # Stored without compression, which every reader accepts.
+ blocks=max(1,(all+65534)/65535)
+ o.add4(2+5*blocks+all+4)
+ from_=o.n
+ o.put_text("IDAT")
+ o.add_byte(0x78)
+ o.add_byte(1)
+ a=1
+ b=0
+ left=0
+ done=0
+ q=o.p+uint(o.n)
+ px=canvas_dots(d)
+ each y in 0..h
+  each x in -1..w
+   v=0
+   k=1
+   if x>=0
+    c=mem.get4(px,0)
+    px+=4
+    k=4
+    e=c>>24
+    if e==255:v=0xff000000|(c&255)<<16|c&0xff00|c>>16&255
+    else if e!=0:v=e<<24|min(255,(c&255)*255/e)<<16|min(255,(c>>8&255)*255/e)<<8|min(255,(c>>16&255)*255/e)
+   while k>0
+    if left==0
+     left=min(65535,all-done)
+     done+=left
+     mem.put1(q,0,done==all?1:0)
+     mem.put2(q,1,left)
+     mem.put2(q,3,left^0xffff)
+     q+=5
+    u=v&255
+    mem.put1(q,0,u)
+    q+=1
+    a+=u
+    b+=a
+    v>>=8
+    k-=1
+    left-=1
+  # They stay far below 63 bits in one row.
+  a=a%65521
+  b=b%65521
+ o.n=int(q-o.p)
+ o.add4(b<<16|a)
+ o.end_png_part(from_,table_)
+ o.add4(0)
+ from_=o.n
+ o.put_text("IEND")
+ o.end_png_part(from_,table_)
+ mem.free(table_)
+ give o
+
+# ---- what programs call ----
+
+to blank_drawing()->uint:give new_canvas(800,600,1.0,true)
+
+# The picture of `draw`, which is also that of the window. Every visitor of a website draws one of
+# their own. `leave_drawing` gives it back.
+to drawing()->uint
+ if mem.get(mem.thread()+24,0)!=0
+  p=mem.get(mem.thread()+T_DRAW,0)
+  if p==0
+   p=int(blank_drawing())
+   mem.put(mem.thread()+T_DRAW,0,p)
+  give uint(p)
+ lock(S_DRAW)
+ if shared_at(S_DRAW_AT)==0:share(S_DRAW_AT,int(blank_drawing()))
+ give uint(shared_at(S_DRAW_AT))
+
+to leave_drawing():if mem.get(mem.thread()+24,0)==0:unlock(S_DRAW)
+
+# The same for one who keeps no lock: the picture of the window stays where it is.
+to main_canvas()->uint
+ d=drawing()
+ leave_drawing()
+ give d
+
+# A filled rounded rectangle and text, for the parts of `kui`.
+to ui_rect(d:uint,x:num,y:num,w:num,h:num,r_:num,c:text)
+ if not (is_real(x) and is_real(y) and is_real(w) and is_real(h) and w>0.0 and h>0.0):give
+ r=is_real(r_)?high(0.0,low(r_,low(w,h)/2.0)):0.0
+ set_paint(d,c)
+ round_shape(d,x,y,w,h,r,r)
+ fill_row(d,d+D_NOW)
+
+to ui_text(d:uint,x:num,y:num,t:text,size:num,style:text):if size>0.0 and size<500.0 and is_real(x) and is_real(y):draw_letters(d,x,y,t,size,style)
+
+# The picture of a visitor goes with its thread.
+to drop_own_drawing()
+ p=uint(mem.get(mem.thread()+T_DRAW,0))
+ mem.put(mem.thread()+T_DRAW,0,0)
+ if p!=0:drop_canvas(p)
+
+to drop_main_drawing()
+ lock(S_DRAW)
+ p=uint(shared_at(S_DRAW_AT))
+ share(S_DRAW_AT,0)
+ unlock(S_DRAW)
+ if p!=0:drop_canvas(p)
+
+to held_in(v:num,a:num,b:num)->num:give v<a?a:(v>b?b:v)
+
+to rt_draw_canvas(w:num,h:num,scale:num)
+ k=is_real(scale)?held_in(scale,0.01,1000.0):1.0
+ a=int(held_in(round((is_real(w)?held_in(w,0.01,16384.0):1.0)*k),1.0,16384.0))
+ b=int(held_in(round((is_real(h)?held_in(h,0.01,16384.0):1.0)*k),1.0,16384.0))
+ new=new_canvas(a,b,k,true)
+ old=drawing()
+ if mem.get(mem.thread()+24,0)!=0:mem.put(mem.thread()+T_DRAW,0,int(new))
+ else:share(S_DRAW_AT,int(new))
+ leave_drawing()
+ drop_canvas(old)
+
+to rt_draw_clear(c:text)
+ d=drawing()
+ set_paint(d,c)
+ svg=mem.get(d,D_SVG)!=0
+ if svg
+  end_svg(d)
+  mem.put(d,D_SVG,int(mem.give(buffer())))
+ a=d+D_PAINT
+ two=mem.num(a,64)!=0.0
+ w=dots_wide(d)
+ h=dots_high(d)
+ fill_dots(canvas_dots(d),w,0,0,w,h,two?0:packed(mem.num(a,0),mem.num(a,8),mem.num(a,16),mem.num(a,24)))
+ if two or svg and mem.num(a,24)>0.0
+  clear_now(d)
+  box_now(d,0.0,0.0,num(w),num(h))
+  fill_row(d,d+D_NOW)
+ leave_drawing()
+
+to rt_draw_rect(x:num,y:num,w:num,h:num,c:text)
+ d=drawing()
+ set_paint(d,c)
+ clear_now(d)
+ # Straight rectangles meet at whole pixels, without a gap.
+ if is_straight(d) and mem.get(d,D_SVG)==0
+  box_now(d,round(x_of(d,x,0.0)),round(y_of(d,0.0,y)),round(x_of(d,x+w,0.0)),round(y_of(d,0.0,y+h)))
+ else
+  go_to(d,x,y)
+  line_to(d,x+w,y)
+  line_to(d,x+w,y+h)
+  line_to(d,x,y+h)
+  close_now(d)
+ fill_row(d,d+D_NOW)
+ leave_drawing()
+
+to rt_draw_round(x:num,y:num,w:num,h:num,r_:num,c:text)
+ r=high(low(low(r_,w/2.0),h/2.0),0.0)
+ d=drawing()
+ set_paint(d,c)
+ round_shape(d,x,y,w,h,r,r)
+ fill_row(d,d+D_NOW)
+ leave_drawing()
+
+to rt_draw_circle(x:num,y:num,r:num,c:text)
+ d=drawing()
+ set_paint(d,c)
+ round_shape(d,x-r,y-r,2.0*r,2.0*r,r,r)
+ fill_row(d,d+D_NOW)
+ leave_drawing()
+
+to rt_draw_line(x:num,y:num,x2:num,y2:num,w:num,c:text)
+ d=drawing()
+ set_paint(d,c)
+ clear_now(d)
+ go_to(d,x,y)
+ line_to(d,x2,y2)
+ stroke_row(d,d+D_NOW,w)
+ leave_drawing()
+
+to add_to_path(kind_:int,a:num,b:num,c:num,e:num,x:num,y:num)
+ d=drawing()
+ # A path that does not say where it starts, starts at its first point.
+ if mem.get(d,D_PATH+8)==0 and (kind_ is 1 or 2):add_part_to(d,d+D_PATH,MOVE_TO,a,b,0.0,0.0,0.0,0.0)
+ add_part_to(d,d+D_PATH,kind_,a,b,c,e,x,y)
+ leave_drawing()
+
+to rt_draw_start(x:num,y:num):add_to_path(MOVE_TO,x,y,0.0,0.0,0.0,0.0)
+to rt_draw_to(x:num,y:num):add_to_path(LINE_TO,x,y,0.0,0.0,0.0,0.0)
+to rt_draw_curve(a:num,b:num,c:num,e:num,x:num,y:num):add_to_path(CURVE_TO,a,b,c,e,x,y)
+to rt_draw_close():add_to_path(CLOSE_IT,0.0,0.0,0.0,0.0,0.0,0.0)
+
+# Adds an SVG path to the current one; `fill` or `stroke` draws it.
+to rt_draw_path(t:text)
+ raw=empty_memory(24)
+ read_path(t,raw)
+ d=drawing()
+ add_parts(d,uint(mem.get(raw,0)),mem.get(raw,8),d+D_PATH)
+ leave_drawing()
+ mem.free(uint(mem.get(raw,0)))
+ mem.free(raw)
+
+to rt_draw_fill(c:text)
+ d=drawing()
+ set_paint(d,c)
+ fill_row(d,d+D_PATH)
+ mem.put(d,D_PATH+8,0)
+ leave_drawing()
+
+to rt_draw_stroke(w:num,c:text)
+ d=drawing()
+ set_paint(d,c)
+ stroke_row(d,d+D_PATH,w)
+ mem.put(d,D_PATH+8,0)
+ leave_drawing()
+
+to rt_draw_text(x:num,y:num,t:text,size:num,c:text)
+ if not (size>0.0 and size<5000.0 and is_real(x) and is_real(y)):give
+ d=drawing()
+ draw_letters(d,x,y,t,size,c)
+ leave_drawing()
+
+to rt_draw_text_width(t:text,size:num,c:text)->num
+ face=face_in(c)
+ lock(S_FONTS)
+ w=0.0
+ p=mem.at(t)+16
+ z=p+uint(size_of(t))
+ while p<z
+  k=letter_at(p)
+  p+=uint(letter_wide(k))
+  w+=advance_of(face,k)*size
+ unlock(S_FONTS)
+ give w
+
+to rt_draw_text_height(size:num,c:text)->num:give line_height(size,face_in(c))
+
+# The nearest edge held_in two dots of the screen, for areas that touch without a seam.
+to rt_draw_snap(x:num)->num
+ d=drawing()
+ k=growth(d)
+ leave_drawing()
+ give k>0.0?round(x*k)/k:x
+
+to rt_draw_push()
+ d=drawing()
+ save_table(d)
+ leave_drawing()
+
+to rt_draw_pop()
+ d=drawing()
+ last_table(d)
+ leave_drawing()
+
+to rt_draw_shift(x:num,y:num)
+ d=drawing()
+ move_table(d,1.0,0.0,0.0,1.0,x,y)
+ leave_drawing()
+
+to rt_draw_turn(deg:num)
+ a=deg*HALF_TURN/180.0
+ d=drawing()
+ move_table(d,cos(a),sin(a),-sin(a),cos(a),0.0,0.0)
+ leave_drawing()
+
+to rt_draw_scale(k:num)
+ d=drawing()
+ move_table(d,k,0.0,0.0,k,0.0,0.0)
+ leave_drawing()
+
+to rt_draw_save(file:text)->int
+ d=drawing()
+ ok=save_canvas(d,file)
+ leave_drawing()
+ give int(ok)
+
+to rt_draw_look(cols:int)->text
+ d=drawing()
+ t=look_at(d,cols)
+ leave_drawing()
+ give t
+
+to for_svg(t:text)->text:give t.replace("&","&amp;").replace("\"","&quot;")
+
+# False if the file cannot be read.
+to rt_draw_picture(x:num,y:num,w:num,h:num,file:text)->int
+ p=picture_of(file)
+ if p==0:give 0
+ if is_real(x) and is_real(y) and is_real(w) and is_real(h)
+  d=drawing()
+  draw_dots(d,x,y,w,h,p+PICTURE_HEAD,picture_wide(p),picture_high(p))
+  if mem.get(d,D_SVG)!=0:add_svg(d,"  <image href=\"{for_svg(file)}\" x=\"{short(x)}\" y=\"{short(y)}\"{w>0.0?" width=\"{short(w)}\"":""}{h>0.0?" height=\"{short(h)}\"":""} preserveAspectRatio=\"none\"/>\n")
+  leave_drawing()
+ let_picture(p)
+ give 1
+
+# An icon of lines, like the outline icons of SVG: paths in a square of 24 units, lines 2 units
+# wide with round ends. The record keeps the paths as they were written.
+to rt_draw_icon(x:num,y:num,size:num,c:text,paths_:[text])
+ d=drawing()
+ draw_icon_lines(d,x,y,size,c,paths_)
+ if mem.get(d,D_SVG)!=0
+  set_paint(d,c)
+  save_table(d)
+  k=size/24.0
+  move_table(d,k,0.0,0.0,k,x,y)
+  m:[num]=[]
+  each i in 0..6:m.push(round(mem.num(d,D_M+8*i)/mem.num(d,D_SCALE)*1000.0)/1000.0)
+  last_table(d)
+  place=m==[1.0,0.0,0.0,1.0,0.0,0.0]?"":" transform=\"matrix({m.map(short(it)).join(" ")})\""
+  o=buffer()
+  o.put_text("  <g fill=\"none\" stroke=\"{paint_hex(d+D_PAINT)}\"{clear_part(d+D_PAINT,"stroke-opacity")} stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{place}>\n")
+  each t in paths_
+   a=own_color_end(t)
+   s=a>0?" stroke=\"{part_of(t,0,a-1)}\"":""
+   o.put_text("    <path{s} d=\"{for_svg(part_of(t,a,size_of(t))).replace("<","&lt;")}\"/>\n")
+  o.put_text("  </g>\n")
+  add_svg(d,o.finish)
+ leave_drawing()
+
+# The picture of `draw` for a page, as svg.
+to page_drawing(w_:num)->text
+ d=drawing()
+ dw=canvas_wide(d)
+ w=w_>0.0?w_:dw
+ t=svg_of(d," class=\"i dw\" width=\"{short(w)}\" height=\"{short(w*canvas_high(d)/high(dw,0.000000001))}\" aria-hidden=\"true\"")
+ leave_drawing()
+ give t
+
+# ---- what the checker asks ----
+
+# The first word of a style of `draw` that means nothing, or "".
+to rt_wrong_color(t:text)->text
+ if let k=t.find("|")
+  a=rt_wrong_color(own(t[..k]))
+  give a!=""?a:rt_wrong_color(own(t[k+1..]))
+ each w in split_words(t):if not (w is "bold" or "italic" or "mono" or "to") and color_whole(w)<0:give w
+ give ""
+
+to rt_color_names()->text:give "black red green yellow blue magenta cyan white gray orange pink purple brown bright_red bright_green bright_yellow bright_blue bright_magenta bright_cyan bright_white bright_black"

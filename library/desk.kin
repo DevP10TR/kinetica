@@ -1,0 +1,1373 @@
+# The parts of `kui` in a window of `kui.open`, drawn with smooth shapes instead of cells. Every
+# part keeps what it needs by its name.
+use base
+use canvas
+use console
+use fonts
+use grid
+use look
+use marks
+use pictures
+use screens
+use unicode
+use windows
+
+const S_DESK=736
+const S_DESK_AT=744
+
+const D_FONT=14.0
+const D_TITLE=20.0
+const D_GAP=8.0
+const D_MARGIN=16.0
+const D_FIELD=34.0
+const D_ROW=26.0
+const D_LINE=20.0
+const D_MARK=21.0
+const D_NOWHERE=-10000.0
+
+# What is drawn at the end of a frame, from the lowest layer to the highest.
+const I_BOX=0
+const I_TEXT=1
+const I_LINE=2
+const I_PICTURE=3
+# Colors are 0xRRGGBBAA; `to_` is the second one, or -1.
+thing Item(layer:int,what:int,x:num,y:num,w:num,h:num,r:num=0.0,color:int=0,to_:int=-1,t:text="",size:num=0.0,style:text="")
+
+# A box that holds parts: one below the other, a row, a card or a column at the side.
+const R_DOWN=0
+const R_ROW=1
+const R_CARD=2
+const R_SIDE=3
+# `guess`: how many columns a row has; for a card its first item, and `col` the end of its items.
+thing Shelf(kind_:int,x:num,y:num,w:num,at:num,bottom:num,outer:num,guess:int=0,col:int=0,tall:num=0.0,index:int=0,pad:num=0.0,least:num=0.0,gap:num=0.0,floating:flag=false)
+
+thing Typing(cur:int=0,mark:int=0,x:num=0.0,y:num=0.0)
+thing Frame4(x:num,y:num,w:num,h:num)
+
+thing Desk(looks:Looks=Looks(),light:flag=false,fields:{text:Typing}={},scrolls:{text:num}={},open_:{text:flag}={},focus:text="",order_:[text]=[],now:[text]=[],rows_:[int]=[],rows_now:[int]=[],row_at:int=0,tabs_at:int=0,drag:text="",message:text="",message_at:num=-1000000000000.0,has_window:flag=false,closed:flag=false,items:[Item]=[],active:flag=false,keys:[text]=[],click_used:flag=false,wheel_used:flag=false,mx:num=D_NOWHERE,my:num=D_NOWHERE,clicked:flag=false,pressed:flag=false,wheel:num=0.0,shelves:[Shelf]=[],w:num=800.0,h:num=600.0,scroll:num=0.0,away:flag=false,foot:num=0.0,foot_click:flag=false,rx:num=D_NOWHERE,ry:num=D_NOWHERE,prompt_y:num=-1.0,left_:text="",right_:text="",has_status:flag=false,sent:flag=false,plain:flag=false,float_:Frame4=Frame4(x:0.0,y:0.0,w:-1.0,h:0.0),held:flag=false,hx:num=D_NOWHERE,hy:num=D_NOWHERE,marks_:{text:[MarkLine]}={})
+
+# Whether the parts are drawn in cells, see `screens.kin`
+to in_cells()->flag:give shared_at(S_KUI_ON)!=0
+
+# ---- the state ----
+
+to take_desk()->Desk
+ lock(S_DESK)
+ p=uint(shared_at(S_DESK_AT))
+ share(S_DESK_AT,0)
+ if p==0:give Desk()
+ s:Desk=mem.take(p)
+ give s
+
+to keep_desk(s:Desk)
+ share(S_DESK_AT,int(mem.give(s)))
+ unlock(S_DESK)
+
+# With a frame that has begun
+to desk()->Desk
+ s=take_desk()
+ if not s.active:s.begin_desk()
+ give s
+
+to drop_desk()
+ lock(S_DESK)
+ p=uint(shared_at(S_DESK_AT))
+ share(S_DESK_AT,0)
+ unlock(S_DESK)
+ if p!=0
+  s:Desk=mem.take(p)
+  s.items.clear()
+
+to look_at_desk(mut s:Desk,part:text,label:text,state:text)->Look:give look_of(mut s.looks,s.light,part,label,state)
+
+# 0xRRGGBBAA of a color of a look, or another one when it has none.
+to solid_color(c:int,other:int)->int:give c>=0?(c&0xffffff)<<8|255:other
+to page_ink(mut s:Desk)->int:give solid_color(s.look_at_desk("page","","").color,0)
+to page_back(mut s:Desk)->int:give solid_color(s.look_at_desk("page","","").back,0)
+to weak_ink(mut s:Desk)->int:give solid_color(s.look_at_desk("weak","","").color,0)
+to card_back(mut s:Desk)->int:give solid_color(s.look_at_desk("card","","").back,s.page_back)
+to edge_ink(mut s:Desk)->int
+ b=s.look_at_desk("input","","").border
+ give b>0?solid_color(b,0):0x666666ff
+to hover_back(mut s:Desk)->int:give solid_color(s.look_at_desk("list","","over").back,s.page_back)
+to accent_ink(mut s:Desk)->int:give s.looks.accent>=0?solid_color(s.looks.accent,0):0x0178d4ff
+to ink_of(mut s:Desk,l:Look)->int:give solid_color(l.color,s.page_ink)
+
+to with_alpha(c:int,a:int)->int:give c&0xffffff00|a
+to desk_mix_colors(a:int,b:int,t:num)->int
+ v=0
+ each i in 0..4
+  k=24-8*i
+  x=num(a>>k&255)
+  v=v<<8|int(round(x+(num(b>>k&255)-x)*t))
+ give v
+
+to color_text(c:int)->text
+ o=buffer()
+ o.add_byte(35)
+ each i in 0..8
+  h=c>>(28-4*i)&15
+  o.add_byte(h<10?48+h:87+h)
+ give o.finish
+
+# ---- what is drawn ----
+
+to box_at(mut s:Desk,layer:int,x:num,y:num,w:num,h:num,r:num,c:int):if is_real(w) and is_real(h) and w>0.0 and h>0.0:s.items.push(Item(layer:layer,what:I_BOX,x:x,y:y,w:w,h:h,r:high(r,0.0),color:c))
+
+to words_at(mut s:Desk,layer:int,x:num,y:num,t:text,size:num,c:int,bold:flag)
+ if t=="":give
+ s.items.push(Item(layer:layer,what:I_TEXT,x:x,y:y,w:0.0,h:0.0,t:t,size:size,style:(bold?"bold ":"")+color_text(c)))
+
+to put_stroke(mut s:Desk,layer:int,x:num,y:num,x2:num,y2:num,w:num,c:int):s.items.push(Item(layer:layer,what:I_LINE,x:x,y:y,w:x2,h:y2,r:w,color:c))
+
+to put_frame(mut s:Desk,layer:int,x:num,y:num,w:num,h:num,l:Look)
+ r=high(l.round_,0.0)
+ i=0.0
+ if l.border>0
+  s.items.push(Item(layer:layer,what:I_BOX,x:x,y:y,w:w,h:h,r:r,color:solid_color(l.border,0)))
+  i=1.0
+ if l.back>=0 or l.border>0:s.items.push(Item(layer:layer,what:I_BOX,x:x+i,y:y+i,w:high(w-2.0*i,0.0),h:high(h-2.0*i,0.0),r:high(r-i,0.0),color:l.back>=0?solid_color(l.back,0):s.page_back,to_:l.back>=0 and l.back2>=0?solid_color(l.back2,0):-1))
+
+to box_on(d:uint,x:num,y:num,w:num,h:num,r_:num,c:int,to_:int)
+ if not (is_real(x) and is_real(y) and w>0.0 and h>0.0):give
+ r=low(r_,low(w,h)/2.0)
+ put_color(d+D_PAINT,c)
+ put_color(d+D_PAINT+32,to_>=0?to_:c)
+ mem.put_num(d,D_PAINT+64,to_>=0?1.0:0.0)
+ mem.put_num(d,D_PAINT+72,to_>=0?1.0:0.0)
+ round_shape(d,x,y,w,h,r,r)
+ fill_row(d,d+D_NOW)
+
+to draw_items(mut s:Desk)
+ if s.items.len==0:give
+ age=clock()-s.message_at
+ shown=s.message!="" and age>=0.0 and age<3000.0
+ card=s.card_back
+ front=s.page_ink
+ accent=s.accent_ink
+ d=drawing()
+ each layer in 0..8
+  each i in s.items
+   if i.layer!=layer:continue
+   match i.what
+    0:box_on(d,i.x,i.y,i.w,i.h,i.r,i.color,i.to_)
+    1:ui_text(d,i.x,i.y,i.t,i.size,i.style)
+    2
+     if is_real(i.x+i.y+i.w+i.h)
+      set_paint(d,"")
+      put_color(d+D_PAINT,i.color)
+      clear_now(d)
+      go_to(d,i.x,i.y)
+      line_to(d,i.w,i.h)
+      stroke_row(d,d+D_NOW,i.r)
+    else
+     p=picture_of(i.t)
+     if p!=0
+      draw_dots(d,i.x,i.y,i.w,i.h,p+PICTURE_HEAD,picture_wide(p),picture_high(p))
+      let_picture(p)
+ if shown
+  w=canvas_wide(d)
+  bw=low(letters_width(s.message,D_FONT,0)+32.0,high(w-32.0,40.0))
+  x=high((w-bw)/2.0,8.0)
+  y=high(canvas_high(d)-46.0,8.0)
+  box_on(d,x,y,bw,30.0,6.0,desk_mix_colors(card,accent,0.25),-1)
+  ui_text(d,x+16.0,y+7.0,s.message,D_FONT,color_text(front))
+ leave_drawing()
+ s.items=[]
+
+# ---- a frame ----
+
+to under(s:Desk,x:num,y:num,w:num,h:num)->flag:give s.mx>=x and s.mx<=x+w and s.my>=y and s.my<=y+h
+
+to begin_desk(mut s:Desk)
+ w=0.0
+ h=0.0
+ s.clicked=false
+ s.pressed=false
+ s.mx=D_NOWHERE
+ s.my=D_NOWHERE
+ s.wheel=0.0
+ s.keys=[]
+ if s.has_window and not s.closed
+  w=rt_window_width()
+  h=rt_window_height()
+  s.clicked=rt_window_clicked()!=0
+  s.pressed=rt_window_pressed()!=0
+  s.mx=rt_window_mouse_x()
+  s.my=rt_window_mouse_y()
+  s.wheel=rt_window_wheel()
+  while true
+   k=rt_window_key()
+   if k=="":break
+   # Tab changes the focus before any part sees the keys of this frame.
+   if k=="tab":s.next_focus(1)
+   else if k=="shift+tab":s.next_focus(-1)
+   else:s.keys.push(k)
+ else
+  d=drawing()
+  w=canvas_wide(d)
+  h=canvas_high(d)
+  leave_drawing()
+ s.w=w>0.0?w:800.0
+ s.h=h>0.0?h:600.0
+ s.click_used=false
+ s.wheel_used=false
+ s.rx=s.mx
+ s.ry=s.my
+ # What lies under the part at the bottom gets neither clicks nor the mouse.
+ on_foot=s.foot>0.0 and s.my>=s.h-s.foot
+ s.foot_click=s.clicked and on_foot
+ if on_foot
+  s.clicked=false
+  s.mx=D_NOWHERE
+  s.my=D_NOWHERE
+ s.foot=0.0
+ s.prompt_y=-1.0
+ # What lies under a floating box gets neither clicks nor the mouse.
+ s.held=false
+ s.hx=D_NOWHERE
+ s.hy=D_NOWHERE
+ if s.float_.w>=0.0
+  f=s.float_
+  inside=s.rx>=f.x and s.rx<=f.x+f.w and s.ry>=f.y and s.ry<=f.y+f.h
+  each k,v in s.open_:if v and k.starts_with("choose:"):inside=true
+  if inside
+   s.held=s.clicked or s.foot_click
+   s.hx=s.rx
+   s.hy=s.ry
+   s.clicked=false
+   s.foot_click=false
+   s.mx=D_NOWHERE
+   s.my=D_NOWHERE
+ s.now=[]
+ s.rows_now=[]
+ s.row_at=0
+ s.tabs_at=0
+ s.items=[]
+ s.box_at(0,0.0,0.0,s.w,s.h,0.0,s.page_back)
+ y=D_MARGIN-s.scroll
+ s.shelves=[Shelf(kind_:R_DOWN,x:D_MARGIN,y:y,w:high(s.w-2.0*D_MARGIN,0.0),at:y,bottom:y,outer:y)]
+ s.active=true
+
+to end_desk(mut s:Desk)
+ while s.shelves.len>1:s.close_shelf
+ s.draw_status
+ end=high(s.shelves[0].bottom,s.shelves[0].at-D_GAP)+s.scroll+D_MARGIN
+ view=s.h-s.foot
+ most=high(end-view,0.0)
+ if not s.wheel_used and s.wheel!=0.0
+  s.scroll-=s.wheel*60.0
+  if s.wheel>0.0:s.away=true
+ if s.keys.contains("pagedown"):s.scroll+=view-40.0
+ if s.keys.contains("pageup")
+  s.scroll-=view-40.0
+  s.away=true
+ # A talk stays at its end, until somebody goes up to read.
+ if s.prompt_y>=0.0 and not s.away:s.scroll=most
+ s.scroll=held_in(s.scroll,0.0,most)
+ if s.scroll>=most:s.away=false
+ if most>0.0
+  h=high(view*view/end,30.0)
+  s.box_at(2,s.w-8.0,s.scroll/most*(view-h),5.0,h,2.5,s.ink_of(s.look_at_desk("scroll","","")))
+ s.order_=s.now
+ s.now=[]
+ s.rows_=s.rows_now
+ s.rows_now=[]
+ s.keys=[]
+ s.active=false
+
+to next_focus(mut s:Desk,by:int)
+ n=s.order_.len
+ if n==0:give
+ i=s.focus==""?-1:s.order_.index(s.focus)??-1
+ s.focus=own(s.order_[i>=0?(i+by+n)%n:(by>0?0:n-1)])
+
+# ---- where parts go ----
+
+to column_wide(c:Shelf)->num
+ n=num(max(c.guess,1))
+ give high((c.w-D_GAP*(n-1.0))/n,0.0)
+
+to next_place(s:Desk)->Frame4
+ c=s.shelves[s.shelves.len-1]
+ if c.kind_!=R_ROW:give Frame4(x:c.x,y:c.at,w:c.w,h:0.0)
+ w=c.column_wide
+ give Frame4(x:c.x+num(c.col)*(w+D_GAP),y:c.y,w:w,h:0.0)
+
+# Takes the next place, so high.
+to desk_place_for(mut s:Desk,h_:num)->Frame4
+ h=is_real(h_)?high(h_,0.0):0.0
+ r=s.next_place
+ r.h=h
+ i=s.shelves.len-1
+ if s.shelves[i].kind_==R_ROW
+  s.shelves[i].col+=1
+  s.shelves[i].tall=high(s.shelves[i].tall,h)
+ else
+  s.shelves[i].at+=h+D_GAP
+  s.shelves[i].bottom=high(s.shelves[i].bottom,r.y+h)
+ give r
+
+to close_shelf(mut s:Desk)
+ if s.shelves.len<=1:give
+ c=s.shelves.pop()??Shelf(kind_:0,x:0.0,y:0.0,w:0.0,at:0.0,bottom:0.0,outer:0.0)
+ i=s.shelves.len-1
+ in_row=s.shelves[i].kind_==R_ROW
+ if c.kind_==R_ROW
+  while s.rows_now.len<=c.index:s.rows_now.push(0)
+  s.rows_now[c.index]=c.col
+  if in_row
+   s.shelves[i].col+=1
+   s.shelves[i].tall=high(s.shelves[i].tall,c.tall)
+  else
+   s.shelves[i].at=c.y+c.tall+D_GAP
+   s.shelves[i].bottom=high(s.shelves[i].bottom,c.y+c.tall)
+ else if c.kind_==R_CARD
+  last_=c.at>c.y?c.at-D_GAP:c.y
+  all=high(high(high(last_,c.bottom),c.y)-c.y+2.0*c.pad,c.least)
+  # Its border and its color, or only one of them.
+  each k in c.guess..c.col:s.items[k].h=all-2.0*num(k-c.guess)
+  if c.floating
+   each k in c.guess..s.items.len:s.items[k].layer+=4
+   s.float_=Frame4(x:c.x-c.pad,y:c.outer,w:c.w+2.0*c.pad,h:all)
+   s.clicked=false
+   s.mx=D_NOWHERE
+   s.my=D_NOWHERE
+   give
+  all+=c.gap
+  if in_row:s.shelves[i].tall=high(s.shelves[i].tall,all)
+  else
+   s.shelves[i].at=c.outer+all+D_GAP
+   s.shelves[i].bottom=high(s.shelves[i].bottom,c.outer+all)
+ else if c.kind_==R_SIDE:s.shelves[i].bottom=high(s.shelves[i].bottom,c.at>c.y?c.at-D_GAP:c.y)
+
+# Whether a part has the keys; `hit` says that it was clicked now.
+to has_keys(mut s:Desk,key_:text,x:num,y:num,w:num,h:num,mut hit:flag)->flag
+ s.now.push(own(key_))
+ hit=s.clicked and not s.click_used and s.under(x,y,w,h)
+ if hit
+  s.click_used=true
+  s.focus=own(key_)
+ give s.focus==key_
+
+to desk_took_enter(mut s:Desk)->flag
+ each k in 0..s.keys.len
+  if s.keys[k]=="enter" or s.keys[k]==" " or s.keys[k]=="space"
+   s.keys.remove(k)
+   give true
+ give false
+
+to state_of(s:Desk,focused:flag,r:Frame4)->text:give focused?"focus":(s.under(r.x,r.y,r.w,r.h)?"over":"")
+
+# ---- text ----
+
+to wide_of(t:text,size:num,bold:flag)->num:give letters_width(t,size,bold?HEAVY:0)
+
+# Lines not wider than `w_`, as pairs of the first byte and the one after the last.
+to line_places(t:text,w_:num,bold:flag)->[int]
+ w=is_real(w_)?high(w_,1.0):100.0
+ o:[int]=[]
+ a=0
+ x=0.0
+ i=0
+ n=size_of(t)
+ p=mem.at(t)+16
+ size=D_FONT
+ face=bold?HEAVY:0
+ lock(S_FONTS)
+ while i<n
+  c=letter_at(p+uint(i))
+  if c==10
+   o.push(a)
+   o.push(i)
+   a=i+1
+   x=0.0
+  else
+   k=advance_of(face,c)*size
+   if x>0.0 and x+k>w
+    o.push(a)
+    o.push(i)
+    a=i
+    x=0.0
+   x+=k
+  i+=letter_wide(c)
+ unlock(S_FONTS)
+ o.push(a)
+ o.push(n)
+ give o
+
+# The nearest place between two letters for `x`, from byte `a` to `b`.
+to byte_at_x(t:text,a:int,b:int,x:num)->int
+ lock(S_FONTS)
+ w=0.0
+ i=a
+ while i<b
+  c=letter_at(mem.at(t)+16+uint(i))
+  k=advance_of(0,c)*D_FONT
+  if x<w+k/2.0:break
+  w+=k
+  i+=letter_wide(c)
+ unlock(S_FONTS)
+ give i
+
+to x_of_byte(t:text,i:int)->num:give wide_of(part_of(t,0,i),D_FONT,false)
+
+# Text that is not wider than `w`, with dots at its end.
+to cut_to(t:text,w:num,bold:flag)->text
+ if w<=0.0:give ""
+ if wide_of(t,D_FONT,bold)<=w:give t
+ dots=low(wide_of("...",D_FONT,bold),w)
+ most=high(w-dots,0.0)
+ face=bold?HEAVY:0
+ lock(S_FONTS)
+ x=0.0
+ i=0
+ while i<size_of(t)
+  c=letter_at(mem.at(t)+16+uint(i))
+  k=advance_of(face,c)*D_FONT
+  if x+k>most:break
+  x+=k
+  i+=letter_wide(c)
+ unlock(S_FONTS)
+ give part_of(t,0,i)+(w>dots?"...":"")
+
+to is_part_byte(t:text,i:int)->flag:give i<size_of(t) and byte_of(t,i)&0xc0==0x80
+to letter_edge(t:text,i_:int)->int
+ i=max(0,min(i_,size_of(t)))
+ while i>0 and is_part_byte(t,i):i-=1
+ give i
+to edge_before(t:text,i_:int)->int:give i_>0?letter_edge(t,i_-1):0
+to edge_after(t:text,i_:int)->int
+ i=min(i_+1,size_of(t))
+ while is_part_byte(t,i):i+=1
+ give i
+to space_at(t:text,i:int)->flag:give is_space(letter_at(mem.at(t)+16+uint(i)))
+
+to line_with(v:[int],cur:int)->int
+ each i in 0..v.len/2:if cur>=v[2*i] and cur<=v[2*i+1]:give i
+ give max(0,v.len/2-1)
+
+to drop_marked(mut t:text,mut f:Typing)->flag
+ if f.cur==f.mark:give false
+ a=min(f.cur,f.mark)
+ t=part_of(t,0,a)+part_of(t,max(f.cur,f.mark),size_of(t))
+ f.cur=a
+ f.mark=a
+ give true
+
+to type_text(mut t:text,mut f:Typing,new:text)
+ drop_marked(mut t,mut f)
+ t=part_of(t,0,f.cur)+new+part_of(t,f.cur,size_of(t))
+ f.cur+=size_of(new)
+ f.mark=f.cur
+
+to marked_part(t:text,f:Typing)->text:give part_of(t,min(f.cur,f.mark),max(f.cur,f.mark))
+
+# What the keys of this frame do in a field.
+to use_keys(mut s:Desk,mut t:text,mut f:Typing,many:flag,w:num)
+ each key_ in s.keys
+  k=key_
+  ctrl=false
+  shift=false
+  while true
+   if k.starts_with("ctrl+")
+    ctrl=true
+    k=part_of(k,5,size_of(k))
+   else if k.starts_with("shift+")
+    shift=true
+    k=part_of(k,6,size_of(k))
+   else if k.starts_with("alt+"):k=part_of(k,4,size_of(k))
+   else:break
+  if not ctrl and not shift and letter_count(key_)==1 and key_!="\n"
+   type_text(mut t,mut f,own(key_))
+   continue
+  to_=-1
+  if k=="space" and key_==k:type_text(mut t,mut f," ")
+  else if k=="backspace"
+   if not drop_marked(mut t,mut f) and f.cur>0
+    f.mark=edge_before(t,f.cur)
+    drop_marked(mut t,mut f)
+  else if k=="delete"
+   if not drop_marked(mut t,mut f) and f.cur<size_of(t)
+    f.mark=edge_after(t,f.cur)
+    drop_marked(mut t,mut f)
+  else if k=="left"
+   to_=edge_before(t,f.cur)
+   if ctrl
+    while to_>0 and space_at(t,edge_before(t,to_)):to_=edge_before(t,to_)
+    while to_>0 and not space_at(t,edge_before(t,to_)):to_=edge_before(t,to_)
+  else if k=="right"
+   to_=edge_after(t,f.cur)
+   if ctrl
+    while to_<size_of(t) and not space_at(t,to_):to_=edge_after(t,to_)
+    while to_<size_of(t) and space_at(t,to_):to_=edge_after(t,to_)
+  else if k=="home"
+   to_=f.cur
+   if not many or ctrl:to_=0
+   else:while to_>0 and byte_of(t,to_-1)!=10:to_-=1
+  else if k=="end"
+   to_=f.cur
+   if not many or ctrl:to_=size_of(t)
+   else:while to_<size_of(t) and byte_of(t,to_)!=10:to_+=1
+  else if (k=="up" or k=="down") and many
+   v=line_places(t,w,false)
+   i=line_with(v,f.cur)
+   x=x_of_byte(t,f.cur)-x_of_byte(t,v[2*i])
+   i+=k=="up"?-1:1
+   if i<0:to_=0
+   else if 2*i>=v.len:to_=size_of(t)
+   else:to_=byte_at_x(t,v[2*i],v[2*i+1],x)
+  else if k=="enter" and many:type_text(mut t,mut f,"\n")
+  else if ctrl and k=="a"
+   f.mark=0
+   f.cur=size_of(t)
+  else if ctrl and (k=="c" or k=="x")
+   if f.cur!=f.mark
+    set_clipboard(marked_part(t,f))
+    if k=="x":drop_marked(mut t,mut f)
+  else if ctrl and k=="v"
+   new=clipboard_text()
+   if not many:new=new.replace("\n"," ").replace("\r"," ")
+   if new!="":type_text(mut t,mut f,new)
+  if to_>=0
+   f.cur=to_
+   if not shift:f.mark=to_
+ s.keys=[]
+
+# ---- fields ----
+
+to field_frame(mut s:Desk,r:Frame4,focused:flag):if not s.plain:s.put_frame(1,r.x,r.y,r.w,r.h,s.look_at_desk("input","",focused?"focus":""))
+
+# What was typed is not longer than the text now, which the program may have changed.
+to typing_of(s:Desk,key_:text,t:text)->Typing
+ f=s.fields.get(key_)??Typing()
+ f.cur=letter_edge(t,f.cur)
+ f.mark=letter_edge(t,f.mark)
+ give f
+
+to field_of(mut s:Desk,label:text,old:text)->text
+ key_="input:"+label
+ r=s.desk_place_for(D_FIELD)
+ hit=false
+ focused=s.has_keys(key_,r.x,r.y,r.w,r.h,mut hit)
+ t=own(old)
+ f=s.typing_of(key_,t)
+ x=r.x+10.0
+ w=high(r.w-20.0,0.0)
+ if hit
+  f.cur=byte_at_x(t,0,size_of(t),s.mx-x+f.x)
+  f.mark=f.cur
+ if focused:s.use_keys(mut t,mut f,false,w)
+ # The place where one types stays in sight.
+ all=wide_of(t,D_FONT,false)
+ caret=x_of_byte(t,f.cur)
+ if caret<f.x:f.x=caret
+ if caret-f.x>w:f.x=caret-w
+ f.x=held_in(f.x,0.0,high(all-w,0.0))
+ s.field_frame(r,focused)
+ front=s.page_ink
+ y=r.y+(r.h-18.0)/2.0
+ if t=="":s.words_at(1,x,y,label,D_FONT,s.weak_ink,false)
+ else
+  if f.cur!=f.mark
+   a=high(x+x_of_byte(t,min(f.cur,f.mark))-f.x,x)
+   b=low(x+x_of_byte(t,max(f.cur,f.mark))-f.x,x+w)
+   if b>a:s.box_at(1,a,r.y+5.0,b-a,r.h-10.0,2.0,with_alpha(s.accent_ink,89))
+  s.put_seen(t,f.x,w,x,y,front)
+ if focused:s.box_at(1,x+caret-f.x,r.y+7.0,1.5,r.h-14.0,0.0,front)
+ s.fields[key_]=f
+ give t
+
+# The letters of a line that are at least partly in sight.
+to put_seen(mut s:Desk,t:text,scroll:num,w:num,x:num,y:num,c:int)
+ a=-1
+ b=0
+ ax=0.0
+ at=0.0
+ i=0
+ lock(S_FONTS)
+ while i<size_of(t)
+  k=letter_at(mem.at(t)+16+uint(i))
+  next=at+advance_of(0,k)*D_FONT
+  if a<0 and next>scroll
+   a=i
+   ax=at
+  i+=letter_wide(k)
+  if next>scroll and at<scroll+w:b=i
+  at=next
+ unlock(S_FONTS)
+ if a>=0 and b>a:s.words_at(1,x+ax-scroll,y,part_of(t,a,b),D_FONT,c,false)
+
+to area_of(mut s:Desk,label:text,old:text,lines_:int)->text
+ key_="area:"+label
+ count=num(max(1,min(lines_,60)))
+ r=s.desk_place_for(count*D_LINE+16.0)
+ hit=false
+ focused=s.has_keys(key_,r.x,r.y,r.w,r.h,mut hit)
+ t=own(old)
+ f=s.typing_of(key_,t)
+ x=r.x+8.0
+ y=r.y+8.0
+ w=high(r.w-16.0,1.0)
+ h=count*D_LINE
+ v=line_places(t,w,false)
+ if hit
+  i=max(0,min(int(floor((s.my-y+f.y)/D_LINE)),v.len/2-1))
+  f.cur=byte_at_x(t,v[2*i],v[2*i+1],s.mx-x)
+  f.mark=f.cur
+ if focused
+  s.use_keys(mut t,mut f,true,w)
+  v=line_places(t,w,false)
+ if not s.wheel_used and s.wheel!=0.0 and s.under(r.x,r.y,r.w,r.h)
+  f.y-=s.wheel*D_LINE*2.0
+  s.wheel_used=true
+ i=line_with(v,f.cur)
+ top=num(i)*D_LINE
+ if top<f.y:f.y=top
+ if top+D_LINE>f.y+h:f.y=top+D_LINE-h
+ f.y=round(held_in(f.y,0.0,high(num(v.len/2)-count,0.0)*D_LINE)/D_LINE)*D_LINE
+ s.field_frame(r,focused)
+ front=s.page_ink
+ back=with_alpha(s.accent_ink,89)
+ from_=min(f.cur,f.mark)
+ till=max(f.cur,f.mark)
+ each j in 0..v.len/2
+  ly=y+num(j)*D_LINE-f.y
+  if ly<y-1.0 or ly+D_LINE>y+h+1.0:continue
+  a=v[2*j]
+  b=v[2*j+1]
+  if till>from_
+   lo=max(from_,a)
+   hi=min(till,b)
+   start_=x_of_byte(t,a)
+   if hi>lo:s.box_at(1,x+x_of_byte(t,lo)-start_,ly+1.0,x_of_byte(t,hi)-x_of_byte(t,lo),D_LINE-2.0,2.0,back)
+   else if a==b and from_<=a and till>=b:s.box_at(1,x,ly+1.0,1.5,D_LINE-2.0,0.0,back)
+  if b>a:s.words_at(1,x,ly+1.0,part_of(t,a,b),D_FONT,front,false)
+ if focused
+  cy=y+num(i)*D_LINE-f.y+2.0
+  if cy>=y and cy+D_LINE-4.0<=y+h+1.0:s.box_at(1,x+x_of_byte(t,f.cur)-x_of_byte(t,v[2*i]),cy,1.5,D_LINE-4.0,0.0,front)
+ s.fields[key_]=f
+ give t
+
+to rt_app_input(label:text,old:text)->text
+ if in_cells():give rt_kui_input(label,old)
+ s=desk()
+ t=s.field_of(label,old)
+ keep_desk(s)
+ give t
+
+to rt_app_area(label:text,old:text,lines_:int)->text
+ if in_cells():give rt_kui_area(label,old,lines_)
+ s=desk()
+ t=s.area_of(label,old,lines_)
+ keep_desk(s)
+ give t
+
+# ---- text and buttons ----
+
+to put_lines(mut s:Desk,t:text,part:text,size:num,line_:num,down:num,bold_:flag,w:num)
+ l=s.look_at_desk(part,t,"")
+ v=line_places(t,w,bold_)
+ r=s.desk_place_for(num(v.len/2)*line_)
+ bold=l.bold==1
+ c=s.ink_of(l)
+ each i in 0..v.len/2
+  if v[2*i+1]<=v[2*i]:continue
+  one=part_of(t,v[2*i],v[2*i+1])
+  free=high(r.w-wide_of(one,size,bold),0.0)
+  s.words_at(1,r.x+(l.align==1?free/2.0:(l.align==2?free:0.0)),r.y+num(i)*line_+down,one,size,c,bold)
+
+to rt_app_title(t:text)
+ if in_cells()
+  rt_kui_title(t)
+  give
+ s=desk()
+ s.put_lines(t,"title",D_TITLE,28.0,0.0,true,100000.0)
+ keep_desk(s)
+
+to rt_app_text(t:text)
+ if in_cells()
+  rt_kui_text(t)
+  give
+ s=desk()
+ s.put_lines(t,"text",D_FONT,D_FONT*1.4,1.0,false,s.next_place.w)
+ keep_desk(s)
+
+to rt_app_space(h:num)
+ if in_cells()
+  rt_kui_space(h)
+  give
+ s=desk()
+ i=s.shelves.len-1
+ if s.shelves[i].kind_!=R_ROW and is_real(h):s.shelves[i].at+=held_in(h,0.0,5000.0)
+ keep_desk(s)
+
+to rt_app_line()
+ if in_cells()
+  rt_kui_line()
+  give
+ s=desk()
+ r=s.desk_place_for(17.0)
+ s.put_stroke(1,r.x,r.y+8.0,r.x+r.w,r.y+8.0,1.0,s.ink_of(s.look_at_desk("line","","")))
+ keep_desk(s)
+
+to rt_app_button(t:text)->int
+ if in_cells():give rt_kui_button(t)
+ s=desk()
+ r=s.desk_place_for(D_FIELD)
+ hit=false
+ focused=s.has_keys("button:"+t,r.x,r.y,r.w,r.h,mut hit)
+ if focused and s.desk_took_enter:hit=true
+ l=s.look_at_desk("button",t,s.state_of(focused,r))
+ s.put_frame(1,r.x,r.y,r.w,r.h,l)
+ bold=l.bold==1
+ one=cut_to(t,r.w-16.0,bold)
+ s.words_at(1,r.x+high((r.w-wide_of(one,D_FONT,bold))/2.0,8.0),r.y+8.0,one,D_FONT,s.ink_of(l),bold)
+ keep_desk(s)
+ give int(hit)
+
+to rt_app_link(t:text)->int
+ if in_cells():give rt_kui_link(t)
+ s=desk()
+ r=s.desk_place_for(24.0)
+ hit=false
+ focused=s.has_keys("link:"+t,r.x,r.y,r.w,r.h,mut hit)
+ if focused and s.desk_took_enter:hit=true
+ l=s.look_at_desk("link",t,s.state_of(focused,r)==""?"":"over")
+ bold=l.bold==1
+ c=s.ink_of(l)
+ one=cut_to(t,r.w,bold)
+ s.words_at(1,r.x,r.y+2.0,one,D_FONT,c,bold)
+ s.put_stroke(1,r.x,r.y+20.0,r.x+wide_of(one,D_FONT,bold),r.y+20.0,1.5,c)
+ keep_desk(s)
+ give int(hit)
+
+to switch_of(label:text,on_:int,toggle:flag)->int
+ s=desk()
+ r=s.desk_place_for(26.0)
+ hit=false
+ focused=s.has_keys((toggle?"toggle:":"check:")+label,r.x,r.y,r.w,r.h,mut hit)
+ if focused and s.desk_took_enter:hit=true
+ on=(on_!=0)!=hit
+ l=s.look_at_desk("check",label,s.state_of(focused,r))
+ accent=solid_color(l.color,s.accent_ink)
+ off=solid_color(l.back,s.edge_ink)
+ left=28.0
+ if toggle
+  left=48.0
+  y=r.y+3.0
+  if focused:s.box_at(1,r.x-2.0,y-2.0,42.0,24.0,12.0,with_alpha(accent,115))
+  s.box_at(1,r.x,y,38.0,20.0,10.0,on?accent:off)
+  s.box_at(1,r.x+(on?20.0:4.0),y+3.0,14.0,14.0,7.0,0xffffffff)
+ else
+  x=r.x
+  y=r.y+4.0
+  if focused:s.box_at(1,x-2.0,y-2.0,22.0,22.0,5.0,with_alpha(accent,115))
+  s.box_at(1,x,y,18.0,18.0,3.0,on?accent:off)
+  if not on:s.box_at(1,x+1.0,y+1.0,16.0,16.0,2.5,solid_color(s.look_at_desk("input","","").back,s.page_back))
+  else
+   tick=solid_color(readable_on(accent>>8),0)
+   s.put_stroke(1,x+4.0,y+9.0,x+8.0,y+13.0,2.0,tick)
+   s.put_stroke(1,x+8.0,y+13.0,x+14.0,y+5.0,2.0,tick)
+ s.words_at(1,r.x+left,r.y+4.0,cut_to(label,r.w-left,false),D_FONT,s.page_ink,false)
+ keep_desk(s)
+ give int(on)
+
+to rt_app_check(label:text,on:int)->int:give in_cells()?rt_kui_check(label,on,0):switch_of(label,on,false)
+to rt_app_toggle(label:text,on:int)->int:give in_cells()?rt_kui_check(label,on,1):switch_of(label,on,true)
+
+to rt_app_slider(label:text,value:num,a:num,b:num)->num
+ if in_cells():give rt_kui_slider(label,value,a,b)
+ s=desk()
+ key_="slider:"+label
+ r=s.desk_place_for(D_FIELD)
+ hit=false
+ focused=s.has_keys(key_,r.x,r.y,r.w,r.h,mut hit)
+ fine=is_real(a) and is_real(b)
+ lo=fine?low(a,b):0.0
+ hi=fine?high(a,b):1.0
+ span=hi-lo
+ v=is_real(value)?held_in(value,lo,hi):lo
+ left=held_in(r.w*0.35,0.0,160.0)
+ x=r.x+left+12.0
+ w=high(r.w-left-24.0,1.0)
+ if span>0.0
+  if (s.pressed or s.clicked) and (hit or s.drag==key_)
+   if hit:s.drag=own(key_)
+   v=lo+held_in((s.mx-x)/w,0.0,1.0)*span
+  else if s.drag==key_:s.drag=""
+  if focused
+   each k in s.keys
+    if k=="left":v-=span/100.0
+    else if k=="right":v+=span/100.0
+   v=held_in(v,lo,hi)
+ else:v=lo
+ l=s.look_at_desk("slider",label,s.state_of(focused,r))
+ accent=solid_color(l.color,s.accent_ink)
+ front=s.page_ink
+ s.words_at(1,r.x,r.y+8.0,cut_to(label,left,false),D_FONT,front,false)
+ s.box_at(1,x,r.y+15.0,w,4.0,2.0,solid_color(l.back,s.edge_ink))
+ k=span>0.0?held_in((v-lo)/span,0.0,1.0):0.0
+ if k>0.0:s.box_at(1,x,r.y+15.0,w*k,4.0,2.0,accent)
+ s.box_at(1,x+w*k-8.0,r.y+9.0,16.0,16.0,8.0,focused?accent:desk_mix_colors(accent,front,0.15))
+ s.box_at(1,x+w*k-5.0,r.y+12.0,10.0,10.0,5.0,s.card_back)
+ keep_desk(s)
+ give v
+
+to rt_app_choose(label:text,items:[text],chosen:int)->int
+ if in_cells():give rt_kui_choose(label,items,chosen)
+ s=desk()
+ key_="choose:"+label
+ r=s.desk_place_for(D_FIELD)
+ hit=false
+ focused=s.has_keys(key_,r.x,r.y,r.w,r.h,mut hit)
+ open=s.open_.get(key_)??false
+ now=chosen
+ if hit:open=not open
+ if focused and s.desk_took_enter:open=not open
+ on_it=s.under(r.x,r.y,r.w,r.h)
+ # A click was taken by another part: close this list.
+ if s.clicked and s.click_used and not hit and not on_it:open=false
+ shown=open
+ y=r.y+r.h+2.0
+ n=min(items.len,int(ceil(high(s.h-y-16.0,D_ROW)/D_ROW)))
+ tall=num(n)*D_ROW+4.0
+ if open and s.clicked and not s.click_used
+  if s.under(r.x,y,r.w,tall)
+   s.click_used=true
+   i=int(floor((s.my-y-2.0)/D_ROW))
+   if i>=0 and i<n
+    now=i
+    open=false
+  else if not on_it:open=false
+ s.field_frame(r,focused or shown)
+ weak=s.weak_ink
+ fine=chosen>=0 and chosen<items.len
+ s.words_at(1,r.x+10.0,r.y+8.0,cut_to(fine?items[chosen]:label,r.w-40.0,false),D_FONT,fine?s.page_ink:weak,false)
+ x=r.x+r.w-20.0
+ s.put_stroke(1,x-4.0,r.y+13.0,x,r.y+17.0,1.5,weak)
+ s.put_stroke(1,x,r.y+17.0,x+4.0,r.y+13.0,1.5,weak)
+ if shown and n>0
+  s.box_at(2,r.x,y,r.w,tall,6.0,s.edge_ink)
+  s.box_at(2,r.x+1.0,y+1.0,r.w-2.0,tall-2.0,5.0,solid_color(s.look_at_desk("menu","","").back,255))
+  each i in 0..n
+   ry=y+2.0+num(i)*D_ROW
+   l=s.look_at_desk("menu","",i==chosen?"chosen":"")
+   if i==chosen:s.box_at(2,r.x+3.0,ry,r.w-6.0,D_ROW-2.0,4.0,solid_color(l.back,255))
+   else if s.under(r.x,ry,r.w,D_ROW):s.box_at(2,r.x+3.0,ry,r.w-6.0,D_ROW-2.0,4.0,s.hover_back)
+   s.words_at(2,r.x+10.0,ry+4.0,cut_to(items[i],r.w-20.0,false),D_FONT,s.ink_of(l),false)
+ s.open_[key_]=open
+ keep_desk(s)
+ give now
+
+to rt_app_tabs(names:[text],chosen:int)->int
+ if in_cells():give rt_kui_tabs(names,chosen)
+ s=desk()
+ key_="tabs:{s.tabs_at}"
+ s.tabs_at+=1
+ r=s.desk_place_for(34.0)
+ hit=false
+ focused=s.has_keys(key_,r.x,r.y,r.w,r.h,mut hit)
+ now=chosen
+ end=r.x+r.w
+ s.put_stroke(1,r.x,r.y+r.h-1.0,end,r.y+r.h-1.0,1.0,s.ink_of(s.look_at_desk("line","","")))
+ x=r.x
+ each i in 0..names.len
+  w=low(wide_of(names[i],D_FONT,false)+28.0,high(end-x,0.0))
+  over_=s.under(x,r.y,w,r.h)
+  if i==chosen:s.box_at(1,x,r.y+r.h-3.0,w,3.0,1.5,s.accent_ink)
+  else if over_:s.box_at(1,x+2.0,r.y+2.0,w-4.0,r.h-6.0,4.0,s.hover_back)
+  l=s.look_at_desk("tabs",names[i],i==chosen?(focused?"focus":"chosen"):(over_?"over":""))
+  s.words_at(1,x+14.0,r.y+8.0,cut_to(names[i],w-12.0,false),D_FONT,s.ink_of(l),l.bold==1)
+  if hit and over_:now=i
+  x+=w
+  if x>=end:break
+ if focused
+  each k in s.keys
+   if k=="left" and now>0:now-=1
+   else if k=="right" and now+1<names.len:now+=1
+ keep_desk(s)
+ give now
+
+# ---- lists ----
+
+# How far a list is moved: by the wheel and by the keys, which also change the chosen line.
+to moved_list(mut s:Desk,key_:text,r:Frame4,focused:flag,n:int,h:num,mut now:int)->num
+ y=s.scrolls.get(key_)??0.0
+ if not s.wheel_used and s.wheel!=0.0 and s.under(r.x,r.y,r.w,r.h)
+  y-=s.wheel*D_ROW*2.0
+  s.wheel_used=true
+ if focused
+  each k in s.keys
+   if k=="up":now-=1
+   else if k=="down":now+=1
+  now=max(-1,min(now,n-1))
+  if now>=0
+   top=num(now)*D_ROW
+   if top<y:y=top
+   if top+D_ROW>y+h:y=top+D_ROW-h
+ y=round(held_in(y,0.0,high(num(n)*D_ROW-h,0.0))/D_ROW)*D_ROW
+ s.scrolls[key_]=y
+ give y
+
+to list_frame(mut s:Desk,r:Frame4,focused:flag)
+ l=s.look_at_desk("list","","")
+ if focused:l.border=l.accent
+ s.put_frame(1,r.x,r.y,r.w,r.h,l)
+
+# The look of a line, with its color behind it.
+to list_line(mut s:Desk,name:text,r:Frame4,y:num,chosen:flag,focused:flag)->Look
+ state=chosen?(focused?"focus":"chosen"):(s.under(r.x+2.0,y,high(r.w-4.0,0.0),D_ROW)?"over":"")
+ l=s.look_at_desk("list",name,state)
+ if state!="" and l.back>=0:s.box_at(1,r.x+2.0,y,r.w-4.0,D_ROW-1.0,4.0,solid_color(l.back,0))
+ give l
+
+to rt_app_list(name:text,items:[text],chosen:int,h_:num)->int
+ if in_cells():give rt_kui_list(name,items,chosen,h_)
+ s=desk()
+ key_="list:"+name
+ r=s.desk_place_for(is_real(h_)?held_in(h_,20.0,10000.0):120.0)
+ hit=false
+ focused=s.has_keys(key_,r.x,r.y,r.w,r.h,mut hit)
+ now=chosen
+ scroll=s.moved_list(key_,r,focused,items.len,high(r.h-4.0,0.0),mut now)
+ if hit
+  i=int(floor((s.my-r.y-2.0+scroll)/D_ROW))
+  if i>=0 and i<items.len
+   now=i
+   share(S_HIT,1)
+ s.list_frame(r,focused)
+ y=r.y+2.0
+ i=int(scroll/D_ROW)
+ while i<items.len and y+D_ROW<=r.y+r.h-1.0
+  l=s.list_line(name,r,y,i==chosen,focused)
+  s.words_at(1,r.x+10.0,y+4.0,cut_to(items[i],r.w-20.0,false),D_FONT,s.ink_of(l),l.bold==1)
+  y+=D_ROW
+  i+=1
+ if items.len==0:s.words_at(1,r.x+10.0,r.y+8.0,"No items",D_FONT,s.weak_ink,false)
+ keep_desk(s)
+ give now
+
+to rt_app_table(name:text,head:[text],data:[[text]],chosen:int,h_:num)->int
+ if in_cells():give rt_kui_table(name,head,data,chosen,h_)
+ s=desk()
+ key_="table:"+name
+ r=s.desk_place_for(is_real(h_)?held_in(h_,40.0,10000.0):160.0)
+ hit=false
+ focused=s.has_keys(key_,r.x,r.y,r.w,r.h,mut hit)
+ now=chosen
+ top=28.0
+ cols=min(1,head.len)
+ each v in data:cols=max(cols,v.len)
+ cols=max(1,min(cols,20))
+ w=high((r.w-4.0)/num(cols),1.0)
+ scroll=s.moved_list(key_,r,focused,data.len,high(r.h-top-2.0,0.0),mut now)
+ if hit and s.my>r.y+top
+  i=int(floor((s.my-r.y-top-1.0+scroll)/D_ROW))
+  if i>=0 and i<data.len:now=i
+ s.list_frame(r,focused)
+ c=s.ink_of(s.look_at_desk("head",name,""))
+ s.box_at(1,r.x+1.0,r.y+1.0,r.w-2.0,top,4.0,s.card_back)
+ each j in 0..head.len:s.words_at(1,r.x+8.0+num(j)*w,r.y+5.0,cut_to(head[j],w-12.0,true),D_FONT,c,true)
+ s.put_stroke(1,r.x+1.0,r.y+top,r.x+r.w-1.0,r.y+top,1.0,s.edge_ink)
+ y=r.y+top+2.0
+ i=int(scroll/D_ROW)
+ while i<data.len and y+D_ROW<=r.y+r.h-1.0
+  l=s.list_line(name,r,y,i==chosen,focused)
+  each j in 0..min(cols,data[i].len):s.words_at(1,r.x+8.0+num(j)*w,y+4.0,cut_to(data[i][j],w-12.0,false),D_FONT,s.ink_of(l),l.bold==1)
+  y+=D_ROW
+  i+=1
+ if data.len==0:s.words_at(1,r.x+10.0,r.y+top+8.0,"No rows",D_FONT,s.weak_ink,false)
+ keep_desk(s)
+ give now
+
+to rt_app_progress(part_:num)
+ if in_cells()
+  rt_kui_progress(part_)
+  give
+ k=is_real(part_)?held_in(part_,0.0,1.0):0.0
+ s=desk()
+ r=s.desk_place_for(12.0)
+ l=s.look_at_desk("progress","","")
+ s.box_at(1,r.x,r.y,r.w,12.0,6.0,solid_color(l.back,s.edge_ink))
+ if k>0.0:s.box_at(1,r.x,r.y,high(r.w*k,2.0),12.0,6.0,solid_color(l.color,s.accent_ink))
+ keep_desk(s)
+
+# A line through the values, with the largest and the smallest on the left.
+to rt_app_chart(values:[num],h_:num)
+ if in_cells()
+  rt_kui_chart(values,h_)
+  give
+ v=values.filter(is_real(it))
+ h=is_real(h_)?held_in(h_,20.0,4000.0):100.0
+ s=desk()
+ r=s.desk_place_for(h)
+ c=s.ink_of(s.look_at_desk("chart","",""))
+ s.box_at(1,r.x,r.y,r.w,h,6.0,s.card_back)
+ if v.len>0
+  lo=v[0]
+  hi=v[0]
+  each x in v
+   lo=low(lo,x)
+   hi=high(hi,x)
+  whole=hi-lo>20.0 or abs(hi)>=1000.0
+  a=whole?"{hi:.0}":"{hi:.1}"
+  b=whole?"{lo:.0}":"{lo:.1}"
+  left=high(wide_of(a,11.0,false),wide_of(b,11.0,false))+18.0
+  weak=s.weak_ink
+  s.words_at(1,r.x+8.0,r.y+6.0,a,11.0,weak,false)
+  s.words_at(1,r.x+8.0,r.y+h-22.0,b,11.0,weak,false)
+  span=hi>lo?hi-lo:1.0
+  step=high(r.w-left-12.0,1.0)/num(max(v.len,2)-1)
+  each i in 1..v.len:s.put_stroke(1,r.x+left+num(i-1)*step,r.y+12.0+(hi-v[i-1])/span*(h-24.0),r.x+left+num(i)*step,r.y+12.0+(hi-v[i])/span*(h-24.0),2.0,c)
+ keep_desk(s)
+
+to rt_app_message(t:text)
+ if in_cells()
+  rt_kui_message(t)
+  give
+ s=desk()
+ s.message=own(t)
+ s.message_at=clock()
+ keep_desk(s)
+
+# ---- boxes ----
+
+to rt_app_row()
+ if in_cells()
+  rt_kui_row()
+  give
+ s=desk()
+ i=s.row_at
+ s.row_at+=1
+ r=s.next_place
+ s.shelves.push(Shelf(kind_:R_ROW,x:r.x,y:r.y,w:r.w,at:r.y,bottom:r.y,outer:r.y,guess:max(1,i<s.rows_.len?s.rows_[i]:2),index:i))
+ keep_desk(s)
+
+to open_card(mut s:Desk,l:Look)
+ floating=l.floating==1
+ gap=floating?0.0:high(l.gap,0.0)
+ r=s.next_place
+ x=r.x+gap
+ w=high(r.w-2.0*gap,0.0)
+ y=r.y+gap
+ if floating
+  w=high(low(l.wide_>=0.0?l.wide_:500.0,s.w-2.0*D_MARGIN),0.0)
+  tall=s.float_.w>=0.0?s.float_.h:0.0
+  s.float_=Frame4(x:0.0,y:0.0,w:-1.0,h:0.0)
+  x=l.align==0?D_MARGIN:(l.align==2?s.w-w-D_MARGIN:(s.w-w)/2.0)
+  y=high((s.h-tall)/2.0,0.0)
+  s.clicked=s.held
+  s.mx=s.hx
+  s.my=s.hy
+  s.click_used=false
+ else
+  i=s.shelves.len-1
+  if s.shelves[i].kind_==R_ROW:s.shelves[i].col+=1
+  if l.wide_>=0.0
+   free=high(w-l.wide_,0.0)
+   x+=l.align==1?free/2.0:(l.align==2?free:0.0)
+   w=low(l.wide_,w)
+ pad=low(high(high(l.pad,0.0),l.border>0?8.0:0.0),w/3.0)
+ n=s.items.len
+ # The height comes at the end.
+ s.put_frame(0,x,y,w,0.0,l)
+ s.shelves.push(Shelf(kind_:R_CARD,x:x+pad,y:y+pad,w:high(w-2.0*pad,0.0),at:y+pad,bottom:y+pad,outer:y,guess:n,col:s.items.len,pad:pad,least:high(l.high,0.0),gap:gap,floating:floating))
+
+to rt_app_card()
+ if in_cells()
+  rt_kui_card()
+  give
+ s=desk()
+ s.open_card(s.look_at_desk("card","",""))
+ keep_desk(s)
+
+to rt_app_box(t:text,pos:int)
+ l=read_look(t)
+ if l.wrong!="":mem.fail("R09",pos,l.wrong)
+ if in_cells()
+  rt_kui_box(t)
+  give
+ s=desk()
+ s.open_card(l)
+ keep_desk(s)
+
+to rt_app_side(w_:num)
+ if in_cells()
+  rt_kui_side(w_)
+  give
+ s=desk()
+ r=s.next_place
+ w=low(is_real(w_)?held_in(w_,0.0,10000.0):200.0,high(r.w,0.0))
+ gap=r.w-w>=12.0?12.0:0.0
+ i=s.shelves.len-1
+ s.shelves[i].x=r.x+w+gap
+ s.shelves[i].w=high(r.w-w-gap,0.0)
+ s.shelves.push(Shelf(kind_:R_SIDE,x:r.x,y:r.y,w:w,at:r.y,bottom:r.y,outer:r.y))
+ keep_desk(s)
+
+to rt_app_end()
+ if in_cells()
+  rt_kui_end()
+  give
+ s=desk()
+ s.close_shelf
+ keep_desk(s)
+
+# `kui.style("button", "white on blue round 10")`: for all of a kind, or `button Save` for one.
+to rt_app_style(part:text,t:text,pos:int)
+ e=wrong_part(part)
+ if e!="":mem.fail("R09",pos,e)
+ l=read_look(t)
+ if l.wrong!="":mem.fail("R09",pos,l.wrong)
+ rt_kui_style(part,t)
+ s=take_desk()
+ add_look(mut s.looks,part,l)
+ keep_desk(s)
+
+to rt_app_theme(name:text)
+ if in_cells()
+  rt_kui_theme(int(name=="light"))
+  give
+ if name!="light" and name!="dark":give
+ s=desk()
+ s.light=name=="light"
+ share(S_LIGHT,int(s.light))
+ keep_desk(s)
+
+to rt_app_accent(t:text)
+ if in_cells()
+  rt_kui_accent(t)
+  give
+ c=color_whole(t.trim)
+ if c<0:give
+ s=desk()
+ s.looks.accent=c>>8|0x1000000
+ s.looks.cache.clear()
+ keep_desk(s)
+
+# ---- text with marks ----
+
+to mark_face(f:int)->int:give f&M_CODE!=0?MONO:(f&(M_BOLD|M_HEAD)!=0?HEAVY:0)
+to mark_wide(t:text,f:int)->num:give letters_width(t,f&M_CODE!=0?D_FONT-1.0:D_FONT,mark_face(f))
+
+# The same text is read only once, for a long talk is drawn in every frame.
+to marks_for(mut s:Desk,t:text,w:num)->[MarkLine]
+ key_="{w}|{t}"
+ if let v=s.marks_.get(key_):give v
+ v=read_marks_in(own(t),w,true)
+ if s.marks_.len>3000:s.marks_.clear()
+ s.marks_[key_]=v
+ give v
+
+to put_marks(mut s:Desk,layer:int,x_:num,y_:num,w:num,v:[MarkLine],base:int)
+ code=s.look_at_desk("code","","")
+ each i in 0..v.len
+  l=v[i]
+  y=y_+num(i)*D_MARK
+  if y< -D_MARK or y>s.h:continue
+  if l.block and code.back>=0:s.box_at(layer,x_,y,w,D_MARK,0.0,solid_color(code.back,0))
+  x=x_+num(l.inward)*7.0+(l.block?8.0:0.0)
+  each r in l.runs
+   wide_=mark_wide(r.t,r.f)
+   c=base
+   if r.f&M_HEAD!=0:c=s.accent_ink
+   if r.f&M_WEAK!=0:c=s.weak_ink
+   if r.f&M_CODE!=0
+    c=solid_color(code.color,c)
+    if code.back>=0 and not l.block:s.box_at(layer,x-2.0,y+1.0,wide_+4.0,D_MARK-3.0,4.0,solid_color(code.back,0))
+   if r.f&M_PLUS!=0:c=solid_color(s.look_at_desk("plus","","").color,c)
+   if r.f&M_MINUS!=0:c=solid_color(s.look_at_desk("minus","","").color,c)
+   face=mark_face(r.f)
+   s.items.push(Item(layer:layer,what:I_TEXT,x:x,y:y+1.0,w:0.0,h:0.0,t:r.t,size:face==MONO?D_FONT-1.0:D_FONT,style:(face==MONO?"mono ":(face==HEAVY?"bold ":""))+color_text(c)))
+   x+=wide_
+
+to rt_app_markdown(t:text)
+ if in_cells()
+  rt_kui_markdown(t)
+  give
+ s=desk()
+ v=s.marks_for(t,s.next_place.w)
+ r=s.desk_place_for(num(v.len)*D_MARK)
+ s.put_marks(1,r.x,r.y,r.w,v,s.ink_of(s.look_at_desk("text","","")))
+ keep_desk(s)
+
+to rt_app_bubble(who:text,t:text)
+ if in_cells()
+  rt_kui_bubble(who,t)
+  give
+ s=desk()
+ l=s.look_at_desk("bubble",who,"")
+ all=s.next_place.w
+ w=l.wide_>=0.0?low(l.wide_,all):all
+ pad=low(high(l.pad,8.0),w/3.0)
+ v=s.marks_for(t,w-2.0*pad)
+ head=who==""?0.0:D_MARK+4.0
+ r=s.desk_place_for(num(v.len)*D_MARK+head+2.0*pad)
+ x=r.x+(l.align==1?(r.w-w)/2.0:(l.align==2?r.w-w:0.0))
+ s.put_frame(1,x,r.y,w,r.h,l)
+ s.words_at(1,x+pad,r.y+pad,who,D_FONT,s.ink_of(s.look_at_desk("name",who,"")),true)
+ s.put_marks(1,x+pad,r.y+pad+head,w-2.0*pad,v,s.ink_of(l))
+ keep_desk(s)
+
+to rt_app_steps(name:text,title:text,lines_:[text],running:int)->int
+ if in_cells():give rt_kui_steps(name,title,lines_,running)
+ s=desk()
+ key_="steps:"+name
+ open=s.open_.get(key_)??false
+ shown=open and lines_.len>0
+ r=s.desk_place_for(D_MARK*num(1+(shown?lines_.len:0)))
+ hit=false
+ focused=s.has_keys(key_,r.x,r.y,r.w,D_MARK,mut hit)
+ if hit or focused and s.desk_took_enter:open=not open
+ weak=s.weak_ink
+ s.words_at(1,r.x,r.y+1.0,running!=0?spin_at(clock()):(lines_.len==0?"•":(shown?"▾":"▸")),D_FONT,running!=0?s.accent_ink:weak,true)
+ over_=focused or s.under(r.x,r.y,r.w,D_MARK)
+ base=s.ink_of(s.look_at_desk("steps",name,over_?"over":""))
+ s.put_marks(1,r.x+20.0,r.y,r.w,[MarkLine(runs:counted_runs(title,0))],base)
+ if shown
+  s.box_at(1,r.x+6.0,r.y+D_MARK+2.0,1.0,r.h-D_MARK-4.0,0.0,s.edge_ink)
+  v:[MarkLine]=[]
+  each t in lines_:v.push(MarkLine(runs:[Run(t:t,f:t.starts_with("+ ")?M_PLUS:(t.starts_with("- ")?M_MINUS:M_WEAK))]))
+  s.put_marks(1,r.x+20.0,r.y+D_MARK,r.w,v,weak)
+ s.open_[key_]=open
+ keep_desk(s)
+ give int(shown)
+
+to rt_app_prompt(hint:text,old:text)->text
+ if in_cells():give rt_kui_prompt(hint,old)
+ s=desk()
+ key_="area:the prompt"
+ if s.foot_click or not s.fields.contains(key_):s.focus=key_
+ s.sent=false
+ if s.focus==key_
+  if let i=s.keys.index("enter")
+   s.keys.remove(i)
+   s.sent=old.trim!=""
+   s.away=false
+ each i in 0..s.keys.len:if s.keys[i]=="shift+enter" or s.keys[i]=="alt+enter" or s.keys[i]=="ctrl+j":s.keys[i]="enter"
+ w=s.w-2.0*D_MARGIN
+ lines_=max(1,min(line_places(old,w-16.0,false).len/2,10))
+ h=num(lines_)*D_LINE+16.0+26.0
+ y=s.h-h-34.0
+ s.box_at(2,0.0,y-10.0,s.w,s.h,0.0,s.page_back)
+ s.put_frame(2,D_MARGIN,y,w,h,s.look_at_desk("prompt","","focus"))
+ # The usual field, but at the bottom and above everything.
+ from_=s.items.len
+ shelves=s.shelves
+ clicked=s.clicked
+ mx=s.mx
+ my=s.my
+ s.shelves=[Shelf(kind_:R_DOWN,x:D_MARGIN,y:y,w:w,at:y,bottom:y,outer:y)]
+ s.clicked=s.foot_click
+ s.mx=s.rx
+ s.my=s.ry
+ s.plain=true
+ t=s.area_of("the prompt",old,lines_)
+ s.plain=false
+ s.clicked=clicked
+ s.mx=mx
+ s.my=my
+ s.shelves=shelves
+ each i in from_..s.items.len:s.items[i].layer=2
+ if old=="":s.words_at(2,D_MARGIN+10.0,y+9.0,hint,D_FONT,s.weak_ink,false)
+ s.foot=s.h-y+10.0
+ s.prompt_y=y+h-26.0
+ keep_desk(s)
+ give t
+
+to rt_app_sent()->int
+ if in_cells():give rt_kui_sent()
+ s=desk()
+ on=s.sent
+ s.sent=false
+ keep_desk(s)
+ give int(on)
+
+to rt_app_status(left:text,right:text)
+ if in_cells()
+  rt_kui_status(left,right)
+  give
+ s=desk()
+ s.left_=own(left)
+ s.right_=own(right)
+ s.has_status=true
+ keep_desk(s)
+
+to draw_status(mut s:Desk)
+ if not s.has_status:give
+ s.has_status=false
+ l=s.look_at_desk("status","","")
+ c=s.ink_of(l)
+ y=s.h-27.0
+ if s.prompt_y<0.0
+  s.box_at(2,0.0,s.h-32.0,s.w,32.0,0.0,solid_color(l.back,s.page_back))
+  s.foot=32.0
+ s.put_marks(2,D_MARGIN+10.0,s.prompt_y>=0.0?s.prompt_y:y,s.w,[one_line(s.left_)],c)
+ m=one_line(s.right_)
+ w=0.0
+ each r in m.runs:w+=mark_wide(r.t,r.f)
+ s.put_marks(2,s.w-D_MARGIN-w,y,w,[m],c)
+
+to rt_app_picture(file:text,wide_:num)->int
+ if in_cells():give rt_kui_picture(file,wide_)
+ p=picture_of(file)
+ if p==0:give 0
+ s=desk()
+ iw=num(picture_wide(p))
+ w=low(wide_>0.0?wide_:iw,s.next_place.w)
+ h=w*num(picture_high(p))/iw
+ let_picture(p)
+ r=s.desk_place_for(h)
+ s.items.push(Item(layer:1,what:I_PICTURE,x:r.x,y:r.y,w:w,h:h,t:own(file)))
+ keep_desk(s)
+ give 1
+
+# ---- opening and closing ----
+
+to rt_app_open(title:text,w:num,h:num)
+ rt_window_open(title,w,h)
+ old=take_desk()
+ s=Desk()
+ # Looks can be set before the window opens.
+ s.looks.mine=old.looks.mine
+ s.looks.named_=old.looks.named_
+ s.has_window=true
+ keep_desk(s)
+ share(S_APP_WINDOW,1)
+
+to rt_app_close()
+ if in_cells()
+  rt_kui_close()
+  give
+ if shared_at(S_GRID_KIND)!=0
+  rt_screen_restore()
+  give
+ s=take_desk()
+ if s.has_window and not s.closed:rt_window_close()
+ s.closed=true
+ s.active=false
+ s.items=[]
+ keep_desk(s)
+ share(S_APP_WINDOW,0)
+
+to rt_app_show()->int
+ if in_cells():give rt_kui_show()
+ if shared_at(S_GRID_KIND)!=0
+  rt_screen_show()
+  give 1
+ s=take_desk()
+ if s.closed
+  keep_desk(s)
+  give 0
+ if s.active:s.end_desk
+ s.draw_items
+ if s.has_window and rt_window_show()==0
+  s.closed=true
+  s.has_window=false
+  keep_desk(s)
+  share(S_APP_WINDOW,0)
+  give 0
+ s.begin_desk
+ keep_desk(s)
+ give 1

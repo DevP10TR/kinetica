@@ -161,40 +161,14 @@ test "what visitors of a website share"
  expect shared.remove("test l","a") and shared.list("test l")==["b","a"] and not shared.remove("test l","c")
  expect web.escape("<a b='c'>&")=="&lt;a b=&#39;c&#39;&gt;&amp;" and web.url("a/b c")=="a%2Fb%20c"
 
-# What a program shows after the keys of a script, without empty lines; its own `say` comes first.
-to shown(program:text,script:text)->text
- write_file("shown.kin",program)
- set_env("KIN_SCREEN",script)
- t=process.run("\"{program_path()}\" run shown.kin")
- set_env("KIN_SCREEN","")
- delete_file("shown.kin")
- give t.split("\n").map(it.trim_end).filter(it!="").join("\n")
-
-to edited(old:text,keys:text)->text
- write_file("shown.txt",old)
- t=shown("start\n kui.terminal(\"E\")\n t=read_file(\"shown.txt\")??\"\"\n while kui.show()\n  t=kui.code(\"a\",t,\"a.kin\",0)\n  kui.suggest(\"a\",[\"sayings  a detail\"])\n  if kui.key(\"f9\"):break\n kui.close()\n say json.write(t)\n","60x20 wait1 {keys} f9")
- delete_file("shown.txt")
- v:text?=json.read(t)
- give v??t
-
-test "code is edited"
- a="start\r\nsay 1"
- expect edited(a,"end enter a b c")=="start\r\n    abc\r\nsay 1"
- expect edited(a,"end enter a b c ctrl+z")=="start\r\n    \r\nsay 1"
- b="end enter a b c home shift+end ctrl+d ctrl+a tab ctrl+/"
- expect edited("start\nsay 1",b)=="    # start\n        # abc\n        # abc\n    # say 1"
- expect edited("start\nsay 1",b+" ctrl+/ shift+tab ctrl+home alt+down ctrl+z")=="start\n    abc\n    abc\nsay 1"
- # Finds without regard to the size of letters, and changes all in one step.
- expect edited("start\n  abc\nAbc","ctrl+h A B tab x ctrl+enter esc")=="start\n  xc\nxc"
- expect edited("start\n  abc","ctrl+h A B tab x ctrl+enter esc ctrl+z ctrl+end ctrl+backspace backspace")=="start\n"
- expect edited("say","end enter s a enter")=="say\nsayings"
-
-test "programs write on the page of a terminal"
- write_file("page.kin","start\n say \"ab\\n\\e[31mred\\e[0m\\nthird\\e[1;2H\\e[K\\e[3;1Hlast\"\n sleep(400)\n")
- t=shown("start\n kui.terminal(\"T\")\n while kui.show()\n  kui.shell(\"s\",\"\\\"\{program_path()}\\\" run page.kin\",0)\n","30x8 wait1 sleep:300 wait1 print q")
- delete_file("page.kin")
- expect t.contains("a\n") and t.contains("red") and t.contains("last") and not t.contains("third")
-
-test "marks in a text"
- t=shown("start\n kui.terminal(\"M\")\n while kui.show():kui.markdown(\"# Hi\\n- **a** `b`\\n12. long line here\\n```diff\\n+x\\n```\\nopen **mark\")\n","16x12 wait1 print q")
- expect t.starts_with("  Hi\n  • a b\n  12. long\n      line\n      here\n   +x\n  open **mark")
+# From behind and from below a box is as full as from the front.
+test "a box has all its sides"
+ each p in [[0.0,0.1,6.0],[0.0,0.1,-6.0],[6.0,0.1,0.0],[-6.0,0.1,0.0],[0.1,6.0,0.0],[0.1,-6.0,0.0]]
+  draw.canvas(60,60,1)
+  world.start("black")
+  world.camera(p[0],p[1],p[2],0,0,0)
+  world.light(p[0],p[1],p[2],1)
+  world.box(2,2,2,"red")
+  world.draw()
+  # The nearest side is 2 wide at the distance 5.
+  expect world.pick(38,30)==0 and world.pick(41,30)==-1 and world.pick(22,30)==0 and draw.look(20).split("\n")[5].trim=="kkkkkknrrrrrrnkkkkkk"

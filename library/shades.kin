@@ -1,0 +1,740 @@
+# The pixels of the 3D world. Triangles are put on the screen, each line of points keeps the
+# nearest one, and only what is seen in the end gets light. Edges are smooth because every pixel
+# has four points, on big pictures one.
+use areas
+use base
+use canvas
+use helpers
+use paths
+use space
+
+# A picture that is being made
+const F_PX=0
+const F_W=8
+const F_H=16
+const F_POINTS=24
+const F_SPACE=32
+# Rows of triangles on the screen, solid ones and those one sees through, and the order of the
+# latter from far to near
+const F_SOLID=40
+const F_CLEAR=64
+const F_ORDER=88
+# The map of the sun: how far its light gets, 0 without shadows. Then the triangles in it.
+const F_MAP=96
+const F_SHADES=104
+# A place in the map from one in the world: x, y and the depth, each as 3 factors and what is
+# added. Then how far above a surface one looks.
+const F_FROM=128
+const F_BIAS=224
+const F_SIZE=232
+
+const MAP_SIDE=1024
+const MAP_BAND=64
+const BAND=16
+
+# A triangle on the screen. For x and y of a point: two of its three shares, then one through the
+# depth, the place and the direction, both divided by the depth: a x + b y + c.
+const P_A=0
+const P_B=24
+const P_DEPTH=48
+const P_PLACE=72
+const P_N=144
+const P_X0=216
+const P_X1=224
+const P_Y0=232
+const P_Y1=240
+const P_FAR=248
+# The triangle of the world
+const P_OF=256
+# Whether the direction is the same everywhere
+const P_FLAT=264
+const P_ROW=272
+
+# In the map: two shares and the depth, then the area
+const M_X0=72
+const M_X1=80
+const M_Y0=88
+const M_Y1=96
+const M_ROW=104
+
+const NEAREST=0.05
+const TINY=0.000001
+
+to dot3(a:uint,b:uint)->num:give mem.num(a,0)*mem.num(b,0)+mem.num(a,8)*mem.num(b,8)+mem.num(a,16)*mem.num(b,16)
+
+to cross_to(o:uint,at:int,a:uint,b:uint)
+ x=mem.num(a,8)*mem.num(b,16)-mem.num(a,16)*mem.num(b,8)
+ y=mem.num(a,16)*mem.num(b,0)-mem.num(a,0)*mem.num(b,16)
+ z=mem.num(a,0)*mem.num(b,8)-mem.num(a,8)*mem.num(b,0)
+ put3(o,at,x,y,z)
+
+to unit3(p:uint)
+ l=sqrt(dot3(p,p))
+ if l>0.000000000001:put3(p,0,mem.num(p,0)/l,mem.num(p,8)/l,mem.num(p,16)/l)
+ else:put3(p,0,0.0,1.0,0.0)
+
+to draw_space(z:uint,d:uint)
+ w=dots_wide(d)
+ h=dots_high(d)
+ if mem.get(z,Z_PICK_W)!=w or mem.get(z,Z_PICK_H)!=h
+  mem.free(uint(mem.get(z,Z_PICK)))
+  mem.put(z,Z_PICK,int(mem.make(8*w*h)))
+  mem.put(z,Z_PICK_W,w)
+  mem.put(z,Z_PICK_H,h)
+ f=empty_memory(F_SIZE)
+ mem.put(f,F_PX,int(canvas_dots(d)))
+ mem.put(f,F_W,w)
+ mem.put(f,F_H,h)
+ mem.put(f,F_POINTS,w*h<=2500000?2:1)
+ mem.put(f,F_SPACE,int(z))
+ if mem.get(z,Z_SHADOW)!=0 and mem.num(z,Z_SUN_POWER)>0.0 and mem.get(z,Z_TRIS+8)>0:make_shadow(f,z)
+ to_screen(f,z)
+ far_first(f)
+ share_pieces(ROWS_PIECE,f,(h+BAND-1)/BAND)
+ if mem.get(f,F_MAP)!=0:give_room(uint(mem.get(f,F_MAP))-16)
+ each at in [F_SOLID,F_CLEAR,F_ORDER,F_SHADES]:mem.free(uint(mem.get(f,at)))
+ mem.free(f)
+
+# ---- the shadow ----
+
+# The world as the sun sees it: the depth of what is nearest to it.
+to make_shadow(f:uint,z:uint)
+ v=empty_memory(96)
+ fwd=v
+ right=v+24
+ up=v+48
+ hint=v+72
+ put3(fwd,0,-mem.num(z,Z_SUN),-mem.num(z,Z_SUN+8),-mem.num(z,Z_SUN+16))
+ put3(hint,0,abs(mem.num(fwd,8))>0.99?1.0:0.0,abs(mem.num(fwd,8))>0.99?0.0:1.0,0.0)
+ cross_to(right,0,fwd,hint)
+ unit3(right)
+ cross_to(up,0,right,fwd)
+ unit3(up)
+ n=mem.get(z,Z_TRIS+8)
+ tris=uint(mem.get(z,Z_TRIS))
+ rx=mem.num(right,0)
+ ry=mem.num(right,8)
+ rz=mem.num(right,16)
+ ux=mem.num(up,0)
+ uy=mem.num(up,8)
+ uz=mem.num(up,16)
+ fx=mem.num(fwd,0)
+ fy=mem.num(fwd,8)
+ fz=mem.num(fwd,16)
+ mem.free(v)
+ a0=1e300
+ a1=-1e300
+ b0=1e300
+ b1=-1e300
+ c0=1e300
+ c1=-1e300
+ each i in 0..n
+  t=tris+uint(i*TRI)
+  each k in 0..3
+   x=mem.num4(t,12*k)
+   y=mem.num4(t,12*k+4)
+   w=mem.num4(t,12*k+8)
+   a=x*rx+y*ry+w*rz
+   b=x*ux+y*uy+w*uz
+   c=x*fx+y*fy+w*fz
+   if a<a0:a0=a
+   if a>a1:a1=a
+   if b<b0:b0=b
+   if b>b1:b1=b
+   if c<c0:c0=c
+   if c>c1:c1=c
+ if not (a1>a0) or not (b1>b0):give
+ # The whole map
+ kx=num(MAP_SIDE)/(a1-a0)
+ ky=num(MAP_SIDE)/(b1-b0)
+ put3(f,F_FROM,rx*kx,ry*kx,rz*kx)
+ mem.put_num(f,F_FROM+24,-a0*kx)
+ put3(f,F_FROM+32,ux*ky,uy*ky,uz*ky)
+ mem.put_num(f,F_FROM+56,-b0*ky)
+ put3(f,F_FROM+64,fx,fy,fz)
+ mem.put_num(f,F_FROM+88,0.0)
+ mem.put_num(f,F_BIAS,high(c1-c0,0.01)*0.003+0.01)
+ map_=take_room(4*MAP_SIDE*MAP_SIDE)+16
+ mem.put(f,F_MAP,int(map_))
+ row=f+F_SHADES
+ make_room(row,n,M_ROW)
+ o=uint(mem.get(row,0))
+ count=0
+ last_=num(MAP_SIDE-1)
+ each i in 0..n
+  t=tris+uint(i*TRI)
+  x0=map_place(f,t,0,0)
+  y0=map_place(f,t,0,32)
+  z0=map_place(f,t,0,64)
+  x1=map_place(f,t,12,0)
+  y1=map_place(f,t,12,32)
+  z1=map_place(f,t,12,64)
+  x2=map_place(f,t,24,0)
+  y2=map_place(f,t,24,32)
+  z2=map_place(f,t,24,64)
+  area=(x1-x0)*(y2-y0)-(y1-y0)*(x2-x0)
+  if not (abs(area)>=0.000000001) or not is_real(area):continue
+  # Either way around the shares come out above 0 inside.
+  shares(o,x0,y0,x1,y1,x2,y2,1.0/area)
+  put3(o,48,mem.num(o,0)*(z0-z2)+mem.num(o,24)*(z1-z2),mem.num(o,8)*(z0-z2)+mem.num(o,32)*(z1-z2),mem.num(o,16)*(z0-z2)+mem.num(o,40)*(z1-z2)+z2)
+  if put_area(o,M_X0,x0,y0,x1,y1,x2,y2,last_,last_)
+   o+=uint(M_ROW)
+   count+=1
+ mem.put(row,8,count)
+ share_pieces(SHADOW_PIECE,f,MAP_SIDE/MAP_BAND)
+
+to map_place(f:uint,t:uint,at:int,which:int)->num
+ p=f+uint(F_FROM+which)
+ give mem.num4(t,at)*mem.num(p,0)+mem.num4(t,at+4)*mem.num(p,8)+mem.num4(t,at+8)*mem.num(p,16)+mem.num(p,24)
+
+# Two of the three shares of a point: a x + b y + c each.
+to shares(o:uint,x0:num,y0:num,x1:num,y1:num,x2:num,y2:num,inv:num)
+ put3(o,0,-(y2-y1)*inv,(x2-x1)*inv,((y2-y1)*x1-(x2-x1)*y1)*inv)
+ put3(o,24,-(y0-y2)*inv,(x0-x2)*inv,((y0-y2)*x2-(x0-x2)*y2)*inv)
+
+# The points around a triangle, as whole numbers from `at`; false when none of them is there.
+to put_area(o:uint,at:int,x0:num,y0:num,x1:num,y1:num,x2:num,y2:num,right:num,bottom:num)->flag
+ a=high(floor(low(low(x0,x1),x2)),0.0)
+ b=low(ceil(high(high(x0,x1),x2)),right)
+ c=high(floor(low(low(y0,y1),y2)),0.0)
+ d=low(ceil(high(high(y0,y1),y2)),bottom)
+ if not (a<=b and c<=d):give false
+ mem.put(o,at,int(a))
+ mem.put(o,at+8,int(b))
+ mem.put(o,at+16,int(c))
+ mem.put(o,at+24,int(d))
+ give true
+
+to shadow_band(f:uint,i:int)
+ top=i*MAP_BAND
+ map_=uint(mem.get(f,F_MAP))
+ fill_dots(map_,MAP_SIDE,0,top,MAP_SIDE,top+MAP_BAND,0x7f800000)
+ t=uint(mem.get(f,F_SHADES))
+ each _ in 0..mem.get(f,F_SHADES+8)
+  y0=max(mem.get(t,M_Y0),top)
+  y1=min(mem.get(t,M_Y1),top+MAP_BAND-1)
+  if y0<=y1
+   a0=mem.num(t,0)
+   a1=mem.num(t,24)
+   za=mem.num(t,48)
+   each y in y0..=y1
+    py=num(y)+0.5
+    w0=mem.num(t,8)*py+mem.num(t,16)+0.5*a0
+    w1=mem.num(t,32)*py+mem.num(t,40)+0.5*a1
+    from_=0.0
+    till=0.0
+    # Where all three shares are above 0
+    a=num(mem.get(t,M_X0))
+    b=num(mem.get(t,M_X1))
+    if a0>0.0:a=high(a,(-TINY-w0)/a0)
+    else if a0<0.0:b=low(b,(-TINY-w0)/a0)
+    else if w0< -TINY:continue
+    if a1>0.0:a=high(a,(-TINY-w1)/a1)
+    else if a1<0.0:b=low(b,(-TINY-w1)/a1)
+    else if w1< -TINY:continue
+    a2=-a0-a1
+    w2=1.0-w0-w1
+    if a2>0.0:a=high(a,(-TINY-w2)/a2)
+    else if a2<0.0:b=low(b,(-TINY-w2)/a2)
+    else if w2< -TINY:continue
+    if a>b:continue
+    x=int(ceil(a))
+    e=int(floor(b))
+    p=map_+uint(4*(y*MAP_SIDE+x))
+    zb=mem.num(t,56)*py+mem.num(t,64)+0.5*za
+    while x<=e
+     v=num(x)*za+zb
+     if v<mem.num4(p,0):mem.put_num4(p,0,v)
+     p+=4
+     x+=1
+  t+=uint(M_ROW)
+
+# How much of the sun a place gets. Four points around, so that the edge of a shadow is soft.
+to sun_at(f:uint,map_:uint,x:num,y:num,z:num)->num
+ a=x*mem.num(f,F_FROM)+y*mem.num(f,F_FROM+8)+z*mem.num(f,F_FROM+16)+mem.num(f,F_FROM+24)
+ b=x*mem.num(f,F_FROM+32)+y*mem.num(f,F_FROM+40)+z*mem.num(f,F_FROM+48)+mem.num(f,F_FROM+56)
+ side=num(MAP_SIDE)
+ if not (a>=0.0 and a<side and b>=0.0 and b<side):give 1.0
+ v=x*mem.num(f,F_FROM+64)+y*mem.num(f,F_FROM+72)+z*mem.num(f,F_FROM+80)-mem.num(f,F_BIAS)
+ a=a>0.5?a-0.5:0.0
+ b=b>0.5?b-0.5:0.0
+ i=int(a)
+ j=int(b)
+ kx=a-num(i)
+ ky=b-num(j)
+ p=map_+uint(4*(j*MAP_SIDE+i))
+ r=i<MAP_SIDE-1?4:0
+ d=j<MAP_SIDE-1?4*MAP_SIDE:0
+ p0=v>mem.num4(p,0)?0.0:1.0
+ p1=v>mem.num4(p,r)?0.0:1.0
+ p2=v>mem.num4(p,d)?0.0:1.0
+ p3=v>mem.num4(p,d+r)?0.0:1.0
+ give (p0*(1.0-kx)+p1*kx)*(1.0-ky)+(p2*(1.0-kx)+p3*kx)*ky
+
+# ---- onto the screen ----
+
+# A corner while it is cut: seen from the camera, its place and its direction
+const CORNER=72
+
+to to_screen(f:uint,z:uint)
+ v=empty_memory(96)
+ fwd=v
+ right=v+24
+ up=v+48
+ hint=v+72
+ ex=mem.num(z,Z_EYE)
+ ey=mem.num(z,Z_EYE+8)
+ ez=mem.num(z,Z_EYE+16)
+ put3(fwd,0,mem.num(z,Z_TARGET)-ex,mem.num(z,Z_TARGET+8)-ey,mem.num(z,Z_TARGET+16)-ez)
+ if dot3(fwd,fwd)<0.000000000000000001:put3(fwd,0,0.0,0.0,-1.0)
+ unit3(fwd)
+ steep=abs(mem.num(fwd,8))>0.999
+ put3(hint,0,0.0,steep?0.0:1.0,steep?1.0:0.0)
+ cross_to(right,0,fwd,hint)
+ unit3(right)
+ cross_to(up,0,right,fwd)
+ # Pixels for one unit at the distance 1
+ w=mem.get(f,F_W)*mem.get(f,F_POINTS)
+ h=mem.get(f,F_H)*mem.get(f,F_POINTS)
+ half=num(h)*0.5
+ k=half/high(tan(mem.num(z,Z_FOV)*HALF_TURN/360.0),0.0001)
+ mid=num(w)*0.5
+ cut=mem.make(3*CORNER)
+ poly=mem.make(4*CORNER)
+ n=mem.get(z,Z_TRIS+8)
+ make_room(f+F_SOLID,n+8,P_ROW)
+ each i in 0..n
+  t=uint(mem.get(z,Z_TRIS))+uint(i*TRI)
+  if mem.num4(t,TRI_ALPHA)<=0.001:continue
+  mx=(mem.num4(t,0)+mem.num4(t,12)+mem.num4(t,24))/3.0-ex
+  my=(mem.num4(t,4)+mem.num4(t,16)+mem.num4(t,28))/3.0-ey
+  mz=(mem.num4(t,8)+mem.num4(t,20)+mem.num4(t,32))/3.0-ez
+  # The back of a closed body
+  if mem.get(t,TRI_CLOSED)!=0 and mem.num4(t,TRI_FACE)*mx+mem.num4(t,TRI_FACE+4)*my+mem.num4(t,TRI_FACE+8)*mz>=0.0:continue
+  far_=sqrt(mx*mx+my*my+mz*mz)
+  inside=0
+  each j in 0..3
+   p=cut+uint(j*CORNER)
+   put3(p,24,mem.num4(t,12*j),mem.num4(t,12*j+4),mem.num4(t,12*j+8))
+   put3(p,48,mem.num4(t,TRI_N+12*j),mem.num4(t,TRI_N+12*j+4),mem.num4(t,TRI_N+12*j+8))
+   x=mem.num(p,24)-ex
+   y=mem.num(p,32)-ey
+   q=mem.num(p,40)-ez
+   put3(p,0,x*mem.num(right,0)+y*mem.num(right,8)+q*mem.num(right,16),x*mem.num(up,0)+y*mem.num(up,8)+q*mem.num(up,16),x*mem.num(fwd,0)+y*mem.num(fwd,8)+q*mem.num(fwd,16))
+   if mem.num(p,16)>=NEAREST:inside+=1
+  if inside==0:continue
+  from_=cut
+  count=3
+  if inside<3
+   count=cut_near(cut,poly)
+   from_=poly
+  each j in 1..count-1:put_on_screen(f,t,from_,from_+uint(j*CORNER),from_+uint((j+1)*CORNER),mid,half,k,num(w-1),num(h-1),far_)
+ mem.free(cut)
+ mem.free(poly)
+ mem.free(v)
+
+# Cuts away what is behind the camera; gives how many corners are left.
+to cut_near(s:uint,o:uint)->int
+ n=0
+ each i in 0..3
+  a=s+uint(i*CORNER)
+  b=s+uint((i+1)%3*CORNER)
+  za=mem.num(a,16)
+  zb=mem.num(b,16)
+  if za>=NEAREST
+   copy_bytes(o+uint(n*CORNER),a,CORNER)
+   n+=1
+  if (za>=NEAREST)!=(zb>=NEAREST) and n<4
+   t=(NEAREST-za)/(zb-za)
+   each j in 0..9:mem.put_num(o+uint(n*CORNER),8*j,mem.num(a,8*j)+(mem.num(b,8*j)-mem.num(a,8*j))*t)
+   n+=1
+ give n
+
+to put_on_screen(f:uint,t:uint,a:uint,b:uint,c:uint,mid:num,half:num,k:num,right:num,bottom:num,far_:num)
+ i0=1.0/mem.num(a,16)
+ i1=1.0/mem.num(b,16)
+ i2=1.0/mem.num(c,16)
+ x0=mid+mem.num(a,0)*i0*k
+ y0=half-mem.num(a,8)*i0*k
+ x1=mid+mem.num(b,0)*i1*k
+ y1=half-mem.num(b,8)*i1*k
+ x2=mid+mem.num(c,0)*i2*k
+ y2=half-mem.num(c,8)*i2*k
+ area=(x1-x0)*(y2-y0)-(y1-y0)*(x2-x0)
+ if not (abs(area)>=0.000000001) or not is_real(area):give
+ row=f+uint(mem.num4(t,TRI_ALPHA)<0.999?F_CLEAR:F_SOLID)
+ make_room(row,1,P_ROW)
+ n=mem.get(row,8)
+ o=uint(mem.get(row,0))+uint(n*P_ROW)
+ if not put_area(o,P_X0,x0,y0,x1,y1,x2,y2,right,bottom):give
+ shares(o,x0,y0,x1,y1,x2,y2,1.0/area)
+ put_plane(o,P_DEPTH,i0,i1,i2)
+ each j in 0..6:put_plane(o,P_PLACE+24*j,mem.num(a,24+8*j)*i0,mem.num(b,24+8*j)*i1,mem.num(c,24+8*j)*i2)
+ mem.put_num(o,P_FAR,far_)
+ mem.put(o,P_OF,int(t))
+ same=true
+ each j in 0..3:if mem.get4(t,TRI_N+4*j)!=mem.get4(t,TRI_N+12+4*j) or mem.get4(t,TRI_N+4*j)!=mem.get4(t,TRI_N+24+4*j):same=false
+ mem.put(o,P_FLAT,int(same))
+ mem.put(row,8,n+1)
+
+# A value with `a`, `b` and `c` at the corners, for every point.
+to put_plane(o:uint,at:int,a:num,b:num,c:num)
+ u=a-c
+ v=b-c
+ put3(o,at,mem.num(o,0)*u+mem.num(o,24)*v,mem.num(o,8)*u+mem.num(o,32)*v,mem.num(o,16)*u+mem.num(o,40)*v+c)
+
+# What one sees through is drawn from far to near, over what is already behind it.
+to far_first(f:uint)
+ n=mem.get(f,F_CLEAR+8)
+ if n==0:give
+ a=mem.make(8*n)
+ b=mem.make(8*n)
+ p=uint(mem.get(f,F_CLEAR))
+ each i in 0..n:mem.put(a,8*i,int(p+uint(i*P_ROW)))
+ wide_=1
+ while wide_<n
+  i=0
+  while i<n
+   m=min(i+wide_,n)
+   e=min(i+2*wide_,n)
+   l=i
+   r=m
+   each k in i..e
+    left=r>=e or l<m and mem.num(uint(mem.get(a,8*l)),P_FAR)>=mem.num(uint(mem.get(a,8*r)),P_FAR)
+    mem.put(b,8*k,mem.get(a,8*(left?l:r)))
+    if left:l+=1
+    else:r+=1
+   i=e
+  c=a
+  a=b
+  b=c
+  wide_*=2
+ mem.free(b)
+ mem.put(f,F_ORDER,int(a))
+
+# ---- rows of pixels ----
+
+# The points of a line inside a triangle: from `a` until before `b`.
+to line_in(t:uint,py:num,mut a:int,mut b:int)
+ a0=mem.num(t,P_A)
+ a1=mem.num(t,P_B)
+ a2=-a0-a1
+ w0=mem.num(t,P_A+8)*py+mem.num(t,P_A+16)+0.5*a0
+ w1=mem.num(t,P_B+8)*py+mem.num(t,P_B+16)+0.5*a1
+ w2=1.0-w0-w1
+ l=num(mem.get(t,P_X0))
+ r=num(mem.get(t,P_X1))
+ b=a
+ if a0>0.0:l=high(l,(-TINY-w0)/a0)
+ else if a0<0.0:r=low(r,(-TINY-w0)/a0)
+ else if w0< -TINY:give
+ if a1>0.0:l=high(l,(-TINY-w1)/a1)
+ else if a1<0.0:r=low(r,(-TINY-w1)/a1)
+ else if w1< -TINY:give
+ if a2>0.0:l=high(l,(-TINY-w2)/a2)
+ else if a2<0.0:r=low(r,(-TINY-w2)/a2)
+ else if w2< -TINY:give
+ if l>r:give
+ a=int(ceil(l))
+ b=int(floor(r))+1
+
+to draw_band(f:uint,at:int)
+ w=mem.get(f,F_W)
+ ss=mem.get(f,F_POINTS)
+ sw=w*ss
+ top=at*BAND
+ rows=min(BAND,mem.get(f,F_H)-top)
+ z=uint(mem.get(f,F_SPACE))
+ first_=top*ss
+ lines_=rows*ss
+ # For every point the depth and the triangle; then the colors of a line and those of the pixels.
+ place=take_room(16*sw*lines_+16*sw+32*w)
+ depth=place+16
+ who=depth+uint(8*sw*lines_)
+ color=who+uint(8*sw*lines_)
+ sum_=color+uint(16*sw)
+ clear_words(depth,2*sw*lines_)
+ t=uint(mem.get(f,F_SOLID))
+ each _ in 0..mem.get(f,F_SOLID+8)
+  y0=max(mem.get(t,P_Y0),first_)
+  y1=min(mem.get(t,P_Y1),first_+lines_-1)
+  if y0<=y1
+   za=mem.num(t,P_DEPTH)
+   each y in y0..=y1
+    py=num(y)+0.5
+    x=0
+    e=0
+    line_in(t,py,mut x,mut e)
+    if x<e
+     c=mem.num(t,P_DEPTH+8)*py+mem.num(t,P_DEPTH+16)+0.5*za
+     i=8*((y-first_)*sw+x)
+     while x<e
+      v=num(x)*za+c
+      if v>mem.num(depth,i) and v>0.0000001
+       mem.put_num(depth,i,v)
+       mem.put(who,i,int(t))
+      i+=8
+      x+=1
+  t+=uint(P_ROW)
+ # The clear ones that touch this band
+ some_=empty_memory(24)
+ each i in 0..mem.get(f,F_CLEAR+8)
+  c=mem.get(uint(mem.get(f,F_ORDER)),8*i)
+  if mem.get(uint(c),P_Y0)<first_+lines_ and mem.get(uint(c),P_Y1)>=first_
+   make_room(some_,1,8)
+   mem.put(uint(mem.get(some_,0)),8*mem.get(some_,8),c)
+   mem.put(some_,8,mem.get(some_,8)+1)
+ light=make_light(f,z)
+ k=255.0/num(ss*ss)
+ px=uint(mem.get(f,F_PX))
+ each r in 0..rows
+  each i in 0..4*w:mem.put(sum_,8*i,0)
+  pick=uint(mem.get(z,Z_PICK))+uint(8*(top+r)*w)
+  each s in 0..ss
+   y=r*ss+s
+   d=depth+uint(8*y*sw)
+   o=who+uint(8*y*sw)
+   py=num(first_+y)+0.5
+   x=0
+   while x<sw
+    c=mem.get(o,8*x)
+    e=x+1
+    while e<sw and mem.get(o,8*e)==c:e+=1
+    if c==0
+     while x<e
+      each j in 0..4:mem.put_num4(color,16*x+4*j,mem.num(z,Z_BACK+8*j))
+      x+=1
+    else
+     shade_line(light,uint(c),x,e,py,d,color)
+     x=e
+   each i in 0..mem.get(some_,8)
+    c=uint(mem.get(uint(mem.get(some_,0)),8*i))
+    if mem.get(c,P_Y0)<=first_+y and mem.get(c,P_Y1)>=first_+y:clear_line(light,c,py,d,o,color)
+   i=0
+   each x in 0..w
+    q=sum_+uint(32*x)
+    each _ in 0..ss
+     each j in 0..4:mem.put_num(q,8*j,mem.num(q,8*j)+mem.num4(color,i+4*j))
+     i+=16
+  out=px+uint(4*(top+r)*w)
+  each x in 0..w
+   q=sum_+uint(32*x)
+   mem.put4(out,4*x,int(mem.num(q,24)*k+0.5)<<24|int(mem.num(q,0)*k+0.5)<<16|int(mem.num(q,8)*k+0.5)<<8|int(mem.num(q,16)*k+0.5))
+   # The nearest of the points of a pixel says whose it is.
+   best=0.0
+   id=-1
+   each j in 0..ss
+    each s in 0..ss
+     i=8*((r*ss+j)*sw+x*ss+s)
+     if mem.num(depth,i)>best
+      best=mem.num(depth,i)
+      id=mem.get(uint(mem.get(uint(mem.get(who,i)),P_OF)),TRI_NAME)
+   mem.put(pick,8*x,id)
+ mem.free(uint(mem.get(some_,0)))
+ mem.free(light)
+ mem.free(some_)
+ give_room(place)
+
+# Room to work in is kept for the next frame, because new memory is slow: its size, and the next
+# one that is free.
+const S_ROOMS=720
+const S_ROOMS_AT=728
+
+to take_room(n:int)->uint
+ lock(S_ROOMS)
+ p=uint(shared_at(S_ROOMS_AT))
+ if p!=0:share(S_ROOMS_AT,mem.get(p,8))
+ unlock(S_ROOMS)
+ if p!=0 and mem.get(p,0)>=n:give p
+ mem.free(p)
+ p=mem.make(n+16)
+ mem.put(p,0,n)
+ give p
+
+to give_room(p:uint)
+ lock(S_ROOMS)
+ mem.put(p,8,shared_at(S_ROOMS_AT))
+ share(S_ROOMS_AT,int(p))
+ unlock(S_ROOMS)
+
+to drop_rooms()
+ while shared_at(S_ROOMS_AT)!=0
+  p=uint(shared_at(S_ROOMS_AT))
+  share(S_ROOMS_AT,mem.get(p,8))
+  mem.free(p)
+
+to clear_words(p_:uint,n:int)
+ p=p_
+ z=p+uint(8*n)
+ while p+32<=z
+  mem.put(p,0,0)
+  mem.put(p,8,0)
+  mem.put(p,16,0)
+  mem.put(p,24,0)
+  p+=32
+ while p<z
+  mem.put(p,0,0)
+  p+=8
+
+# ---- light ----
+
+# What light needs to know: the picture and the world.
+const L_FRAME=0
+const L_SPACE=8
+
+const L_SIZE=16
+
+to make_light(f:uint,z:uint)->uint
+ l=mem.make(L_SIZE)
+ mem.put(l,L_FRAME,int(f))
+ mem.put(l,L_SPACE,int(z))
+ give l
+
+# Points of one triangle next to each other
+to shade_line(l:uint,t:uint,x0:int,x1:int,py:num,depth:uint,color:uint)
+ of=uint(mem.get(t,P_OF))
+ a=mem.num4(of,TRI_ALPHA)
+ r=mem.num4(of,TRI_COLOR)*a
+ g=mem.num4(of,TRI_COLOR+4)*a
+ b=mem.num4(of,TRI_COLOR+8)*a
+ shine=mem.num4(of,TRI_SHINE)
+ z=uint(mem.get(l,L_SPACE))
+ f=uint(mem.get(l,L_FRAME))
+ map_=uint(mem.get(f,F_MAP))
+ bias=mem.num(f,F_BIAS)
+ ex=mem.num(z,Z_EYE)
+ ey=mem.num(z,Z_EYE+8)
+ ez=mem.num(z,Z_EYE+16)
+ sx=mem.num(z,Z_SUN)
+ sy=mem.num(z,Z_SUN+8)
+ sz=mem.num(z,Z_SUN+16)
+ power=mem.num(z,Z_SUN_POWER)
+ glow=mem.num(z,Z_GLOW)
+ lamps=mem.get(z,Z_LAMPS)
+ flat=mem.get(t,P_FLAT)!=0
+ nx=mem.num4(of,TRI_N)
+ ny=mem.num4(of,TRI_N+4)
+ nz=mem.num4(of,TRI_N+8)
+ if flat
+  k=sqrt(nx*nx+ny*ny+nz*nz)
+  nx=nx/k
+  ny=ny/k
+  nz=nz/k
+ ax=mem.num(t,P_PLACE)
+ ay=mem.num(t,P_PLACE+24)
+ az=mem.num(t,P_PLACE+48)
+ cx=mem.num(t,P_PLACE+8)*py+mem.num(t,P_PLACE+16)+0.5*ax
+ cy=mem.num(t,P_PLACE+32)*py+mem.num(t,P_PLACE+40)+0.5*ay
+ cz=mem.num(t,P_PLACE+56)*py+mem.num(t,P_PLACE+64)+0.5*az
+ bx=mem.num(t,P_N)
+ by=mem.num(t,P_N+24)
+ bz=mem.num(t,P_N+48)
+ dx=mem.num(t,P_N+8)*py+mem.num(t,P_N+16)+0.5*bx
+ dy=mem.num(t,P_N+32)*py+mem.num(t,P_N+40)+0.5*by
+ dz=mem.num(t,P_N+56)*py+mem.num(t,P_N+64)+0.5*bz
+ each x in x0..x1
+  u=num(x)
+  inv=1.0/mem.num(depth,8*x)
+  wx=(cx+u*ax)*inv
+  wy=(cy+u*ay)*inv
+  wz=(cz+u*az)*inv
+  if not flat
+   nx=dx+u*bx
+   ny=dy+u*by
+   nz=dz+u*bz
+   k=1.0/sqrt(nx*nx+ny*ny+nz*nz)
+   if k<1e18
+    nx*=k
+    ny*=k
+    nz*=k
+   else
+    nx=0.0
+    ny=1.0
+    nz=0.0
+  vx=ex-wx
+  vy=ey-wy
+  vz=ez-wz
+  qx=nx
+  qy=ny
+  qz=nz
+  if qx*vx+qy*vy+qz*vz<0.0
+   qx=-qx
+   qy=-qy
+   qz=-qz
+  lit=glow
+  bright=0.0
+  k=qx*sx+qy*sy+qz*sz
+  if k>0.0 and power>0.0
+   if map_!=0:k*=sun_at(f,map_,wx+qx*bias,wy+qy*bias,wz+qz*bias)
+   lit+=power*k
+   if shine>0.0 and k>0.0:bright=power*sparkle(qx,qy,qz,sx,sy,sz,vx,vy,vz,shine)*(k/(qx*sx+qy*sy+qz*sz))
+  o=color+uint(16*x)
+  if lamps==0
+   s=bright*a
+   mem.put_num4(o,0,low(r*lit+s,a))
+   mem.put_num4(o,4,low(g*lit+s,a))
+   mem.put_num4(o,8,low(b*lit+s,a))
+  else
+   lr=lit
+   lg=lit
+   lb=lit
+   hr=bright
+   hg=bright
+   hb=bright
+   each i in 0..lamps
+    p=z+uint(Z_LAMP+56*i)
+    ix=mem.num(p,0)-wx
+    iy=mem.num(p,8)-wy
+    iz=mem.num(p,16)-wz
+    far_=ix*ix+iy*iy+iz*iz
+    k=qx*ix+qy*iy+qz*iz
+    if k<=0.0 or not (far_<=1e12) or far_<0.00000001:continue
+    near=mem.num(p,48)/(1.0+0.08*far_)
+    if near<0.0001:continue
+    m=1.0/sqrt(far_)
+    k*=m*near
+    lr+=mem.num(p,24)*k
+    lg+=mem.num(p,32)*k
+    lb+=mem.num(p,40)*k
+    if shine>0.0
+     k=near*sparkle(qx,qy,qz,ix*m,iy*m,iz*m,vx,vy,vz,shine)
+     hr+=mem.num(p,24)*k
+     hg+=mem.num(p,32)*k
+     hb+=mem.num(p,40)*k
+   mem.put_num4(o,0,low(r*lr+hr*a,a))
+   mem.put_num4(o,4,low(g*lg+hg*a,a))
+   mem.put_num4(o,8,low(b*lb+hb*a,a))
+  mem.put_num4(o,12,a)
+
+# The bright spot on something smooth
+to sparkle(nx:num,ny:num,nz:num,lx:num,ly:num,lz:num,vx:num,vy:num,vz:num,shine:num)->num
+ k=1.0/sqrt(vx*vx+vy*vy+vz*vz)
+ hx=lx+vx*k
+ hy=ly+vy*k
+ hz=lz+vz*k
+ l=sqrt(hx*hx+hy*hy+hz*hz)
+ if l<0.000000000001:give 0.0
+ d=(nx*hx+ny*hy+nz*hz)/l
+ if d<=0.0:give 0.0
+ give exp(log(d)*(8.0+64.0*shine))*shine
+
+# Points of a triangle that lets one see through
+to clear_line(l:uint,t:uint,py:num,depth:uint,who:uint,color:uint)
+ a=0
+ b=0
+ line_in(t,py,mut a,mut b)
+ if a>=b:give
+ za=mem.num(t,P_DEPTH)
+ c=mem.num(t,P_DEPTH+8)*py+mem.num(t,P_DEPTH+16)+0.5*za
+ k=1.0-mem.num4(uint(mem.get(t,P_OF)),TRI_ALPHA)
+ old=mem.make(16)
+ each x in a..b
+  v=num(x)*za+c
+  # A bit nearer, so that two triangles of one side do not both color their common edge.
+  if v<=mem.num(depth,8*x)+0.00001 or v<=0.0000001:continue
+  mem.put_num(depth,8*x,v)
+  mem.put(who,8*x,int(t))
+  copy_bytes(old,color+uint(16*x),16)
+  shade_line(l,t,x,x+1,py,depth,color)
+  each j in 0..4:mem.put_num4(color,16*x+4*j,mem.num4(color,16*x+4*j)+mem.num4(old,4*j)*k)
+ mem.free(old)

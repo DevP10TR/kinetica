@@ -580,6 +580,7 @@ to rt_thread_ends():thread_kept_ends()
 # What a thread kept for itself.
 to thread_kept_ends()
  free_patterns()
+ drop_own_drawing()
  at=mem.thread()+T_WHY
  p=uint(mem.get(at,0))
  mem.put(at,0,0)

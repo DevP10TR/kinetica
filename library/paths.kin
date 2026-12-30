@@ -1,0 +1,268 @@
+# Reads the `d` text of an SVG path: into parts, as `fonts.kin` has them.
+use areas
+use base
+use files
+use fonts
+use unicode
+
+# A row of parts: where, how many, how many fit. `make_room` keeps it large enough.
+to make_room(p:uint,more_:int,size:int)
+ n=mem.get(p,8)+more_
+ if n<=mem.get(p,16):give
+ most=max(n,2*mem.get(p,16)+32)
+ q=mem.make(most*size)
+ copy_bytes(q,uint(mem.get(p,0)),mem.get(p,8)*size)
+ mem.free(uint(mem.get(p,0)))
+ mem.put(p,0,int(q))
+ mem.put(p,16,most)
+
+to push_part(o:uint,kind_:int,a:num,b:num,c:num,d:num,x:num,y:num)
+ make_room(o,1,PART)
+ put_part(uint(mem.get(o,0))+uint(mem.get(o,8)*PART),kind_,a,b,c,d,x,y)
+ mem.put(o,8,mem.get(o,8)+1)
+
+# The letters of a path, and the place in it.
+thing PathText(p:uint,n:int,at:int=0,wrong:text="")
+
+to now_at(s:PathText)->int:give s.at<s.n?mem.get4(s.p+uint(4*s.at),0):0
+to is_digit(c:int)->flag:give c>=48 and c<=57
+
+to over_gap(mut s:PathText)
+ while true
+  c=s.now_at
+  if c==44 or c==32 or c>0 and is_space(c):s.at+=1
+  else:give
+
+to over_digits(mut s:PathText)->flag
+ a=s.at
+ while is_digit(s.now_at):s.at+=1
+ give s.at>a
+
+# A number, or false and the place stays.
+to path_number(mut s:PathText,mut v:num)->flag
+ s.over_gap
+ from_=s.at
+ if s.now_at is 45 or 43:s.at+=1
+ some=s.over_digits
+ if s.now_at==46
+  s.at+=1
+  some=s.over_digits or some
+ if not some
+  s.at=from_
+  give false
+ plain=true
+ if s.now_at is 101 or 69
+  e=s.at
+  s.at+=1
+  if s.now_at is 45 or 43:s.at+=1
+  if s.over_digits:plain=false
+  else:s.at=e
+ # Up to 15 digits are exact without the long way.
+ if plain and s.at-from_<=15
+  x=0
+  under=1
+  dot=false
+  neg=false
+  each i in from_..s.at
+   c=mem.get4(s.p+uint(4*i),0)
+   if c==45:neg=true
+   else if c==46:dot=true
+   else if c!=43
+    x=x*10+c-48
+    if dot:under*=10
+  v=num(x)/num(under)
+  if neg:v=-v
+  give true
+ b=buffer()
+ each i in from_..s.at:b.add_letter(mem.get4(s.p+uint(4*i),0))
+ v=parse_num(b.finish)??0.0
+ give true
+
+# Adds the parts of a path to `o`. On an error the parts before it are there, and the answer is its
+# place in letters and what is wrong: `12 a path starts with M`.
+to read_path(t:text,o:uint)->text
+ n=0
+ p=letters(t,mut n)
+ s=PathText(p:p,n:n)
+ v=empty_memory(64)
+ follow_path(mut s,v,o)
+ mem.free(p)
+ mem.free(v)
+ give s.wrong
+
+to upper_of(c:int)->int:give c>=97 and c<=122?c-32:c
+
+to follow_path(mut s:PathText,v:uint,o:uint)
+ begin=mem.get(o,8)
+ # The pen, the start of this part, and the last control point with the kind of its command
+ px=0.0
+ py=0.0
+ sx=0.0
+ sy=0.0
+ cx=0.0
+ cy=0.0
+ last_=0
+ closed=false
+ while true
+  s.over_gap
+  if s.at>=s.n:give
+  c=s.now_at
+  at=s.at
+  up=upper_of(c)
+  count=-1
+  match up
+   77,76,84:count=2
+   72,86:count=1
+   67:count=6
+   83,81:count=4
+   65:count=7
+   90:count=0
+   else:count=-1
+  if count<0
+   s.wrong="{at} `{chr(c)}` is not a path command"
+   give
+  if mem.get(o,8)==begin and up!=77
+   s.wrong="{at} a path starts with `M`"
+   give
+  s.at+=1
+  first_=true
+  while true
+   each k in 0..count
+    x=0.0
+    ok=false
+    flag_=up==65 and (k==3 or k==4)
+    # The two flags of an arc may stand without a gap: `a2 2 0 012 2`.
+    if flag_
+     s.over_gap
+     ok=s.now_at is 48 or 49
+     if ok
+      x=num(s.now_at-48)
+      s.at+=1
+    else:ok=s.path_number(mut x)
+    if not ok
+     s.wrong="{min(s.at,max(0,s.n-1))} `{chr(c)}` needs {flag_?"0 or 1":"{count} number{count==1?"":"s"}"} here"
+     give
+    mem.put_num(v,8*k,x)
+   rx=c>=97?px:0.0
+   ry=c>=97?py:0.0
+   # After closing, drawing goes on from the start of the part.
+   if closed and up!=77 and up!=90:push_part(o,MOVE_TO,px,py,0.0,0.0,0.0,0.0)
+   closed=false
+   ax=px
+   ay=py
+   ex=mem.num(v,0)+rx
+   ey=mem.num(v,8)+ry
+   match up
+    77
+     if first_
+      push_part(o,MOVE_TO,ex,ey,0.0,0.0,0.0,0.0)
+      sx=ex
+      sy=ey
+     # More pairs after a move are lines.
+     else:push_part(o,LINE_TO,ex,ey,0.0,0.0,0.0,0.0)
+    76:push_part(o,LINE_TO,ex,ey,0.0,0.0,0.0,0.0)
+    72
+     ey=py
+     push_part(o,LINE_TO,ex,ey,0.0,0.0,0.0,0.0)
+    86
+     ex=px
+     ey=mem.num(v,0)+ry
+     push_part(o,LINE_TO,ex,ey,0.0,0.0,0.0,0.0)
+    67
+     ax=mem.num(v,16)+rx
+     ay=mem.num(v,24)+ry
+     ex=mem.num(v,32)+rx
+     ey=mem.num(v,40)+ry
+     push_part(o,CURVE_TO,mem.num(v,0)+rx,mem.num(v,8)+ry,ax,ay,ex,ey)
+    83
+     again=last_ is 67 or 83
+     ax=ex
+     ay=ey
+     ex=mem.num(v,16)+rx
+     ey=mem.num(v,24)+ry
+     push_part(o,CURVE_TO,again?2.0*px-cx:px,again?2.0*py-cy:py,ax,ay,ex,ey)
+    81,84
+     if up==81
+      ax=ex
+      ay=ey
+      ex=mem.num(v,16)+rx
+      ey=mem.num(v,24)+ry
+     else if last_ is 81 or 84
+      ax=2.0*px-cx
+      ay=2.0*py-cy
+     push_part(o,CURVE_TO,px+(ax-px)*2.0/3.0,py+(ay-py)*2.0/3.0,ex+(ax-ex)*2.0/3.0,ey+(ay-ey)*2.0/3.0,ex,ey)
+    65
+     ex=mem.num(v,40)+rx
+     ey=mem.num(v,48)+ry
+     add_arc(o,px,py,mem.num(v,0),mem.num(v,8),mem.num(v,16),mem.num(v,24)!=0.0,mem.num(v,32)!=0.0,ex,ey)
+    else
+     push_part(o,CLOSE_IT,0.0,0.0,0.0,0.0,0.0,0.0)
+     closed=true
+     ex=sx
+     ey=sy
+   px=ex
+   py=ey
+   cx=ax
+   cy=ay
+   last_=up
+   first_=false
+   s.over_gap
+   k2=s.now_at
+   if count==0 or not (is_digit(k2) or k2 is 43 or 45 or 46):break
+
+const HALF_TURN=3.141592653589793
+
+# A part of an ellipse, as curves of at most a quarter each.
+to add_arc(o:uint,px:num,py:num,rx_:num,ry_:num,turn_:num,large:flag,sweep:flag,ex:num,ey:num)
+ rx=abs(rx_)
+ ry=abs(ry_)
+ if px==ex and py==ey:give
+ if rx==0.0 or ry==0.0
+  push_part(o,LINE_TO,ex,ey,0.0,0.0,0.0,0.0)
+  give
+ a=turn_*HALF_TURN/180.0
+ s=sin(a)
+ c=cos(a)
+ dx=(px-ex)/2.0
+ dy=(py-ey)/2.0
+ x=c*dx+s*dy
+ y=-s*dx+c*dy
+ # A radius that is too small grows until the arc fits.
+ l=(x/rx)*(x/rx)+(y/ry)*(y/ry)
+ if l>1.0
+  rx=rx*sqrt(l)
+  ry=ry*sqrt(l)
+ a2=(rx*ry)*(rx*ry)
+ b2=(rx*y)*(rx*y)
+ q2=(ry*x)*(ry*x)
+ k=sqrt(high((a2-b2-q2)/(b2+q2),0.0))*(large==sweep?-1.0:1.0)
+ mx=k*rx*y/ry
+ my=-k*ry*x/rx
+ cx=c*mx-s*my+(px+ex)/2.0
+ cy=s*mx+c*my+(py+ey)/2.0
+ from_=atan2((y-my)/ry,(x-mx)/rx)
+ way=atan2((-y-my)/ry,(-x-mx)/rx)-from_
+ if sweep and way<0.0:way+=2.0*HALF_TURN
+ else if not sweep and way>0.0:way-=2.0*HALF_TURN
+ n=int(high(ceil(abs(way)/(HALF_TURN/2.0)-0.000000001),1.0))
+ step=way/num(n)
+ h=4.0/3.0*tan(step/4.0)
+ each i in 0..n
+  u=from_+step*num(i)
+  v=from_+step*num(i+1)
+  ux=rx*(cos(u)-h*sin(u))
+  uy=ry*(sin(u)+h*cos(u))
+  vx=rx*(cos(v)+h*sin(v))
+  vy=ry*(sin(v)-h*cos(v))
+  zx=rx*cos(v)
+  zy=ry*sin(v)
+  last_=i+1==n
+  push_part(o,CURVE_TO,cx+c*ux-s*uy,cy+s*ux+c*uy,cx+c*vx-s*vy,cy+s*vx+c*vy,last_?ex:cx+c*zx-s*zy,last_?ey:cy+s*zx+c*zy)
+
+# For the checker: what is wrong with a path, or "".
+to rt_path_wrong(t:text)->text
+ o=empty_memory(24)
+ e=read_path(t,o)
+ mem.free(uint(mem.get(o,0)))
+ mem.free(o)
+ give e

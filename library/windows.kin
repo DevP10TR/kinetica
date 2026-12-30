@@ -1,0 +1,772 @@
+# A window to draw on. The program draws a whole frame, `show` puts it on the screen and waits for
+# the next one.
+#
+# Tests set KIN_WINDOW to a script such as `400x300 wait5 a @10,20 look q`: no window opens, each
+# `show` takes one step, `look` writes the picture as text and `save:a.png` writes it to a file.
+use base
+use canvas
+use console
+use files
+use grid
+use process
+use tables
+
+# What happened since the last frame. The thread of the window fills it, so its lock is never held
+# while the system is called.
+const S_INPUT=592
+const S_INPUT_AT=600
+const S_TYPED=608
+# The window itself, 0 when there is none, and what is left of its script
+const S_WINDOW=616
+const S_STEPS=624
+# The program decides itself about its end: the cross of the window only tells it so.
+const S_STAY=632
+const S_LEAVE=640
+# Time in a scripted window, where every frame takes 16 ms; 0 means real time. `clock` looks here.
+const S_PASSED=648
+# Whether `kui` has a window of its own parts
+const S_APP_WINDOW=656
+
+const I_X=0
+const I_Y=8
+const I_DOWN=16
+const I_CLICKED=24
+const I_RIGHT=32
+const I_WHEEL=40
+# The number of the mouse pointer in the system
+const I_POINTER=48
+const I_BIG=56
+const I_CLOSED=64
+const I_FOCUS=72
+# A new size in pixels, 0 when it is the old one; pixels for one unit
+const I_W=80
+const I_H=88
+const I_SCALE=96
+const I_HALF=104
+const I_BARE=112
+const I_SIZE=120
+
+# `areas`: the parts that move the window, 4 numbers each, of this frame and of the one that is
+# drawn now.
+thing Typed(keys:[text]=[],held:[text]=[],areas:[num]=[],next_:[num]=[])
+
+const W_HANDLE=0
+const W_LAST=8
+const W_CLICKED=16
+const W_RIGHT=24
+const W_WHEEL=32
+const W_TIMER=40
+const W_BLOCK=48
+
+to SetProcessDpiAwarenessContext(c:uint)->int from "user32.dll"
+to GetDpiForSystem()->int from "user32.dll"
+to GetDpiForWindow(h:uint)->int from "user32.dll"
+to AdjustWindowRectExForDpi(r:uint,s:uint,m:int,e:uint,d:uint)->int from "user32.dll"
+to RegisterClassExW(c:uint)->int from "user32.dll"
+to CreateWindowExW(e:uint,c:uint,t:uint,s:uint,x:int,y:int,w:int,h:int,p:uint,m:uint,i:uint,l:uint)->uint from "user32.dll"
+to DestroyWindow(h:uint)->int from "user32.dll"
+to ShowWindow(h:uint,c:int)->int from "user32.dll"
+to PostMessageW(h:uint,m:uint,w:uint,l:uint)->int from "user32.dll"
+to PostQuitMessage(c:int) from "user32.dll"
+to GetMessageW(m:uint,h:uint,a:uint,b:uint)->int from "user32.dll"
+to IsZoomed(h:uint)->int from "user32.dll"
+to GetSystemMetricsForDpi(n:int,d:uint)->int from "user32.dll"
+to ScreenToClient(h:uint,p:uint)->int from "user32.dll"
+to SetCursor(c:uint)->uint from "user32.dll"
+to TrackMouseEvent(t:uint)->int from "user32.dll"
+to SetWindowTextW(h:uint,t:uint)->int from "user32.dll"
+to DefWindowProcW(h:uint,m:uint,w:uint,l:uint)->int from "user32.dll"
+to TranslateMessage(m:uint)->int from "user32.dll"
+to DispatchMessageW(m:uint)->int from "user32.dll"
+to LoadImageW(i:uint,n:uint,kind_:uint,w:int,h:int,how:uint)->uint from "user32.dll"
+to LoadCursorW(i:uint,n:uint)->uint from "user32.dll"
+to GetClientRect(h:uint,r:uint)->int from "user32.dll"
+to GetDC(h:uint)->uint from "user32.dll"
+to ReleaseDC(h:uint,d:uint)->int from "user32.dll"
+to ValidateRect(h:uint,r:uint)->int from "user32.dll"
+to GetKeyState(k:int)->int from "user32.dll"
+to SetCapture(h:uint)->uint from "user32.dll"
+to ReleaseCapture()->int from "user32.dll"
+to SetWindowPos(h:uint,a:uint,x:int,y:int,w:int,hh:int,f:uint)->int from "user32.dll"
+to MessageBoxW(h:uint,t:uint,c:uint,f:uint)->int from "user32.dll"
+to OpenClipboard(h:uint)->int from "user32.dll"
+to CloseClipboard()->int from "user32.dll"
+to EmptyClipboard()->int from "user32.dll"
+to GetClipboardData(f:uint)->uint from "user32.dll"
+to SetClipboardData(f:uint,d:uint)->uint from "user32.dll"
+to DwmSetWindowAttribute(h:uint,a:uint,v:uint,n:uint)->int from "dwmapi.dll"
+to SetDIBitsToDevice(d:uint,x:int,y:int,w:uint,h:uint,sx:int,sy:int,a:uint,n:uint,b:uint,i:uint,u:uint)->int from "gdi32.dll"
+to GetModuleHandleW(n:uint)->uint from "kernel32.dll"
+to GlobalAlloc(f:uint,n:uint)->uint from "kernel32.dll"
+to GlobalLock(h:uint)->uint from "kernel32.dll"
+to GlobalUnlock(h:uint)->int from "kernel32.dll"
+to GlobalSize(h:uint)->uint from "kernel32.dll"
+to CreateWaitableTimerExW(a:uint,n:uint,how:uint,may:uint)->uint from "kernel32.dll"
+to SetWaitableTimer(h:uint,due:uint,every:int,f:uint,x:uint,wake:int)->int from "kernel32.dll"
+to CreateEventW(a:uint,manual:int,on:int,name:uint)->uint from "kernel32.dll"
+to SetEvent(h:uint)->int from "kernel32.dll"
+to TryAcquireSRWLockExclusive(p:uint)->int from "kernel32.dll"
+
+# ---- the input ----
+
+to take_input()->uint
+ lock(S_INPUT)
+ p=uint(shared_at(S_INPUT_AT))
+ if p==0
+  p=empty_memory(I_SIZE)
+  mem.put_num(p,I_SCALE,1.0)
+  mem.put(p,I_FOCUS,1)
+  mem.put(p,I_POINTER,32512)
+  share(S_INPUT_AT,int(p))
+ give p
+
+to leave_input():unlock(S_INPUT)
+
+# With the lock of the input only.
+to take_typed()->Typed
+ p=uint(shared_at(S_TYPED))
+ share(S_TYPED,0)
+ if p==0:give Typed()
+ v:Typed=mem.take(p)
+ give v
+
+to keep_typed(v:Typed):share(S_TYPED,int(mem.give(v)))
+
+to input_at(at:int)->int
+ v=mem.get(take_input(),at)
+ leave_input()
+ give v
+
+to input_num(at:int)->num
+ v=mem.num(take_input(),at)
+ leave_input()
+ give v
+
+to set_input(at:int,v:int)
+ mem.put(take_input(),at,v)
+ leave_input()
+
+to add_key(k:text)
+ take_input()
+ v=take_typed()
+ v.keys.push(own(k))
+ keep_typed(v)
+ leave_input()
+
+to hold_key(k:text,on:flag)
+ take_input()
+ v=take_typed()
+ i=v.held.index(k)??-1
+ if on and i<0:v.held.push(own(k))
+ if not on and i>=0:v.held.remove(i)
+ keep_typed(v)
+ leave_input()
+
+to drop_window_state()
+ take_input()
+ v=take_typed()
+ v.keys.clear()
+ leave_input()
+ p=uint(shared_at(S_STEPS))
+ share(S_STEPS,0)
+ if p!=0
+  s:[text]=mem.take(p)
+  s.clear()
+
+# ---- the window ----
+
+to make_window(title:text,w_:num,h_:num,bare:flag)
+ w=w_>=100.0?low(w_,10000.0):100.0
+ h=h_>=60.0?low(h_,10000.0):60.0
+ p=empty_memory(W_BLOCK)
+ mem.put_num(p,W_LAST,clock())
+ pw=int(w)
+ ph=int(h)
+ if let t=variable("KIN_WINDOW")
+  v=split_words(t)
+  if v.len>0
+   s=v[0].split("x")
+   if s.len==2 and parse_int(s[0])!=none and parse_int(s[1])!=none
+    pw=parse_int(s[0])??pw
+    ph=parse_int(s[1])??ph
+    v.remove(0)
+  steps:[text]=[]
+  each i in 0..v.len:steps.push(own(v[v.len-1-i]))
+  share(S_STEPS,int(mem.give(steps)))
+ else
+  o=empty_memory(64)
+  mem.put(o,0,int(wide(title.replace("\0",""))))
+  mem.put_num(o,8,w)
+  mem.put_num(o,16,h)
+  mem.put(o,24,int(bare))
+  ready_=CreateEventW(0,0,0,0)
+  mem.put(o,32,int(ready_))
+  set_input(I_BARE,int(bare))
+  # The window lives on a thread of its own, so the program goes on while somebody moves it or
+  # changes its size.
+  if on_thread_of(dll.entry(lives),o,1048576):WaitForSingleObject(ready_,FOREVER)
+  CloseHandle(ready_)
+  mem.put(p,W_HANDLE,mem.get(o,40))
+  pw=mem.get(o,48)
+  ph=mem.get(o,56)
+  mem.free(uint(mem.get(o,0)))
+  mem.free(o)
+  if mem.get(p,W_HANDLE)==0
+   mem.flush()
+   mem.tell("cannot open a window on this computer")
+   exit(1)
+  mem.put(p,W_TIMER,int(CreateWaitableTimerExW(0,0,2,0x1f0003)))
+ d=new_canvas(1,1,1.0,false)
+ resize_canvas(d,pw,ph,input_num(I_SCALE))
+ lock(S_DRAW)
+ old=uint(shared_at(S_DRAW_AT))
+ share(S_DRAW_AT,int(d))
+ unlock(S_DRAW)
+ if old!=0:drop_canvas(old)
+ share(S_WINDOW,int(p))
+
+# The open window; opens one if the program forgot to.
+to window()->uint
+ if shared_at(S_WINDOW)==0:make_window("Kinetica",800.0,600.0,false)
+ give uint(shared_at(S_WINDOW))
+
+to rt_window_open(t:text,w:num,h:num):if shared_at(S_WINDOW)==0:make_window(t,w,h,false)
+# A window without a title bar: the program draws the bar itself.
+to rt_window_open_bare(t:text,w:num,h:num):if shared_at(S_WINDOW)==0:make_window(t,w,h,true)
+
+to rt_window_drag_area(x:num,y:num,w:num,h:num)
+ take_input()
+ v=take_typed()
+ each a in [x,y,x+w,y+h]:v.next_.push(a)
+ keep_typed(v)
+ leave_input()
+
+to window_becomes(how:int)
+ h=uint(mem.get(window(),W_HANDLE))
+ if h!=0:ShowWindow(h,how)
+
+to rt_window_minimize():window_becomes(6)
+# Fills the screen, or goes back to the old size.
+to rt_window_maximize():window_becomes(input_at(I_BIG)!=0?9:3)
+to rt_window_maximized()->int:give input_at(I_BIG)
+to rt_window_right_clicked()->int:give mem.get(window(),W_RIGHT)
+
+to rt_window_pointer(n:text)
+ k=32512
+ match n
+  "text":k=32513
+  "hand":k=32649
+  "wait":k=32514
+  else:k=32512
+ set_input(I_POINTER,k)
+
+# Arrows while the mouse can move a border: 1 to the sides, 2 up and down, 0 the usual pointer.
+to border_pointer(k:int):set_input(I_POINTER,k==0?32512:(k==1?32644:32645))
+
+to set_look_of_window(h:uint,what:int,v:int)
+ p=mem.make(8)
+ mem.put(p,0,v)
+ DwmSetWindowAttribute(h,uint(what),p,4)
+ mem.free(p)
+
+# The bar of the system in the color of the page.
+to window_colors(page:int,text_:int)
+ w=uint(shared_at(S_WINDOW))
+ if w==0:give
+ h=uint(mem.get(w,W_HANDLE))
+ if h==0:give
+ set_look_of_window(h,20,page>>8&255<128?1:0)
+ set_look_of_window(h,35,(page&255)<<16|page&0xff00|page>>16&255)
+ set_look_of_window(h,36,(text_&255)<<16|text_&0xff00|text_>>16&255)
+
+# Shows the frame. Gives false when the window was closed.
+to rt_window_show()->int
+ if input_at(I_CLOSED)!=0:give 0
+ w=window()
+ h=uint(mem.get(w,W_HANDLE))
+ if h==0:next_window_step()
+ else
+  lock(S_DRAW)
+  put_on_window(h,uint(shared_at(S_DRAW_AT)))
+  unlock(S_DRAW)
+  wait_until(w,mem.num(w,W_LAST)+16.0)
+  t=clock()
+  set_step(t-mem.num(w,W_LAST))
+  mem.put_num(w,W_LAST,t)
+ i=take_input()
+ pw=mem.get(i,I_W)
+ ph=mem.get(i,I_H)
+ k=mem.num(i,I_SCALE)
+ mem.put(i,I_W,0)
+ v=take_typed()
+ v.areas=v.next_
+ v.next_=[]
+ keep_typed(v)
+ mem.put(w,W_CLICKED,mem.get(i,I_CLICKED))
+ mem.put(w,W_RIGHT,mem.get(i,I_RIGHT))
+ mem.put_num(w,W_WHEEL,mem.num(i,I_WHEEL))
+ mem.put(i,I_CLICKED,0)
+ mem.put(i,I_RIGHT,0)
+ mem.put_num(i,I_WHEEL,0.0)
+ closed=mem.get(i,I_CLOSED)!=0
+ if closed and shared_at(S_STAY)!=0
+  mem.put(i,I_CLOSED,0)
+  share(S_LEAVE,1)
+  closed=false
+ leave_input()
+ lock(S_DRAW)
+ d=uint(shared_at(S_DRAW_AT))
+ if d!=0
+  if pw>0 and (pw!=dots_wide(d) or ph!=dots_high(d)):resize_canvas(d,pw,ph,k)
+  else:start_frame(d)
+ unlock(S_DRAW)
+ if closed
+  rt_window_close()
+  give 0
+ give 1
+
+to wait_until(w:uint,t:num)
+ left=t-clock()
+ if left<=0.0:give
+ timer=uint(mem.get(w,W_TIMER))
+ if timer==0
+  Sleep(uint(int(left)+1))
+  give
+ p=mem.make(8)
+ mem.put(p,0,-int(left*10000.0))
+ SetWaitableTimer(timer,p,0,0,0,0)
+ WaitForSingleObject(timer,FOREVER)
+ mem.free(p)
+
+# `press:10,20`: the place after the word, or false.
+to mouse_step(k:text,from_:int,i:uint)->flag
+ v=k[from_..].split(",")
+ if v.len<2:give false
+ mem.put_num(i,I_X,parse_num(v[0])??0.0)
+ mem.put_num(i,I_Y,parse_num(v[1])??0.0)
+ give true
+
+to next_window_step()
+ set_step(16.0)
+ at=mem.shared()+uint(S_PASSED)
+ mem.put_num(at,0,mem.num(at,0)+16.0)
+ p=uint(shared_at(S_STEPS))
+ share(S_STEPS,0)
+ steps:[text]=mem.take(p)
+ while true
+  if steps.len==0
+   say "script ended"
+   mem.flush()
+   exit(0)
+  k=steps.pop()??""
+  if k=="look"
+   lock(S_DRAW)
+   t=look_at(uint(shared_at(S_DRAW_AT)),80)
+   unlock(S_DRAW)
+   say part_of(t,0,size_of(t)-1)
+   continue
+  if k.starts_with("save:")
+   lock(S_DRAW)
+   ok=save_canvas(uint(shared_at(S_DRAW_AT)),k[5..])
+   unlock(S_DRAW)
+   if not ok:say "cannot save {k[5..]}"
+   continue
+  colon=k.find(":")??-1
+  if k.starts_with("sleep:"):Sleep(uint(max(0,parse_int(k[6..])??0)))
+  else if k.starts_with("wait")
+   n=parse_int(k[4..])??1
+   if n>1:steps.push("wait{n-1}")
+  else if k.starts_with("@") and k.contains(",")
+   i=take_input()
+   if mouse_step(k,1,i):mem.put(i,I_CLICKED,1)
+   leave_input()
+  # `press:x,y`, `move:x,y`, `up:x,y` and `right:x,y`
+  else if colon>=0 and k[colon..].contains(",")
+   i=take_input()
+   if mouse_step(k,colon+1,i)
+    match k[..colon]
+     "press"
+      mem.put(i,I_DOWN,1)
+      mem.put(i,I_CLICKED,1)
+     "up":mem.put(i,I_DOWN,0)
+     "right":mem.put(i,I_RIGHT,1)
+     else:mem.put(i,I_HALF,0)
+   leave_input()
+  else if k.starts_with("wheel:")
+   i=take_input()
+   mem.put_num(i,I_WHEEL,mem.num(i,I_WHEEL)+(parse_num(k[6..])??0.0))
+   leave_input()
+  else if k=="close":set_input(I_CLOSED,1)
+  else if k.starts_with("hold:"):hold_key(k[5..].replace("space"," "),true)
+  else if k.starts_with("release:"):hold_key(k[8..].replace("space"," "),false)
+  else:add_key(k=="space"?" ":k)
+  break
+ share(S_STEPS,int(mem.give(steps)))
+
+to rt_window_close()
+ w=uint(shared_at(S_WINDOW))
+ share(S_WINDOW,0)
+ if w!=0
+  h=uint(mem.get(w,W_HANDLE))
+  if h!=0:PostMessageW(h,CLOSE_IT_NOW,0,0)
+  if mem.get(w,W_TIMER)!=0:CloseHandle(uint(mem.get(w,W_TIMER)))
+  mem.free(w)
+ set_input(I_CLOSED,1)
+
+to rt_window_title(t:text)
+ h=uint(mem.get(window(),W_HANDLE))
+ if h==0:give
+ p=wide(t)
+ SetWindowTextW(h,p)
+ mem.free(p)
+
+# The size in units, which are bigger than pixels on a dense display
+to rt_window_width()->num
+ window()
+ k=input_num(I_SCALE)
+ lock(S_DRAW)
+ n=dots_wide(uint(shared_at(S_DRAW_AT)))
+ unlock(S_DRAW)
+ give num(n)/k
+
+to rt_window_height()->num
+ window()
+ k=input_num(I_SCALE)
+ lock(S_DRAW)
+ n=dots_high(uint(shared_at(S_DRAW_AT)))
+ unlock(S_DRAW)
+ give num(n)/k
+
+# The next key of this frame, or "".
+to rt_window_key()->text
+ take_input()
+ v=take_typed()
+ k=""
+ if v.keys.len>0
+  k=v.keys[0]
+  v.keys.remove(0)
+ keep_typed(v)
+ leave_input()
+ give k
+
+to rt_window_held(k:text)->int
+ take_input()
+ v=take_typed()
+ on=v.held.contains(k)
+ keep_typed(v)
+ leave_input()
+ give int(on)
+
+to rt_window_mouse_x()->num:give input_num(I_X)
+to rt_window_mouse_y()->num:give input_num(I_Y)
+to rt_window_clicked()->int:give mem.get(window(),W_CLICKED)
+to rt_window_pressed()->int:give input_at(I_DOWN)
+to rt_window_wheel()->num:give mem.num(window(),W_WHEEL)
+to rt_window_focused()->int:give input_at(I_FOCUS)
+
+# ---- the thread of the window ----
+
+const CLOSE_IT_NOW=0x8001
+
+to lives(o:uint)->int
+ mem.prepare()
+ h=born(o)
+ mem.put(o,40,int(h))
+ SetEvent(uint(mem.get(o,32)))
+ if h==0:give 0
+ m=mem.make(64)
+ while GetMessageW(m,0,0,0)&0xffffffff!=0
+  TranslateMessage(m)
+  DispatchMessageW(m)
+ mem.free(m)
+ give 0
+
+to born(o:uint)->uint
+ bare=mem.get(o,24)!=0
+ SetProcessDpiAwarenessContext(uint(-4))
+ dpi=max(96,GetDpiForSystem()&0xffffffff)
+ k=num(dpi)/96.0
+ i=take_input()
+ mem.put_num(i,I_SCALE,k)
+ leave_input()
+ name=wide("Kinetica")
+ inst=GetModuleHandleW(0)
+ c=empty_memory(96)
+ mem.put4(c,0,80)
+ mem.put(c,8,int(dll.entry(window_event)))
+ mem.put(c,24,int(inst))
+ # The picture that was drawn for just this size; a scaled one is not sharp. Every program made
+ # with Kinetica has this icon.
+ mem.put(c,32,int(window_icon(inst,11,dpi)))
+ mem.put(c,64,int(name))
+ mem.put(c,72,int(window_icon(inst,49,dpi)))
+ RegisterClassExW(c)
+ mem.put4(c,0,0)
+ mem.put4(c,4,0)
+ mem.put4(c,8,int(mem.num(o,8)*k))
+ mem.put4(c,12,int(mem.num(o,16)*k))
+ AdjustWindowRectExForDpi(c,0xcf0000,0,0,uint(dpi))
+ if bare:mem.put4(c,4,0)
+ h=CreateWindowExW(0,name,uint(mem.get(o,0)),0xcf0000,-2147483648,-2147483648,signed4(mem.get4(c,8))-signed4(mem.get4(c,0)),signed4(mem.get4(c,12))-signed4(mem.get4(c,4)),0,0,inst,0)
+ mem.free(name)
+ if h!=0
+  # A dark frame around a bar that the program draws
+  set_look_of_window(h,20,int(bare))
+  SetWindowPos(h,0,0,0,0,0,0x37)
+  # As the program that started us asked, for example minimized
+  ShowWindow(h,10)
+  GetClientRect(h,c)
+  mem.put(o,48,max(1,mem.get4(c,8)))
+  mem.put(o,56,max(1,mem.get4(c,12)))
+ mem.free(c)
+ give h
+
+to window_icon(inst:uint,what:int,dpi:int)->uint
+ n=GetSystemMetricsForDpi(what,uint(dpi))&0xffffffff
+ give LoadImageW(inst,1,1,n,n,0)
+
+to put_on_window(h:uint,d:uint)
+ if d==0:give
+ b=empty_memory(48)
+ mem.put4(b,0,40)
+ mem.put4(b,4,dots_wide(d))
+ mem.put4(b,8,-dots_high(d))
+ mem.put2(b,12,1)
+ mem.put2(b,14,32)
+ dc=GetDC(h)
+ SetDIBitsToDevice(dc,0,0,uint(dots_wide(d)),uint(dots_high(d)),0,0,0,uint(dots_high(d)),canvas_dots(d),b,0)
+ ReleaseDC(h,dc)
+ mem.free(b)
+
+# The name of a key that writes nothing by itself, or "".
+to special_key(k:int)->text
+ match k
+  0x08:give "backspace"
+  0x1b:give "esc"
+  0x2d:give "insert"
+  else:give k>=0x70 and k<=0x7b?"f{k-0x6f}":key_word(k)
+
+to held_name(k:int)->text
+ t=special_key(k)
+ if t!="":give t
+ match k
+  0x20:give " "
+  0x10:give "shift"
+  0x11:give "ctrl"
+  0x12:give "alt"
+  else:give k>=0x30 and k<=0x39 or k>=0x41 and k<=0x5a?chr(small_letter(k)):""
+
+to half_signed(v:int)->int:give v&0x8000!=0?(v&0xffff)-0x10000:v&0xffff
+
+to mouse_at(i:uint,l:int)
+ k=mem.num(i,I_SCALE)
+ mem.put_num(i,I_X,num(half_signed(l))/k)
+ mem.put_num(i,I_Y,num(half_signed(l>>16))/k)
+
+to is_down(k:int)->flag:give GetKeyState(k)&0x8000!=0
+
+# What the system tells the window
+to window_event(h:uint,m_:uint,w:uint,l:uint)->int
+ m=int(m_)&0xffffffff
+ match m
+  0x0010:set_input(I_CLOSED,1)
+  0x8001:DestroyWindow(h)
+  0x0002:PostQuitMessage(0)
+  # The whole top of a bare window belongs to the program.
+  0x0083
+   if w==0 or input_at(I_BARE)==0:give DefWindowProcW(h,m_,w,l)
+   top=signed4(mem.get4(l,4))
+   DefWindowProcW(h,m_,w,l)
+   d=uint(GetDpiForWindow(h)&0xffffffff)
+   if IsZoomed(h)&0xffffffff!=0:top+=(GetSystemMetricsForDpi(33,d)&0xffffffff)+(GetSystemMetricsForDpi(92,d)&0xffffffff)
+   mem.put4(l,4,top)
+  0x0084
+   r=DefWindowProcW(h,m_,w,l)
+   if input_at(I_BARE)==0 or r!=1:give r
+   p=mem.make(8)
+   mem.put4(p,0,half_signed(int(l&0xffff)))
+   mem.put4(p,4,half_signed(int(l>>16&0xffff)))
+   ScreenToClient(h,p)
+   x=num(signed4(mem.get4(p,0)))
+   y=num(signed4(mem.get4(p,4)))
+   mem.free(p)
+   big=IsZoomed(h)&0xffffffff!=0
+   give part_under(x,y,big)
+  0x0024
+   if input_at(I_BARE)==0:give DefWindowProcW(h,m_,w,l)
+   k=input_num(I_SCALE)
+   mem.put4(l,24,int(360.0*k))
+   mem.put4(l,28,int(200.0*k))
+  0x0020
+   if l&0xffff!=1:give DefWindowProcW(h,m_,w,l)
+   SetCursor(LoadCursorW(0,uint(input_at(I_POINTER))))
+   give 1
+  # The mouse went away, also to a part that moves the window.
+  0x02a3
+   i=take_input()
+   if mem.get(i,I_DOWN)==0
+    mem.put_num(i,I_X,-1.0)
+    mem.put_num(i,I_Y,-1.0)
+   leave_input()
+  0x0005
+   a=int(l&0xffff)
+   b=int(l>>16&0xffff)
+   if a>0 and b>0
+    i=take_input()
+    mem.put(i,I_W,a)
+    mem.put(i,I_H,b)
+    mem.put(i,I_BIG,int(w==2))
+    leave_input()
+  0x000f
+   at=mem.shared()+uint(S_DRAW)
+   if TryAcquireSRWLockExclusive(at)&255!=0
+    put_on_window(h,uint(shared_at(S_DRAW_AT)))
+    ReleaseSRWLockExclusive(at)
+   ValidateRect(h,0)
+  0x0014:give 1
+  0x02e0
+   k=num(max(96,GetDpiForWindow(h)&0xffffffff))/96.0
+   mem.put_num(take_input(),I_SCALE,k)
+   leave_input()
+   x0=signed4(mem.get4(l,0))
+   y0=signed4(mem.get4(l,4))
+   SetWindowPos(h,0,x0,y0,signed4(mem.get4(l,8))-x0,signed4(mem.get4(l,12))-y0,0x14)
+  0x0007:set_input(I_FOCUS,1)
+  0x0008
+   i=take_input()
+   mem.put(i,I_FOCUS,0)
+   mem.put(i,I_DOWN,0)
+   v=take_typed()
+   v.held.clear()
+   keep_typed(v)
+   leave_input()
+  0x0100,0x0104
+   key_goes_down(int(w))
+   if m==0x0104:give DefWindowProcW(h,m_,w,l)
+  0x0101,0x0105
+   n=held_name(int(w))
+   if n!="":hold_key(n,false)
+   if m==0x0105:give DefWindowProcW(h,m_,w,l)
+  0x0102:letter_comes(int(w&0xffff))
+  0x0200
+   mouse_at(take_input(),int(l&0xffffffff))
+   leave_input()
+   p=empty_memory(24)
+   mem.put4(p,0,24)
+   mem.put4(p,4,2)
+   mem.put(p,8,int(h))
+   TrackMouseEvent(p)
+   mem.free(p)
+  0x0204
+   i=take_input()
+   mouse_at(i,int(l&0xffffffff))
+   mem.put(i,I_RIGHT,1)
+   leave_input()
+  0x0201
+   i=take_input()
+   mouse_at(i,int(l&0xffffffff))
+   mem.put(i,I_DOWN,1)
+   mem.put(i,I_CLICKED,1)
+   leave_input()
+   SetCapture(h)
+  0x0202
+   set_input(I_DOWN,0)
+   ReleaseCapture()
+  0x020a
+   i=take_input()
+   mem.put_num(i,I_WHEEL,mem.num(i,I_WHEEL)+num(half_signed(int(w>>16&0xffff)))/120.0)
+   leave_input()
+  else:give DefWindowProcW(h,m_,w,l)
+ give 0
+
+# 12 the upper border, 2 a part that moves the window, 1 the rest
+to part_under(x_:num,y_:num,big:flag)->int
+ i=take_input()
+ k=mem.num(i,I_SCALE)
+ x=x_/k
+ y=y_/k
+ v=take_typed()
+ r=y<5.0 and not big?12:1
+ j=0
+ while r==1 and j+4<=v.areas.len
+  if x>=v.areas[j] and x<v.areas[j+2] and y>=v.areas[j+1] and y<v.areas[j+3]:r=2
+  j+=4
+ keep_typed(v)
+ leave_input()
+ give r
+
+to key_goes_down(w:int)
+ ctrl=is_down(0x11)
+ alt=is_down(0x12)
+ n=held_name(w)
+ if n!="":hold_key(n,true)
+ name=(ctrl?"ctrl+":"")+(alt?"alt+":"")+(is_down(0x10)?"shift+":"")
+ s=special_key(w)
+ # With both, the keys write letters such as `ą`.
+ one=ctrl!=alt
+ if s!="":add_key(name+s)
+ else if one and w is 0xbb or 0x6b:add_key(name+"=")
+ else if one and w is 0xbd or 0x6d:add_key(name+"-")
+ else if one and w>=0x30 and w<=0x5a:add_key(name+chr(small_letter(w)))
+
+to letter_comes(c:int)
+ if c>=0xd800 and c<0xdc00
+  set_input(I_HALF,c)
+  give
+ k=c
+ if c>=0xdc00 and c<0xe000
+  a=input_at(I_HALF)
+  k=a>=0xd800?0x10000+((a-0xd800)<<10)+c-0xdc00:0xfffd
+ if c>=32 and c!=127:add_key(chr(k))
+
+# ---- the clipboard ----
+
+# Another program may use it right now, so try a few times.
+to open_clipboard()->flag
+ each _ in 0..20
+  if OpenClipboard(0)&0xffffffff!=0:give true
+  Sleep(5)
+ give false
+
+to clipboard_text()->text
+ if not open_clipboard():give ""
+ t=""
+ h=GetClipboardData(13)
+ if h!=0
+  p=GlobalLock(h)
+  if p!=0
+   most=int(GlobalSize(h)/2)
+   n=0
+   while n<most and mem.get2(p+uint(2*n),0)!=0:n+=1
+   t=from_wide(p,n).replace("\r\n","\n")
+   GlobalUnlock(h)
+ CloseClipboard()
+ give t
+
+to set_clipboard(t:text)->flag
+ w=wide(t.replace("\r\n","\n").replace("\n","\r\n"))
+ n=2*wide_length(w)+2
+ ok=false
+ if open_clipboard()
+  EmptyClipboard()
+  h=GlobalAlloc(2,uint(n))
+  p=GlobalLock(h)
+  if p!=0
+   copy_bytes(p,w,n)
+   GlobalUnlock(h)
+   ok=SetClipboardData(13,h)!=0
+  CloseClipboard()
+ mem.free(w)
+ give ok
+
+to rt_clipboard_get()->text:give clipboard_text()
+to rt_clipboard_set(t:text)->int:give int(set_clipboard(t))
+
+# For programs without a console: an error in a small window.
+to rt_window_alert(t:text)
+ if variable("KIN_WINDOW")!=none or GetStdHandle(uint(-12)&FOREVER)!=0:give
+ a=wide(t)
+ b=wide("Kinetica")
+ MessageBoxW(0,a,b,0x10)
+ mem.free(a)
+ mem.free(b)

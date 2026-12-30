@@ -2,6 +2,16 @@
 # `rt_NAME` is what the compiler calls NAME. It works with addresses: see README.md.
 use maps
 use areas
+use fonts
+use paths
+use pictures
+use canvas
+use windows
+use helpers
+use space
+use shades
+use solids
+use desk
 use base
 use more
 use unicode

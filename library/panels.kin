@@ -1373,9 +1373,9 @@ to rt_app_shell(name:text,cmd:text,h_:num,pos:int)->int
   keys=s.keys
   s.keys=[]
   each k in keys
-   if k=="ctrl+c" and picked_:mem.set_clipboard(shell_text(v,al,ax,bl,bx))
+   if k=="ctrl+c" and picked_:set_clipboard(shell_text(v,al,ax,bl,bx))
    else if k is "ctrl+v" or "ctrl+shift+v"
-    t=mem.clipboard().replace("\r\n","\r").replace("\n","\r")
+    t=clipboard_text().replace("\r\n","\r").replace("\n","\r")
     rt_process_write(v.id,v.vt.paste?"\e[200~{t}\e[201~":t)
    else if k=="shift+pageup":v.up=min(v.up+high-1,past)
    else if k=="shift+pagedown":v.up=max(v.up-high+1,0)

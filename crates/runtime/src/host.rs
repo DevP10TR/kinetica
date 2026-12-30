@@ -76,13 +76,13 @@ fn look(what: &str, t: &str) -> String {
             [url, to, r].into_iter().for_each(|p| unsafe { crate::release_str(p) });
             all
         }
-        "style" => crate::style::parse(t).err().unwrap_or_default(),
+        "style" => crate::by_library(t, |p| crate::lib!(wrong_look(p => P) -> P)),
         "motion" => crate::by_library(t, |p| crate::lib!(motion_wrong(p => P) -> P)),
-        "solid" => crate::scene::solid::parse(t).err().unwrap_or_default(),
-        "part" => crate::style::bad_part(t).unwrap_or_default(),
-        "color" => crate::draw::bad_word(t).unwrap_or("").into(),
-        "colors" => crate::draw::COLORS.iter().map(|c| c.0).collect::<Vec<_>>().join(" "),
-        "path" => crate::draw::svg_path(t).1.map_or(String::new(), |(i, e)| format!("{i} {e}")),
+        "solid" => crate::by_library(t, |p| crate::lib!(wrong_solid(p => P) -> P)),
+        "part" => crate::by_library(t, |p| crate::lib!(wrong_name(p => P) -> P)),
+        "color" => crate::by_library(t, |p| crate::lib!(wrong_color(p => P) -> P)),
+        "colors" => crate::by_library(t, |_| crate::lib!(color_names() -> P)),
+        "path" => crate::by_library(t, |p| crate::lib!(path_wrong(p => P) -> P)),
         "pattern" => crate::by_library(t, |p| crate::lib!(pattern_error(p => P) -> P)),
         _ => MORE.get().map_or(String::new(), |f| f(what, t)),
     }

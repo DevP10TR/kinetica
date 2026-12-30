@@ -1,0 +1,68 @@
+# Threads that wait for work of the library: many small pieces, shared among all cores. They stay
+# until the program ends.
+use base
+use bg
+use shades
+use tables
+
+const S_HELPERS_LOCK=664
+const S_HELPERS=672
+
+# Its lock and two conditions, then the kind of work, what it is about, the next piece, how many
+# there are, and how many threads are at one.
+const G_WORK=8
+const G_DONE=16
+const G_KIND=24
+const G_X=32
+const G_NEXT=40
+const G_ALL=48
+const G_BUSY=56
+const G_SIZE=64
+
+const SHADOW_PIECE=1
+const ROWS_PIECE=2
+
+to do_piece(kind_:int,x:uint,i:int)
+ if kind_==SHADOW_PIECE:shadow_band(x,i)
+ else:draw_band(x,i)
+
+# Takes pieces while there are any. With the lock.
+to take_pieces(g:uint)
+ while mem.get(g,G_NEXT)<mem.get(g,G_ALL)
+  i=mem.get(g,G_NEXT)
+  kind_=mem.get(g,G_KIND)
+  x=uint(mem.get(g,G_X))
+  mem.put(g,G_NEXT,i+1)
+  mem.put(g,G_BUSY,mem.get(g,G_BUSY)+1)
+  ReleaseSRWLockExclusive(g)
+  do_piece(kind_,x,i)
+  AcquireSRWLockExclusive(g)
+  mem.put(g,G_BUSY,mem.get(g,G_BUSY)-1)
+
+to helps(g:uint)->int
+ mem.prepare()
+ AcquireSRWLockExclusive(g)
+ while true
+  take_pieces(g)
+  if mem.get(g,G_BUSY)==0:WakeAllConditionVariable(g+G_DONE)
+  SleepConditionVariableSRW(g+G_WORK,g,0xffffffff,0)
+ give 0
+
+# Does `n` pieces on all cores and comes back when all are done.
+to share_pieces(kind_:int,x:uint,n:int)
+ lock(S_HELPERS_LOCK)
+ g=uint(shared_at(S_HELPERS))
+ if g==0
+  g=empty_memory(G_SIZE)
+  share(S_HELPERS,int(g))
+  each _ in 1..max(1,min(GetActiveProcessorCount(0xffff)&0xffffffff,64)):on_thread_of(dll.entry(helps),g,1048576)
+ AcquireSRWLockExclusive(g)
+ mem.put(g,G_KIND,kind_)
+ mem.put(g,G_X,int(x))
+ mem.put(g,G_NEXT,0)
+ mem.put(g,G_ALL,n)
+ WakeAllConditionVariable(g+G_WORK)
+ take_pieces(g)
+ while mem.get(g,G_BUSY)>0:SleepConditionVariableSRW(g+G_DONE,g,0xffffffff,0)
+ ReleaseSRWLockExclusive(g)
+ unlock(S_HELPERS_LOCK)

@@ -114,10 +114,11 @@ to rt_kui_show()->int
  if s.boxes.len>0:s.finish_frame(mut c)
  asks=s.asks
  s.asks=false
- mem.window_stays(asks)
+ share(S_STAY,int(asks))
  c.show_grid()
  if asks
-  left=mem.window_leaves()
+  left=shared_at(S_LEAVE)!=0
+  share(S_LEAVE,0)
   if took_key(mut c.keys,"ctrl+q") or left:s.leaving=true
  end_=c.closed
  stop_=false
@@ -454,8 +455,8 @@ to finish_frame(mut s:Kui,mut c:Grid)
  now=s.page_<<32|s.text_
  if s.framed!=now
   s.framed=now
-  mem.window_frame(s.page_,s.text_)
- if s.border!=s.border_old:mem.window_border(s.border)
+  window_colors(s.page_,s.text_)
+ if s.border!=s.border_old:border_pointer(s.border)
  s.border_old=s.border
  s.border=0
  s.rows_=s.rows_now
@@ -1416,13 +1417,11 @@ to draw_foot(mut s:Kui,mut c:Grid)
 
 # A picture from a file. `wide_` in points; 0 is as wide as there is room, but not wider than it is.
 to rt_kui_picture(file:text,wide_:num)->int
- p=mem.make(32)
- ok=mem.picture(file,p)
- px=uint(mem.get(p,0))
- iw=mem.get(p,8)
- ih=mem.get(p,16)
- mem.free(p)
- if not ok:give 0
+ p=picture_of(file)
+ if p==0:give 0
+ px=p+PICTURE_HEAD
+ iw=picture_wide(p)
+ ih=picture_high(p)
  s=take_kui()
  c=s.frame
  w=max(1,min(cells(wide_>0.0?wide_:num(iw),10.0),max(s.next_wide,1)))
@@ -1433,10 +1432,11 @@ to rt_kui_picture(file:text,wide_:num)->int
   key_="{file}|{w}|{px}"
   id=s.pictures.get(key_)??0
   if id==0 or not c.picture_again(id,r.x,y,w,h,s.head)
-   d=mem.canvas(w*10,h*20,1.0)
-   mem.canvas_image(d,0.0,0.0,num(w)*10.0,num(h)*20.0,px,iw,ih)
+   d=new_canvas(w*10,h*20,1.0,false)
+   draw_dots(d,0.0,0.0,num(w)*10.0,num(h)*20.0,px,iw,ih)
    id=c.put_canvas(d,r.x,y,w,h,s.head,true)
-   mem.canvas_drop(d)
+   drop_canvas(d)
    if id!=0:s.pictures[key_]=id
  leave(s,c)
+ let_picture(p)
  give 1

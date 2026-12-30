@@ -73,11 +73,14 @@ to counted_runs(t:text,base:int)->[Run]
   else:o.push(Run(t:s,f:f))
  give o
 
+# In columns, or in units of a window.
+to run_wide(t:text,f:int,in_window:flag)->num:give in_window?mark_wide(t,f):num(text_columns(t))
+
 # Breaks a line into lines that are not wider than `w_`.
-to break_runs(l:MarkLine,w_:int,mut o:[MarkLine])
- w=max(w_-l.inward,1)
+to break_runs(l:MarkLine,w_:num,in_window:flag,mut o:[MarkLine])
+ w=high(w_-num(l.inward)*run_wide(" ",0,in_window),1.0)
  now:[Run]=[]
- used=0
+ used=0.0
  each r in l.runs
   n=size_of(r.t)
   a=0
@@ -87,31 +90,32 @@ to break_runs(l:MarkLine,w_:int,mut o:[MarkLine])
    if b<n:b+=1
    word=part_of(r.t,a,b)
    a=b
-   full=text_columns(rt_str_trim_end(word))
-   if used>0 and used+full>w
+   full=run_wide(rt_str_trim_end(word),r.f,in_window)
+   if used>0.0 and used+full>w
     o.push(MarkLine(inward:l.inward,block:l.block,runs:now))
     now=[]
-    used=0
+    used=0.0
    # A word that is wider than a whole line.
-   while used==0 and full>w and letter_count(word)>1
+   while used==0.0 and full>w and letter_count(word)>1
     p=mem.at(word)+16
     end=letter_wide(letter_at(p))
-    sum=columns_of(letter_at(p))
     while end<size_of(word)
      c=letter_at(p+uint(end))
-     sum+=columns_of(c)
+     sum=run_wide(part_of(word,0,end+letter_wide(c)),r.f,in_window)
      if sum>w:break
      end+=letter_wide(c)
     o.push(MarkLine(inward:l.inward,block:l.block,runs:[Run(t:part_of(word,0,end),f:r.f)]))
     word=part_of(word,end,size_of(word))
-    full=text_columns(rt_str_trim_end(word))
+    full=run_wide(rt_str_trim_end(word),r.f,in_window)
    if word=="":continue
-   used+=text_columns(word)
+   used+=run_wide(word,r.f,in_window)
    if now.len>0 and now[now.len-1].f==r.f:now[now.len-1].t+=word
    else:now.push(Run(t:word,f:r.f))
  o.push(MarkLine(inward:l.inward,block:l.block,runs:now))
 
-to read_marks(t:text,w:int)->[MarkLine]
+to read_marks(t:text,w:int)->[MarkLine]:give read_marks_in(t,num(w),false)
+
+to read_marks_in(t:text,w:num,in_window:flag)->[MarkLine]
  o:[MarkLine]=[]
  in_block=false
  changes_=false
@@ -128,7 +132,7 @@ to read_marks(t:text,w:int)->[MarkLine]
   if in_block
    n.block=true
    n.runs.push(Run(t:l,f:changes_ and l.starts_with("+")?M_PLUS:(changes_ and l.starts_with("-")?M_MINUS:M_CODE)))
-   break_runs(n,w,mut o)
+   break_runs(n,w,in_window,mut o)
    continue
   deep=size_of(l)-size_of(bare)
   heads=0
@@ -141,7 +145,7 @@ to read_marks(t:text,w:int)->[MarkLine]
    n.inward=deep+2
    add_inline(part_of(bare,2,size_of(bare)),0,mut n.runs)
    from_=o.len
-   break_runs(n,w,mut o)
+   break_runs(n,w,in_window,mut o)
    o[from_].inward-=2
    o[from_].runs.insert(0,Run(t:"• ",f:M_WEAK))
    continue
@@ -149,14 +153,14 @@ to read_marks(t:text,w:int)->[MarkLine]
    n.inward=deep+digits+2
    add_inline(part_of(bare,digits+2,size_of(bare)),0,mut n.runs)
    from_=o.len
-   break_runs(n,w,mut o)
+   break_runs(n,w,in_window,mut o)
    o[from_].inward=deep
    o[from_].runs.insert(0,Run(t:part_of(bare,0,digits)+". ",f:M_WEAK))
    continue
   else
    n.inward=min(deep,20)
    add_inline(bare,0,mut n.runs)
-  break_runs(n,w,mut o)
+  break_runs(n,w,in_window,mut o)
  give o
 
 # A text that stays in one line, with the colors of changes.

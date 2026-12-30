@@ -1,0 +1,373 @@
+# Shapes of letters, from the fonts of Windows. All are kept, for every picture of the program:
+# whoever asks holds the lock S_FONTS.
+use areas
+use base
+use unicode
+
+const S_FONTS=472
+# The device with every font that was looked for, and the heights of its lines
+const S_DEVICES=480
+const S_HEIGHTS=488
+# A table has 3 places: how many letters it holds, how many fit, where they are.
+const S_SHAPES_OF=496
+const S_MASKS=520
+# The font that the program chose for `mono`, a text
+const S_OWN_FONT=544
+
+# How the letters look: these together
+const MONO=1
+const HEAVY=2
+const SLOPED=4
+
+# ---- lines and curves ----
+
+# A part of a path has 7 places of 8 bytes: its kind, then up to three points. A curve has two
+# points that pull it, then its end.
+const PART=56
+const MOVE_TO=0
+const LINE_TO=1
+const CURVE_TO=2
+const CLOSE_IT=3
+
+to CreateCompatibleDC(h:uint)->uint from "gdi32.dll"
+to DeleteDC(h:uint)->int from "gdi32.dll"
+to SelectObject(dc:uint,o:uint)->uint from "gdi32.dll"
+to DeleteObject(o:uint)->int from "gdi32.dll"
+to CreateFontW(h:int,w:int,e:int,o:int,weight:int,i:uint,u:uint,s:uint,set_:uint,op:uint,cp:uint,q:uint,pf:uint,n:uint)->uint from "gdi32.dll"
+to GetTextFaceW(dc:uint,n:int,o:uint)->int from "gdi32.dll"
+to GetGlyphIndicesW(dc:uint,s:uint,n:int,o:uint,f:uint)->int from "gdi32.dll"
+to GetGlyphOutlineW(dc:uint,c:uint,f:uint,m:uint,n:uint,b:uint,t:uint)->int from "gdi32.dll"
+to GetTextMetricsW(dc:uint,m:uint)->int from "gdi32.dll"
+to GetCurrentThreadId()->int from "kernel32.dll"
+
+# Shapes are read at this size and scaled later.
+const EM=2048
+const FONT_COUNT=9
+const OWN_ONE=8
+
+to font_name(k:int)->text
+ match k
+  0:give "Cascadia Mono"
+  1:give "Consolas"
+  2:give "Segoe UI"
+  3:give "Arial"
+  4:give "Segoe UI Symbol"
+  5:give "Segoe UI Emoji"
+  6:give "MS Gothic"
+  7:give "Courier New"
+  else
+   p=uint(shared_at(S_OWN_FONT))
+   if p==0:give ""
+   t:text=mem.look(p)
+   give own(t)
+
+# The fonts in which a letter is looked for, one after another.
+to font_at(face:int,i:int)->int
+ mono=face&MONO!=0
+ match i
+  0:give mono?(shared_at(S_OWN_FONT)!=0?OWN_ONE:0):2
+  1:give mono?1:3
+  2:give 4
+  3:give 0
+  4:give 1
+  5:give 5
+  6:give 6
+  else:give 7
+
+# For every way to look and every font: the device, its thread, the font, and 1 if it is there or
+# 2 if it is not.
+const DEVICE=32
+
+# The device with a font, 0 if it is not installed. A device belongs to the thread that made it.
+to device_of(face:int,k:int)->uint
+ if shared_at(S_DEVICES)==0:share(S_DEVICES,int(empty_memory(8*FONT_COUNT*DEVICE)))
+ p=uint(shared_at(S_DEVICES))+uint((face*FONT_COUNT+k)*DEVICE)
+ if mem.get(p,24)==2:give 0
+ me=GetCurrentThreadId()&0xffffffff
+ if mem.get(p,24)==1 and mem.get(p,8)==me:give uint(mem.get(p,0))
+ close_device(p)
+ name=font_name(k)
+ w=wide(name)
+ dc=CreateCompatibleDC(0)
+ f=CreateFontW(-EM,0,0,0,face&HEAVY!=0?700:400,face&SLOPED!=0?1:0,0,0,1,0,0,0,0,w)
+ SelectObject(dc,f)
+ mem.free(w)
+ mem.put(p,0,int(dc))
+ mem.put(p,8,me)
+ mem.put(p,16,int(f))
+ got=mem.make(128)
+ n=GetTextFaceW(dc,64,got)&0xffffffff
+ there=n>0 and n<=64 and from_wide(got,n-1)==name
+ mem.free(got)
+ if there:mem.put(p,24,1)
+ else
+  close_device(p)
+  mem.put(p,24,2)
+  give 0
+ give dc
+
+to close_device(p:uint)
+ if mem.get(p,24)==2 or mem.get(p,0)==0:give
+ DeleteDC(uint(mem.get(p,0)))
+ DeleteObject(uint(mem.get(p,16)))
+ mem.put(p,0,0)
+ mem.put(p,24,0)
+
+# How much of the size is above the line on which letters stand (0), and below it (1).
+to height_of(face:int,k:int)->num
+ if shared_at(S_HEIGHTS)==0:share(S_HEIGHTS,int(empty_memory(128)))
+ p=uint(shared_at(S_HEIGHTS))+uint(face*16)
+ if mem.num(p,0)==0.0
+  mem.put_num(p,0,0.8)
+  mem.put_num(p,8,0.2)
+  each i in 0..8
+   dc=device_of(face,font_at(face,i))
+   if dc==0:continue
+   m=empty_memory(64)
+   GetTextMetricsW(dc,m)
+   mem.put_num(p,0,num(mem.get4(m,4))/num(EM))
+   mem.put_num(p,8,num(mem.get4(m,8))/num(EM))
+   mem.free(m)
+   break
+ give mem.num(p,8*k)
+
+to signed4(v:int)->int:give v>=0x80000000?v-0x100000000:v
+
+# The number of a letter in the font of a device, or -1.
+to number_in(dc:uint,c:int)->int
+ p=mem.make(16)
+ mem.put(p,0,c)
+ GetGlyphIndicesW(dc,p,1,p+8,1)
+ i=mem.get2(p,8)
+ mem.free(p)
+ give i==0xffff?-1:i
+
+# A shape: how far the next letter is, how many parts it has, then the parts, for a size of 1 and
+# from the line on which letters stand.
+to read_shape(dc:uint,i:int)->uint
+ m=empty_memory(48)
+ one=m+24
+ mem.put4(one,0,0x10000)
+ mem.put4(one,12,0x10000)
+ # Outlines by the number of a letter, without fitting to pixels
+ how:uint=0x182
+ n=GetGlyphOutlineW(dc,uint(i),how,m,0,0,one)&0xffffffff
+ if n==0xffffffff:n=0
+ o=mem.make(16+(n/8+4)*PART)
+ mem.put_num(o,0,num(mem.get2(m,16)>=0x8000?mem.get2(m,16)-0x10000:mem.get2(m,16))/num(EM))
+ k=0
+ if n>0
+  b=mem.make(n+8)
+  GetGlyphOutlineW(dc,uint(i),how,m,uint(n),b,one)
+  k=read_outline(b,n,o+16)
+  mem.free(b)
+ mem.put(o,8,k)
+ mem.free(m)
+ give o
+
+to outline_at(p:uint)->num:give num(signed4(mem.get4(p,0)))/65536.0/num(EM)
+
+to put_part(p:uint,kind_:int,a:num,b:num,c:num,d:num,x:num,y:num)
+ mem.put(p,0,kind_)
+ mem.put_num(p,8,a)
+ mem.put_num(p,16,b)
+ mem.put_num(p,24,c)
+ mem.put_num(p,32,d)
+ mem.put_num(p,40,x)
+ mem.put_num(p,48,y)
+
+to read_outline(b:uint,n:int,o:uint)->int
+ k=0
+ at=0
+ while at+16<=n
+  end=at+mem.get4(b+uint(at),0)
+  px=outline_at(b+uint(at+8))
+  py=-outline_at(b+uint(at+12))
+  put_part(o+uint(k*PART),MOVE_TO,px,py,0.0,0.0,0.0,0.0)
+  k+=1
+  at+=16
+  while at+4<=end
+   kind_=mem.get2(b+uint(at),0)
+   count=mem.get2(b+uint(at),2)
+   v=b+uint(at+4)
+   at+=4+8*count
+   if kind_==1:each j in 0..count
+    put_part(o+uint(k*PART),LINE_TO,outline_at(v+uint(8*j)),-outline_at(v+uint(8*j+4)),0.0,0.0,0.0,0.0)
+    k+=1
+   # Points between two controls are half way.
+   else:each j in 0..count-1
+    cx=outline_at(v+uint(8*j))
+    cy=-outline_at(v+uint(8*j+4))
+    ex=outline_at(v+uint(8*j+8))
+    ey=-outline_at(v+uint(8*j+12))
+    if j+2!=count
+     ex=(cx+ex)/2.0
+     ey=(cy+ey)/2.0
+    put_part(o+uint(k*PART),CURVE_TO,px+(cx-px)*2.0/3.0,py+(cy-py)*2.0/3.0,ex+(cx-ex)*2.0/3.0,ey+(cy-ey)*2.0/3.0,ex,ey)
+    k+=1
+    px=ex
+    py=ey
+   if count>0
+    px=outline_at(v+uint(8*(count-1)))
+    py=-outline_at(v+uint(8*(count-1)+4))
+  put_part(o+uint(k*PART),CLOSE_IT,0.0,0.0,0.0,0.0,0.0,0.0)
+  k+=1
+ give k
+
+to find_shape(face:int,c:int)->uint
+ if c<0x10000:each i in 0..8
+  dc=device_of(face,font_at(face,i))
+  if dc==0:continue
+  n=number_in(dc,c)
+  if n<0:continue
+  o=read_shape(dc,n)
+  if face&MONO==0:give o
+  # Letters borrowed from another font keep the width of the column.
+  first_=device_of(face,font_at(face,0))
+  if first_==0:first_=device_of(face,font_at(face,1))
+  one=0.6
+  if first_!=0
+   q=read_shape(first_,number_in(first_,77))
+   one=mem.num(q,0)
+   mem.free(q)
+  mem.put_num(o,0,one*num(max(1,columns_of(c))))
+  give o
+ # An empty box for a letter that no font has
+ o2=mem.make(16+10*PART)
+ mem.put_num(o2,0,0.6)
+ mem.put(o2,8,10)
+ p=o2+16
+ each k in 0..2
+  a=k==0?0.1:0.15
+  z=k==0?0.5:0.45
+  y=k==0?0.0:-0.05
+  t=k==0?-0.7:-0.65
+  put_part(p,MOVE_TO,a,y,0.0,0.0,0.0,0.0)
+  put_part(p+PART,LINE_TO,k==0?z:a,k==0?y:t,0.0,0.0,0.0,0.0)
+  put_part(p+2*PART,LINE_TO,z,t,0.0,0.0,0.0,0.0)
+  put_part(p+3*PART,LINE_TO,k==0?a:z,k==0?t:y,0.0,0.0,0.0,0.0)
+  put_part(p+4*PART,CLOSE_IT,0.0,0.0,0.0,0.0,0.0,0.0)
+  p+=5*PART
+ give o2
+
+# ---- the letters that are known ----
+
+# A letter in the table: its number and its look plus 1, then where its shape is.
+to shape_of(face:int,c:int)->uint
+ key_=(c<<3|face)+1
+ room_=shared_at(S_SHAPES_OF+8)
+ t=uint(shared_at(S_SHAPES_OF+16))
+ i=0
+ if room_>0
+  i=key_*2654435761>>8&(room_-1)
+  while mem.get(t+uint(16*i),0)!=0
+   if mem.get(t+uint(16*i),0)==key_:give uint(mem.get(t+uint(16*i),8))
+   i=(i+1)&(room_-1)
+ n=shared_at(S_SHAPES_OF)
+ if 2*n>=room_
+  more_=room_==0?512:4*room_
+  t2=empty_memory(16*more_)
+  each j in 0..room_
+   k=mem.get(t+uint(16*j),0)
+   if k==0:continue
+   i=k*2654435761>>8&(more_-1)
+   while mem.get(t2+uint(16*i),0)!=0:i=(i+1)&(more_-1)
+   mem.put(t2+uint(16*i),0,k)
+   mem.put(t2+uint(16*i),8,mem.get(t+uint(16*j),8))
+  mem.free(t)
+  t=t2
+  room_=more_
+  share(S_SHAPES_OF+8,room_)
+  share(S_SHAPES_OF+16,int(t))
+  i=key_*2654435761>>8&(room_-1)
+  while mem.get(t+uint(16*i),0)!=0:i=(i+1)&(room_-1)
+ o=find_shape(face,c)
+ mem.put(t+uint(16*i),0,key_)
+ mem.put(t+uint(16*i),8,int(o))
+ share(S_SHAPES_OF,n+1)
+ give o
+
+to advance_of(face:int,c:int)->num:give mem.num(shape_of(face,c),0)
+
+# Ready letters: letter, look and a quarter of a pixel, the size in pixels, and the mask: its place
+# around the letter, its width and height, then how much of every pixel is covered. 1: nothing to
+# see.
+const MASK_ROW=24
+const MOST_MASKS=20000
+
+# Where a ready letter stands or will stand in the table
+to mask_place(key_:int,size:num)->uint
+ room_=shared_at(S_MASKS+8)
+ n=shared_at(S_MASKS)
+ if n>MOST_MASKS
+  forget_masks()
+  room_=0
+  n=0
+ t=uint(shared_at(S_MASKS+16))
+ if 2*n>=room_
+  more_=room_==0?1024:4*room_
+  t2=empty_memory(MASK_ROW*more_)
+  each j in 0..room_
+   p=t+uint(MASK_ROW*j)
+   if mem.get(p,16)==0:continue
+   q=free_mask(t2,more_,mem.get(p,0),mem.num(p,8))
+   copy_bytes(q,p,MASK_ROW)
+  mem.free(t)
+  t=t2
+  room_=more_
+  share(S_MASKS+8,room_)
+  share(S_MASKS+16,int(t))
+ give free_mask(t,room_,key_,size)
+
+to free_mask(t:uint,room_:int,key_:int,size:num)->uint
+ i=(key_*2654435761>>8^int(size*64.0)*40503)&(room_-1)
+ p=t+uint(MASK_ROW*i)
+ while mem.get(p,16)!=0 and (mem.get(p,0)!=key_ or mem.num(p,8)!=size)
+  i=(i+1)&(room_-1)
+  p=t+uint(MASK_ROW*i)
+ give p
+
+to forget_masks()
+ t=uint(shared_at(S_MASKS+16))
+ each j in 0..shared_at(S_MASKS+8)
+  p=uint(mem.get(t+uint(MASK_ROW*j),16))
+  if p>1:mem.free(p)
+ mem.free(t)
+ share(S_MASKS,0)
+ share(S_MASKS+8,0)
+ share(S_MASKS+16,0)
+
+to forget_letters()
+ forget_masks()
+ t=uint(shared_at(S_SHAPES_OF+16))
+ each j in 0..shared_at(S_SHAPES_OF+8):mem.free(uint(mem.get(t+uint(16*j),8)))
+ mem.free(t)
+ share(S_SHAPES_OF,0)
+ share(S_SHAPES_OF+8,0)
+ share(S_SHAPES_OF+16,0)
+ mem.free(uint(shared_at(S_HEIGHTS)))
+ share(S_HEIGHTS,0)
+
+to use_font(t:text)
+ old=shared_at(S_OWN_FONT)
+ share(S_OWN_FONT,t==""?0:int(mem.give(own(t))))
+ if old!=0:drop_text(uint(old))
+ if shared_at(S_DEVICES)==0:give
+ each f in 0..8
+  p=uint(shared_at(S_DEVICES))+uint((f*FONT_COUNT+OWN_ONE)*DEVICE)
+  close_device(p)
+  mem.put(p,24,0)
+
+# The font of `mono` text; "" is the usual one. False if it is not installed.
+to rt_draw_font(t:text)->int
+ if t.len>=32:give 0
+ lock(S_FONTS)
+ old=font_name(OWN_ONE)
+ ok=true
+ if t!=old
+  use_font(t)
+  ok=t=="" or device_of(MONO,OWN_ONE)!=0
+  if ok:forget_letters()
+  else:use_font(old)
+ unlock(S_FONTS)
+ give int(ok)
