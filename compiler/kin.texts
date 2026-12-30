@@ -54,7 +54,7 @@ terminal look.kin 6402
 agents agents 1894
 errors errors 5719
 session session 2576
-hot hot 81902
+hot hot 82364
 editor editor 48475
 site site 13396
 book book 107861
@@ -3551,7 +3551,7 @@ int 2 0
 bin Ne 3 0 2
 br 3 3 4 0
 block
-int 4 13510897666359309
+int 4 13510906256293901
 int 5 0
 load Raw 6 0 0
 mov 1 6
@@ -3563,7 +3563,7 @@ jmp 5
 block
 jmp 1
 block
-int 9 13510901961326610
+int 9 13510910551261202
 int 10 0
 int 11 1
 bin Add 12 1 11
@@ -3625,7 +3625,7 @@ int 8 1
 bin Xor 9 1 8
 br 9 3 4 0
 block
-int 11 13510932026097690
+int 11 13510940616032282
 int 12 0
 call 10 0 : *mixed
 mov 7 10
@@ -3633,12 +3633,12 @@ jmp 1
 block
 jmp 5
 block
-int 13 13510936321064964
+int 13 13510944910999556
 int 14 0
 mov 2 0
 load Raw 15 2 8
 mov 3 15
-int 16 13510944910999556
+int 16 13510953500934148
 int 17 0
 mov 4 3
 int 18 16
@@ -3653,7 +3653,7 @@ bin SLe 21 20 3
 br 21 8 9 0
 block
 load Raw 23 5 0
-int 24 13510957795901453
+int 24 13510966385836045
 int 25 0
 bin Xor 26 4 23
 call 22 26 : *mixed
@@ -3673,14 +3673,14 @@ bin SLt 33 32 3
 br 33 10 11 0
 block
 load Raw 34 5 0
-int 35 13510974975770638
+int 35 13510983565705230
 int 36 0
 int 37 1
-int 38 13510974975770660
+int 38 13510983565705252
 int 39 0
 int 40 8
 bin Mul 41 3 40
-int 42 13510974975770669
+int 42 13510983565705261
 int 43 0
 bin Shl 44 37 41
 int 45 1
@@ -3723,10 +3723,10 @@ jmp 1
 block
 jmp 5
 block
-int 8 13511000745574404
+int 8 13511009335508996
 int 9 0
 mov 2 0
-int 10 13511005040541700
+int 10 13511013630476292
 int 11 0
 mov 3 1
 load Raw 12 2 8
@@ -3794,13 +3794,13 @@ block
 load Raw 35 2 0
 load Raw 36 3 0
 bin Xor 37 35 36
-int 38 13511052285181959
+int 38 13511060875116551
 int 39 0
 int 40 64
 int 41 8
 bin Mul 42 4 41
 bin Sub 43 40 42
-int 44 13511052285181992
+int 44 13511060875116584
 int 45 0
 bin Shl 46 37 43
 int 47 0
@@ -3823,9 +3823,9 @@ block
 ret 2
 block
 load Raw 3 0 16
-int 4 13511060875116582
+int 4 13511069465051174
 int 5 0
-int 6 13511060875116607
+int 6 13511069465051199
 int 7 0
 int 8 24
 bin Mul 9 1 8
@@ -3835,144 +3835,182 @@ jmp 1
 block
 jmp 1
 fun i 0 *find_entry
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1 2 3
 slots
 block
-int 60 0
-mov 4 60
-int 61 0
-mov 5 61
-int 62 0
-mov 6 62
-int 63 0
-mov 7 63
 int 64 0
-mov 8 64
+mov 4 64
 int 65 0
-mov 9 65
+mov 5 65
 int 66 0
-mov 10 66
+mov 6 66
+int 67 0
+mov 7 67
+int 68 0
+mov 8 68
+int 69 0
+mov 9 69
+int 70 0
+mov 10 70
+int 71 0
+mov 11 71
+int 72 0
+mov 12 72
+int 73 0
+mov 13 73
 jmp 2
 block
-ret 10
+ret 13
 block
-load Raw 11 0 40
-int 12 13511078054985735
-int 13 0
-mov 4 11
-int 14 0
-bin Eq 15 4 14
-br 15 3 4 0
-block
+load Raw 14 0 40
+int 15 13511086644920327
 int 16 0
-mov 10 16
-jmp 1
+mov 4 14
+int 17 0
+bin Eq 18 4 17
+br 18 3 4 0
 block
-jmp 5
-block
-load Raw 17 0 32
-int 18 13511086644920328
 int 19 0
-mov 5 17
-load Raw 20 0 16
-int 21 13511090939887622
+mov 13 19
+jmp 1
+block
+jmp 5
+block
+load Raw 20 0 32
+int 21 13511095234854920
 int 22 0
-mov 6 20
-int 23 1
-bin Sub 24 4 23
-bin And 25 1 24
-mov 7 25
+mov 5 20
+load Raw 23 0 16
+int 24 13511099529822214
+int 25 0
+mov 6 23
+int 26 1
+bin Sub 27 4 26
+mov 7 27
+call 28 1 7 : *mark_of
+mov 8 28
+bin And 29 1 7
+mov 9 29
 jmp 7
 block
 jmp 5
 block
-int 26 1
-br 26 8 9 0
+int 30 1
+br 30 8 9 0
 block
-int 27 4
-bin Mul 28 7 27
-bin Add 29 5 28
-load Raw4 30 29 0
-int 31 13511103824789509
-int 32 0
-mov 8 30
-int 33 0
-bin Eq 34 8 33
-br 34 10 11 0
+int 31 4
+bin Mul 32 9 31
+bin Add 33 5 32
+load Raw4 34 33 0
+int 35 13511121004658693
+int 36 0
+mov 10 34
+int 37 0
+bin Eq 38 10 37
+br 38 10 11 0
 block
-int 59 0
-mov 10 59
+int 63 0
+mov 13 63
 jmp 1
 block
-int 35 0
-mov 10 35
+int 39 0
+mov 13 39
 jmp 1
 block
 jmp 12
 block
-int 36 24
-bin Mul 37 8 36
-bin Add 38 6 37
-int 39 24
-bin Sub 40 38 39
-mov 9 40
-br 3 14 15 0
+bin Xor 40 10 8
+mov 11 40
+bin ULe 41 11 7
+br 41 14 15 0
 block
 jmp 12
 block
-load Raw 42 9 0
-int 43 13511121004658695
-int 44 0
-bin Eq 45 42 1
-mov 41 45
-br 45 17 18 0
-block
-load Raw 49 9 8
-bin Eq 50 49 2
-mov 48 50
-br 50 23 24 0
-block
-int 54 1
-bin Add 55 7 54
-int 56 1
-bin Sub 57 4 56
-bin And 58 55 57
-mov 7 58
-jmp 7
-block
-load Raw 47 9 8
-call 46 47 2 : *same_text
-mov 41 46
-jmp 18
-block
-br 41 19 20 0
-block
-mov 10 9
-jmp 1
-block
-jmp 21
+int 42 24
+bin Mul 43 11 42
+bin Add 44 6 43
+int 45 24
+bin Sub 46 44 45
+mov 12 46
+br 3 17 18 0
 block
 jmp 16
 block
+int 60 1
+bin Add 61 9 60
+bin And 62 61 7
+mov 9 62
+jmp 7
+block
+load Raw 48 12 0
+int 49 13511146774462472
+int 50 0
+bin Eq 51 48 1
+mov 47 51
+br 51 20 21 0
+block
+load Raw 55 12 8
+bin Eq 56 55 2
+mov 54 56
+br 56 26 27 0
+block
+jmp 16
+block
+load Raw 53 12 8
+call 52 53 2 : *same_text
+mov 47 52
 jmp 21
 block
-load Raw 51 9 0
-int 52 0
-bin Ne 53 51 52
-mov 48 53
+br 47 22 23 0
+block
+mov 13 12
+jmp 1
+block
 jmp 24
 block
-br 48 25 26 0
+jmp 19
 block
-mov 10 9
+jmp 24
+block
+load Raw 57 12 0
+int 58 0
+bin Ne 59 57 58
+mov 54 59
+jmp 27
+block
+br 54 28 29 0
+block
+mov 13 12
 jmp 1
 block
-jmp 27
+jmp 30
 block
-jmp 16
+jmp 19
 block
-jmp 27
+jmp 30
+block
+jmp 1
+fun i 0 *mark_of
+regs iiiiiiiiiii
+params 0 1
+slots
+block
+int 10 0
+mov 2 10
+jmp 2
+block
+ret 2
+block
+int 3 32
+bin LShr 4 0 3
+int 5 -1
+bin Xor 6 1 5
+bin And 7 4 6
+int 8 4294967295
+bin And 9 7 8
+mov 2 9
+jmp 1
 block
 jmp 1
 fun i 0 *near_entry
@@ -3991,7 +4029,7 @@ block
 ret 5
 block
 load Raw 6 0 48
-int 7 13511155364397063
+int 7 13511194019102727
 int 8 0
 mov 3 6
 int 9 0
@@ -4038,7 +4076,7 @@ jmp 13
 block
 br 19 14 15 0
 block
-int 25 13511168249298988
+int 25 13511206904004652
 int 26 0
 store Raw 0 48 4
 jmp 16
@@ -4078,12 +4116,12 @@ jmp 1
 block
 jmp 1
 fun - 0 *link
-regs iiiiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1 2 3
 slots
 block
-int 26 0
-mov 4 26
+int 30 0
+mov 4 30
 jmp 2
 block
 ret -
@@ -4113,11 +4151,15 @@ block
 int 19 4
 bin Mul 20 4 19
 bin Add 21 0 20
-int 22 13511202609037335
-int 23 0
-int 24 1
-bin Add 25 3 24
-store Raw4 21 0 25
+int 23 1
+bin Sub 24 1 23
+call 22 2 24 : *mark_of
+int 25 1
+bin Add 26 3 25
+bin Or 27 22 26
+int 28 13511241263742999
+int 29 0
+store Raw4 21 0 27
 jmp 1
 fun - 0 *rt_map_room
 regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
@@ -4153,7 +4195,7 @@ block
 ret -
 block
 load Raw 13 0 8
-int 14 13511219788906503
+int 14 13511258443612167
 int 15 0
 mov 1 13
 int 16 8
@@ -4193,7 +4235,7 @@ bin Mul 33 3 32
 int 34 4
 bin Mul 35 2 34
 bin Add 36 33 35
-int 37 13511245558710287
+int 37 13511284213415951
 int 38 0
 rt 39 36 : mem_make
 mov 4 39
@@ -4219,11 +4261,11 @@ mov 6 50
 jmp 9
 block
 load Raw 51 0 16
-int 52 13511271328514055
+int 52 13511309983219719
 int 53 0
 mov 7 51
 load Raw 54 0 24
-int 55 13511275623481355
+int 55 13511314278187019
 int 56 0
 int 57 24
 bin Mul 58 54 57
@@ -4244,16 +4286,16 @@ bin Ne 64 11 63
 br 64 15 16 0
 block
 rt - 7 : mem_free
-int 76 13511335753023508
+int 76 13511374407729172
 int 77 0
 store Raw 0 16 4
-int 78 13511340047990801
+int 78 13511378702696465
 int 79 0
 store Raw 0 24 10
-int 80 13511344342958098
+int 80 13511382997663762
 int 81 0
 store Raw 0 32 5
-int 82 13511348637925393
+int 82 13511387292631057
 int 83 0
 store Raw 0 40 2
 int 84 0
@@ -4269,7 +4311,7 @@ load Raw 68 9 8
 store Raw 12 8 68
 load Raw 69 9 16
 store Raw 12 16 69
-int 70 13511318573154324
+int 70 13511357227859988
 int 71 0
 call - 5 2 11 10 : *link
 int 72 1
@@ -4318,7 +4360,7 @@ load Raw 15 0 24
 mov 3 15
 call 16 0 3 : *entry_at
 mov 4 16
-int 17 13511382997663758
+int 17 13511421652369422
 int 18 0
 store Raw 4 0 1
 store Raw 4 8 2
@@ -4331,16 +4373,16 @@ load Raw 22 0 8
 int 23 1
 bin Add 24 22 23
 store Raw 0 8 24
-int 25 13511404472500241
+int 25 13511443127205905
 int 26 0
 store Raw 0 48 4
 load Raw 27 0 32
-int 28 13511408767467527
+int 28 13511447422173191
 int 29 0
 load Raw 30 0 40
-int 31 13511408767467550
+int 31 13511447422173214
 int 32 0
-int 33 13511408767467574
+int 33 13511447422173238
 int 34 0
 call - 27 30 1 3 : *link
 mov 5 4
@@ -4547,11 +4589,11 @@ block
 rt 7 1 : mem_map_kinds
 mov 2 7
 load Raw 8 0 16
-int 9 13511670760472582
+int 9 13511709415178246
 int 10 0
 mov 3 8
 load Raw 11 0 24
-int 12 13511675055439882
+int 12 13511713710145546
 int 13 0
 int 14 24
 bin Mul 15 11 14
@@ -4619,7 +4661,7 @@ mov 6 59
 jmp 10
 block
 load Raw 42 6 8
-int 43 13511700825243686
+int 43 13511739479949350
 int 44 0
 int 45 8
 bin AShr 46 2 45
@@ -4637,7 +4679,7 @@ bin Ne 52 50 51
 br 52 19 20 0
 block
 load Raw 53 6 16
-int 54 13511705120210987
+int 54 13511743774916651
 int 55 0
 int 56 32
 bin AShr 57 2 56
@@ -4657,7 +4699,7 @@ block
 ret -
 block
 load Raw 1 0 16
-int 2 13511730890014731
+int 2 13511769544720395
 int 3 0
 rt - 1 : mem_free
 int 4 6
@@ -4715,7 +4757,7 @@ store Raw 3 8 19
 load Raw 20 0 24
 mov 4 20
 load Raw 21 0 16
-int 22 13511778134654983
+int 22 13511816789360647
 int 23 0
 mov 5 21
 load Raw 24 0 8
@@ -4725,7 +4767,7 @@ block
 jmp 5
 block
 load Raw 26 0 40
-int 27 13511786724589576
+int 27 13511825379295240
 int 28 0
 mov 6 26
 int 29 4
@@ -4738,13 +4780,13 @@ int 35 4
 bin Mul 36 6 35
 bin Add 37 34 36
 mov 7 37
-int 38 13511795314524176
+int 38 13511833969229840
 int 39 0
 rt 40 7 : mem_make
 mov 8 40
 int 41 0
 mov 9 41
-int 42 13511803904458757
+int 42 13511842559164421
 int 43 0
 int 44 24
 bin Mul 45 4 44
@@ -4795,7 +4837,7 @@ bin Add 63 9 62
 mov 9 63
 jmp 13
 block
-int 64 13511838264197141
+int 64 13511876918902805
 int 65 0
 store Raw 3 16 8
 store Raw 3 24 4
@@ -4806,20 +4848,20 @@ bin Mul 69 67 68
 int 70 24
 bin Mul 71 69 70
 bin Add 72 8 71
-int 73 13511846854131731
+int 73 13511885508837395
 int 74 0
 store Raw 3 32 72
-int 75 13511851149099026
+int 75 13511889803804690
 int 76 0
 store Raw 3 40 6
 jmp 9
 block
 load Raw 83 3 16
-int 84 13511864034000901
+int 84 13511902688706565
 int 85 0
 mov 11 83
 load Raw 86 3 24
-int 87 13511868328968201
+int 87 13511906983673865
 int 88 0
 int 89 24
 bin Mul 90 86 89
@@ -4883,11 +4925,11 @@ block
 ret -
 block
 load Raw 5 0 16
-int 6 13511902688706564
+int 6 13511941343412228
 int 7 0
 mov 2 5
 load Raw 8 0 24
-int 9 13511906983673864
+int 9 13511945638379528
 int 10 0
 int 11 24
 bin Mul 12 8 11
@@ -4913,7 +4955,7 @@ br 21 6 7 0
 block
 jmp 1
 block
-int 23 13511932753477663
+int 23 13511971408183327
 int 24 0
 load Raw 25 2 8
 call 22 1 4 25 : *add_entry
@@ -4966,15 +5008,15 @@ rt 15 4 12 : new_list
 mov 5 15
 store Raw 5 8 4
 load Raw 16 5 24
-int 17 13511967113216006
+int 17 13512005767921670
 int 18 0
 mov 6 16
 load Raw 19 0 16
-int 20 13511971408183300
+int 20 13512010062888964
 int 21 0
 mov 7 19
 load Raw 22 0 24
-int 23 13511975703150600
+int 23 13512014357856264
 int 24 0
 int 25 24
 bin Mul 26 22 25
@@ -9863,11 +9905,11 @@ bin Eq 34 6 2
 br 34 11 12 0
 block
 bin Add 22 3 6
-int 23 112590995706609692
+int 23 112590952756936732
 int 24 0
 bin Add 25 4 22
 load Raw1 26 25 0
-int 27 112590995706609717
+int 27 112590952756936757
 int 28 0
 bin Add 29 5 6
 load Raw1 30 29 0
@@ -9895,7 +9937,7 @@ bin SLt 39 37 38
 br 39 15 17 0
 block
 mov 8 37
-int 40 112591012886478881
+int 40 112590969936805921
 int 41 0
 bin Add 42 4 8
 load Raw1 43 42 0
@@ -9990,7 +10032,7 @@ bin Sub 24 3 23
 mov 3 24
 jmp 6
 block
-int 27 112591098785824799
+int 27 112591055836151839
 int 28 0
 bin Add 29 1 3
 call 26 29 : *letter_at
@@ -9999,7 +10041,7 @@ int 30 1
 bin Xor 31 25 30
 br 31 11 12 0
 block
-int 15 112591094490857500
+int 15 112591051541184540
 int 16 0
 bin Add 17 1 3
 load Raw1 18 17 0
@@ -10262,7 +10304,7 @@ int 4 24
 bin Add 5 3 4
 mov 0 5
 load Raw 6 0 0
-int 7 198158950539984917
+int 7 202662550167355413
 int 8 0
 mov 9 1
 mov 1 6
@@ -10285,7 +10327,7 @@ bin Sub 13 10 11
 store Head 9 0 13
 jmp 7
 block
-int 14 2097226
+int 14 2097227
 rt - 9 14 : release
 jmp 7
 block
@@ -10311,7 +10353,7 @@ bin Sub 24 21 22
 store Head 1 0 24
 jmp 15
 block
-int 25 2097226
+int 25 2097227
 rt - 1 25 : release
 jmp 15
 block
@@ -10338,7 +10380,7 @@ bin Add 8 4 5
 store Head 0 0 8
 jmp 4
 block
-int 9 198158967719854131
+int 9 202662567347224627
 int 10 0
 store Raw 3 0 0
 jmp 1
@@ -10418,7 +10460,7 @@ bin Sub 12 9 10
 store Head 8 0 12
 jmp 11
 block
-int 13 2097226
+int 13 2097227
 rt - 8 13 : release
 jmp 11
 block
@@ -10474,7 +10516,7 @@ bin Sub 34 31 32
 store Head 0 0 34
 jmp 26
 block
-int 35 2097226
+int 35 2097227
 rt - 0 35 : release
 jmp 26
 block
@@ -10511,7 +10553,7 @@ ret 1
 block
 rt 2 : mem_shared
 int 3 344
-int 4 216173091351429145
+int 4 220676690978799641
 int 5 0
 bin Add 6 2 3
 load Raw 7 6 0
@@ -10587,13 +10629,13 @@ block
 mov 11 10
 jmp 4
 block
-int 13 216178554549829669
+int 13 220682154177200165
 un I2F 14 11
 bin FDiv 15 9 14
 rt 16 15 : exp
 bin FMul 17 5 16
 mov 3 17
-int 19 216178558844796935
+int 19 220682158472167431
 un FAbs 20 3
 float 21 4576918229304087675
 bin FLt 22 20 21

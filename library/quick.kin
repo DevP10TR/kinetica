@@ -1,0 +1,276 @@
+# JSON in one pass, straight from the letters to the value, for texts that look as a program
+# wants them. It knows no reasons: whenever something is unusual or wrong it gives up, frees what
+# it made, and `json.kin` reads the text again and tells exactly what is wrong.
+use base
+use digits
+use json
+use kinds
+use maps
+use objects
+use rows
+use texts
+
+thing Quick(p:uint,z:uint,ok:flag=true,deep:int=0)
+
+to give_up(mut q:Quick)->int
+ q.ok=false
+ give 0
+
+# The next letter that is no space, or -1.
+to next_letter(mut q:Quick)->int
+ p=q.p
+ while p<q.z
+  c=mem.get1(p,0)
+  if c>32
+   q.p=p
+   give c
+  if c!=32 and c!=10 and c!=13 and c!=9:break
+  p+=1
+ q.p=p
+ give -1
+
+# Where the quotation mark stands that ends the letters at `p`; 0 when a `\` comes first or
+# there is no end.
+to closing_mark(p_:uint,z:uint)->uint
+ p=p_
+ while p+8<=z
+  x=mem.get(p,0)
+  m=zero_bytes(x^34*LOW_BITS)|zero_bytes(x^92*LOW_BITS)
+  if m!=0
+   p+=uint(first_byte(m))
+   give mem.get1(p,0)==34?p:0
+  p+=8
+ while p<z
+  c=mem.get1(p,0)
+  if c==34:give p
+  if c==92:give 0
+  p+=1
+ give 0
+
+to quick_int(mut q:Quick,signed:flag)->int
+ p=q.p
+ minus=mem.get1(p,0)==45
+ if minus:p+=1
+ a=p
+ n=0
+ c=0
+ while p<q.z
+  c=mem.get1(p,0)
+  if c<48 or c>57:break
+  n=n*10+c-48
+  p+=1
+  c=0
+ # Up to 18 digits always fit. What follows may make it a fraction.
+ if p==a or p-a>18 or minus and not signed or c is 43 or 45 or 46 or 69 or 101:give give_up(mut q)
+ q.p=p
+ give minus?0-n:n
+
+to quick_num(mut q:Quick)->int
+ a=q.p
+ p=a
+ minus=mem.get1(p,0)==45
+ if minus:p+=1
+ m=0
+ digits=0
+ behind=0
+ point_=false
+ plain=true
+ while p<q.z
+  c=mem.get1(p,0)
+  if c>=48 and c<=57
+   if digits<18:m=m*10+c-48
+   digits+=1
+   if point_:behind+=1
+  else if c==46 and not point_:point_=true
+  else if c is 43 or 45 or 46 or 69 or 101:plain=false
+  else:break
+  p+=1
+ q.p=p
+ if plain and digits>0 and digits<=18 and m<=9007199254740992
+  # Both are exact, so one step rounds once.
+  x=num(m)
+  if behind>0:x/=tenfold(behind)
+  give int(num_bits(x))|(minus?-9223372036854775808:0)
+ j=Json(src:a,n:int(p-a),rows:0)
+ if not good_number(j,0,j.n):give give_up(mut q)
+ ok=false
+ x=read_fraction(a,j.n,mut ok)
+ if not ok:give give_up(mut q)
+ give int(num_bits(x))
+
+# After the first quotation mark.
+to quick_text(mut q:Quick)->int
+ z=closing_mark(q.p,q.z)
+ if z!=0
+  t=part_at(q.p,int(z-q.p))
+  q.p=z+1
+  give int(t)
+ j=Json(src:q.p,n:int(q.z-q.p),rows:mem.make(ROW),most:1)
+ v=0
+ if j.read_letters:v=int(mem.give(j.row_text(0)))
+ else:q.ok=false
+ q.p+=uint(j.i)
+ mem.free(j.rows)
+ give v
+
+# Whether the next letters are these; then they are used up.
+to eats_word(mut q:Quick,w:text)->flag
+ n=size_of(w)
+ if q.p+uint(n)>q.z or not equal_bytes(q.p,mem.at(w)+16,n):give false
+ q.p+=uint(n)
+ give true
+
+to quick_value(mut q:Quick,t:int)->int
+ k=shape(t)
+ kind_=mem.get(k,0)
+ c=next_letter(mut q)
+ match kind_
+  IS_INT,IS_UINT:give c==45 or c>=48 and c<=57?quick_int(mut q,kind_==IS_INT):give_up(mut q)
+  IS_NUM:give c==45 or c>=48 and c<=57?quick_num(mut q):give_up(mut q)
+  IS_TEXT
+   if c!=34:give give_up(mut q)
+   q.p+=1
+   give quick_text(mut q)
+  IS_FLAG
+   if q.eats_word("true"):give 1
+   if q.eats_word("false"):give 0
+   give give_up(mut q)
+  IS_OPT
+   if q.eats_word("null"):give 0
+   v=quick_value(mut q,mem.get(k,K_A))
+   if q.ok and mem.get1(k,K_BOX)!=0:give int(boxed_value(v))
+   give v
+  IS_LIST,IS_THING,IS_MAP
+   if c!=(kind_==IS_LIST?91:123) or q.deep>400:give give_up(mut q)
+   q.p+=1
+   q.deep+=1
+   v=kind_==IS_LIST?quick_list(mut q,k):(kind_==IS_THING?quick_thing(mut q,k):quick_map(mut q,k))
+   q.deep-=1
+   if q.ok:give int(v)
+   mem.release(v,t)
+   give 0
+  else:give give_up(mut q)
+
+# After a value: whether another one follows. Anything but `,` and the end gives up.
+to goes_on(mut q:Quick,end:int)->flag
+ c=next_letter(mut q)
+ q.p+=1
+ if c==44:give true
+ if c!=end:q.ok=false
+ give false
+
+to quick_list(mut q:Quick,k:uint)->uint
+ e=mem.get(k,K_A)
+ small=mem.get(shape(e),0)==IS_FLAG
+ l=rt_new_list(0,small?1:8)
+ if next_letter(mut q)==93
+  q.p+=1
+  give l
+ while true
+  v=quick_value(mut q,e)
+  if not q.ok:give l
+  if small
+   n=mem.get(l,8)
+   if n==mem.get(l,16):rt_list_grow(l)
+   mem.put1(uint(mem.get(l,24)+n),0,v)
+   mem.put(l,8,n+1)
+  else:add_element(l,v)
+  if not goes_on(mut q,93):give l
+ give l
+
+# The name before a value, up to its `:`. Gives where it starts; `n` gets its bytes.
+to quick_name(mut q:Quick,mut n:int)->uint
+ if next_letter(mut q)!=34
+  q.ok=false
+  give 0
+ a=q.p+1
+ z=closing_mark(a,q.z)
+ if z==0
+  q.ok=false
+  give 0
+ n=int(z-a)
+ q.p=z+1
+ if next_letter(mut q)!=58:q.ok=false
+ q.p+=1
+ give a
+
+to quick_thing(mut q:Quick,k:uint)->uint
+ fields=skip_name(uint(mem.get(k,K_PLACE))+1)
+ n=mem.get4(fields,0)
+ o=mem.object(n)
+ each i in 0..n:mem.put(o+uint(i*8),8,0)
+ if n>62
+  q.ok=false
+  give o
+ # Which fields are there. Most texts have them in the order of the type.
+ have=0
+ at=fields+4
+ i=0
+ if next_letter(mut q)==125:q.p+=1
+ else
+  while true
+   size=0
+   a=quick_name(mut q,mut size)
+   if not q.ok:give o
+   if i==n or mem.get4(at,0)!=size or not equal_bytes(at+4,a,size)
+    at=fields+4
+    i=0
+    while i<n and (mem.get4(at,0)!=size or not equal_bytes(at+4,a,size))
+     at=skip_name(at)+4
+     i+=1
+   if i==n or have>>i&1!=0
+    q.ok=false
+    give o
+   at=skip_name(at)
+   v=quick_value(mut q,mem.get4(at,0))
+   if not q.ok:give o
+   mem.put(o+uint(i*8),8,v)
+   have|=1<<i
+   at+=4
+   i+=1
+   if not goes_on(mut q,125):break
+ # A missing field may only be an optional one.
+ if q.ok and have!=(1<<n)-1
+  at=fields+4
+  each f in 0..n
+   at=skip_name(at)
+   if have>>f&1==0 and mem.get(shape(mem.get4(at,0)),0)!=IS_OPT:q.ok=false
+   at+=4
+ give o
+
+to quick_map(mut q:Quick,k:uint)->uint
+ m=rt_map_new()
+ if mem.get(shape(mem.get(k,K_A)),0)!=IS_TEXT
+  q.ok=false
+  give m
+ if next_letter(mut q)==125
+  q.p+=1
+  give m
+ e=mem.get(k,K_B)
+ while true
+  size=0
+  a=quick_name(mut q,mut size)
+  if not q.ok:give m
+  v=quick_value(mut q,e)
+  if not q.ok:give m
+  key=part_at(a,size)
+  slot=rt_map_put_str(m,int(key))
+  old=mem.get(slot,0)
+  mem.put(slot,0,v)
+  if old!=0 and is_counted(e):mem.release(uint(old),e)
+  drop_text(key)
+  if not goes_on(mut q,125):give m
+ give m
+
+# The value of the whole text; `ok` is false when the slow way has to look at it.
+to quick_read(s:text,t:int,mut ok:flag)->int
+ p=mem.at(s)+16
+ q=Quick(p:p,z:p+uint(size_of(s)))
+ v=quick_value(mut q,t)
+ if q.ok
+  next_letter(mut q)
+  if q.p<q.z
+   if is_counted(t):mem.release(uint(v),t)
+   q.ok=false
+ ok=q.ok
+ give v

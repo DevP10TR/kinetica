@@ -10,29 +10,19 @@ to rt_str_is_digits(s:text)->int
  give int(n>0)
 
 # The place of `p` in `s` from byte `from_` on, or -1.
-to find_bytes(s:text,p:text,from_:int)->int
- a=mem.at(s)+16
- b=mem.at(p)+16
- n=size_of(s)
- k=size_of(p)
- if k==0:give from_<=n?from_:-1
- first_=mem.get1(b,0)
- i=from_
- while i+k<=n
-  if mem.get1(a+uint(i),0)==first_
-   j=1
-   while j<k and mem.get1(a+uint(i+j),0)==mem.get1(b+uint(j),0):j+=1
-   if j==k:give i
-  i+=1
- give -1
+to find_bytes(s:text,p:text,from_:int)->int:give bytes_place(mem.at(s)+16,size_of(s),mem.at(p)+16,size_of(p),from_)
 
 to rt_str_count(s:text,p:text)->int
- if p=="":give 0
+ k=size_of(p)
+ if k==0:give 0
+ a=mem.at(s)+16
+ b=mem.at(p)+16
+ z=size_of(s)
  n=0
- i=find_bytes(s,p,0)
+ i=bytes_place(a,z,b,k,0)
  while i>=0
   n+=1
-  i=find_bytes(s,p,i+size_of(p))
+  i=bytes_place(a,z,b,k,i+k)
  give n
 
 const LETTERS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"

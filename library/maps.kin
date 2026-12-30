@@ -3,7 +3,9 @@
 # A map: count, how many keys, address of the entries, how many of them are used (removed ones
 # too), address of the index, its size or 0, the entry used last. An entry has 24 bytes: its hash
 # (0 when it is removed), the key and the value. The index has 4 bytes for each place: 0 is empty,
-# n+1 is entry n. Its size is a power of two; at most three quarters of it are used.
+# n+1 is entry n. Its size is a power of two; at most three quarters of it are used. So n+1 needs
+# only the lower bits, and those above it are from the hash: most entries that are not the wanted
+# one need no look at the entry itself, which is far away in a large map.
 const LEN=8
 const ENTRIES=16
 const USED=24
@@ -66,16 +68,23 @@ to find_entry(p:uint,h:uint,k:int,words:flag)->uint
  if size==0:give 0
  index=uint(mem.get(p,INDEX))
  all=uint(mem.get(p,ENTRIES))
- i=h&(size-1)
+ low=size-1
+ mark=mark_of(h,low)
+ i=h&low
  while true
-  n=uint(mem.get4(index+i*4,0))
-  if n==0:give 0
-  e=all+n*24-24
-  if words
-   if uint(mem.get(e,0))==h and same_text(mem.get(e,8),k):give e
-  else if mem.get(e,8)==k and mem.get(e,0)!=0:give e
-  i=(i+1)&(size-1)
+  x=uint(mem.get4(index+i*4,0))
+  if x==0:give 0
+  n=x^mark
+  if n<=low
+   e=all+n*24-24
+   if words
+    if uint(mem.get(e,0))==h and same_text(mem.get(e,8),k):give e
+   else if mem.get(e,8)==k and mem.get(e,0)!=0:give e
+  i=(i+1)&low
  give 0
+
+# The bits of a hash that stand above the number of an entry.
+to mark_of(h:uint,low:uint)->uint:give h>>32&~low&0xFFFFFFFF
 
 # The same, but it looks at the entry used last first, for `m[k] = (m.get(k) ?? 0) + 1`.
 # Only one thread may change a map; a map that several have has a count below zero.
@@ -91,7 +100,7 @@ to value_or_none(e:uint)->uint:give e==0?0:e+16
 to link(index:uint,size:uint,h:uint,n:uint)
  i=h&(size-1)
  while mem.get4(index+i*4,0)!=0:i=(i+1)&(size-1)
- mem.put4(index+i*4,0,int(n)+1)
+ mem.put4(index+i*4,0,int(mark_of(h,size-1)|(n+1)))
 
 # Gives the map room for one more key than it has, and leaves out what was removed.
 to rt_map_room(p:uint)

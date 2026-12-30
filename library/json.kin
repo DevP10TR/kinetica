@@ -1,7 +1,11 @@
 # JSON. A text is first read into a flat table, then the table is compared with the wanted type,
 # and only then the value is made: a text that does not fit leaves nothing behind.
 use base
+use digits
 use maps
+use objects
+use quick
+use texts
 
 # What a type is, as `mem.kind` describes it: one byte, then numbers of 4 bytes and names.
 const IS_INT=0
@@ -266,12 +270,38 @@ to soft(j:Json,from_:int,z:int,mut b:Buffer)
 
 const HEX_LETTERS="0123456789abcdef"
 
+# Whether the letters need no `\`.
+to no_escapes(p:uint,n:int)->flag
+ i=0
+ while i+8<=n
+  x=mem.get(p+uint(i),0)
+  if zero_bytes(x^34*LOW_BITS)|zero_bytes(x^92*LOW_BITS)|(x-32*LOW_BITS)&~x&TOP_BITS!=0:give false
+  i+=8
+ while i<n
+  c=mem.get1(p+uint(i),0)
+  if c<32 or c==34 or c==92:give false
+  i+=1
+ give true
+
 to add_quoted(mut b:Buffer,p:uint,n:int)
  b.room(n+2)
+ if no_escapes(p,n)
+  o=b.p+uint(b.n)
+  mem.put1(o,0,34)
+  copy_bytes(o+1,p,n)
+  mem.put1(o+uint(n),1,34)
+  b.n+=n+2
+  give
  b.add_byte(34)
  done_=0
  i=0
  while i<n
+  # Eight letters at once, when none of them is below 32, `"` or `\`.
+  while i+8<=n
+   x=mem.get(p+uint(i),0)
+   if zero_bytes(x^34*LOW_BITS)|zero_bytes(x^92*LOW_BITS)|(x-32*LOW_BITS)&~x&TOP_BITS!=0:break
+   i+=8
+  if i==n:break
   c=mem.get1(p+uint(i),0)
   i+=1
   if c>=32 and c!=34 and c!=92:continue
@@ -296,7 +326,7 @@ to add_number(mut b:Buffer,v:int)
  if v>=0 and v<10
   b.add_byte(48+v)
   give
- b.put_text("{v}")
+ put_whole(mut b,v)
 
 to add_value(mut b:Buffer,v:int,t:int)
  d=mem.kind(t)
@@ -307,7 +337,9 @@ to add_value(mut b:Buffer,v:int,t:int)
   IS_NUM
    x=bits_num(uint(v))
    if v>>52&2047==2047:b.put_text("null")
-   else:b.put_text("{x}")
+   else
+    b.room(32)
+    b.n+=fraction_letters(b.p+uint(b.n),x)
   IS_FLAG:b.put_text(v!=0?"true":"false")
   IS_TEXT:b.add_quoted(p+16,mem.get(p,8))
   IS_LIST
@@ -315,9 +347,24 @@ to add_value(mut b:Buffer,v:int,t:int)
    b.add_byte(91)
    all=uint(mem.get(p,24))
    small=mem.get(p,32)==1
-   each i in 0..mem.get(p,8)
-    if i>0:b.add_byte(44)
-    b.add_value(small?mem.get1(all+uint(i),0):mem.get(all+uint(i)*8,0),e)
+   if kind_of(e)==IS_INT
+    at=b.n
+    each i in 0..mem.get(p,8)
+     if at+24>b.most
+      b.n=at
+      b.room(24)
+     if i>0
+      mem.put1(b.p+uint(at),0,44)
+      at+=1
+     x=mem.get(all+uint(i)*8,0)
+     k=x>=0 and x<10?1:digits_of(x)
+     put_digits(b.p+uint(at),x,k)
+     at+=k
+    b.n=at
+   else
+    each i in 0..mem.get(p,8)
+     if i>0:b.add_byte(44)
+     b.add_value(small?mem.get1(all+uint(i),0):mem.get(all+uint(i)*8,0),e)
    b.add_byte(93)
   IS_THING
    at=skip_name(d+1)
@@ -371,9 +418,17 @@ to add_fields(mut b:Buffer,names:uint,n:int,values_:uint)
  b.add_byte(123)
  at=names
  each i in 0..n
-  if i>0:b.add_byte(44)
-  b.add_quoted(at+4,mem.get4(at,0))
-  b.add_byte(58)
+  # `,"name":`; a name of the program has nothing to hide.
+  k=mem.get4(at,0)
+  b.room(k+4)
+  o=b.p+uint(b.n)
+  if i>0
+   mem.put1(o,0,44)
+   o+=1
+  mem.put1(o,0,34)
+  copy_bytes(o+1,at+4,k)
+  mem.put2(o+uint(k),1,0x3a22)
+  b.n+=k+3+int(i>0)
   at=skip_name(at)
   b.add_value(mem.get(values_+uint(i)*8,0),mem.get4(at,0))
   at+=4
@@ -402,9 +457,24 @@ to add_row_text(mut b:Buffer,j:Json,i:int)
   else:b.add_quoted_text(j.row_text(i))
 
 to rt_json_write(v:int,t:int)->text
+ # The first two words are free: a long text stays where it was written.
  b=buffer()
+ b.n=16
  b.add_value(v,t)
- give b.finish
+ n=b.n-16
+ b.room(8)
+ if b.n<=SMALL*8 or shared_at(S_COUNTING)!=0
+  give mem.take(short_end(mut b,n))
+ # Whoever compares texts looks at whole words.
+ mem.put(b.p+uint(b.n),0,0)
+ mem.put(b.p,0,1)
+ mem.put(b.p,8,n)
+ give mem.take(b.p)
+
+to short_end(mut b:Buffer,n:int)->uint
+ o=part_at(b.p+16,n)
+ mem.free(b.p)
+ give o
 
 # ---- comparing with a type ----
 
@@ -664,6 +734,9 @@ to make_fields(j:Json,of:int,fields:uint,before:int,most:int)->uint
 
 # `T?`, where `t` is `T`; 0 when the text does not fit.
 to rt_json_read(s:text,t:int)->uint
+ ok=false
+ fast=quick_read(s,t,mut ok)
+ if ok:give in_box(t)?boxed_(fast):uint(fast)
  j=json_of(s)
  v:uint=0
  if j.bad!="":why(j.bad)

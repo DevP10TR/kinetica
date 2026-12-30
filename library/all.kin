@@ -28,6 +28,7 @@ use more
 use unicode
 use pattern
 use json
+use quick
 use dates
 use files
 use tables

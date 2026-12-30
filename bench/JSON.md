@@ -17,6 +17,13 @@
 - The other 13 ms compare the table with the type (`check_row`) and make the values (`make_row`);
   they were not measured apart.
 
+## Since then
+
+`library/quick.kin` reads a text that looks as wanted in one pass, without a table; all others take
+the way described above, which tells what is wrong. Reading the things takes about 6 ms instead of
+31, writing them about 5.5 instead of 12. 72,000 random texts gave the same values and the same
+errors as 0.10.0.
+
 ## What to try, not measured yet
 
 1. Rows of 16 bytes: where a value starts and ends fits in 4 bytes each for texts below 4 GB.

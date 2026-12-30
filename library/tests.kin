@@ -125,6 +125,44 @@ test "patterns"
  expect "ab12 c3".find_all("[0-9]+")==["12","3"] and "2024-05".replace_all("(\\d+)-(\\d+)","$2/$1")=="05/2024"
  expect "żółw".fits("\\w+") and not "a b".fits("\\w+")
 
+thing Row_(id:int,name:text,at:num,on:flag,note:text?,more:[[int]],by:{text:int})
+
+# One pass reads what looks as wanted; everything else takes the long way and tells what is wrong.
+test "json in one pass and the long way"
+ rows_:[Row_]=[]
+ each i in 0..300:rows_.push(Row_(id:i-150,name:"n\"{i}\\ż",at:num(i)/8.0-3.0,on:i%2==0,note:i%3==0?none:"a longer note, {i}",more:[[i],[],[i,-i]],by:{"a":i,"{i}":1}))
+ t=json.write(rows_)
+ back:[Row_]?=json.read(t)
+ expect back==rows_ and json.write(back??[])==t
+ # A long text stays where it was written, and can still grow and be compared.
+ longer=t+"!"
+ expect longer.len==t.len+1 and longer.starts_with(t) and longer!=t
+ other:Row_?=json.read("\{\"by\":\{\"k\":1,\"k\":2\},\"more\":[],\"unknown\":[1],\"id\": 5 , \"name\":\"\\u0041\"\}")
+ expect "{other}"=="Row_(id: 5, name: \"A\", at: 0.0, on: false, note: none, more: [], by: \{\"k\": 2\})"
+ bad:Row_?=json.read("\{\"id\":1,\"name\":2\}")
+ expect bad==none and error()=="JSON name: expected a text, got 2"
+ whole:[int]?=json.read("[1,2.0,9223372036854775807,-0]")
+ expect whole==[1,2,9223372036854775807,0]
+ far:[int]?=json.read("[9223372036854775808]")
+ expect far==none
+
+test "maps with many keys"
+ m:{int:int}={}
+ each i in 0..20000:m[i*4096]=i
+ each i in 0..20000:if i%3==0:m.remove(i*4096)
+ each i in 0..5000:m[-i]=i
+ n=0
+ each i in 0..20000:if m.get(i*4096)==i:n+=1
+ # 0 was removed and is there again.
+ expect n==13334 and m.len==18333 and m.get(7)==none
+ words_:{text:int}={}
+ each i in 0..5000:words_["w{i%1000}"]=(words_.get("w{i%1000}")??0)+1
+ expect words_.len==1000 and words_.values.all(it==5)
+
+test "counting in texts"
+ t="abcab".repeat(50)
+ expect t.count("ab")==100 and t.count("cabab")==49 and t.count("")==0 and t.count("x")==0 and "aaaa".count("aa")==2 and "żaż".count("ż")==2
+
 # A list takes its type from all of its values.
 test "lists that begin with nothing"
  a=[[],["1"]]
