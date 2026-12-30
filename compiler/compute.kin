@@ -103,6 +103,19 @@ to is_mut(e:TE)->flag
 to call_named(mut l:Low,n:text,v:[TE],ret:int)
  plain_=v.filter(not it.is_mut)
  have=l.compute_all(plain_)
+ # What the function takes over: its own reference, or the variable's if this is its last use.
+ takes=l.p.takes.get(n)??0
+ at=0
+ gone:[int]=[]
+ each j in 0..v.len
+  if v[j].is_mut:continue
+  if j<=62 and takes&(1<<j)!=0
+   if not have[at].own
+    if l.ends_here(v[j]):have[at].r=l.move_out(v[j])
+    else:l.retain(have[at].r,v[j].ty)
+   have[at].own=true
+   gone.push(at)
+  at+=1
  if plain_.len<v.len
   # Hold borrowed arguments while the function may change their owner.
   each i in 0..have.len
@@ -123,6 +136,7 @@ to call_named(mut l:Low,n:text,v:[TE],ret:int)
     regs.push(have[k].r)
     k+=1
  l.emit(ICall(ret,n,regs))
+ each i in gone:have[i].own=false
  l.let_all_go(have,plain_)
 
 to call_value(mut l:Low,f:TE,v:[TE],ret:int)
@@ -753,6 +767,7 @@ to for_others(outer:text,n:text,ps:[Ty],ret:Ty)->Body_
 
 # What the code generator writes itself, and functions of the runtime that need a type.
 to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
+ if n==LAST:give l.compute(args_[0])
  if n=="bg":give val(l.start_task(args_[0]),true)
  if n.starts_with("="):give l.direct(n[1..],args_,e)
  if n=="task_wait"

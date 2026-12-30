@@ -275,6 +275,12 @@ to not_refused(command:text,cases:[Case])->[text]
 
 thing Case(error_:text,code:text)
 
+test "the last use of a variable hands its value over"
+ d=scratch("last")
+ copy_file("tests/last.kin",join_path(d,"a.kin"))
+ expect both_ways(d,must_have("tests/last.out"))==""
+ gone(d)
+
 test "functions are values and errors go up"
  d=scratch("values")
  copy_file("tests/values.kin",join_path(d,"a.kin"))

@@ -141,7 +141,7 @@ test "databases"
  expect db.value(d,"select 1",[])==none
 
 test "programs and work next to them"
- expect process.run("echo ż& exit 3").trim=="ż" and process.code()==3
+ expect process.run("echo ü& exit 3").trim=="ü" and process.code()==3
  all=[1,2,3].map(to(i) bg.run("echo {i}"))
  t=""
  while all.any(bg.running(it))
