@@ -1,0 +1,15 @@
+to work(seed: int) -> int
+    xs: [int] = []
+    each i in 0..16
+        xs.push((seed + i * 13) % 97)
+    each i in 1..16
+        xs[i] = xs[i] + xs[i - 1]
+    give xs[15]
+
+start
+    t = clock()
+    total = 0
+    each i in 0..400000
+        total += work(i)
+    ms = clock() - t
+    say "{total}", "{ms:.0}"

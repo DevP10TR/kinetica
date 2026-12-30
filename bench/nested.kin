@@ -1,0 +1,19 @@
+start
+    n = 256
+    grid: [[int]] = []
+    each r in 0..n
+        row: [int] = []
+        each c in 0..n
+            row.push((r * 31 + c * 17) % 1000)
+        grid.push(row)
+    t = clock()
+    each step in 0..100
+        each r in 1..n - 1
+            each c in 1..n - 1
+                grid[r][c] = (grid[r - 1][c] + grid[r + 1][c] + grid[r][c - 1] + grid[r][c + 1]) / 4
+    total = 0
+    each r in 0..n
+        each c in 0..n
+            total += grid[r][c]
+    ms = clock() - t
+    say "{total}", "{ms:.0}"

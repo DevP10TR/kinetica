@@ -1,0 +1,28 @@
+thing Particle
+    x: num
+    y: num
+    z: num
+    vx: num
+    vy: num
+    vz: num
+    mass: num
+    life: num
+
+start
+    n = 200000
+    ps: [Particle] = []
+    each i in 0..n
+        f = num(i) * 0.001
+        ps.push(Particle(x: f, y: f * 2.0, z: f * 3.0, vx: 0.1, vy: -0.2, vz: 0.05, mass: 1.5, life: 100.0))
+    t = clock()
+    each step in 0..100
+        each i in 0..n
+            ps[i].x += ps[i].vx * 0.016
+            ps[i].y += ps[i].vy * 0.016
+            ps[i].z += ps[i].vz * 0.016
+            ps[i].life -= 0.016
+    total = 0.0
+    each i in 0..n
+        total += ps[i].x + ps[i].life
+    ms = clock() - t
+    say "{total:.2}", "{ms:.0}"

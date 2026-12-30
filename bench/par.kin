@@ -1,0 +1,26 @@
+to escape(y: int, size: int) -> int
+    sum = 0
+    each x in 0..size
+        cr = num(x) / num(size) * 3.0 - 2.0
+        ci = num(y) / num(size) * 2.0 - 1.0
+        a = 0.0
+        b = 0.0
+        n = 0
+        while n < 200 and a * a + b * b < 4.0
+            t = a * a - b * b + cr
+            b = 2.0 * a * b + ci
+            a = t
+            n += 1
+        sum += n
+    give sum
+
+start
+    rows: [int] = []
+    each y in 0..1600
+        rows.push(y)
+    t = clock()
+    all = 0
+    each s in parallel(escape, rows, 1600)
+        all += s
+    ms = clock() - t
+    say "{all}", "{ms:.0}"
