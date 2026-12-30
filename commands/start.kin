@@ -339,7 +339,14 @@ to parts_word(env_:Names,a:[text])->int
    if a.len<3:stop_with("where to? for example: kin parts seed compiler/seed.kin compiler/kin.seed")
    make_seed(env_,s,a[2])
    give 0
-  else:stop_with("a part is code, errors, icons, llvm, library, seed or texts")
+  # To try changes of LLVM code: makes a program from what `kin parts llvm` wrote.
+  "image"
+   if a.len<4:stop_with("for example: kin parts image main.kin main.ll main.exe")
+   r=ready_program(env_,s,false)
+   image=make_image(object_of(read_file(a[2])??""),kin.host("types",r.types),names_of(s).join("\t"),false,library_numbers())
+   save_image(make_exe(kin.host("bytes","library"),image,kin.host("bytes","icon"),false),a[3])
+   give 0
+  else:stop_with("a part is code, errors, icons, image, llvm, library, seed or texts")
  if a.len<3:kin.host("write",o)
  else if not write_file(a[2],o):stop_with("cannot write {error()}")
  give 0
