@@ -156,7 +156,7 @@ pub extern "C" fn window_show() -> i64 {
         sys::wait(next);
         let t = now_ms();
         with(|w| {
-            crate::screen::set_step(t - w.last);
+            crate::memory::set_frame_step(t - w.last);
             w.last = t;
         });
     }
@@ -184,7 +184,7 @@ pub extern "C" fn window_show() -> i64 {
 }
 fn scripted(w: &mut Window) {
     let q = w.script.as_mut().unwrap();
-    crate::screen::set_step(16.0);
+    crate::memory::set_frame_step(16.0);
     crate::pass_time(16.0);
     loop {
         let Some(k) = q.pop_front() else {

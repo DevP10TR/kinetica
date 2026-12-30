@@ -350,7 +350,7 @@ pub extern "C" fn scene_show() -> i64 {
     }
     let (mouse, down, clicked) = window::mouse();
     let wheel = window::window_wheel();
-    let ms = crate::screen::step().clamp(0.0, 100.0) as f32;
+    let ms = crate::memory::frame_step().clamp(0.0, 100.0) as f32;
     let sky = world(|w| {
         w.step(ms);
         if !w.placed {

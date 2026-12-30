@@ -1,0 +1,124 @@
+# `shell`: a program in the ordinary terminal, line by line. Without a terminal it is plain text.
+use base
+use console
+use files
+use grid
+use icons
+use unicode
+
+to in_terminal()->flag:give is_terminal(console_out()) and variable("KIN_SCREEN")==none
+
+# `print` without the end of the line.
+to say_part(t:text)
+ mem.flush()
+ tell_out(rt_icons_out(t))
+
+to rt_shell_color(t:text,look:text)->text
+ if not in_terminal() or variable("NO_COLOR")!=none:give t
+ give "{color_codes(look)}{t}\e[0m"
+
+to rt_shell_clear():if in_terminal():say_part("\e[2J\e[3J\e[H")
+
+# The width of a text without its colors.
+to plain_columns(t:text)->int
+ if not t.contains("\e"):give text_columns(t)
+ b=buffer()
+ i=0
+ while i<size_of(t)
+  c=byte_of(t,i)
+  if c==27
+   i+=1
+   while i<size_of(t) and not (byte_of(t,i)|32>=97 and byte_of(t,i)|32<=122):i+=1
+  else:b.add_byte(c)
+  i+=1
+ give text_columns(b.finish)
+
+to table_line(r:[text],size:[int])->text
+ o=""
+ each i in 0..r.len:o+=r[i]+" ".repeat(size[i]-plain_columns(r[i])+2)
+ give rt_str_trim_end(o)
+
+to rt_shell_table(head:[text],rows:[[text]])
+ size:[int]=[]
+ each r in rows+[head]
+  each i in 0..r.len
+   if i==size.len:size.push(0)
+   size[i]=max(size[i],plain_columns(r[i]))
+ if head.len>0
+  l=table_line(head,size)
+  say in_terminal()?"\e[90m{l}\e[0m":l
+ each r in rows:say table_line(r,size)
+
+# One line that fills up; it stays when `part` is 1.
+to rt_shell_progress(t:text,part_:num)
+ part=part_-part_==0.0?max(0.0,min(part_,1.0)):0.0
+ if in_terminal()
+  full=int(part*30.0)
+  percent="{int(floor(part*100.0))}".pad_left(3)
+  say_part("\r\e[94m{"━".repeat(full)}\e[90m{"━".repeat(30-full)}\e[0m {percent}%  {t}\e[K{part>=1.0?"\n":""}")
+ else if part>=1.0:say "100%  {t}"
+
+# The number of the chosen line, or -1.
+to rt_shell_choose(question:text,xs:[text])->int
+ if xs.len==0:give -1
+ h=console_in()
+ old=console_mode(h)
+ if not in_terminal() or old<0 or not keys_alone(true)
+  say question
+  each i in 0..xs.len:say "{i+1}  {xs[i]}"
+  n=parse_int(typed_after().trim)??0
+  give n>=1 and n<=xs.len?n-1:-1
+ codes_work()
+ say_part(question+"\r\n")
+ wide_=80
+ high=24
+ top_=0
+ console_facts(mut wide_,mut high,mut top_)
+ seen=min(xs.len,max(1,high-2))
+ at=0
+ top=0
+ half=0
+ p=mem.make(32)
+ picked=-2
+ fresh=true
+ while picked==-2
+  if fresh
+   top=max(min(top,at),at+1-seen)
+   o=""
+   each i in top..min(xs.len,top+seen)
+    x=fit(xs[i],wide_-3)
+    o+=i==at?"\r\e[1;94m~ {x}\e[0m\e[K\r\n":"\r  {x}\e[K\r\n"
+   say_part(o)
+  fresh=false
+  if ReadConsoleInputW(h,p,1,p+24)==0 or mem.get4(p,24)==0
+   picked=-1
+   continue
+  if mem.get2(p,0)!=IS_KEY:continue
+  k=key_name(p,mut half)
+  if k=="":continue
+  match k
+   "up":at=(at+xs.len-1)%xs.len
+   "down","tab":at=(at+1)%xs.len
+   "home":at=0
+   "end":at=xs.len-1
+   "enter":picked=at
+   "esc":picked=-1
+   "ctrl+c"
+    keys_alone(false)
+    exit(130)
+   else
+    n=k.len==1?parse_int(k)??0:0
+    if n>=1 and n<=xs.len:at=n-1
+  if picked==-2
+   say_part("\e[{seen}A")
+   fresh=true
+ mem.free(p)
+ keys_alone(false)
+ # Only the answer stays.
+ say_part("\e[{seen}A\e[J")
+ if picked>=0:say_part("\e[94m~ {xs[picked]}\e[0m\n")
+ give picked
+
+to typed_after()->text
+ mem.flush()
+ give mem.typed_line()

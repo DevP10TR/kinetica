@@ -44,6 +44,13 @@ pub extern "C" fn mem_shared() -> i64 {
     static ALL: [std::sync::atomic::AtomicI64; 512] = [const { std::sync::atomic::AtomicI64::new(0) }; 512];
     ALL.as_ptr() as i64
 }
+/// One of them, as `library/grid.kin` and `library/icons.kin` name them.
+pub fn shared_word(at: i64) -> i64 {
+    unsafe { &*((mem_shared() + at) as *const std::sync::atomic::AtomicI64) }.load(Relaxed)
+}
+pub fn set_shared_word(at: i64, v: i64) {
+    unsafe { &*((mem_shared() + at) as *const std::sync::atomic::AtomicI64) }.store(v, Relaxed)
+}
 pub extern "C" fn mem_thread() -> i64 {
     thread_local!(static ALL: std::cell::UnsafeCell<[i64; 128]> = const { std::cell::UnsafeCell::new([0; 128]) });
     ALL.with(|a| a.get() as i64)
@@ -110,4 +117,14 @@ pub extern "C" fn mem_drawing(w: f64) -> P {
         d.svg(&format!(" class=\"i dw\" width=\"{w}\" height=\"{}\" aria-hidden=\"true\"", w * dh / dw.max(1e-9)))
     });
     mk_str(&s.unwrap_or_default())
+}
+/// Milliseconds of the last frame, on the screen or in a window.
+pub fn frame_step() -> f64 {
+    match f64::from_bits(shared_word(344) as u64) {
+        0.0 => 16.0,
+        t => t,
+    }
+}
+pub fn set_frame_step(ms: f64) {
+    set_shared_word(344, ms.to_bits() as i64);
 }

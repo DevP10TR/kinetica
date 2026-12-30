@@ -1,0 +1,1442 @@
+# `kui` in a terminal and in a window of cells: parts drawn with letters. Everything is placed from
+# top to bottom; the page scrolls when it is longer than the screen. Panels, menus, code and
+# terminals are in `panels.kin`.
+use base
+use boxes
+use code
+use console
+use files
+use grid
+use icons
+use look
+use marks
+use unicode
+use vt
+
+const S_KUI=440
+const S_KUI_AT=448
+# Whether `kui.terminal` or `kui.window` is open
+const S_KUI_ON=456
+# What a list was told in this frame: a click on a line or enter. Rust writes it for windows.
+const S_HIT=464
+
+const PAGE=0
+const IN_ROW=1
+const CARD=2
+const SIDE=3
+# Panels, and one of them
+const SPLIT=4
+const PANE=5
+
+thing Rect(x:int=0,y:int=0,w:int=0,h:int=0)
+to holds(r:Rect,x:int,y:int)->flag:give x>=r.x and x<r.x+r.w and y>=r.y and y<r.y+r.h
+
+# A part that can have the focus
+thing Spot(id:text,r:Rect)
+# `at`: the next free line. For a row: `n` its number, `wide_` how wide its parts are (-1: they
+# share the rest), `col` how many came, `high` the highest. For a card: `n` its number.
+thing Room(kind_:int,x:int,y:int,w:int,at:int,n:int=0,wide_:[int]=[],col:int=0,high:int=0,top:int=0,px:int=0,py:int=0,least:int=0,gap:int=0,floating:flag=false)
+# Something open above everything: a menu, a search, a question. It gets all keys and clicks.
+thing Pop(name:text="",letters_:[int]=[],sel:int=0,top:int=0,ax:int=0,ay:int=0,keys:[text]=[],hit:flag=false,cx:int=0,cy:int=0,mx:int=0,my:int=0,moved:flag=false,wheel:int=0,seen:flag=false,old:flag=false)
+# What is drawn at the end of the frame, over the rest.
+const O_LIST=0
+const O_TIP=1
+const O_PALETTE=2
+const O_QUESTION=3
+const O_FITS=4
+thing Over(what:int,r:Rect,items:[text]=[],sel:int=0,hint:text="",letters_:[int]=[],at:int=0,count:text="",buttons:[text]=[],spots:[Rect]=[],field:flag=false)
+thing Split(across:flag,r:Rect,sizes:[int],at:int=0)
+# What a panel puts aside until its end
+thing Kept(id:text,r:Rect,x0:int,y0:int,x1:int,y1:int,scroll:int,hit:flag,mx:int,my:int,wheel:int,order_:int)
+thing Shell(vt:Vt,id:int,up:int=0,marked_:flag=false,fl:int=0,fx:int=0,tl:int=0,tx:int=0,told:flag=false,heard:int=0)
+thing Diffed(old:text,new:text,ext:text,lines_:[text],rows_:[int],lang:Lang)
+
+thing Kui(title:text="",looks:Looks=Looks(),shut:{text:flag}={},light:flag=false,ready:flag=false,page_:int=0,pane_:int=0,edge_:int=0,text_:int=0,weak_:int=0,accent_:int=0,focus:text="",before:[Spot]=[],order_:[Spot]=[],rows_:[[int]]=[],rows_now:[[int]]=[],tall:[flag]=[],tall_now:[flag]=[],boxes:[Room]=[],scroll:int=0,follow:flag=false,keys:[text]=[],hit:flag=false,cx:int=0,cy:int=0,mx:int=0,my:int=0,down:flag=false,wheel:int=0,cursors:{text:int}={},tops:{text:int}={},menu_id:text="",menu_at:int=0,choice:flag=false,choice_r:Rect=Rect(),choices:[text]=[],note:text="",note_at:num=0.0,started:flag=false,cards:[int]=[],cards_now:[int]=[],open_:{text:flag}={},asked:flag=false,hint:text="",asked_t:[int]=[],asked_at:int=-1,told:flag=false,told_l:text="",told_r:text="",head:int=0,foot:int=0,foot_hit:flag=false,sent:flag=false,away:flag=false,pictures:{text:int}={},floats:flag=false,float_now:flag=false,float_r:Rect=Rect(),held:flag=false,hmx:int=0,hmy:int=0,pop_on:flag=false,pop:Pop=Pop(),over:[Over]=[],last:Rect=Rect(),tip_r:Rect=Rect(),tip_at:num=0.0,split:[Split]=[],kept:[Kept]=[],splits:{text:[int]}={},pane_scroll:{text:int}={},drag:text="",drag_i:int=0,drag_in:text="",border:int=0,border_old:int=0,framed:int=0,full:flag=false,menus:[text]=[],menus_now:[text]=[],closed:int=-1,asks:flag=false,leaving:flag=false,want:text="",codes:{text:Code}={},shells:{text:Shell}={},marked:{text:[MarkLine]}={},diffs:{text:Diffed}={},own_cmd:text="")
+
+# ---- opening and closing ----
+
+to take_kui()->Kui
+ lock(S_KUI)
+ p=uint(shared_at(S_KUI_AT))
+ share(S_KUI_AT,0)
+ if p!=0
+  s:Kui=mem.take(p)
+  give s
+ give Kui()
+
+to keep_kui(s:Kui)
+ share(S_KUI_AT,int(mem.give(s)))
+ unlock(S_KUI)
+
+to drop_kui()
+ p=uint(shared_at(S_KUI_AT))
+ share(S_KUI_AT,0)
+ if p==0:give
+ s:Kui=mem.take(p)
+ end_shells(s)
+
+to end_shells(s:Kui)
+ each _,v in s.shells:end_shell(v)
+
+to end_shell(v:Shell)
+ rt_process_stop(v.id)
+ free_vt(v.vt)
+
+# Styles, and which branches of trees are closed, stay from one app to the next.
+to fresh_kui(title:text)
+ old=take_kui()
+ end_shells(old)
+ s=Kui(title:own(title))
+ s.looks=old.looks
+ s.looks.accent=-1
+ s.shut=old.shut
+ keep_kui(s)
+ share(S_KUI_ON,1)
+
+to rt_app_terminal(title:text)
+ fresh_kui(title)
+ begin_grid(title)
+
+to rt_app_window(title:text,w:num,h:num)
+ fresh_kui(title)
+ begin_window_grid(title,w,h)
+
+to rt_kui_close()
+ share(S_KUI_ON,0)
+ fresh_kui("")
+ share(S_KUI_ON,0)
+ rt_screen_restore()
+
+# Shows the frame and starts the next one; 0 after ctrl+q.
+to rt_kui_show()->int
+ s=take_kui()
+ c=take_grid()
+ if s.boxes.len>0:s.finish_frame(mut c)
+ asks=s.asks
+ s.asks=false
+ mem.window_stays(asks)
+ c.show_grid()
+ if asks
+  left=mem.window_leaves()
+  if took_key(mut c.keys,"ctrl+q") or left:s.leaving=true
+ end_=c.closed
+ stop_=false
+ if not end_
+  if not s.writes and c.keys.contains("ctrl+c"):stop_=true
+  else if c.keys.contains("ctrl+q"):end_=true
+  else:s.begin_frame(mut c)
+ keep_grid(c)
+ keep_kui(s)
+ if stop_
+  rt_screen_restore()
+  exit(130)
+ if end_:rt_kui_close()
+ give int(not end_)
+
+# In code and in a terminal the tab key writes.
+to writes(s:Kui)->flag:give s.focus.starts_with("e:") or s.focus.starts_with("v:")
+
+to took_key(mut keys:[text],k:text)->flag
+ any=false
+ i=0
+ while i<keys.len
+  if keys[i]==k
+   keys.remove(i)
+   any=true
+  else:i+=1
+ give any
+
+to took(mut s:Kui,k:text)->flag
+ if s.keys.len==0:give false
+ give took_key(mut s.keys,k)
+
+to took_enter(mut s:Kui)->flag
+ a=s.took("enter")
+ b=s.took(" ")
+ give a or b
+
+# What every part begins with: the grid of the frame, and the colors.
+to frame(mut s:Kui)->Grid
+ c=take_grid()
+ if s.boxes.len==0:s.begin_frame(mut c)
+ if not s.ready:s.colors_now()
+ give c
+
+to leave(s:Kui,c:Grid)
+ keep_grid(c)
+ keep_kui(s)
+
+to style(mut s:Kui,part:text,label:text,state:text)->Look:give s.looks.look_of(s.light,part,label,state)
+
+to colors_now(mut s:Kui)
+ own_=s.looks.accent
+ page=s.style("page","","")
+ input=s.style("input","","")
+ menu=s.style("menu","","")
+ s.accent_=own_>=0?own_:page.accent
+ s.page_=page.back
+ s.pane_=menu.back
+ s.edge_=input.border>0?input.border:0x1454a4d
+ s.text_=page.color
+ s.weak_=s.style("weak","","").color
+ s.ready=true
+
+to ink(s:Kui,x:Look)->int
+ f=x.color>=0?x.color:s.text_
+ give x.bold==1?look_bold(f,KEEP):look(f,KEEP)
+
+to some(a:int,b:int)->int:give a>=0?a:b
+
+# Columns and lines for points
+to cells(x:num,one:num)->int:give int(within(round(x/one),0.0,1000.0))
+# A size that a style may leave out
+to cells0(x:num,one:num)->int:give x>=0.0?cells(x,one):0
+
+# ---- room for parts ----
+
+to next_column(b:Room)->(int,int)
+ have=b.wide_.len
+ n=max(have,b.col+1)
+ fixed=0
+ free=n
+ last_=-1
+ each i in 0..have
+  if b.wide_[i]>=0
+   fixed+=b.wide_[i]
+   free-=1
+  else:last_=i
+ rest=max(b.w-fixed-(n-1),free)
+ one=rest/max(free,1)
+ x=b.x
+ each i in 0..b.col:x+=1+(i<have and b.wide_[i]>=0?b.wide_[i]:one)
+ w=b.col<have and b.wide_[b.col]>=0?b.wide_[b.col]:one
+ # The last free part takes what the division left.
+ if last_==b.col and free>0:w+=rest%free
+ give x,min(w,max(b.x+b.w-x,0))
+
+to came(mut s:Kui,natural:int)
+ n=s.boxes.len-1
+ s.rows_now[s.boxes[n].n].push(natural)
+ s.boxes[n].col+=1
+
+# Room for a part. `natural` is the width of parts that need no more, like buttons; -1 for the rest.
+to room_for(mut s:Kui,h:int,natural:int)->Rect
+ r=s.place_for(h,natural)
+ s.last=Rect(x:r.x,y:r.y-s.scroll,w:r.w,h:r.h)
+ give r
+
+to place_for(mut s:Kui,h:int,natural:int)->Rect
+ n=s.boxes.len-1
+ if s.boxes[n].kind_!=IN_ROW
+  w=s.boxes[n].w
+  y=s.boxes[n].at
+  s.boxes[n].at+=h
+  give Rect(x:s.boxes[n].x,y:y,w:natural>=0?min(natural,w):w,h:h)
+ x,w=next_column(s.boxes[n])
+ s.came(natural)
+ k=s.boxes[n].n
+ # Low parts stand in the middle of high ones.
+ down=h==1 and s.boxes[n].wide_.len>1 and (k>=s.tall.len or s.tall[k])?1:0
+ if h>1:s.boxes[n].least=1
+ s.boxes[n].high=max(s.boxes[n].high,h+down)
+ give Rect(x:x,y:s.boxes[n].y+down,w:natural>=0?min(natural,w):w,h:h)
+
+# Where a box starts; its height is known only at its end.
+to room_for_box(mut s:Kui,wide_:int)->Rect
+ n=s.boxes.len-1
+ if s.boxes[n].kind_!=IN_ROW:give Rect(x:s.boxes[n].x,y:s.boxes[n].at,w:s.boxes[n].w,h:0)
+ x,w=next_column(s.boxes[n])
+ s.came(wide_)
+ s.boxes[n].least=1
+ give Rect(x:x,y:s.boxes[n].y,w:w,h:0)
+
+# How wide the next part will be
+to next_wide(s:Kui)->int
+ n=s.boxes.len-1
+ if s.boxes[n].kind_!=IN_ROW:give s.boxes[n].w
+ _,w=next_column(s.boxes[n])
+ give w
+
+# Registers a part for tab; true while it has the focus.
+to add_part(mut s:Kui,id:text,r:Rect)->flag
+ if s.hit and s.menu_id=="" and holds(r,s.cx,s.cy):s.focus=id
+ wanted=s.want!="" and part_of(id,2,size_of(id))==s.want
+ if wanted:s.want=""
+ if wanted or s.focus=="":s.focus=id
+ s.order_.push(Spot(id:id,r:r))
+ give s.focus==id
+
+to hovers(s:Kui,r:Rect)->flag:give s.menu_id=="" and holds(r,s.mx,s.my)
+
+to clicked(mut s:Kui,r:Rect)->flag
+ if not s.hit or s.menu_id!="" or not holds(r,s.cx,s.cy):give false
+ s.hit=false
+ give true
+
+# ---- drawing in the page, which may be scrolled; nothing goes over the title ----
+
+to put_at(s:Kui,c:Grid,x:int,y:int,t:text,w:int,k:int)
+ row_=y-s.scroll
+ if row_>=s.head and w>0:c.put_line(x,row_,fit(t,w),k)
+
+to letter_at_place(s:Kui,c:Grid,x:int,y:int,letter:int,k:int)
+ row_=y-s.scroll
+ if row_<s.head:give
+ w=columns_of(letter)
+ if w==1:c.put_cell(x,row_,letter,k)
+ else if w==2 and x+1<c.w
+  c.put_cell(x,row_,letter,k)
+  c.put_cell(x+1,row_,0,k)
+
+# One letter again and again
+to put_rule(s:Kui,c:Grid,x:int,y:int,letter:int,n:int,k:int)
+ row_=y-s.scroll
+ if row_>=s.head:each i in 0..n:c.put_cell(x+i,row_,letter,k)
+
+to fill_at(s:Kui,c:Grid,x:int,y:int,w:int,h:int,back:int)
+ a=max(y-s.scroll,s.head)
+ c.fill_cells(x,a,w,y+h-s.scroll-a,look(s.text_,back))
+
+# The area of a part with its color, round corners or a border. A border has its label in the line.
+to draw_panel(mut s:Kui,mut c:Grid,r:Rect,x:Look,half_:flag,label:text)
+ border=x.border>0?x.border:-1
+ name=""
+ if border>=0 and label!=""
+  name=fit(" {label} ",r.w-4)
+  c.gap=text_columns(name)
+ y=r.y-s.scroll
+ c.put_panel(r.x,y,r.w,r.h,half_,max(x.round_,0.0),x.back,some(x.back2,x.back),border,s.head)
+ if name!=""
+  if y>=s.head:c.put_label(r.x+2,y,name,look(border==s.accent_?border:s.weak_,KEEP))
+ else if label!="":s.put_at(c,r.x+2,r.y,label,r.w-4,look(s.weak_,KEEP))
+
+# ---- a frame ----
+
+to begin_frame(mut s:Kui,mut c:Grid)
+ s.keys=c.keys
+ c.keys=[]
+ s.mx=c.mx
+ s.my=c.my+s.scroll
+ on_foot=s.foot>0 and c.my>=c.h-s.foot
+ s.foot_hit=c.clicked and on_foot
+ s.hit=c.clicked and c.my>=s.head and not on_foot
+ s.cx=s.mx
+ s.cy=s.my
+ if on_foot:s.my=-1000
+ # What lies under a floating box gets neither clicks nor the mouse.
+ s.floats=s.float_now
+ s.float_now=false
+ s.held=false
+ s.hmx=-1000
+ s.hmy=-1000
+ if s.floats and (s.menu_id!="" or holds(s.float_r,c.mx,c.my))
+  s.held=s.hit
+  s.hit=false
+  s.hmx=s.mx
+  s.hmy=s.my
+  s.my=-1000
+ s.down=c.down
+ s.wheel=0
+ each k in s.keys
+  if k=="wheeldown":s.wheel+=1
+  else if k=="wheelup":s.wheel-=1
+ if s.wheel!=0 or s.keys.len>0
+  s.took("wheelup")
+  s.took("wheeldown")
+ s.pop_first(c)
+ s.kept=[]
+ s.split=[]
+ s.over=[]
+ s.full=false
+ s.menus=s.menus_now
+ s.menus_now=[]
+ if s.menu_id==""
+  if s.keys.len>0
+   if not s.writes
+    if s.took("tab"):s.step_focus(1)
+    if s.took("shift+tab"):s.step_focus(-1)
+   # Where the arrows have no other use, they go to the next part.
+   k=s.focus==""?"":part_of(s.focus,0,2)
+   if not (k is "a:" or "l:" or "t:" or "s:" or "e:" or "v:" or "d:")
+    if s.took("down"):s.step_focus(1)
+    if s.took("up"):s.step_focus(-1)
+  if s.started and s.focus_place<0:s.focus=""
+ s.started=true
+ s.asked=false
+ s.told=false
+ s.cards_now=[]
+ s.colors_now()
+ c.fill_cells(0,0,c.w,c.h,look(s.text_,s.page_))
+ s.head=s.style("bar","","").hidden==1?0:1
+ top=1+s.head
+ s.boxes=[Room(kind_:PAGE,x:2,y:top,w:max(c.w-4,4),at:top,top:top)]
+ s.order_=[]
+ s.rows_now=[]
+ s.tall_now=[]
+ s.choice=false
+
+to focus_place(s:Kui)->int
+ each i in 0..s.before.len:if s.before[i].id==s.focus:give i
+ give -1
+
+to step_focus(mut s:Kui,by:int)
+ n=s.before.len
+ if n==0:give
+ at=s.focus_place
+ if at<0:at=by>0?-1:n
+ s.focus=s.before[((at+by)%n+n)%n].id
+ s.follow=true
+
+to finish_frame(mut s:Kui,mut c:Grid)
+ if not s.ready:s.colors_now()
+ while s.boxes.len>1:s.end_room(mut c)
+ end_=max(s.boxes[0].at,s.boxes[0].high)
+ s.boxes=[]
+ if s.choice
+  s.choice=false
+  r=s.choice_r
+  s.fill_at(c,r.x,r.y,r.w,r.h,s.pane_)
+  each i in 0..s.choices.len
+   x=s.style("menu","",i==s.menu_at?"chosen":"")
+   s.fill_at(c,r.x,r.y+i,r.w,1,some(x.back,s.pane_))
+   s.put_at(c,r.x+2,r.y+i,s.choices[i],r.w-3,s.ink(x))
+ if s.head==1
+  bar=s.style("bar","","")
+  a=some(bar.back,s.page_)
+  c.put_panel(0,0,c.w,1,false,0.0,a,some(bar.back2,a),-1,0)
+  t=fit(s.title,c.w-34)
+  c.put_line(bar.align==0?2:(c.w-columns(t))/2,0,t,s.ink(bar))
+  c.put_line(c.w-15,0,"ctrl+q  close",look(s.weak_,KEEP))
+ s.draw_foot(mut c)
+ if s.note!="" and c.grid_time-s.note_at<3000.0
+  t=fit(s.note,c.w-10)
+  w=text_columns(t)+4
+  m=s.style("message","","")
+  a=some(m.back,s.accent_)
+  y=c.h-4-s.foot
+  c.put_panel(c.w-w-2,y,w,3,true,max(m.round_,0.0),a,some(m.back2,a),m.border>0?m.border:-1,s.head)
+  c.put_line(c.w-w,y+1,t,s.ink(m))
+ # The page moves with the wheel, with the keys, and to the part that got the focus.
+ view=c.h-s.foot
+ most=s.full?0:max(end_+1-view,0)
+ if s.menu_id==""
+  if s.wheel<0 or s.keys.contains("pageup"):s.away=true
+  s.scroll+=s.wheel*3
+  if s.took("pagedown"):s.scroll+=view-3
+  if s.took("pageup"):s.scroll-=view-3
+ if s.follow
+  each o in s.order_
+   if o.id==s.focus
+    s.scroll=max(min(s.scroll,o.r.y-1-s.head),o.r.y+min(o.r.h,view-3)+1-view)
+    break
+ s.follow=false
+ # A talk stays at its end, until somebody goes up to read.
+ if s.asked and not s.away:s.scroll=most
+ s.scroll=max(0,min(s.scroll,most))
+ if s.scroll>=most:s.away=false
+ if most>0
+  high=view-s.head
+  size=max(high*high/(end_+1),1)
+  top=s.head+s.scroll*(high-size)/most
+  k=s.ink(s.style("scroll","",""))
+  each y in 0..size:c.put_cell(c.w-1,top+y,0x2590,k)
+ scroll=s.scroll
+ head=s.head
+ s.scroll=0
+ s.head=0
+ over=s.over
+ s.over=[]
+ each o in over:s.draw_over(mut c,o)
+ s.scroll=scroll
+ s.head=head
+ s.before=s.order_
+ s.order_=[]
+ now=s.page_<<32|s.text_
+ if s.framed!=now
+  s.framed=now
+  mem.window_frame(s.page_,s.text_)
+ if s.border!=s.border_old:mem.window_border(s.border)
+ s.border_old=s.border
+ s.border=0
+ s.rows_=s.rows_now
+ s.tall=s.tall_now
+ s.cards=s.cards_now
+ s.rows_now=[]
+ s.tall_now=[]
+ s.cards_now=[]
+
+to end_room(mut s:Kui,mut c:Grid)
+ b=s.boxes.pop()??Room(kind_:PAGE,x:0,y:0,w:0,at:0)
+ if b.kind_==SPLIT
+  s.split.remove(s.split.len-1)
+  give
+ if b.kind_==PANE
+  s.pane_end(mut c,max(b.at,b.high)+b.py)
+  give
+ end_=b.at
+ if b.kind_==IN_ROW
+  s.tall_now[b.n]=b.least>0
+  end_=b.y+b.high
+ else if b.kind_==CARD
+  high=max(max(b.at,b.high)+b.py-b.top,b.least)
+  s.cards_now[b.n]=high
+  if b.floating
+   s.float_now=true
+   s.float_r=Rect(x:b.x-b.px,y:b.top-s.scroll,w:b.w+2*b.px,h:high)
+   s.hit=false
+   s.my=-1000
+   give
+  # One free line between two of them
+  end_=b.top+high+b.gap+1
+ n=s.boxes.len-1
+ # A column on the left does not push the rest down.
+ if b.kind_==SIDE:s.boxes[n].high=max(s.boxes[n].high,end_)
+ else if s.boxes[n].kind_==IN_ROW:s.boxes[n].high=max(s.boxes[n].high,end_-s.boxes[n].y)
+ else:s.boxes[n].at=max(s.boxes[n].at,end_)
+
+# ---- colors of the app ----
+
+to rt_kui_theme(light:int)
+ s=take_kui()
+ c=s.frame
+ s.light=light!=0
+ share(S_LIGHT,light)
+ s.ready=false
+ leave(s,c)
+
+to rt_kui_style(part:text,t:text)
+ s=take_kui()
+ add_look(mut s.looks,part,read_look(t))
+ s.ready=false
+ keep_kui(s)
+
+to rt_kui_accent(name:text)
+ v=color_whole(name.trim)
+ if v<0:give
+ s=take_kui()
+ c=s.frame
+ s.looks.accent=v>>8|0x1000000
+ s.looks.cache.clear()
+ s.ready=false
+ leave(s,c)
+
+# ---- simple parts ----
+
+to aligned(x:Look,r:Rect,t:text)->int
+ if x.align<=0:give r.x
+ free=max(r.w-columns(t),0)
+ give r.x+(x.align==1?free/2:free)
+
+to rt_kui_title(t:text)
+ s=take_kui()
+ c=s.frame
+ r=s.room_for(2,-1)
+ x=s.style("title",t,"")
+ s.put_at(c,aligned(x,r,t),r.y,t,r.w,s.ink(x))
+ leave(s,c)
+
+to wrapped(t:text,w:int)->[text]
+ o:[text]=[]
+ each line_ in t.split("\n")
+  if text_columns(line_)<=w
+   o.push(line_)
+   continue
+  now=buffer()
+  used=0
+  each word in line_.split(" ")
+   k=text_columns(word)
+   if now.n>0 and used+k+1>w
+    o.push(now.finish)
+    now=buffer()
+    used=0
+   if now.n>0
+    now.add_byte(32)
+    used+=1
+   now.put_text(word)
+   used+=k
+  o.push(now.finish)
+ give o
+
+to rt_kui_text(t:text)
+ s=take_kui()
+ c=s.frame
+ v=wrapped(t,s.next_wide)
+ r=s.room_for(v.len,-1)
+ x=s.style("text",t,"")
+ k=s.ink(x)
+ each i in 0..v.len:s.put_at(c,aligned(x,r,v[i]),r.y+i,v[i],r.w,k)
+ leave(s,c)
+
+to rt_kui_space(h:num)
+ s=take_kui()
+ c=s.frame
+ n=s.boxes.len-1
+ if s.boxes[n].kind_!=IN_ROW:s.boxes[n].at+=int(within(ceil(h/20.0),0.0,200.0))
+ # In a row it pushes what follows to the right.
+ else:s.came(h>0.0?cells(h,10.0):-1)
+ leave(s,c)
+
+to rt_kui_line()
+ s=take_kui()
+ c=s.frame
+ r=s.room_for(1,-1)
+ s.put_rule(c,r.x,r.y,0x2500,r.w,s.ink(s.style("line","","")))
+ leave(s,c)
+
+to rt_kui_button(t:text)->int
+ s=take_kui()
+ c=s.frame
+ plain=s.style("button",t,"")
+ r=s.room_for(3,plain.wide_>=0.0?cells(plain.wide_,10.0):columns(t)+4)
+ f=s.add_part("b:{t}",r)
+ hit=s.clicked(r) or f and s.took_enter
+ x=plain
+ if f:x=s.style("button",t,"focus")
+ else if s.hovers(r):x=s.style("button",t,"over")
+ if x.border>0 and x.align==0
+  # `left border COLOR`: a line only on the left, as for a chosen page.
+  ex=r.x
+  ew=r.w
+  if s.kept.len>0 and s.boxes[s.boxes.len-1].kind_==PANE
+   ex=s.kept[s.kept.len-1].r.x
+   ew=s.kept[s.kept.len-1].r.w
+  s.fill_at(c,ex,r.y,ew,r.h,some(x.back,KEEP))
+  each y in 0..r.h:s.put_rule(c,ex,r.y+y,0x258e,1,look(x.border,KEEP))
+ else:s.draw_panel(mut c,r,x,x.border<=0,"")
+ s.put_at(c,r.x+max((r.w-columns(t))/2,0),r.y+1,t,r.w-1,s.ink(x))
+ leave(s,c)
+ give int(hit)
+
+to rt_kui_link(t:text)->int
+ s=take_kui()
+ c=s.frame
+ # With a color behind it, it is a small button of one line.
+ small=int(s.style("link",t,"over").back>=0)
+ r=s.room_for(1,columns(t)+2*small)
+ f=s.add_part("k:{t}",r)
+ hit=s.clicked(r) or f and s.took_enter
+ on=f or s.hovers(r)
+ x=s.style("link",t,on?"over":"")
+ k=s.ink(x)
+ if x.back>=0:s.fill_at(c,r.x,r.y,r.w,1,x.back)
+ if on and small==0:k=with_attr(k,UNDER|BOLD)
+ s.put_at(c,r.x+small,r.y,t,r.w-small,k)
+ leave(s,c)
+ give int(hit)
+
+# ---- fields ----
+
+to row_start(t:[int],at:int)->int
+ i=at
+ while i>0 and t[i-1]!=10:i-=1
+ give i
+to row_stop(t:[int],at:int)->int
+ i=at
+ while i<t.len and t[i]!=10:i+=1
+ give i
+
+# Changes `t` as the keys say. Gives the place of the cursor.
+to edit(mut s:Kui,id:text,mut t:[int],many:flag)->int
+ at=min(s.cursors.get(id)??t.len,t.len)
+ keys=s.keys
+ s.keys=[]
+ each k in keys
+  known=true
+  match k
+   "left":at=max(at-1,0)
+   "right":at=min(at+1,t.len)
+   "home":at=row_start(t,at)
+   "end":at=row_stop(t,at)
+   "backspace"
+    if at>0
+     at-=1
+     t.remove(at)
+    else:known=false
+   "delete"
+    if at<t.len:t.remove(at)
+    else:known=false
+   "ctrl+backspace","ctrl+w"
+    i=at
+    while i>0 and t[i-1]==32:i-=1
+    while i>0 and t[i-1]!=32 and t[i-1]!=10:i-=1
+    t=t[..i]+t[at..]
+    at=i
+   "ctrl+u"
+    t=t[at..]
+    at=0
+   else:known=false
+  if known:continue
+  if many and k is "up" or "down" or "enter"
+   a=row_start(t,at)
+   if k=="enter"
+    t.insert(at,10)
+    at+=1
+   else if k=="up":at=a==0?0:min(row_start(t,a-1)+at-a,a-1)
+   else
+    b=row_stop(t,at)
+    at=b==t.len?b:min(b+1+at-a,row_stop(t,b+1))
+  else if letter_count(k)==1
+   t.insert(at,letter_at(mem.at(k)+16))
+   at+=1
+  else:s.keys.push(k)
+ s.cursors[id]=at
+ give at
+
+# Letters `a` to `z` with the cursor as an inverted letter; moves to keep it in sight. -1: no cursor.
+to draw_typed(s:Kui,c:Grid,x:int,y:int,w:int,t:[int],a:int,z:int,at:int)
+ from_=a
+ if at>=0
+  sum=0
+  each i in a..min(at,z):sum+=columns_of(t[i])
+  while from_<at and sum>=w
+   sum-=columns_of(t[from_])
+   from_+=1
+ cx=x
+ each i in from_..z
+  n=columns_of(t[i])
+  if cx+n>x+w:break
+  s.letter_at_place(c,cx,y,t[i],at==i?look(s.page_,s.text_):look(s.text_,KEEP))
+  cx+=n
+ if at==z and cx<x+w:s.letter_at_place(c,cx,y,32,look(s.page_,s.text_))
+
+to rt_kui_input(label:text,old:text)->text
+ s=take_kui()
+ c=s.frame
+ r=s.room_for(3,-1)
+ id="i:{label}"
+ if s.hit and holds(r,s.cx,s.cy):s.cursors[id]=max(s.cx-r.x-2,0)
+ f=s.add_part(id,r)
+ t=letter_list(old)
+ at=f?s.edit(id,mut t,false):-1
+ s.draw_panel(mut c,r,s.style("input",label,f?"focus":""),false,label)
+ s.draw_typed(c,r.x+2,r.y+1,r.w-4,t,0,t.len,at)
+ leave(s,c)
+ give list_text(t,0,t.len)
+
+to rt_kui_area(label:text,old:text,lines_:int)->text
+ s=take_kui()
+ c=s.frame
+ high=max(1,min(lines_,200))
+ r=s.room_for(high+2,-1)
+ id="a:{label}"
+ f=s.add_part(id,r)
+ t=letter_list(old)
+ at=f?s.edit(id,mut t,true):-1
+ s.draw_panel(mut c,r,s.style("input",label,f?"focus":""),false,label)
+ row_=0
+ each i in 0..max(at,0):if t[i]==10:row_+=1
+ top=s.tops.get(id)??0
+ if f:top=max(min(top,row_),row_+1-high)
+ top=max(top,0)
+ s.tops[id]=top
+ a=0
+ n=0
+ while n<top+high
+  z=row_stop(t,a)
+  if n>=top:s.draw_typed(c,r.x+2,r.y+1+n-top,r.w-4,t,a,z,f and n==row_?at:-1)
+  if z>=t.len:break
+  a=z+1
+  n+=1
+ leave(s,c)
+ give list_text(t,0,t.len)
+
+to rt_kui_check(label:text,on_:int,round_:int)->int
+ s=take_kui()
+ c=s.frame
+ r=s.room_for(1,text_columns(label)+(round_!=0?7:6))
+ f=s.add_part("c:{label}",r)
+ on=on_!=0
+ if s.clicked(r) or f and s.took_enter:on=not on
+ live=f or s.hovers(r)
+ x=s.style("check",label,f?"focus":(live?"over":""))
+ yes=some(x.color,s.accent_)
+ no=some(x.back,s.edge_)
+ at=r.x+4
+ if round_!=0
+  s.put_at(c,r.x,r.y,on?"━━●":"●━━",3,look(on?yes:no,KEEP))
+  at=r.x+5
+ else:s.put_at(c,r.x,r.y,on?" ✓ ":"   ",3,on?look_bold(readable_on(yes),yes):look(s.text_,no))
+ s.put_at(c,at,r.y,label,r.x+r.w-at,live?look_bold(yes,KEEP):look(s.text_,KEEP))
+ leave(s,c)
+ give int(on)
+
+to finite(x:num)->flag:give x-x==0.0
+
+to rt_kui_slider(label:text,v_:num,a:num,b:num)->num
+ s=take_kui()
+ c=s.frame
+ r=s.room_for(2,-1)
+ f=s.add_part("s:{label}",r)
+ from_=0.0
+ to_=1.0
+ if finite(a) and finite(b) and a<b
+  from_=a
+  to_=b
+ v=finite(v_)?within(v_,from_,to_):from_
+ w=max(r.w-1,1)
+ if f
+  step=(to_-from_)/50.0
+  if s.took("right"):v+=step
+  if s.took("left"):v-=step
+  if s.took("home"):v=from_
+  if s.took("end"):v=to_
+  if s.down and s.my>=r.y and s.my<r.y+2 and s.mx>=r.x-1 and s.mx<=r.x+r.w:v=from_+(to_-from_)*(num(s.mx-r.x)/num(w))
+  v=within(v,from_,to_)
+ shown=to_-from_>20.0?"{v:.0}":"{v:.2}"
+ x=s.style("slider",label,f?"focus":(s.hovers(r)?"over":""))
+ yes=some(x.color,s.accent_)
+ s.put_at(c,r.x,r.y,label,r.w-8,f?look_bold(yes,KEEP):look(s.text_,KEEP))
+ s.put_at(c,r.x+r.w-size_of(shown),r.y,shown,20,look(s.weak_,KEEP))
+ at=int(round((v-from_)/(to_-from_)*num(w)))
+ s.put_rule(c,r.x,r.y+1,0x2501,r.w,look(some(x.back,s.edge_),KEEP))
+ s.put_rule(c,r.x,r.y+1,0x2501,at,look(yes,KEEP))
+ s.put_rule(c,r.x+at,r.y+1,0x25cf,1,look_bold(yes,KEEP))
+ leave(s,c)
+ give v
+
+to rt_kui_choose(label:text,items:[text],chosen:int)->int
+ s=take_kui()
+ c=s.frame
+ r=s.room_for(3,-1)
+ id="o:{label}"
+ at=items.len==0?0:max(0,min(chosen,items.len-1))
+ mine=s.menu_id==id
+ if mine
+  # While the menu is open it gets all keys and clicks.
+  list_=Rect(x:r.x+1,y:r.y+2,w:r.w-2,h:items.len)
+  n=max(items.len,1)
+  m=s.menu_at
+  if holds(list_,s.mx,s.my):m=s.my-list_.y
+  if s.took("down"):m+=1
+  if s.took("up"):m+=n-1
+  m=m%n
+  hit=s.hit
+  s.hit=false
+  if s.took_enter or hit and holds(list_,s.cx,s.cy)
+   at=m
+   s.menu_id=""
+  else
+   out=s.took("esc")
+   if s.took("tab") or out or hit:s.menu_id=""
+   else
+    s.menu_at=m
+    s.choice=true
+    s.choice_r=list_
+    s.choices=items.map(own(it))
+ f=s.add_part(id,r)
+ if not mine and s.menu_id=="" and items.len>0 and (s.clicked(r) or f and s.took_enter)
+  s.menu_id=id
+  s.menu_at=at
+ s.draw_panel(mut c,r,s.style("input",label,f?"focus":""),false,label)
+ if items.len>0:s.put_at(c,r.x+2,r.y+1,items[at],r.w-6,look(s.text_,KEEP))
+ s.put_rule(c,r.x+r.w-3,r.y+1,0x25be,1,look(s.weak_,KEEP))
+ leave(s,c)
+ give at
+
+to rt_kui_tabs(names:[text],chosen:int)->int
+ s=take_kui()
+ c=s.frame
+ # In a row with other parts it is as low as they are, without a line across.
+ k=s.boxes.len-1
+ low=s.boxes[k].kind_==IN_ROW
+ was=s.boxes[k].least
+ r=s.room_for(low?2:3,-1)
+ if low:s.boxes[k].least=was
+ f=s.add_part("n:{names.join("|")}",r)
+ n=max(names.len,1)
+ at=max(0,min(chosen,n-1))
+ if f
+  if s.took("right"):at+=1
+  if s.took("left"):at+=n-1
+  at=at%n
+ if not low:s.put_rule(c,r.x,r.y+1,0x2500,r.w,s.ink(s.style("line","","")))
+ x=r.x
+ each i in 0..names.len
+  w=text_columns(names[i])+4
+  if s.clicked(Rect(x:x,y:r.y,w:w,h:2)):at=i
+  x+=w
+ x=r.x
+ each i in 0..names.len
+  w=text_columns(names[i])+4
+  over=s.hovers(Rect(x:x,y:r.y,w:w,h:2))
+  s.put_at(c,x+2,r.y,names[i],r.x+r.w-x-2,s.ink(s.style("tabs",names[i],i==at?(f?"focus":"chosen"):(over?"over":""))))
+  if i==at:s.put_rule(c,x,r.y+1,0x2501,min(w,r.x+r.w-x),look(s.accent_,KEEP))
+  x+=w
+ leave(s,c)
+ give at
+
+# ---- lists and tables ----
+
+to lines_of(h:num)->int:give finite(h)?int(within(round(h/20.0),2.0,500.0)):10
+
+# The keys, clicks and wheel of a list whose lines are in `r`. Gives the chosen line; the first line
+# in sight is kept in `tops`.
+to move_rows(mut s:Kui,c:Grid,id:text,r:Rect,n:int,chosen:int)->int
+ f=s.focus==id
+ at=n==0?0:max(-1,min(chosen,n-1))
+ body=Rect(x:r.x+1,y:r.y,w:r.w-2,h:r.h)
+ seen_=s.tops.get(id)
+ top=seen_??0
+ old=at
+ if f and n>0 and s.keys.len>0
+  if s.took("down"):at+=1
+  if s.took("up"):at-=1
+  if s.took("pagedown"):at+=r.h
+  if s.took("pageup"):at-=r.h
+  if s.took("home"):at=0
+  else if s.took("end"):at=n-1
+  at=max(old<0?-1:0,min(at,n-1))
+  if s.took_enter:share(S_HIT,1)
+ if n>r.h and s.hovers(body)
+  top+=s.wheel*3
+  s.wheel=0
+ top=max(0,min(top,n-r.h))
+ if at!=old or seen_==none:top=max(min(top,max(at,0)),at+1-r.h)
+ if s.hit and s.menu_id=="" and holds(body,s.cx,s.cy)
+  s.hit=false
+  i=s.cy-r.y+top
+  if i<n
+   at=i
+   share(S_HIT,1)
+ # The right button chooses a line for its menu, without opening it.
+ if c.right and not s.pop_on and holds(body,s.mx,s.my) and s.my-r.y+top<n:at=s.my-r.y+top
+ s.tops[id]=top
+ give at
+
+# The color behind a line, and how its letters look.
+to row_ink(mut s:Kui,c:Grid,id:text,r:Rect,y:int,on:flag)->int
+ name=part_of(id,2,size_of(id))
+ state=on?(s.focus==id?"focus":"chosen"):(s.hovers(Rect(x:r.x+1,y:r.y+y,w:r.w-2,h:1))?"over":"")
+ x=s.style("list",name,state)
+ if state!="" and x.back>=0
+  # In a panel without a frame the color goes from edge to edge.
+  k=s.kept.len-1
+  full=k>=0 and s.kept[k].r.x==r.x and s.kept[k].r.w==r.w
+  s.fill_at(c,full?r.x:r.x+1,r.y+y,full?r.w:r.w-2,1,x.back)
+ give s.ink(x)
+
+to row_bar(mut s:Kui,c:Grid,id:text,r:Rect,n:int,top:int)
+ if n<=r.h:give
+ size=max(r.h*r.h/n,1)
+ from_=top*(r.h-size)/(n-r.h)
+ k=s.ink(s.style("scroll",part_of(id,2,size_of(id)),""))
+ each y in 0..size:s.put_rule(c,r.x+r.w-1,r.y+from_+y,0x2503,1,k)
+
+to rt_kui_list(name:text,items:[text],chosen:int,h_:num)->int
+ s=take_kui()
+ c=s.frame
+ bare=h_<=0.0 and s.boxes[s.boxes.len-1].kind_==PANE
+ edge=int(not bare)
+ h=s.lines_left(c,h_,2*edge)
+ r=bare?s.rest_room(c,0.0):s.room_for(h+2,-1)
+ id="l:{name}"
+ s.add_part(id,r)
+ if not bare:s.draw_panel(mut c,r,s.style("list",name,""),false,"")
+ in_=Rect(x:r.x,y:r.y+edge,w:r.w,h:h)
+ at=s.move_rows(c,id,in_,items.len,chosen)
+ top=s.tops[id]
+ guide=-1
+ each y in 0..min(h,items.len-top)
+  k=s.row_ink(c,id,in_,y,top+y==at)
+  # After a tab: a few letters on the right.
+  t=items[top+y]
+  a=t
+  b=""
+  if let i=t.find("\t")
+   a=t[..i]
+   b=t[i+1..]
+  lead=spaces_before(a)
+  if lead>0
+   # Fine lines show what belongs to a branch of a tree.
+   a=part_of(a,lead,size_of(a))
+   deep=a.starts_with("▸") or a.starts_with("▾")?lead/2:max(lead-2,0)/2
+   if guide<0:guide=s.ink(s.style("split","",""))
+   each j in 0..deep:s.put_rule(c,r.x+2+2*j,in_.y+y,0x2502,1,guide)
+  w=b==""?0:columns(b)
+  s.put_at(c,r.x+2+lead,in_.y+y,a,r.w-4-lead-(w>0?w+1:0),k)
+  if w>0:s.put_at(c,r.x+r.w-2-w,in_.y+y,b,w,look(s.weak_,KEEP))
+ s.row_bar(c,id,in_,items.len,top)
+ leave(s,c)
+ give at
+
+to number_like(t:text)->flag
+ n=size_of(t)
+ while n>0 and byte_of(t,n-1)==37:n-=1
+ give parse_num(part_of(t,0,n))!=none
+
+to rt_kui_table(name:text,head:[text],data:[[text]],chosen:int,h_:num)->int
+ s=take_kui()
+ c=s.frame
+ h=s.lines_left(c,h_,3)
+ r=s.room_for(h+3,-1)
+ id="l:{name}"
+ s.add_part(id,r)
+ room=r.w-4
+ w:[int]=[]
+ sum=0
+ # Numbers stand on the right.
+ right:[flag]=[]
+ each k in 0..head.len
+  most=0
+  all_=data.len>0
+  each i in 0..min(data.len,500)
+   if k>=data[i].len or data[i][k]=="":continue
+   most=max(most,text_columns(data[i][k]))
+   if all_ and not number_like(data[i][k]):all_=false
+  w.push(max(most,text_columns(head[k]))+2)
+  sum+=w[k]
+  right.push(all_)
+ # Too wide columns give way first, spare room goes to the widest one.
+ while sum>max(room,head.len*4)
+  w[last_most(w)]-=1
+  sum-=1
+ if w.len>0 and room>sum:w[first_most(w)]+=room-sum
+ s.draw_panel(mut c,r,s.style("list",name,""),false,"")
+ s.draw_cells(c,r,w,right,head,r.y+1,s.ink(s.style("head",name,"")))
+ in_=Rect(x:r.x,y:r.y+2,w:r.w,h:h)
+ at=s.move_rows(c,id,in_,data.len,chosen)
+ top=s.tops[id]
+ each y in 0..min(h,data.len-top)
+  k=s.row_ink(c,id,in_,y,top+y==at)
+  s.draw_cells(c,r,w,right,data[top+y],in_.y+y,k)
+ s.row_bar(c,id,in_,data.len,top)
+ leave(s,c)
+ give at
+
+# The place of the largest one, the last of equal ones; and the first of equal ones.
+to last_most(w:[int])->int
+ k=0
+ each i in 0..w.len:if w[i]>=w[k]:k=i
+ give k
+to first_most(w:[int])->int
+ k=0
+ each i in 0..w.len:if w[i]>w[k]:k=i
+ give k
+
+to draw_cells(s:Kui,c:Grid,r:Rect,w:[int],right:[flag],v:[text],y:int,k:int)
+ x=r.x+2
+ each i in 0..w.len
+  if i<v.len
+   t=fit(v[i],w[i]-1)
+   push=right[i]?max(w[i]-2-text_columns(t),0):0
+   s.put_at(c,x+push,y,t,r.x+r.w-2-x,k)
+  x+=w[i]
+
+# A list whose lines start with two spaces for every step inward. A click on a line that has others
+# under it closes or opens it. Works in windows of pixels as well.
+to rt_app_tree(name:text,lines_:[text],chosen:int,h:num)->int
+ n=lines_.len
+ deep:[int]=[]
+ bare:[text]=[]
+ ids:[text]=[]
+ path:[text]=[]
+ s=take_kui()
+ each i in 0..n
+  t=lines_[i].trim
+  deep.push(spaces_before(lines_[i])/2)
+  if path.len>deep[i]:path=path[..deep[i]]
+  # `+ ` before a name: a branch that is closed until somebody opens it.
+  first_=t.starts_with("+ ")
+  if first_:t=part_of(t,2,size_of(t))
+  bare.push(t)
+  if let k=t.find("\t"):t=t[..k]
+  path.push(t)
+  ids.push("{name}\t{path.join("\t")}")
+  if first_ and not s.shut.contains("+{ids[i]}")
+   s.shut["+{ids[i]}"]=true
+   s.shut[ids[i]]=true
+ # When another line is chosen, the branches around it open.
+ now=chosen>=0 and chosen<n?ids[chosen]:""
+ mark="={name}\t"
+ if not s.shut.contains(mark+now)
+  each k in s.shut.keys:if k.starts_with(mark):s.shut.remove(k)
+  s.shut[own(mark+now)]=true
+  first_=true
+  each i in 0..size_of(now)
+   if byte_of(now,i)!=9:continue
+   if not first_:s.shut.remove(part_of(now,0,i))
+   first_=false
+ seen_:[int]=[]
+ items:[text]=[]
+ skip=0x7fffffff
+ # A chosen line in a closed branch gives its place to the branch.
+ at=-1
+ each i in 0..n
+  if deep[i]>skip:continue
+  parent=i+1<n and deep[i+1]>deep[i]
+  shut=parent and s.shut.contains(ids[i])
+  skip=shut?deep[i]:0x7fffffff
+  if i<=chosen:at=items.len
+  items.push("{"  ".repeat(deep[i])}{not parent?" ":(shut?"▸":"▾")} {bare[i]}")
+  seen_.push(i)
+ keep_kui(s)
+ share(S_HIT,0)
+ new=kui.list(name,items,at,h)
+ hit=shared_at(S_HIT)!=0
+ share(S_HIT,0)
+ if new<0 or new>=seen_.len:give chosen
+ i=seen_[new]
+ if hit and i+1<n and deep[i+1]>deep[i]
+  s=take_kui()
+  if s.shut.contains(ids[i]):s.shut.remove(ids[i])
+  else:s.shut[own(ids[i])]=true
+  keep_kui(s)
+ give new==at?chosen:i
+
+to rt_kui_progress(part_:num)
+ s=take_kui()
+ c=s.frame
+ r=s.room_for(1,-1)
+ x=s.style("progress","","")
+ yes=look(some(x.color,s.accent_),KEEP)
+ n=int(round((finite(part_)?within(part_,0.0,1.0):0.0)*num(max(r.w,0))*2.0))
+ s.put_rule(c,r.x,r.y,0x2501,r.w,look(some(x.back,s.edge_),KEEP))
+ s.put_rule(c,r.x,r.y,0x2501,n/2,yes)
+ if n%2==1:s.put_rule(c,r.x+n/2,r.y,0x2578,1,yes)
+ leave(s,c)
+
+# A line of dots, two across and four down in each cell.
+to rt_kui_chart(values:[num],h_:num)
+ s=take_kui()
+ c=s.frame
+ h=lines_of(h_)
+ r=s.room_for(h,-1)
+ v:[num]=[]
+ lo=1.7e308
+ hi=-1.7e308
+ each x in values
+  if not finite(x):continue
+  v.push(x)
+  lo=min(lo,x)
+  hi=max(hi,x)
+ if v.len==0
+  leave(s,c)
+  give
+ whole=hi-lo>20.0 or abs(hi)>=1000.0
+ up=whole?"{hi:.0}":"{hi:.1}"
+ low=whole?"{lo:.0}":"{lo:.1}"
+ side=max(size_of(up),size_of(low))+1
+ w=max(r.w-side,1)
+ span=hi>lo?hi-lo:1.0
+ s.put_at(c,r.x,r.y,up,side,look(s.weak_,KEEP))
+ s.put_at(c,r.x,r.y+h-1,low,side,look(s.weak_,KEEP))
+ k=s.ink(s.style("chart","",""))
+ dots=[0;w*h]
+ last_=-1
+ each x in 0..w*2
+  p=num(x)/num(max(w*2-1,1))*num(v.len-1)
+  i=int(p)
+  a=v[i]
+  b=v[min(i+1,v.len-1)]
+  y=int(round((hi-a-(b-a)*(p-num(i)))/span*num(h*4-1)))
+  from_=last_<0?y:last_
+  each j in min(from_,y)..max(from_,y)+1
+   if j<0 or j>=4*h:continue
+   q=j%4
+   dots[j/4*w+x/2]|=q==3?(x%2==0?64:128):1<<(q+3*(x%2))
+  last_=y
+ each i in 0..w*h:if dots[i]!=0:s.put_rule(c,r.x+side+i%w,r.y+i/w,0x2800+dots[i],1,k)
+ leave(s,c)
+
+to rt_kui_message(t:text)
+ s=take_kui()
+ c=s.frame
+ s.note=own(t)
+ s.note_at=c.grid_time
+ leave(s,c)
+
+# ---- boxes ----
+
+to rt_kui_row()
+ s=take_kui()
+ c=s.frame
+ n=s.rows_now.len
+ s.rows_now.push([])
+ s.tall_now.push(false)
+ wide_=n<s.rows_.len?s.rows_[n]:[-1,-1]
+ r=s.room_for_box(-1)
+ s.boxes.push(Room(kind_:IN_ROW,x:r.x,y:r.y,w:r.w,at:r.y,n:n,wide_:wide_,top:r.y))
+ leave(s,c)
+
+to rt_kui_card()
+ s=take_kui()
+ c=s.frame
+ s.begin_card(mut c,s.style("card","",""))
+ leave(s,c)
+
+to rt_kui_box(t:text)
+ x=read_look(t)
+ s=take_kui()
+ c=s.frame
+ # The words mean the colors of the page.
+ accent=s.accent_
+ if x.accent>=0 and x.accent<ACCENT:accent=x.accent
+ if x.back==ACCENT:x.back=accent
+ if x.back2==ACCENT:x.back2=accent
+ if x.border==ACCENT:x.border=accent
+ if x.color==ACCENT:x.color=accent
+ if x.color==READABLE:x.color=readable_on(x.back>=0?x.back:accent)
+ s.begin_card(mut c,x)
+ leave(s,c)
+
+to begin_card(mut s:Kui,mut c:Grid,x:Look)
+ floating=x.floating==1
+ gx=floating?0:cells0(x.gap,10.0)
+ gy=floating?0:cells0(x.gap,20.0)
+ n=s.cards_now.len
+ s.cards_now.push(0)
+ high=n<s.cards.len?s.cards[n]:0
+ wide_=x.wide_>=0.0?cells(x.wide_,10.0):-1
+ r=Rect()
+ if floating
+  w=max(min(some(wide_,50),c.w-4),1)
+  s.hit=s.held
+  s.held=false
+  s.mx=s.hmx
+  s.my=s.hmy
+  r=Rect(x:x.align==0?2:(x.align==2?c.w-w-2:(c.w-w)/2),y:s.head+max((c.h-s.head-s.foot-high)/2,0)+s.scroll,w:w,h:0)
+ else
+  r=s.room_for_box(wide_>=0?wide_+2*gx:-1)
+  r=Rect(x:r.x+gx,y:r.y+gy,w:max(r.w-2*gx,1),h:0)
+  if wide_>=0
+   free=max(r.w-wide_,0)
+   r.w=min(wide_,r.w)
+   if x.align>0:r.x+=x.align==1?free/2:free
+ border=int(x.border>0)
+ px=max(cells0(x.pad,10.0),border*2)
+ py=max(cells0(x.pad,20.0),border)
+ if high>0
+  r.h=high
+  s.draw_panel(mut c,r,x,false,"")
+ s.boxes.push(Room(kind_:CARD,x:r.x+px,y:r.y+py,w:max(r.w-2*px,1),at:r.y+py,n:n,top:r.y,px:px,py:py,least:cells0(x.high,20.0),gap:gy,floating:floating))
+
+to rt_kui_side(w_:num)
+ s=take_kui()
+ c=s.frame
+ n=s.boxes.len-1
+ b=s.boxes[n]
+ w=min(finite(w_)?int(within(round(w_/9.0),8.0,200.0)):20,b.w/2)
+ s.boxes[n].x+=w+2
+ s.boxes[n].w-=w+2
+ s.boxes.push(Room(kind_:SIDE,x:b.x,y:b.at,w:w,at:b.at,top:b.at))
+ leave(s,c)
+
+to rt_kui_end()
+ s=take_kui()
+ c=s.frame
+ if s.boxes.len>1:s.end_room(mut c)
+ leave(s,c)
+
+# ---- talks ----
+
+# A text with marks, broken for a width; long talks do not break it again in every frame.
+to marked_lines(mut s:Kui,t:text,w_:int)->[MarkLine]
+ w=max(w_,4)
+ key_="{w}|{t}"
+ if let v=s.marked.get(key_):give v
+ v=read_marks(own(t),w)
+ if s.marked.len>400:s.marked.clear()
+ s.marked[key_]=v
+ give v
+
+to draw_marks(mut s:Kui,c:Grid,x:int,y0:int,w:int,v:[MarkLine],base:int)
+ code=s.style("code","","")
+ plus=s.style("plus","","").color
+ minus=s.style("minus","","").color
+ # Lines that nobody sees cost nothing.
+ each i in max(0,s.head+s.scroll-y0)..min(v.len,c.h+s.scroll-y0)
+  y=y0+i
+  l=v[i]
+  if l.block and code.back>=0:s.fill_at(c,x,y,w,1,code.back)
+  at=x+l.inward+int(l.block)
+  each r in l.runs
+   k=base
+   if r.f&(M_BOLD|M_HEAD)!=0:k=with_attr(k,BOLD)
+   if r.f&M_HEAD!=0:k=with_front(k,s.accent_)
+   if r.f&M_WEAK!=0:k=with_front(k,s.weak_)
+   if r.f&M_CODE!=0
+    if code.color>=0:k=with_front(k,code.color)
+    k=with_back(k,some(code.back,KEEP))
+   if r.f&M_PLUS!=0 and plus>=0:k=with_front(k,plus)
+   if r.f&M_MINUS!=0 and minus>=0:k=with_front(k,minus)
+   s.put_at(c,at,y,r.t,x+w-at,k)
+   at+=columns(r.t)
+
+to rt_kui_markdown(t:text)
+ s=take_kui()
+ c=s.frame
+ v=s.marked_lines(t,s.next_wide-1)
+ r=s.room_for(v.len+1,-1)
+ s.draw_marks(c,r.x,r.y,r.w,v,s.ink(s.style("text","","")))
+ leave(s,c)
+
+to rt_kui_bubble(who:text,t:text)
+ s=take_kui()
+ c=s.frame
+ x=s.style("bubble",who,"")
+ all_=s.next_wide
+ w=x.wide_>=0.0?min(cells(x.wide_,10.0),all_):all_
+ px=max(cells0(x.pad,10.0),2)
+ py=max(cells0(x.pad,20.0),int(x.border>0))
+ v=s.marked_lines(t,w-2*px)
+ head=who==""?0:2
+ r=s.room_for(v.len+head+2*py+1,-1)
+ r=Rect(x:r.x,y:r.y,w:r.w,h:r.h-1)
+ free=max(r.w-w,0)
+ if x.align>0:r.x+=x.align==1?free/2:free
+ r.w=w
+ s.draw_panel(mut c,r,x,false,"")
+ s.put_at(c,r.x+px,r.y+py,who,r.w-2*px,s.ink(s.style("name",who,"")))
+ s.draw_marks(c,r.x+px,r.y+py+head,r.w-2*px,v,s.ink(x))
+ leave(s,c)
+
+# One line for work that goes on or is done; a click shows the lines under it. Gives whether it is open.
+to rt_kui_steps(name:text,title:text,lines_:[text],running:int)->int
+ s=take_kui()
+ c=s.frame
+ open_=s.open_.contains(name) and lines_.len>0
+ r=s.room_for((open_?lines_.len:0)+2,-1)
+ head=Rect(x:r.x,y:r.y,w:r.w,h:1)
+ f=s.add_part("x:{name}",head)
+ over=s.hovers(head)
+ if s.clicked(head) or f and s.took_enter
+  if s.open_.contains(name):s.open_.remove(name)
+  else:s.open_[own(name)]=true
+ mark=running!=0?spin_at(c.grid_time):(lines_.len==0?"•":(open_?"▾":"▸"))
+ s.put_at(c,r.x,r.y,mark,1,look_bold(running!=0?s.accent_:s.weak_,KEEP))
+ base=s.ink(s.style("steps",name,over or f?"over":""))
+ s.draw_marks(c,r.x+2,r.y,r.w-2,[MarkLine(runs:counted_runs(title,0))],base)
+ if open_
+  plus=some(s.style("plus","","").color,s.weak_)
+  minus=some(s.style("minus","","").color,s.weak_)
+  each i in 0..lines_.len
+   t=lines_[i]
+   s.put_rule(c,r.x+2,r.y+1+i,0x2502,1,look(s.edge_,KEEP))
+   s.put_at(c,r.x+4,r.y+1+i,t.contains("\t")?t.replace("\t","    "):t,r.w-4,look(t.starts_with("+ ")?plus:(t.starts_with("- ")?minus:s.weak_),KEEP))
+ leave(s,c)
+ give int(open_)
+
+const PROMPT="a:the prompt"
+# The field at the bottom, which grows with its text. Enter sends it: `sent` tells.
+to rt_kui_prompt(hint:text,old:text)->text
+ s=take_kui()
+ c=s.frame
+ if s.foot_hit or not s.cursors.contains(PROMPT) or s.focus==""
+  s.focus=PROMPT
+  if not s.cursors.contains(PROMPT):s.cursors[PROMPT]=0x7fffffff
+ f=s.focus==PROMPT
+ s.order_.push(Spot(id:PROMPT,r:Rect(x:0,y:s.scroll+2,w:1,h:1)))
+ t=letter_list(old)
+ at=-1
+ s.sent=false
+ if f
+  s.sent=s.took("enter") and old.trim!=""
+  each i in 0..s.keys.len:if s.keys[i] is "shift+enter" or "alt+enter" or "ctrl+j":s.keys[i]="enter"
+  at=s.edit(PROMPT,mut t,true)
+  if s.sent:s.away=false
+ new=list_text(t,0,t.len)
+ s.asked=true
+ s.hint=own(hint)
+ s.asked_t=s.sent?[]:t
+ s.asked_at=at
+ leave(s,c)
+ give new
+
+to rt_kui_sent()->int
+ s=take_kui()
+ v=int(s.sent)
+ s.sent=false
+ keep_kui(s)
+ give v
+
+to rt_kui_status(left:text,right:text)
+ s=take_kui()
+ c=s.frame
+ s.told=true
+ s.told_l=own(left)
+ s.told_r=own(right)
+ leave(s,c)
+
+to draw_foot(mut s:Kui,mut c:Grid)
+ s.foot=0
+ if not s.asked and not s.told:give
+ x=s.style("status","","")
+ scroll=s.scroll
+ s.scroll=0
+ left=s.told?s.told_l:""
+ right=s.told?s.told_r:""
+ last_=int(right!="" or not s.asked)
+ if s.asked
+  at=s.asked_at
+  t=s.asked_t
+  w=c.w-4
+  room=max(w-5,4)
+  # Where the rows of letters begin, and the one with the cursor.
+  starts=[0]
+  ends:[int]=[]
+  row_=0
+  used=0
+  each i in 0..t.len+1
+   if at==i:row_=starts.len-1
+   if i==t.len:break
+   if t[i]==10
+    ends.push(i)
+    starts.push(i+1)
+    used=0
+    continue
+   if used>=room
+    ends.push(i)
+    starts.push(i)
+    used=0
+    if at==i:row_=starts.len-1
+   used+=columns_of(t[i])
+  ends.push(t.len)
+  shown=min(starts.len,max(1,min(c.h/3,10)))
+  from_=min(max(row_+1-shown,0),starts.len-shown)
+  high=shown+2+(left==""?0:2)
+  y=c.h-high-last_
+  s.foot=c.h-y+1
+  c.fill_cells(0,y-1,c.w,c.h,look(s.text_,s.page_))
+  s.draw_panel(mut c,Rect(x:2,y:y,w:w,h:high),s.style("prompt","",at>=0?"focus":""),false,"")
+  if t.len==0:s.put_at(c,4,y+1,s.hint,w-4,look(s.weak_,KEEP))
+  else
+   each i in from_..from_+shown:s.draw_typed(c,4,y+1+i-from_,w-3,t,starts[i],ends[i],at>=0 and i==row_?at:-1)
+  # The cursor stands on the first letter of the hint.
+  if t.len==0 and at>=0:s.letter_at_place(c,4,y+1,s.hint==""?32:letter_at(mem.at(s.hint)+16),look(s.page_,s.text_))
+  if left!="":s.draw_marks(c,4,y+high-2,w-4,[one_line(left)],s.ink(x))
+ else
+  s.foot=1
+  a=some(x.back,s.page_)
+  c.put_panel(0,c.h-1,c.w,1,false,0.0,a,some(x.back2,a),-1,0)
+  s.draw_marks(c,2,c.h-1,c.w-4,[one_line(left)],s.ink(x))
+ m=one_line(right)
+ w=runs_wide(m)
+ s.draw_marks(c,c.w-2-w,c.h-1,w,[m],s.ink(x))
+ s.scroll=scroll
+
+# A picture from a file. `wide_` in points; 0 is as wide as there is room, but not wider than it is.
+to rt_kui_picture(file:text,wide_:num)->int
+ p=mem.make(32)
+ ok=mem.picture(file,p)
+ px=uint(mem.get(p,0))
+ iw=mem.get(p,8)
+ ih=mem.get(p,16)
+ mem.free(p)
+ if not ok:give 0
+ s=take_kui()
+ c=s.frame
+ w=max(1,min(cells(wide_>0.0?wide_:num(iw),10.0),max(s.next_wide,1)))
+ h=max(1,min(cells(num(w)*10.0*num(ih)/num(iw),20.0),200))
+ r=s.room_for(h+1,w)
+ y=r.y-s.scroll
+ if y<c.h and y+h>s.head
+  key_="{file}|{w}|{px}"
+  id=s.pictures.get(key_)??0
+  if id==0 or not c.picture_again(id,r.x,y,w,h,s.head)
+   d=mem.canvas(w*10,h*20,1.0)
+   mem.canvas_image(d,0.0,0.0,num(w)*10.0,num(h)*20.0,px,iw,ih)
+   id=c.put_canvas(d,r.x,y,w,h,s.head,true)
+   mem.canvas_drop(d)
+   if id!=0:s.pictures[key_]=id
+ leave(s,c)
+ give 1

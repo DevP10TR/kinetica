@@ -1,5 +1,5 @@
-# How parts look: `white on blue to purple round 10 border gray pad 20`. For websites; apps still
-# have theirs in `crates/runtime/src/style.rs`.
+# How parts look: `white on blue to purple round 10 border gray pad 20`. For websites and for
+# `kui`.
 use base
 use files
 use unicode
@@ -84,6 +84,8 @@ to color_whole(w:text)->int
 to look_color(w:text)->int
  if w=="accent":give ACCENT
  if w=="readable":give READABLE
+ # `#0f172a|#e6edf3`: a color for the light theme and one for the dark theme.
+ if let k=w.find("|"):give look_color(shared_at(S_LIGHT)!=0?w[..k]:w[k+1..])
  v=w.starts_with("#")?(size_of(w)==7?hex_number(w,1):-1):color_named(w)
  give v<0?-1:v|0x1000000
 
@@ -153,3 +155,103 @@ to wrong_part(name:text)->text
 
 to readable_on(back:int)->int
  give (back>>16&255)*3+(back>>8&255)*6+(back&255)>1500?0x1101014:0x1ffffff
+
+# ---- the looks of the parts of `kui` ----
+
+# Whether an app shows its light theme now
+const S_LIGHT=432
+
+to dark_looks()->text:give "page: #e0e0e0 on #121212 accent #0178d4\nbar: hidden bold #e0e0e0 on #242f38\nweak: #8b949e\ntitle: bold\nlink: accent\nbutton: bold #e0e0e0 on #2d3640 round 10\nbutton over: on #3b4753\nbutton focus: readable on accent\ninput: border #454a4d round 10\ninput focus: border accent\nlist: on #1e1e1e round 10\nlist focus: bold readable on accent\nlist over: on #272727\nlist chosen: on #2f3a44\ncard: on #1e1e1e round 10 pad 20\nhead: bold accent\ntabs: #8b949e\ntabs over: #e0e0e0\ntabs focus: bold accent\ncheck: accent on #5a6168\nslider: accent on #454a4d\nprogress: accent on #454a4d\nchart: accent\nscroll: #454a4d\nline: #454a4d\nname: bold accent\nsteps: #8b949e\nsteps over: #e0e0e0\nplus: #4ebf71\nminus: #f06a6a\ntabs chosen: bold #e0e0e0\nbubble: on #1b2836 round 10 pad 20\nprompt: on #1e1e1e round 10\nstatus: #8b949e\ncode: #7cc7ff on #1a222b\nmenu: on #242f38\nmenu chosen: bold readable on accent\nmessage: bold readable on accent round 10\npane head: bold #8b949e\nsplit: #30363d\nsplit over: accent\ntab: #8b949e on #1a1a1a\ntab over: #e0e0e0 on #242424\ntab chosen: bold #e0e0e0 on #1e1e1e\npalette: on #1e252c border accent round 10\ntip: #e0e0e0 on #3b4753\neditor: #d4d4d4 on #1e1e1e\neditor chosen: on #262a2f\nnumber: #5a6168\nselect: on #264f78\nfound: on #6b5312\nkeyword: #c586c0\nstring: #ce9178\ncomment: #6a9955\ndigit: #b5cea8\nfunction: #dcdcaa\ntype: #4ec9b0\nshell: #d4d4d4 on #161616"
+# What differs in the light theme
+to light_looks()->text:give "page: #1f2328 on #f5f5f5 accent #0060b0\nbar: bold #1f2328 on #d8dee4\nweak: #656d76\nbutton: bold #1f2328 on #d8dee4 round 10\nbutton over: on #c5ced7\ninput: border #b6bec7 round 10\nlist: on #ffffff round 10\nlist over: on #eef1f4\nlist chosen: on #d3e3f3\ncard: on #ffffff round 10 pad 20\ntabs: #656d76\ntabs over: #1f2328\ncheck: accent on #a0a9b2\nslider: accent on #c5ced7\nprogress: accent on #c5ced7\nscroll: #b6bec7\nline: #c5ced7\nsteps: #656d76\nsteps over: #1f2328\nplus: #1a7f37\nminus: #cf222e\ntabs chosen: bold #1f2328\nbubble: on #dcebfa round 10 pad 20\nprompt: on #ffffff round 10\nstatus: #656d76\ncode: #0a4a8a on #e6ebf0\nmenu: on #ffffff\npane head: bold #656d76\nsplit: #d0d7de\ntab: #656d76 on #e6ebf0\ntab over: #1f2328 on #eef1f4\ntab chosen: bold #1f2328 on #ffffff\npalette: on #ffffff border accent round 10\ntip: #ffffff on #3b4753\neditor: #1f2328 on #ffffff\neditor chosen: on #f0f3f6\nnumber: #a0a9b2\nselect: on #add6ff\nfound: on #ffe08a\nkeyword: #af00db\nstring: #a31515\ncomment: #008000\ndigit: #098658\nfunction: #795e26\ntype: #267f99\nshell: #1f2328 on #fafafa"
+
+to add_looks(mut to_:{text:Look},t:text)
+ each l in t.split("\n")
+  if let k=l.find(": ")
+   s=to_.get(l[..k])??Look()
+   lay_over(mut s,read_look(l[k+2..]))
+   to_[l[..k]]=s
+
+to ready_looks(light:flag)->{text:Look}
+ m:{text:Look}={}
+ add_looks(mut m,dark_looks())
+ if light:add_looks(mut m,light_looks())
+ give m
+
+# What `o` says goes over what `s` says.
+to lay_over(mut s:Look,o:Look)
+ if o.back>=0
+  s.back=o.back
+  s.back2=-1
+ if o.color>=0:s.color=o.color
+ if o.back2>=0:s.back2=o.back2
+ if o.border>=0:s.border=o.border
+ if o.accent>=0:s.accent=o.accent
+ if o.into>=0:s.into=o.into
+ if o.glow>=0:s.glow=o.glow
+ if o.bold>=0:s.bold=o.bold
+ if o.hidden>=0:s.hidden=o.hidden
+ if o.floating>=0:s.floating=o.floating
+ if o.mono>=0:s.mono=o.mono
+ if o.align>=0:s.align=o.align
+ if o.round_>=0.0:s.round_=o.round_
+ if o.pad>=0.0:s.pad=o.pad
+ if o.gap>=0.0:s.gap=o.gap
+ if o.wide_>=0.0:s.wide_=o.wide_
+ if o.high>=0.0:s.high=o.high
+ if o.size>=0.0:s.size=o.size
+
+# `named_` tells which parts have looks for single names; `cache` keeps what was asked before.
+thing Looks(ready:{text:Look}={},light:int=-1,mine:{text:Look}={},named_:{text:flag}={},cache:{text:Look}={},accent:int=-1)
+
+to add_look(mut b:Looks,name:text,s:Look)
+ v=split_words(name)
+ n=v.join(" ")
+ # Set in every frame it stays one look.
+ old=b.mine.get(n)??Look()
+ new=old
+ lay_over(mut new,s)
+ if b.mine.contains(n) and new==old:give
+ b.mine[n]=new
+ if v.len>1:b.named_[v[0]]=true
+ b.cache.clear()
+
+# The look of a part: first the ready one, then what the program says of the part, then of the one
+# with this name.
+to look_of(mut b:Looks,light:flag,part:text,label:text,state:text)->Look
+ if b.light!=int(light)
+  b.light=int(light)
+  b.ready=ready_looks(light)
+  b.cache.clear()
+ key_=b.named_.contains(part)?"{part}|{state}|{label}":"{part}|{state}"
+ if let s=b.cache.get(key_):give s
+ o=Look()
+ if let s=b.ready.get(part):lay_over(mut o,s)
+ if state!=""
+  if let s=b.ready.get("{part} {state}"):lay_over(mut o,s)
+ # Names of looks have single spaces; an icon ends with one.
+ name=b.named_.contains(part)?split_words(label).join(" "):""
+ # A chosen line keeps its own look while its list has the keys.
+ first_=state=="focus"?"chosen":state
+ ways=[part,"{part} {first_}","{part} {state}"]
+ if name!="":ways=ways+["{part} {name}","{part} {name} {first_}","{part} {name} {state}"]
+ each n in ways:if let s=b.mine.get(n):lay_over(mut o,s)
+ accent=-1
+ if part=="page":accent=o.accent
+ else if let s=b.mine.get("page"):accent=s.accent
+ if accent<0 or accent>=ACCENT:accent=b.ready["page"].accent
+ o.accent=accent
+ if o.back==ACCENT:o.back=accent
+ if o.back2==ACCENT:o.back2=accent
+ if o.border==ACCENT:o.border=accent
+ if o.color==ACCENT:o.color=accent
+ if o.color==READABLE:o.color=readable_on(o.back>=0?o.back:accent)
+ # `kui.accent` takes the place of the color of the theme.
+ if b.accent>=0
+  if o.back==accent:o.back=b.accent
+  if o.back2==accent:o.back2=b.accent
+  if o.border==accent:o.border=b.accent
+  if o.color==accent:o.color=b.accent
+ if b.cache.len>3000:b.cache.clear()
+ b.cache[key_]=o
+ give o

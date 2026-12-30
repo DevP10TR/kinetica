@@ -1,0 +1,193 @@
+# Colors of code: which letters of a line are keywords, texts, comments and so on.
+use base
+use files
+use unicode
+use pattern
+
+const C_PLAIN=0
+const C_WORD=1
+const C_TEXT=2
+const C_NOTE=3
+const C_DIGIT=4
+const C_CALL=5
+const C_TYPE=6
+const C_PLUS=7
+const C_MINUS=8
+
+# `notes`: what begins a comment. `triple`: texts in three quotes over many lines. `opens`: after
+# these a line begins a block, so the next line goes inward.
+thing Lang(known:flag=false,words:{text:flag}={},types_:{text:flag}={},notes:[text]=[],from_:text="",to_:text="",quotes:text="",triple:flag=false,opens:text="")
+
+to word_set(t:text)->{text:flag}
+ m:{text:flag}={}
+ each w in t.split(" "):if w!="":m[w]=true
+ give m
+
+to new_lang(words:text,types_:text,notes:[text],from_:text,to_:text,quotes:text,triple:flag,opens:text)->Lang
+ give Lang(known:true,words:word_set(words),types_:word_set(types_),notes:notes,from_:from_,to_:to_,quotes:quotes,triple:triple,opens:opens)
+
+# `py` of `folder/a.py`; a name such as `python` stays.
+to ending_of(name:text)->text
+ a=0
+ each i in 0..size_of(name):if byte_of(name,i) is 46 or 47 or 92:a=i+1
+ give part_of(name,a,size_of(name)).lower
+
+to lang_named(n:text)->Lang
+ match n
+  "kin","kinetica":give new_lang("start to give say ask each in repeat while if else match thing kind const use and or not true false none let break continue test expect mut animate over","int uint num text flag",["#"],"","","\"",true,"")
+  "py","python","pyw":give new_lang("def class return if elif else for while in import from as with try except finally raise pass break continue and or not is None True False lambda yield global nonlocal assert del async await match case self","int str float bool list dict set tuple bytes",["#"],"","","\"'",true,":\{([")
+  "rs","rust":give new_lang("fn let mut pub struct enum impl trait for in while loop if else match return use mod crate self super const static ref move async await where as unsafe extern dyn type break continue true false","i8 i16 i32 i64 u8 u16 u32 u64 usize isize f32 f64 bool char str String Vec Option Result Box Self",["//"],"/*","*/","\"",false,"\{([")
+  "js","jsx","ts","tsx","javascript","typescript","mjs":give new_lang("function const let var return if else for while do switch case break continue new class extends super this import export from default async await try catch finally throw typeof instanceof in of null undefined true false interface type enum implements","string number boolean any void Promise Array Object",["//"],"/*","*/","\"'`",false,"\{([")
+  "c","h","cpp","hpp","cc","cs","java","go","php","swift","kt","dart":give new_lang("if else for while do switch case break continue return struct class enum union typedef static const void public private protected new delete this using namespace template typename virtual override import package func var let type interface map range go defer chan select null nullptr nil true false try catch finally throw throws extends implements final abstract function echo fun val when","int long short char float double bool boolean string String byte uint size_t auto unsigned signed",["//"],"/*","*/","\"'",false,"\{([")
+  "json":give new_lang("true false null","",["//"],"/*","*/","\"",false,"\{([")
+  "css","scss","less":give new_lang("important media import from to keyframes","",["//"],"/*","*/","\"'",false,"\{([")
+  "toml","yaml","yml","ini","cfg","conf","env":give new_lang("true false yes no on off null","",["#"],"","","\"'",false,"\{([")
+  "sh","bash","zsh":give new_lang("if then else elif fi for in do done while case esac function return export local echo cd exit set source","",["#"],"","","\"'",false,"\{([")
+  "ps1","psm1","powershell":give new_lang("if else elseif foreach for while do function return param try catch finally switch throw break continue in","",["#"],"<#","#>","\"'",false,"\{([")
+  "bat","cmd":give new_lang("echo set if else for in do goto call exit rem off on not exist setlocal endlocal pause start cd","",["::","rem ","REM "],"","","\"",false,"\{([")
+  "sql":give new_lang("select from where insert into values update set delete create table drop alter index join left right inner outer on group by order having limit as and or not null primary key unique distinct SELECT FROM WHERE INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE DROP ALTER INDEX JOIN LEFT RIGHT INNER OUTER ON GROUP BY ORDER HAVING LIMIT AS AND OR NOT NULL PRIMARY KEY UNIQUE DISTINCT","int integer text real blob varchar date INT INTEGER TEXT REAL BLOB VARCHAR DATE",["--"],"/*","*/","\"'",false,"\{([")
+  "lua":give new_lang("function local if then else elseif end for while do repeat until return break in and or not nil true false","",["--"],"","","\"'",false,"\{([")
+  "rb","ruby":give new_lang("def class module end if elsif else unless while until do return yield begin rescue ensure require include attr_accessor nil true false and or not self puts then case when","",["#"],"","","\"'",false,"\{([")
+  "html","htm","xml","svg","vue":give new_lang("","",[],"<!--","-->","\"'",false,"\{([")
+  else:give Lang()
+
+# What begins a comment.
+to note_mark(g:Lang)->text:give g.notes.len>0?g.notes[0]:"#"
+
+to word_letter(c:int)->flag:give c==95 or is_alphanumeric(c)
+
+to letters_here(p:uint,n:int,i:int,t:text)->flag
+ if size_of(t)==0 or i+size_of(t)>n:give size_of(t)==0
+ each k in 0..size_of(t):if mem.get4(p+uint(4*(i+k)),0)!=byte_of(t,k):give false
+ give true
+
+to set_kinds(o:uint,a:int,z:int,k:int):each i in a..z:mem.put1(o+uint(i),0,k)
+
+to from_letters(p:uint,a:int,z:int)->text
+ b=buffer()
+ each i in a..z:b.add_letter(mem.get4(p+uint(4*i),0))
+ give b.finish
+
+# The kind of every letter of a line, one byte for each, and at last what is still open at its end:
+# 0 nothing, 1 a comment, 2 a text of many lines. `mem.free` it.
+to line_kinds(t:text,open_:int,ext:text,g:Lang,mut count:int)->uint
+ n=0
+ p=letters(t,mut n)
+ count=n
+ o=mem.make(n+9)
+ set_kinds(o,0,n+1,0)
+ mem.put1(o+uint(n),0,color_letters(p,n,o,open_,ext,g))
+ mem.free(p)
+ give o
+
+to color_letters(p:uint,n:int,o:uint,open0:int,ext:text,g:Lang)->int
+ first_=n>0?mem.get4(p,0):0
+ if ext is "diff" or "patch"
+  set_kinds(o,0,n,first_==43?C_PLUS:(first_==45?C_MINUS:(first_==64?C_TYPE:C_PLAIN)))
+  give 0
+ if ext is "md" or "markdown":give color_marks(p,n,o,open0,first_)
+ if not g.known:give 0
+ tags=g.notes.len==0
+ open_=open0
+ i=0
+ while i<n
+  c=mem.get4(p+uint(4*i),0)
+  if open_>0
+   end=open_==1?g.to_:"\"\"\""
+   kind_=open_==1?C_NOTE:C_TEXT
+   if letters_here(p,n,i,end)
+    set_kinds(o,i,min(n,i+size_of(end)),kind_)
+    i+=max(size_of(end),1)
+    open_=0
+   else
+    mem.put1(o+uint(i),0,kind_)
+    i+=1
+   continue
+  if g.from_!="" and letters_here(p,n,i,g.from_)
+   open_=1
+   set_kinds(o,i,i+size_of(g.from_),C_NOTE)
+   i+=size_of(g.from_)
+   continue
+  if g.triple and letters_here(p,n,i,"\"\"\"")
+   open_=2
+   set_kinds(o,i,i+3,C_TEXT)
+   i+=3
+   continue
+  note_=false
+  each m in g.notes:if letters_here(p,n,i,m):note_=true
+  if note_ and (i==0 or g.notes[0]!="#" or not word_letter(mem.get4(p+uint(4*i),-4)))
+   set_kinds(o,i,n,C_NOTE)
+   break
+  if c<128 and in_letters(g.quotes,c)
+   from_=i
+   i+=1
+   while i<n and mem.get4(p+uint(4*i),0)!=c:i+=mem.get4(p+uint(4*i),0)==92?2:1
+   i=min(i+1,n)
+   k=i
+   while k<n and mem.get4(p+uint(4*k),0)==32:k+=1
+   # The name of a field in JSON.
+   set_kinds(o,from_,i,ext=="json" and k<n and mem.get4(p+uint(4*k),0)==58?C_CALL:C_TEXT)
+   continue
+  if c>=48 and c<=57
+   from_=i
+   while i<n
+    d=mem.get4(p+uint(4*i),0)
+    if not word_letter(d)
+     if d!=46 or i+1>=n:break
+     d=mem.get4(p+uint(4*i),4)
+     if d<48 or d>57:break
+    i+=1
+   set_kinds(o,from_,i,C_DIGIT)
+   continue
+  if word_letter(c)
+   from_=i
+   while i<n and (word_letter(mem.get4(p+uint(4*i),0)) or tags and mem.get4(p+uint(4*i),0)==45):i+=1
+   before=from_>0?mem.get4(p+uint(4*from_),-4):0
+   next=i<n?mem.get4(p+uint(4*i),0):0
+   k=C_PLAIN
+   if tags:k=before is 60 or 47?C_WORD:(next==61?C_TYPE:C_PLAIN)
+   else
+    w=from_letters(p,from_,i)
+    if before!=46 and g.words.contains(w):k=C_WORD
+    else if g.types_.contains(w) and (ext!="kin" or type_place(p,from_)) or lower_letter(c)!=c and some_small(p,from_,i):k=C_TYPE
+    else if next==40:k=C_CALL
+   set_kinds(o,from_,i,k)
+   continue
+  i+=1
+ give open_
+
+to in_letters(t:text,c:int)->flag
+ each i in 0..size_of(t):if byte_of(t,i)==c:give true
+ give false
+
+to some_small(p:uint,a:int,z:int)->flag
+ each i in a..z
+  c=mem.get4(p+uint(4*i),0)
+  if upper_letter(c)!=c:give true
+ give false
+
+# Whether a type can stand here in Kinetica.
+to type_place(p:uint,at:int)->flag
+ i=at-1
+ while i>=0 and mem.get4(p+uint(4*i),0)==32:i-=1
+ give i>=0 and mem.get4(p+uint(4*i),0)<128 and in_letters(":>[\{,(",mem.get4(p+uint(4*i),0))
+
+to color_marks(p:uint,n:int,o:uint,open_:int,first_:int)->int
+ block=letters_here(p,n,0,"```")
+ if block or open_==1
+  set_kinds(o,0,n,C_TEXT)
+  give block?1-min(open_,1):1
+ if first_==35:set_kinds(o,0,n,C_WORD)
+ i=0
+ while i<n
+  c=mem.get4(p+uint(4*i),0)
+  m=c==96?"`":(letters_here(p,n,i,"**")?"**":"")
+  k=n
+  if m!=""
+   k=i+size_of(m)
+   while k<n and not letters_here(p,n,k,m):k+=1
+  if k<n
+   set_kinds(o,i,k+size_of(m),c==96?C_TEXT:C_CALL)
+   i=k+size_of(m)
+  else:i+=1
+ give 0

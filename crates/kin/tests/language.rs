@@ -860,7 +860,7 @@ fn screens_are_saved_as_pictures() {
     let o = Command::new(KIN).current_dir(&d).args(["run", "a.kin"]).env("KIN_SCREEN", "10x3 wait1 save:out.png print q").output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout).replace('\r', "");
     // Half of the picture is empty, there the screen shows through.
-    assert_eq!(out, "saved out.png\n▀▀    -\n\n\ntrue\ntrue false\nrrbbbbkkbb\nbbbbbbbbbb\nbbbbbbbbbb\n(r red, b blue, k black)\n\n", "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(out, "true\ntrue false\nsaved out.png\n▀▀    -\n\n\nrrbbbbkkbb\nbbbbbbbbbb\nbbbbbbbbbb\n(r red, b blue, k black)\n\n", "{}", String::from_utf8_lossy(&o.stderr));
 }
 
 /// Styles color the parts, the line at the top can go away, and a picture keeps the color under it.

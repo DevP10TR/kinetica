@@ -1,7 +1,9 @@
 # Options of a program: `--port 80`, `--port=80`, `-p 80`, `--web`, and a `--help` that writes itself.
 use base
+use screens
 use common
 use files
+use icons
 use page
 use tables
 use web
@@ -26,6 +28,10 @@ to rt_program_ends()
  share(S_CLI,0)
  if p!=0:drop_cli(p)
  drop_common()
+ drop_kui()
+ if shared_at(S_SHAPES)>0
+  mem.flush()
+  drop_icons()
  keep_shown(no_files(take_shown()))
  lock(S_WEB)
  p=uint(shared_at(S_LIVE))

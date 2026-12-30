@@ -11,6 +11,9 @@ const U_WIDE=24
 const U_CASE=32
 const U_LOWER=40
 const U_UPPER=48
+const U_EMOJI=56
+# One byte for each letter below 0x20000: its columns.
+const U_COLUMNS=64
 
 to digit36(c:int)->int:give c<58?c-48:c-87
 
@@ -64,7 +67,7 @@ to table_of(k:int)->uint
  if p!=0:give uint(mem.get(p+uint(k),0))
  lock(S_UNICODE_LOCK)
  if shared_at(S_UNICODE)==0
-  o=mem.make(64)
+  o=mem.make(72)
   mem.put(o,U_ALPHABETIC,int(read_ranges(ALPHABETIC)))
   mem.put(o,U_NUMERIC,int(read_ranges(NUMERIC)))
   mem.put(o,U_NONE,int(read_ranges(NO_WIDTH)))
@@ -72,6 +75,8 @@ to table_of(k:int)->uint
   mem.put(o,U_CASE,int(read_ranges(HAS_CASE)))
   mem.put(o,U_LOWER,int(read_cases(TO_LOWER)))
   mem.put(o,U_UPPER,int(read_cases(TO_UPPER)))
+  mem.put(o,U_EMOJI,int(read_ranges(EMOJI)))
+  mem.put(o,U_COLUMNS,int(read_columns(uint(mem.get(o,U_NONE)),uint(mem.get(o,U_WIDE)))))
   share(S_UNICODE,int(o))
  unlock(S_UNICODE_LOCK)
  give uint(mem.get(uint(shared_at(S_UNICODE))+uint(k),0))
@@ -146,3 +151,100 @@ to upper_letter(c:int)->int
  if d!=c or c!=0xdf and c<0x149:give d
  s=several_for(TO_UPPER_MORE,c)
  give s==""?c:first_of(s)
+
+# ---- columns in a terminal ----
+
+to read_columns(none_:uint,wide_:uint)->uint
+ o=mem.make(0x20008)
+ i:uint=0
+ while i<0x20000
+  mem.put(o+i,0,0x0101010101010101)
+  i+=8
+ each k in 0..2
+  p=k==0?none_:wide_
+  each n in 0..mem.get(p,0)
+   a=mem.get4(p+uint(n)*8,8)
+   z=mem.get4(p+uint(n)*8,12)
+   while a<=z and a<0x20000
+    mem.put1(o+uint(a),0,k*2)
+    a+=1
+ each c in 0..160:if c<32 or c>126:mem.put1(o+uint(c),0,0)
+ give o
+
+# How many columns a letter takes: 0, 1 or 2; 0 also for control codes.
+to columns_of(c:int)->int
+ if c<127:give c<32?0:1
+ if c<0x20000:give mem.get1(table_of(U_COLUMNS)+uint(c),0)
+ give in_table(U_NONE,c)?0:(in_table(U_WIDE,c)?2:1)
+
+# The columns of all letters of a text, one by one.
+to columns(t:text)->int
+ p=mem.at(t)+16
+ z=p+uint(size_of(t))
+ n=0
+ while p<z
+  c=mem.get1(p,0)
+  if c<128
+   p+=1
+   if c>31 and c<127:n+=1
+  else
+   c=letter_at(p)
+   p+=uint(letter_wide(c))
+   n+=columns_of(c)
+ give n
+
+to rt_str_columns(t:text)->int:give columns(t)
+
+# Emoji of several letters
+const E_PICTURE=1
+const E_ZWJ=2
+const E_PICTURE_ZWJ=3
+const E_EMOJI=4
+const E_COLOR=5
+const E_PLAIN=6
+
+# The columns of a text, where several letters may be one picture: a flag, a family.
+to text_columns(t:text)->int
+ n=0
+ each i in 0..size_of(t):if byte_of(t,i)>=0xe2:n+=1
+ if n==0
+  k=columns(t)
+  # A control code counts as one letter here.
+  each i in 0..size_of(t):if byte_of(t,i)<32 or byte_of(t,i)==127:k+=1
+  give k
+ p=letters(t,mut n)
+ sum=0
+ next=0
+ i=n-1
+ while i>=0
+  c=mem.get4(p+uint(i)*4,0)
+  i-=1
+  if next==E_PICTURE or next==E_PICTURE_ZWJ
+   if in_table(U_EMOJI,c)
+    if next==E_PICTURE:sum+=2
+    next=E_EMOJI
+    continue
+   next=0
+  if c==0xfe0f
+   next=next==E_ZWJ?E_PICTURE_ZWJ:E_PICTURE
+   continue
+  if c==0xfe0e
+   next=E_PLAIN
+   continue
+  if next==E_PLAIN
+   next=0
+   if c>=0x231a and in_table(U_EMOJI,c) and c!=0x3030 and c!=0x303d and c!=0x3297 and c!=0x3299
+    sum+=1
+    continue
+  if c==0x200d and (next==E_EMOJI or next==E_COLOR)
+   next=E_ZWJ
+   continue
+  k=columns_of(c)
+  if c<160 and k==0:k=1
+  color=c>=0x1f3fb and c<=0x1f3ff
+  emoji=k==2 and in_table(U_EMOJI,c)
+  if next==E_ZWJ and (emoji or color) or next==E_COLOR and in_table(U_EMOJI,c) and not color:k=0
+  sum+=k
+  next=color?E_COLOR:((emoji or k==0 and next==E_COLOR)?E_EMOJI:0)
+ mem.free(p)
+ give sum

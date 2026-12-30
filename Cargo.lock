@@ -382,7 +382,6 @@ dependencies = [
 name = "kin-runtime"
 version = "0.1.0"
 dependencies = [
- "crossterm",
  "libc",
  "unicode-width",
 ]

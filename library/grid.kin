@@ -1,0 +1,1390 @@
+# Full-screen programs of letters: `shell.grid`, and below `kui` in a terminal. The program draws
+# every frame from scratch; `show` sends only the cells that changed.
+#
+# Tests set KIN_SCREEN to a script such as `80x24 down down enter print q`: each `show` then takes
+# one step, time moves 16 ms per frame, and `print` writes the frame as plain text.
+use base
+use console
+use files
+use icons
+use process
+use tables
+use unicode
+
+const S_GRID=400
+const S_GRID_AT=408
+# 0 nothing is open, 1 a terminal, 2 a window of our own, 3 a script
+const S_GRID_KIND=416
+# Milliseconds of the last frame, on the screen or in a window; Rust writes and reads it too.
+const S_STEP=344
+# The mode that the console had before
+const S_OLD_MODE=424
+
+const IN_TERMINAL=1
+const IN_WINDOW=2
+const IN_SCRIPT=3
+
+# A look is one number: the color of the letter, the one behind it, how the letter is.
+# A color: 0 is that of the terminal, 1 to 16 have names, above that 0x1rrggbb.
+# As a color behind: the one that is there already.
+const KEEP=0x2000000
+const BOLD=1
+const DIM=2
+const UNDER=4
+const REVERSED=8
+# The letter lies on the picture of its cell.
+const ON_PICTURE=16
+
+to look(front:int,back:int)->int:give front|back<<25
+to look_bold(front:int,back:int)->int:give front|back<<25|BOLD<<51
+to front_of_look(k:int)->int:give k&0x1ffffff
+to back_of_look(k:int)->int:give k>>25&0x3ffffff
+to with_attr(k:int,a:int)->int:give k|a<<51
+to with_front(k:int,c:int)->int:give k&~0x1ffffff|c
+to with_back(k:int,c:int)->int:give k&~(0x3ffffff<<25)|c<<25
+
+# A cell has 24 bytes: the letter, how it is, its color, the color behind; the number of a picture
+# that lies there and which cell of the picture this is. The letter 0 is the right half of a wide one.
+const CELL=24
+const C_LETTER=0
+const C_ATTR=4
+const C_FRONT=8
+const C_BACK=12
+const C_PICTURE=16
+const C_PART=20
+
+# A picture: its width in cells, how many cells; then 10 x 20 dots for each cell, row by row over
+# its whole width; then the color of the terminal under each cell.
+const P_WIDE=0
+const P_CELLS=8
+const P_DOTS=16
+
+thing Rows(top:int=0,x:int=0,y:int=0,w:int=0,h:int=0,n:int=0)
+thing Ease(from_:num,to_:num,start_:num,ms:num)
+thing Seen(id:int,since:num)
+# Something drawn over a row of cells: an icon, or a picture from one of its cells on.
+thing Cover(at:int,n:int,letter:int,id:int,part:int)
+
+thing Grid(w:int,h:int,now:uint=0,shown:uint=0,keys:[text]=[],mx:int=-1,my:int=-1,clicked:flag=false,down:flag=false,right:flag=false,x0:int=0,y0:int=0,x1:int=0,y1:int=0,kind_:int=0,closed:flag=false,gap:int=0,ready:uint=0,rw:int=0,rh:int=0,tables:{text:Rows}={},eases:{text:Ease}={},covers:[Cover]=[],pictures:{int:uint}={},made:{int:int}={},letters_:{int:uint}={},places:{text:Seen}={},script:[text]=[],waits:int=0,frame:num=0.0,last:num=0.0,half:int=0,buttons:int=0)
+
+to set_step(ms:num):mem.put_num(mem.shared()+uint(S_STEP),0,ms)
+to frame_step()->num
+ t=mem.num(mem.shared()+uint(S_STEP),0)
+ give t==0.0?16.0:t
+
+# ---- opening and closing ----
+
+to take_grid()->Grid
+ lock(S_GRID)
+ p=uint(shared_at(S_GRID_AT))
+ share(S_GRID_AT,0)
+ if p!=0
+  c:Grid=mem.take(p)
+  give c
+ give open_grid("")
+
+to keep_grid(c:Grid)
+ share(S_GRID_AT,int(mem.give(c)))
+ unlock(S_GRID)
+
+to new_cells(w:int,h:int,letter:int)->uint
+ p=mem.make(w*h*CELL+8)
+ each i in 0..w*h
+  q=p+uint(i*CELL)
+  mem.put(q,0,letter)
+  mem.put(q,8,0)
+  mem.put(q,16,0)
+ give p
+
+to blank_grid(w:int,h:int,kind_:int)->Grid
+ share(S_GRID_KIND,kind_)
+ c=Grid(w:w,h:h,kind_:kind_,now:new_cells(w,h,32),shown:new_cells(w,h,1),last:clock())
+ c.whole_clip()
+ give c
+
+to whole_clip(mut c:Grid)
+ c.x0=0
+ c.y0=0
+ c.x1=c.w
+ c.y1=c.h
+
+to open_grid(title:text)->Grid
+ w=80
+ h=24
+ if let s=variable("KIN_SCREEN")
+  v=split_words(s)
+  if v.len>0
+   size=v[0].split("x")
+   if size.len==2
+    if let a=parse_int(size[0])
+     if let b=parse_int(size[1])
+      w=a
+      h=b
+      v.remove(0)
+  c=blank_grid(w,h,IN_SCRIPT)
+  c.script=v.reversed_words
+  give c
+ mem.flush()
+ old=console_mode(console_in())
+ if old<0 or not keys_alone(true)
+  mem.tell("this program needs a terminal window")
+  unlock(S_GRID)
+  exit(1)
+ share(S_OLD_MODE,old)
+ codes_work()
+ # The mouse, the size of the window, and no marking of text with the mouse.
+ SetConsoleMode(console_in(),0x98)
+ tell_out("\e[?1049h\e[?25l\e]0;{title}\u{7}")
+ top=0
+ console_facts(mut w,mut h,mut top)
+ give blank_grid(w,h,IN_TERMINAL)
+
+to reversed_words(v:[text])->[text]
+ o=v
+ o.reverse()
+ give o
+
+to begin_grid(title:text)
+ lock(S_GRID)
+ if shared_at(S_GRID_AT)==0:share(S_GRID_AT,int(mem.give(open_grid(title))))
+ unlock(S_GRID)
+
+# Cells in a window of our own instead of a terminal.
+to begin_window_grid(title:text,w:num,h:num)
+ lock(S_GRID)
+ if shared_at(S_GRID_AT)==0
+  share(S_CELLS,1)
+  draw.open(title,w,h)
+  d=mem.canvas_main()
+  cw=cell_wide(d)
+  ch=2*cw
+  ch=cell_high(d)
+  share(S_GRID_AT,int(mem.give(blank_grid(max(10,mem.canvas_wide(d)/cw),max(4,mem.canvas_high(d)/ch),IN_WINDOW))))
+ unlock(S_GRID)
+
+# Pixels of a cell in a window
+to cell_wide(d:uint)->int:give max(1,int(round(10.0*mem.canvas_scale(d))))
+to cell_high(d:uint)->int:give max(1,int(round(20.0*mem.canvas_scale(d))))
+
+to rt_screen_is_on()->int:give int(shared_at(S_GRID_KIND)!=0)
+
+# Gives the terminal back. Safe to call at any time, also from error handling: it takes no lock.
+to rt_screen_restore()
+ kind_=shared_at(S_GRID_KIND)
+ if kind_==0:give
+ share(S_GRID_KIND,0)
+ if kind_==IN_WINDOW
+  share(S_CELLS,0)
+  draw.quit()
+ else if kind_==IN_TERMINAL
+  tell_out("\e[0m\e[?25h\e[?1049l")
+  SetConsoleMode(console_in(),uint(shared_at(S_OLD_MODE)|7))
+ p=uint(shared_at(S_GRID_AT))
+ share(S_GRID_AT,0)
+ if p!=0:drop_grid(p)
+
+to drop_grid(p:uint)
+ c:Grid=mem.take(p)
+ mem.free(c.now)
+ mem.free(c.shown)
+ mem.free(c.ready)
+ each _,q in c.pictures:mem.free(q)
+ each _,q in c.letters_:mem.free(q)
+
+# ---- colors and looks as words ----
+
+to color_word(n:text)->int
+ if n.starts_with("#")
+  v=size_of(n)==7?hex_number(n,1):-1
+  give v<0?-1:v|0x1000000
+ more_=n.starts_with("bright_")?8:0
+ match more_>0?n[7..]:n
+  "black":give 1+more_
+  "red":give 2+more_
+  "green":give 3+more_
+  "yellow":give 4+more_
+  "blue":give 5+more_
+  "magenta":give 6+more_
+  "cyan":give 7+more_
+  "white":give 8+more_
+  "gray","grey":give more_>0?-1:9
+  else:give -1
+
+# Reads a look like `bold yellow on blue`. Unknown words have no effect.
+to look_words(t:text)->int
+ k=0
+ back=false
+ each w in split_words(t)
+  match w
+   "on":back=true
+   "bold":k=with_attr(k,BOLD)
+   "dim":k=with_attr(k,DIM)
+   "underline":k=with_attr(k,UNDER)
+   "reverse":k=with_attr(k,REVERSED)
+   else
+    n=color_word(w)
+    if n>=0:k=back?with_back(k,n):with_front(k,n)
+ give k
+
+# The same words as codes for a terminal.
+to color_codes(t:text)->text
+ k=look_words(t)
+ o=""
+ a=k>>51
+ if a&BOLD!=0:o+="\e[1m"
+ if a&DIM!=0:o+="\e[2m"
+ if a&UNDER!=0:o+="\e[4m"
+ if a&REVERSED!=0:o+="\e[7m"
+ each i in 0..2
+  c=i==0?front_of_look(k):back_of_look(k)
+  if c>16:o+="\e[{38+10*i};2;{c>>16&255};{c>>8&255};{c&255}m"
+  else if c>0:o+="\e[{c+(c>8?81:29)+10*i}m"
+ give o
+
+# Shortens a text to `w` columns, ending in `…` when something was cut.
+to fit(t:text,w:int)->text
+ if size_of(t)<=w or columns(t)<=w:give t
+ if w<=0:give ""
+ p=mem.at(t)+16
+ i=0
+ n=0
+ while i<size_of(t)
+  c=letter_at(p+uint(i))
+  k=columns_of(c)
+  if n+k>w-1:break
+  n+=k
+  i+=letter_wide(c)
+ give part_of(t,0,i)+"…"
+
+# ---- cells ----
+
+to in_clip(c:Grid,x:int,y:int)->flag
+ give x>=0 and y>=0 and x<c.w and y<c.h and x>=c.x0 and y>=c.y0 and x<c.x1 and y<c.y1
+
+to cell_at(c:Grid,x:int,y:int)->uint:give c.now+uint((y*c.w+x)*CELL)
+
+to put_cell(c:Grid,x:int,y:int,letter:int,k:int)
+ if not c.in_clip(x,y):give
+ p=c.cell_at(x,y)
+ # Overwriting half of a wide letter blanks the other half.
+ if letter!=0 and x>0 and mem.get4(p,C_LETTER)==0:mem.put4(p,C_LETTER-CELL,32)
+ if x+1<c.w and mem.get4(p,CELL)==0:mem.put4(p,CELL,32)
+ back=back_of_look(k)
+ if back==KEEP:back=mem.get4(p,C_BACK)
+ mem.put(p,0,letter|(k>>51)<<32)
+ mem.put(p,8,front_of_look(k)|back<<32)
+ mem.put(p,16,0)
+
+to put_line(c:Grid,x_:int,y:int,t:text,k:int)
+ if y<c.y0 or y>=c.y1:give
+ x=x_
+ p=mem.at(t)+16
+ z=p+uint(size_of(t))
+ while p<z and x<c.w
+  n=letter_at(p)
+  p+=uint(letter_wide(n))
+  w=columns_of(n)
+  if w==1:c.put_cell(x,y,n,k)
+  else if w==2 and x+1<c.w
+   c.put_cell(x,y,n,k)
+   c.put_cell(x+1,y,0,k)
+  x+=w
+
+to fill_cells(c:Grid,x:int,y:int,w:int,h:int,k:int)
+ each j in max(y,0)..min(y+h,c.h)
+  each i in max(x,0)..min(x+w,c.w):c.put_cell(i,j,32,k)
+
+to grid_time(c:Grid)->num:give c.kind_==IN_SCRIPT?c.frame*16.0:clock()
+
+# ---- pictures ----
+
+to picture_cells(c:Grid,id:int)->uint:give c.pictures.get(id)??uint(0)
+
+to dots_at(p:uint)->uint:give p+P_DOTS
+to under_at(p:uint,part:int)->int:give mem.get4(p+P_DOTS+uint(800*mem.get(p,P_CELLS)+4*part),0)
+
+to new_picture(w:int,cells_:int)->uint
+ p=mem.make(P_DOTS+804*cells_+8)
+ mem.put(p,P_WIDE,w)
+ mem.put(p,P_CELLS,cells_)
+ give p
+
+# The dots of a picture for `n` cells from one of its cells on; `mem.free` them.
+to dots_of(p:uint,part:int,n:int)->uint
+ w=mem.get(p,P_WIDE)
+ from_=p+P_DOTS+uint(4*(part/w*20*w*10+part%w*10))
+ o=mem.make(800*n+8)
+ each y in 0..20:copy_bytes(o+uint(40*n*y),from_+uint(40*w*y),40*n)
+ give o
+
+to mix_hash(h:int,v:int)->int
+ k=(h^v)*16777619&0xffffffff
+ give (k<<5|k>>27)&0xffffffff
+
+# Icons and rows of pictures among the cells of the frame
+to find_covers(c:Grid)->[Cover]
+ o:[Cover]=[]
+ icons_=shared_at(S_SHAPES)>0
+ n=c.w*c.h
+ i=0
+ while i<n
+  p=c.now+uint(i*CELL)
+  k=1
+  id=mem.get4(p,C_PICTURE)
+  left=c.w-i%c.w
+  if id!=0
+   part=mem.get4(p,C_PART)
+   while k<left and mem.get(p+uint(k*CELL),16)==id|(part+k)<<32:k+=1
+   o.push(Cover(at:i,n:k,letter:0,id:id,part:part))
+  else if icons_ and is_icon(mem.get4(p,C_LETTER))
+   size=icon_lines(mem.get4(p,C_LETTER))
+   if size>0
+    while k<left and k<2*size and mem.get4(p+uint(k*CELL),C_LETTER)==32 and mem.get4(p+uint(k*CELL),C_PICTURE)==0:k+=1
+    o.push(Cover(at:i,n:k,letter:mem.get4(p,C_LETTER),id:0,part:0))
+  i+=k
+ give o
+
+# The letter and the back of a cell as they are on the screen
+to seen_front(p:uint)->int
+ a=mem.get4(p,C_ATTR)
+ f=real_color(mem.get4(p,C_FRONT),FRONT_COLOR)
+ b=real_color(mem.get4(p,C_BACK),BACK_COLOR)
+ if a&REVERSED!=0:f,b=b,f
+ if a&DIM!=0:f=((f&0xff00ff)+(b&0xff00ff)>>1&0xff00ff)|((f&0xff00)+(b&0xff00)>>1&0xff00)
+ give f
+
+to seen_back(p:uint)->int
+ give mem.get4(p,C_ATTR)&REVERSED!=0?real_color(mem.get4(p,C_FRONT),FRONT_COLOR):real_color(mem.get4(p,C_BACK),BACK_COLOR)
+
+# Fills pixels of a picture.
+to fill_dots(px:uint,w:int,x0:int,y0:int,x1:int,y1:int,v:int)
+ each y in y0..y1
+  p=px+uint(4*(y*w+x0))
+  z=px+uint(4*(y*w+x1))
+  while p+8<=z
+   mem.put(p,0,v|v<<32)
+   p+=8
+  if p<z:mem.put4(p,0,v)
+
+# Draws the lines of cells that `lines_` tells, with cells of so many pixels.
+to paint_cells(c:Grid,d:uint,cw:int,ch:int,lines_:[flag])
+ k=mem.canvas_scale(d)
+ cx=num(cw)/k
+ cy=num(ch)/k
+ size=cx/mem.canvas_letter(d)
+ up=(cy-mem.canvas_line(d,size))/2.0
+ one=1.0/k
+ dw=mem.canvas_wide(d)
+ dh=mem.canvas_high(d)
+ px=mem.canvas_dots(d)
+ letter_on=false
+ each y in 0..c.h
+  if not lines_[y]:continue
+  each x in 0..c.w
+   p=c.cell_at(x,y)
+   q=c.picture_cells(mem.get4(p,C_PICTURE))
+   back=q!=0?real_color(under_at(q,mem.get4(p,C_PART)),BACK_COLOR):seen_back(p)
+   if mem.get4(p,C_ATTR)&ON_PICTURE!=0:letter_on=true
+   # The cells at the edges take the pixels that are left.
+   fill_dots(px,dw,min(x*cw,dw),min(y*ch,dh),x==c.w-1?dw:min((x+1)*cw,dw),y==c.h-1?dh:min((y+1)*ch,dh),0xff000000|back)
+ last_=-1
+ color=""
+ style=""
+ each y in 0..c.h
+  if not lines_[y]:continue
+  each x in 0..c.w
+   p=c.cell_at(x,y)
+   if mem.get(p,0)==32:continue
+   letter=mem.get4(p,C_LETTER)
+   a=mem.get4(p,C_ATTR)
+   f=seen_front(p)|(a&BOLD)<<24
+   if f!=last_
+    last_=f
+    color=hex_color(f&0xffffff)
+    style=(a&BOLD!=0?"bold mono ":"mono ")+color
+   if mem.get4(p,C_PICTURE)==0 and letter!=32 and letter!=0 and icon_lines(letter)==0
+    mem.canvas_text(d,num(x)*cx,num(y)*cy+up,chr(letter),size,style)
+   if a&UNDER!=0:mem.canvas_rect(d,num(x)*cx,num(y)*cy+cy-2.0*one,cx,one,color)
+ each o in c.find_covers
+  y=o.at/c.w
+  if not lines_[y]:continue
+  x0=num(o.at%c.w)*cx
+  y0=num(y)*cy
+  # As it is, or as big as the cells.
+  same=cw==10 and ch==20 and k==1.0
+  if o.letter!=0
+   v=rt_icon_shape(o.letter).split(";")
+   line_=parse_int(v[1])??0
+   side=20*(parse_int(v[2])??1)
+   e=mem.canvas(side,side,1.0)
+   mem.canvas_icon(e,0.0,0.0,num(side),hex_color(seen_front(c.now+uint(o.at*CELL))),v[0])
+   w=min(side,10*o.n)
+   px2=mem.make(80*w+8)
+   each j in 0..20:copy_bytes(px2+uint(4*w*j),mem.canvas_dots(e)+uint(4*side*(line_*20+j)),4*w)
+   mem.canvas_image(d,x0,y0,same?0.0:cx*num(w)/10.0,same?0.0:cy,px2,w,20)
+   mem.canvas_drop(e)
+   mem.free(px2)
+  else
+   px3=dots_of(c.pictures[o.id],o.part,o.n)
+   mem.canvas_image(d,x0,y0,same?0.0:num(o.n)*cx,same?0.0:cy,px3,10*o.n,20)
+   mem.free(px3)
+ if not letter_on:give
+ each y in 0..c.h
+  if not lines_[y]:continue
+  each x in 0..c.w
+   p=c.cell_at(x,y)
+   if mem.get4(p,C_PICTURE)!=0 and mem.get4(p,C_ATTR)&ON_PICTURE!=0
+    mem.canvas_text(d,num(x)*cx,num(y)*cy+up,chr(mem.get4(p,C_LETTER)),size,"mono "+hex_color(seen_front(p)))
+
+# The screen as a picture, for a look at it without a terminal.
+to save_grid(c:Grid,file:text)->flag
+ d=mem.canvas(c.w*10,c.h*20,1.0)
+ c.paint_cells(d,10,20,[true;c.h])
+ ok=mem.canvas_save(d,file)
+ mem.canvas_drop(d)
+ give ok
+
+# One letter as 10 x 20 dots, drawn on `px` or on a color.
+to letter_dots(px:uint,back:int,letter:int,front:int,bold:flag)->uint
+ d=mem.canvas(10,20,1.0)
+ dots=mem.canvas_dots(d)
+ if px!=0:each i in 0..200:mem.put4(dots+uint(4*i),0,mem.get4(px+uint(4*i),0)|0xff000000)
+ else:mem.canvas_rect(d,0.0,0.0,10.0,20.0,hex_color(back))
+ size=10.0/mem.canvas_letter(d)
+ mem.canvas_text(d,0.0,(20.0-mem.canvas_line(d,size))/2.0,chr(letter),size,(bold?"bold mono ":"mono ")+hex_color(front))
+ o=mem.make(808)
+ copy_bytes(o,dots,800)
+ mem.canvas_drop(d)
+ give o
+
+# What a cell shows as dots, if it is more than a color: a letter or a piece of a picture. 0: only
+# a color. `mem.free` them when `mine`.
+to seen_dots(mut c:Grid,p:uint,mut mine:flag)->uint
+ mine=false
+ q=c.picture_cells(mem.get4(p,C_PICTURE))
+ if q!=0
+  part=mem.get4(p,C_PART)
+  o=dots_of(q,part,1)
+  back=real_color(under_at(q,part),BACK_COLOR)
+  each i in 0..200
+   v=mem.get4(o+uint(4*i),0)
+   mem.put4(o+uint(4*i),0,v>>24==0?back:v&0xffffff)
+  mine=true
+  give o
+ letter=mem.get4(p,C_LETTER)
+ if letter==32 or letter==0:give 0
+ a=mem.get4(p,C_ATTR)
+ f=real_color(mem.get4(p,C_FRONT),FRONT_COLOR)
+ b=real_color(mem.get4(p,C_BACK),BACK_COLOR)
+ if a&REVERSED!=0:f,b=b,f
+ key_=letter<<1|a&BOLD|((f<<24|b)*0x9e3779b97f4a7<<22)
+ q=c.letters_.get(key_)??uint(0)
+ if q==0
+  q=letter_dots(0,b,letter,f,a&BOLD!=0)
+  each i in 0..200
+   v=mem.get4(q+uint(4*i),0)
+   mem.put4(q+uint(4*i),0,v>>24==0?b:v&0xffffff)
+  if c.letters_.len>2000
+   each _,old in c.letters_:mem.free(old)
+   c.letters_.clear()
+  c.letters_[key_]=q
+ give q
+
+# A label in the line of a border: the letters lie on what is there, and the colors under them stay.
+to put_label(mut c:Grid,x:int,y:int,t:text,k:int)
+ n=0
+ p=letters(t,mut n)
+ plain=text_columns(t)==n
+ i=0
+ while i<n
+  letter=mem.get4(p+uint(4*i),0)
+  q=c.in_clip(x+i,y)?c.cell_at(x+i,y):uint(0)
+  if not plain or q==0 or mem.get4(q,C_PICTURE)==0
+   rest=buffer()
+   while i<n
+    rest.add_letter(mem.get4(p+uint(4*i),0))
+    i+=1
+   c.put_line(x+n-columns_left(p,n,rest.n),y,"",k)
+   t2=rest.finish
+   c.put_line(x+n-letter_count(t2),y,t2,k)
+   break
+  i+=1
+  if letter==32:continue
+  if how_icons()==HOW_SCRIPT
+   mem.put4(q,C_LETTER,letter)
+   mem.put4(q,C_FRONT,front_of_look(k))
+   mem.put4(q,C_ATTR,k>>51|ON_PICTURE)
+   continue
+  # A terminal has either a letter or a picture in a cell, so the letter goes into the picture.
+  mine=false
+  px=c.seen_dots(q,mut mine)
+  old=c.picture_cells(mem.get4(q,C_PICTURE))
+  if px==0 or old==0:continue
+  under=under_at(old,mem.get4(q,C_PART))
+  front=real_color(front_of_look(k),FRONT_COLOR)
+  h=0x811c9dc5^under^((front<<8|front>>24)&0xffffffff)^letter
+  each j in 0..200:h=mix_hash(h,mem.get4(px+uint(4*j),0))
+  id=h|1
+  if not c.pictures.contains(id)
+   o=letter_dots(px,0,letter,front,false)
+   new=new_picture(1,1)
+   copy_bytes(dots_at(new),o,800)
+   mem.put4(dots_at(new),800,under)
+   mem.free(o)
+   c.pictures[id]=new
+  if mine:mem.free(px)
+  mem.put(q,16,id)
+ mem.free(p)
+
+to letter_count(t:text)->int
+ n=0
+ each i in 0..size_of(t):if byte_of(t,i)&0xc0!=0x80:n+=1
+ give n
+
+to columns_left(p:uint,n:int,_x:int)->int:give p==0?0:n
+
+# ---- a colored area with round corners ----
+
+to mix_colors(a:int,b:int,t:num)->int
+ r=0x1000000
+ each j in 0..3
+  k=8*j
+  r|=int(num(a>>k&255)*(1.0-t)+num(b>>k&255)*t+0.5)<<k
+ give r
+
+# The nearest color that a picture in a terminal can have, so that its cells and pictures look alike.
+to even_color(c:int)->int
+ if c>0x1ffffff:give c
+ r=0x1000000
+ each j in 0..3
+  k=8*j
+  r|=(((c>>k&255)*100+127)/255*255+50)/100<<k
+ give r
+
+to within(x:num,a:num,b:num)->num:give x<a?a:(x>b?b:x)
+
+const NO_COLOR=-1
+
+# A color, a border or both; -1 is none. Only the shape covers what is there already. `half_` leaves
+# out the upper half of the first line and the lower of the last. A border is in the middle of the
+# outer cells, and the color ends at it. Where a terminal shows no pictures the corners are square.
+to put_panel(mut c:Grid,x:int,y:int,w:int,h:int,half_:flag,round_:num,fill_:int,fill2:int,border:int,top:int)
+ if w<=0 or h<=0 or y>=c.h or y+h<=top or fill_<0 and border<0:give
+ has=fill_>=0
+ lined=border>=0
+ a=has?even_color(fill_):0
+ b=has?even_color(fill2):0
+ # A thin border with small corners is made of letters.
+ fine=how_icons()!=HOW_TEXT and (has or round_>10.0)
+ # From the edge of the cells to the edge of the shape, in points.
+ ix=lined?4.0:0.0
+ iy=lined?9.0:(half_ and h>1?10.0:0.0)
+ wide_=num(w)*10.0
+ high_=num(h)*20.0
+ r=max(0.0,min(round_,min(wide_/2.0-ix,high_/2.0-iy)))
+ # How many cells the round part of a corner takes.
+ cw=int(ceil((r+ix)/10.0))
+ ch=int(ceil((r+iy)/20.0))
+ gap=c.gap
+ c.gap=0
+ halves=not lined and half_ and h>1
+ sharp=round_<1.0
+ each j in 0..h
+  if y+j<top or y+j<c.y0 or y+j>=c.y1:continue
+  edge=j==0 or j==h-1
+  each i in max(0,c.x0-x)..min(w,c.x1-x)
+   rim=i==0 or edge or i==w-1
+   corner=r>=1.0 and (i<cw or i>=w-cw) and (j<ch or j>=h-ch)
+   if not has and not rim and not (fine and corner):continue
+   if not c.in_clip(x+i,y+j):continue
+   q=c.cell_at(x+i,y+j)
+   bare=j==0 and i>=2 and i<2+gap
+   k=a==b or w<2?a:even_color(mix_colors(a,b,num(i)/num(w-1)))
+   old0=mem.get(q,0)
+   old8=mem.get(q,8)
+   old16=mem.get(q,16)
+   back_=mem.get4(q,C_BACK)
+   halved=halves and edge
+   maybe_=fine and (corner or lined and rim or halved)
+   mine=false
+   seen:uint=0
+   what=0
+   if maybe_
+    seen=c.seen_dots(q,mut mine)
+    if seen!=0:what=old16!=0?old16:old0*31+old8*0x100000001b3
+   dots=maybe_ and (not halved or corner or seen!=0)
+   if bare and not fine:c.put_cell(x+i,y+j,32,look(0,KEEP))
+   else if lined and rim and not bare
+    letter=0x2500
+    if i==0 and j==0:letter=sharp?0x250c:0x256d
+    else if i==w-1 and j==0:letter=sharp?0x2510:0x256e
+    else if i==0 and j==h-1:letter=sharp?0x2514:0x2570
+    else if i==w-1 and j==h-1:letter=sharp?0x2518:0x256f
+    else if not edge:letter=0x2502
+    c.put_cell(x+i,y+j,letter,look(border,KEEP))
+   else if halved:c.put_cell(x+i,y+j,j==0?0x2584:0x2580,look(k,KEEP))
+   else if has:c.put_cell(x+i,y+j,32,look(0,k))
+   if not dots
+    if mine:mem.free(seen)
+    continue
+   # The same piece of the same shape is made once.
+   key_=what*0x100000001b3+int(seen!=0)
+   each v in [i,j,w,h,k,border+1,int(has)<<2|int(bare)<<1|int(halves),back_,int(num_bits(r))]:key_=(key_^v^key_>>29)*0x100000001b3
+   id=c.made.get(key_)??0
+   if id<=0 or not c.pictures.contains(id)
+    if id>=0
+     id=c.corner_piece(i,j,wide_,high_,ix,iy,r,k,border,has,bare,back_,seen)
+     if c.made.len>20000:c.made.clear()
+     c.made[key_]=id
+   if id>0:mem.put(q,16,id)
+   else if id==-2
+    # It is all outside of the corner.
+    mem.put(q,0,old0)
+    mem.put(q,8,old8)
+    mem.put(q,16,old16)
+   if mine:mem.free(seen)
+
+# The number of the picture for one cell of a shape; -1 when the shape fills it, -2 when it is outside.
+to corner_piece(mut c:Grid,i:int,j:int,wide_:num,high_:num,ix:num,iy:num,r:num,color:int,border:int,has:flag,bare:flag,back_:int,seen:uint)->int
+ back=real_color(back_,BACK_COLOR)
+ p=new_picture(1,1)
+ px=dots_at(p)
+ any=false
+ nothing=true
+ same=seen!=0
+ h=0x811c9dc5^back_
+ each n in 0..200
+  dx=abs(num(i*10+n%10)+0.5-wide_/2.0)-(wide_/2.0-ix-r)
+  dy=abs(num(j*20+n/10)+0.5-high_/2.0)-(high_/2.0-iy-r)
+  # How far outside of the rounded shape this dot is.
+  ax=max(dx,0.0)
+  ay=max(dy,0.0)
+  far_=sqrt(ax*ax+ay*ay)+min(max(dx,dy),0.0)-r
+  part=within(0.5-far_,0.0,1.0)
+  # The line is two dots wide.
+  line_=border>=0 and not bare?part*within(far_+2.5,0.0,1.0):0.0
+  inner=has?part:0.0
+  if inner<0.98:any=true
+  v=0
+  if seen!=0 or max(line_,inner)>=0.02
+   under=seen!=0?mem.get4(seen+uint(4*n),0):back
+   m=mix_colors(under,color&0xffffff,inner)
+   v=0xff000000|mix_colors(m&0xffffff,max(border,0)&0xffffff,line_)&0xffffff
+   if seen!=0 and v&0xffffff!=under:same=false
+  if v!=0:nothing=false
+  mem.put4(px+uint(4*n),0,v)
+  h=mix_hash(h,v)
+ id=h|1
+ if not any and border<0:id=-1
+ else if nothing or same:id=-2
+ if id<0 or c.pictures.contains(id)
+  mem.free(p)
+  give id
+ mem.put4(px,800,back_)
+ c.pictures[id]=p
+ give id
+
+# A line of cells made of flat bands: how many points high, and the color; -1 leaves what is there.
+# `edge` is a fine line at the right end of the bands. `letter` stands there without pictures.
+to put_bands(mut c:Grid,x:int,y:int,w:int,highs:[int],colors:[int],edge:int,from_:int,to_:int,letter:int,front:int)
+ each i in x..x+w
+  if not c.in_clip(i,y):continue
+  q=c.cell_at(i,y)
+  back_=mem.get4(q,C_BACK)
+  c.put_cell(i,y,letter,look(front,KEEP))
+  if how_icons()==HOW_TEXT:continue
+  p=new_picture(1,1)
+  px=dots_at(p)
+  under=0xff000000|real_color(back_,BACK_COLOR)
+  at=0
+  each n in 0..highs.len
+   v=colors[n]<0?under:0xff000000|colors[n]&0xffffff
+   each _ in 0..highs[n]*10
+    if at<200:mem.put4(px+uint(4*at),0,v)
+    at+=1
+  while at<200
+   mem.put4(px+uint(4*at),0,under)
+   at+=1
+  if edge>=0 and i==x+w-1
+   each n in from_..min(to_,20):mem.put4(px+uint(4*(n*10+9)),0,0xff000000|edge&0xffffff)
+  h=0x811c9dc5^back_
+  each n in 0..200:h=mix_hash(h,mem.get4(px+uint(4*n),0))
+  id=h|1
+  if c.pictures.contains(id):mem.free(p)
+  else
+   mem.put4(px,800,back_)
+   c.pictures[id]=p
+  mem.put(q,16,id)
+
+# A picture that was made before; false if it is not known any more.
+to picture_again(c:Grid,id:int,x:int,y:int,w:int,h:int,top:int)->flag
+ p=c.picture_cells(id)
+ if p==0:give false
+ # What shines through is a part of the picture, so it is made again on another color.
+ each n in 0..w*h
+  a=x+n%w
+  b=y+n/w
+  if b>=top and c.in_clip(a,b) and mem.get4(c.cell_at(a,b),C_BACK)!=under_at(p,n):give false
+ each n in 0..w*h
+  a=x+n%w
+  b=y+n/w
+  if b>=top and c.in_clip(a,b)
+   c.put_cell(a,b,32,look(0,KEEP))
+   mem.put(c.cell_at(a,b),16,id|n<<32)
+ give true
+
+# The average color of an area of a picture as 0xAARRGGBB; the colors are without alpha.
+to sample_dots(px:uint,dw:int,dh:int,x0:num,y0:num,x1:num,y1:num)->int
+ a=min(int(x0),dw)
+ b=min(int(y0),dh)
+ z=min(int(ceil(x1)),dw)
+ e=min(int(ceil(y1)),dh)
+ r=0
+ g=0
+ l=0
+ s=0
+ n=0
+ each y in b..e
+  each x in a..z
+   v=mem.get4(px+uint(4*(y*dw+x)),0)
+   r+=v>>16&255
+   g+=v>>8&255
+   l+=v&255
+   s+=v>>24
+   n+=1
+ if s==0:give 0
+ give s/n<<24|min(255,r*255/s)<<16|min(255,g*255/s)<<8|min(255,l*255/s)
+
+# Puts a picture into cells: as it is where the terminal shows pictures, else two dots in each cell.
+# Gives the number of the picture, or 0 if only cells were drawn.
+to put_canvas(mut c:Grid,d:uint,x:int,y:int,w_:int,h_:int,top:int,still:flag)->int
+ w=max(0,min(w_,1000))
+ h=max(0,min(h_,1000))
+ if w==0 or h==0:give 0
+ px=mem.canvas_dots(d)
+ dw=mem.canvas_wide(d)
+ dh=mem.canvas_high(d)
+ id=0
+ p:uint=0
+ any=mem.make(w*h+8)
+ each n in 0..w*h:mem.put1(any+uint(n),0,0)
+ if how_icons()!=HOW_TEXT and w*h<=20000
+  p=new_picture(w,w*h)
+  o=dots_at(p)
+  unders=o+uint(800*w*h)
+  each n in 0..w*h
+   a=x+n%w
+   b=y+n/w
+   u=0
+   if a>=0 and b>=top and a<c.w and b<c.h
+    q=c.cell_at(a,b)
+    old=c.picture_cells(mem.get4(q,C_PICTURE))
+    u=old!=0?under_at(old,mem.get4(q,C_PART)):mem.get4(q,C_BACK)
+   mem.put4(unders+uint(4*n),0,u)
+  cw=num(dw)/num(10*w)
+  ch=num(dh)/num(20*h)
+  one=dw==10*w and dh==20*h
+  k=0x811c9dc5
+  each n in 0..200*w*h
+   i=n%(10*w)
+   j=n/(10*w)
+   v=0
+   if one
+    v=mem.get4(px+uint(4*n),0)
+    s=v>>24
+    if s!=0 and s!=255:v=s<<24|min(255,(v>>16&255)*255/s)<<16|min(255,(v>>8&255)*255/s)<<8|min(255,(v&255)*255/s)
+   else:v=sample_dots(px,dw,dh,num(i)*cw,num(j)*ch,num(i)*cw+cw,num(j)*ch+ch)
+   s=v>>24
+   cell_=j/20*w+i/10
+   if s<8:v=0
+   else
+    mem.put1(any+uint(cell_),0,1)
+    # Half clear dots take the color under them, for a terminal knows only full ones.
+    if s<255
+     back=real_color(mem.get4(unders+uint(4*cell_),0),BACK_COLOR)
+     m=0xff000000
+     each t in 0..3
+      e=8*t
+      m|=((v>>e&255)*s+(back>>e&255)*(255-s)+127)/255<<e
+     v=m
+   mem.put4(o+uint(4*n),0,v)
+   k=mix_hash(k,v)
+  each n in 0..w*h:k=mix_hash(k,mem.get4(unders+uint(4*n),0))
+  id=k|1
+  # A moving picture would be too much text for a terminal: it gets cells until it rests.
+  now=c.grid_time
+  place="{x} {y} {w} {h}"
+  since=-1e300
+  if let old=c.places.get(place)
+   since=old.id==id?old.since:now
+  c.places[place]=Seen(id:id,since:since)
+  if not still and c.kind_!=IN_SCRIPT and now-since<150.0 and w*h>60:id=0
+  if id==0 or c.pictures.contains(id):mem.free(p)
+  else:c.pictures[id]=p
+ cw=num(dw)/num(w)
+ ch=num(dh)/num(2*h)
+ each j in 0..h
+  each i in 0..w
+   if y+j<top or not c.in_clip(x+i,y+j):continue
+   x0=num(i)*cw
+   a=sample_dots(px,dw,dh,x0,num(2*j)*ch,x0+cw,num(2*j)*ch+ch)
+   b=sample_dots(px,dw,dh,x0,num(2*j+1)*ch,x0+cw,num(2*j+1)*ch+ch)
+   up=a>>24>=100
+   low_=b>>24>=100
+   a=0x1000000|a&0xffffff
+   b=0x1000000|b&0xffffff
+   if up:c.put_cell(x+i,y+j,0x2580,look(a,low_?b:KEEP))
+   else if low_:c.put_cell(x+i,y+j,0x2584,look(b,KEEP))
+   if id!=0 and mem.get1(any+uint(j*w+i),0)!=0
+    q=c.cell_at(x+i,y+j)
+    if up or low_ or mem.get4(q,C_LETTER)==32:mem.put(q,16,id|(j*w+i)<<32)
+ mem.free(any)
+ give id
+
+# ---- showing a frame ----
+
+to add_codes(mut o:Buffer,a:int,front:int,back:int)
+ o.put_text("\e[0")
+ if a&BOLD!=0:o.put_text(";1")
+ if a&DIM!=0:o.put_text(";2")
+ if a&UNDER!=0:o.put_text(";4")
+ if a&REVERSED!=0:o.put_text(";7")
+ each i in 0..2
+  k=i==0?front:back
+  if k==0:continue
+  o.add_byte(59)
+  if k<=8:o.add_count(29+10*i+k)
+  else if k<=16:o.add_count(81+10*i+k)
+  else
+   o.add_count(38+10*i)
+   o.put_text(";2;")
+   o.add_count(k>>16&255)
+   o.add_byte(59)
+   o.add_count(k>>8&255)
+   o.add_byte(59)
+   o.add_count(k&255)
+ o.add_byte(109)
+
+to add_spot(mut o:Buffer,x:int,y:int)
+ o.put_text("\e[")
+ o.add_count(y+1)
+ o.add_byte(59)
+ o.add_count(x+1)
+ o.add_byte(72)
+
+to same_cell(a:uint,b:uint)->flag:give mem.get(a,0)==mem.get(b,0) and mem.get(a,8)==mem.get(b,8) and mem.get(a,16)==mem.get(b,16)
+
+to show_grid(mut c:Grid)
+ c.frame+=1.0
+ c.clicked=false
+ c.right=false
+ c.whole_clip()
+ if c.kind_==IN_WINDOW:c.show_window()
+ else if c.kind_==IN_SCRIPT:c.next_step()
+ else:c.show_terminal()
+ each i in 0..c.w*c.h
+  q=c.now+uint(i*CELL)
+  mem.put(q,0,32)
+  mem.put(q,8,0)
+  mem.put(q,16,0)
+ c.whole_clip()
+
+to swap_cells(mut c:Grid)
+ old=c.shown
+ c.shown=c.now
+ c.now=old
+ if c.pictures.len<=30:give
+ used:{int:flag}={}
+ last_=0
+ each i in 0..c.w*c.h
+  id=mem.get4(c.shown+uint(i*CELL),C_PICTURE)
+  if id!=last_ and id!=0:used[id]=true
+  last_=id
+ # Pieces of shapes come again and again, so a few hundred of them stay.
+ if c.pictures.len<used.len+600 and c.pictures_bytes<4000000:give
+ keep_:{int:uint}={}
+ each id,p in c.pictures
+  if used.contains(id):keep_[id]=p
+  else:mem.free(p)
+ c.pictures=keep_
+
+to pictures_bytes(c:Grid)->int
+ n=0
+ each _,p in c.pictures:n+=804*mem.get(p,P_CELLS)
+ give n
+
+to show_terminal(mut c:Grid)
+ n=c.w*c.h
+ covers=c.find_covers
+ again=mem.make(n+8)
+ each i in 0..n:mem.put1(again+uint(i),0,0)
+ # A picture lies over its cells: when one of them changes, all have to be written.
+ if covers.len+c.covers.len>0
+  more_=true
+  while more_
+   more_=false
+   each k in 0..covers.len+c.covers.len
+    v=k<covers.len?covers[k]:c.covers[k-covers.len]
+    z=min(v.at+v.n,n)
+    some_=false
+    all_=true
+    each i in v.at..z
+     if mem.get1(again+uint(i),0)!=0:some_=true
+     else
+      all_=false
+      if not same_cell(c.now+uint(i*CELL),c.shown+uint(i*CELL)):some_=true
+    if some_ and not all_
+     each i in v.at..z:mem.put1(again+uint(i),0,1)
+     more_=true
+ # Synchronized output, so that a frame never appears half drawn.
+ o=buffer()
+ o.put_text("\e[?2026h")
+ # Our own terminal gets the dots first, and shows them where their letter is.
+ sent:{int:int}={}
+ ours=how_icons()==HOW_OURS
+ if ours
+  each v in covers
+   if v.id!=0 and mem.get1(again+uint(v.at),0)!=0
+    px=dots_of(c.pictures[v.id],v.part,v.n)
+    sent[v.at]=picture_letter(sixel_text(px,10*v.n,20),v.n,mut o)
+    mem.free(px)
+ a0=-1
+ f0=-1
+ b0=-1
+ each y in 0..c.h
+  at=-1
+  each x in 0..c.w
+   i=y*c.w+x
+   q=c.now+uint(i*CELL)
+   if mem.get1(again+uint(i),0)==0 and same_cell(q,c.shown+uint(i*CELL)):continue
+   letter=mem.get4(q,C_LETTER)
+   if letter==0:continue
+   if at!=x:o.add_spot(x,y)
+   a=mem.get4(q,C_ATTR)
+   f=mem.get4(q,C_FRONT)
+   b=mem.get4(q,C_BACK)
+   p=c.picture_cells(mem.get4(q,C_PICTURE))
+   if p!=0
+    letter=sent.get(i)??32
+    a=0
+    f=0
+    b=under_at(p,mem.get4(q,C_PART))
+   else if is_icon(letter) and icon_lines(letter)>0:letter=32
+   if a!=a0 or f!=f0 or b!=b0
+    o.add_codes(a,f,b)
+    a0=a
+    f0=f
+    b0=b
+   o.add_letter(letter)
+   at=x+(letter<127?1:columns_of(letter))
+ each v in covers
+  if mem.get1(again+uint(v.at),0)==0:continue
+  if v.letter!=0
+   q=c.now+uint(v.at*CELL)
+   icons_=take_icons()
+   t=icon_picture(mut icons_,v.letter,v.n,real_color(mem.get4(q,C_FRONT),FRONT_COLOR),real_color(mem.get4(q,C_BACK),BACK_COLOR))
+   keep_icons(icons_)
+   o.add_spot(v.at%c.w,v.at/c.w)
+   o.put_text(t)
+  else if not ours
+   px=dots_of(c.pictures[v.id],v.part,v.n)
+   o.add_spot(v.at%c.w,v.at/c.w)
+   o.put_text(sixel_text(px,10*v.n,20))
+   mem.free(px)
+ mem.free(again)
+ c.covers=covers
+ o.put_text("\e[?2026l")
+ write_out(o.p,o.n)
+ mem.free(o.p)
+ c.swap_cells()
+ # Wait for the next frame, but answer input at once.
+ next=c.last+16.0
+ p=mem.make(32)
+ while true
+  left=next-clock()
+  if left<0.0:left=0.0
+  if typed_waits(int(left))
+   if ReadConsoleInputW(console_in(),p,1,p+24)!=0 and mem.get4(p,24)!=0:c.typed_event(p)
+  else if left<1.0 and clock()>=next:break
+  if clock()>=next or c.keys.len>0:break
+ mem.free(p)
+ t=clock()
+ set_step(t-c.last)
+ c.last=t
+
+to typed_event(mut c:Grid,p:uint)
+ match mem.get2(p,0)
+  1
+   k=key_name(p,mut c.half)
+   if k!="":c.keys.push(k)
+  2
+   w=0
+   h=0
+   top=0
+   console_facts(mut w,mut h,mut top)
+   c.mx=mem.get2(p,4)
+   c.my=mem.get2(p,6)-top
+   b=mem.get4(p,8)
+   how=mem.get4(p,16)
+   if how==0 or how==2
+    if b&1!=0 and c.buttons&1==0
+     c.clicked=true
+     c.down=true
+    else if b&1==0 and c.buttons&1!=0:c.down=false
+    else if b&2!=0 and c.buttons&2==0:c.right=true
+   else if how==4:c.keys.push(b&0x80000000==0?"wheelup":"wheeldown")
+   c.buttons=b&7
+  4
+   w=c.w
+   h=c.h
+   top=0
+   console_facts(mut w,mut h,mut top)
+   c.w=0
+   c.set_size(w,h)
+   tell_out("\e[0m\e[2J")
+  else:give
+
+to set_size(mut c:Grid,w:int,h:int)
+ if w==c.w and h==c.h:give
+ mem.free(c.now)
+ mem.free(c.shown)
+ c.w=w
+ c.h=h
+ c.now=new_cells(w,h,32)
+ c.shown=new_cells(w,h,1)
+ c.covers=[]
+ c.rw=0
+
+# The cells in a window of our own; only lines that changed are drawn again.
+to show_window(mut c:Grid)
+ if not mem.window_ready():give
+ d=mem.canvas_main()
+ dw=mem.canvas_wide(d)
+ dh=mem.canvas_high(d)
+ px=mem.canvas_dots(d)
+ cw=cell_wide(d)
+ ch=cell_high(d)
+ same=c.rw==dw and c.rh==dh
+ if same:copy_bytes(px,c.ready,4*dw*dh)
+ else:fill_dots(px,dw,0,0,dw,dh,0xff000000|real_color(mem.get4(c.now,C_BACK),BACK_COLOR))
+ lines_=[false;c.h]
+ some_=false
+ each y in 0..c.h
+  each x in y*c.w..(y+1)*c.w
+   if same and same_cell(c.now+uint(x*CELL),c.shown+uint(x*CELL)):continue
+   lines_[y]=true
+   some_=true
+   break
+ if some_
+  # Letters may reach into the lines next to theirs; those get their pixels back.
+  near=[false;c.h]
+  each y in 0..c.h:near[y]=lines_[y] or y>0 and lines_[y-1] or y+1<c.h and lines_[y+1]
+  c.paint_cells(d,cw,ch,near)
+  if same
+   each y in 0..c.h
+    if near[y]:continue
+    a=min(y*ch,dh)
+    z=min((y+1)*ch,dh)
+    copy_bytes(px+uint(4*dw*a),c.ready+uint(4*dw*a),4*dw*(z-a))
+  else
+   mem.free(c.ready)
+   c.ready=mem.make(4*dw*dh+8)
+   c.rw=dw
+   c.rh=dh
+  copy_bytes(c.ready,px,4*dw*dh)
+ c.swap_cells()
+ if not draw.show()
+  c.closed=true
+  share(S_GRID_KIND,IN_WINDOW)
+  give
+ while true
+  k=draw.key()
+  if k=="":break
+  c.keys.push(k)
+ d=mem.canvas_main()
+ k=mem.canvas_scale(d)
+ cw=cell_wide(d)
+ ch=cell_high(d)
+ c.mx=int(floor(draw.mouse_x()*k/num(cw)))
+ c.my=int(floor(draw.mouse_y()*k/num(ch)))
+ c.clicked=draw.clicked()
+ c.down=draw.pressed()
+ c.right=draw.right_clicked()
+ wheel=draw.wheel()
+ each _ in 0..int(min(ceil(abs(wheel)),20.0)):c.keys.push(wheel>0.0?"wheelup":"wheeldown")
+ c.set_size(max(10,mem.canvas_wide(d)/cw),max(4,mem.canvas_high(d)/ch))
+
+# ---- scripts ----
+
+# A line of the frame as letters and colors behind them; an icon is its other text.
+to plain_line(c:Grid,y:int,mut letters_:[int],mut backs:[int])
+ letters_=[]
+ backs=[]
+ each x in 0..c.w
+  p=c.cell_at(x,y)
+  letters_.push(mem.get4(p,C_LETTER))
+  backs.push(mem.get4(p,C_BACK))
+ if shared_at(S_SHAPES)==0:give
+ v=take_icons()
+ each x in 0..c.w
+  if not is_icon(letters_[x]) or not v.others.contains(letters_[x]):continue
+  t=v.others[letters_[x]].chars
+  back=backs[x]
+  letters_[x]=32
+  each k in 0..min(t.len,c.w-x)
+   letters_[x+k]=ord(t[k])
+   backs[x+k]=back
+ keep_icons(v)
+
+to next_step(mut c:Grid)
+ letters_:[int]=[]
+ backs:[int]=[]
+ while true
+  if c.waits>0
+   c.waits-=1
+   give
+  if c.script.len==0
+   say "script ended"
+   mem.flush()
+   unlock(S_GRID)
+   exit(0)
+  s=c.script.pop()??""
+  if s is "print" or "colors"
+   seen:[int]=[]
+   each y in 0..c.h
+    c.plain_line(y,mut letters_,mut backs)
+    b=buffer()
+    each x in 0..c.w
+     k=letters_[x]
+     if k==0:continue
+     # An empty cell with a color becomes a letter for its color.
+     if s=="colors" and k==32 and backs[x]!=0
+      i=seen.index(backs[x])??-1
+      if i<0
+       i=seen.len
+       seen.push(backs[x])
+      k=97+i%26
+     b.add_letter(k)
+    say b.finish.trim_end
+   if seen.len>0:say "(the letters a to {chr(97+min(seen.len-1,25))} above are empty cells, one letter for each background color)"
+   continue
+  if s.starts_with("save:")
+   say "{c.save_grid(s[5..])?"saved":"cannot save"} {s[5..]}"
+   continue
+  v=s.contains(",")?s[1..].split(","):[]
+  k=s.find(":")??-1
+  if s.starts_with("wait"):c.waits=(parse_int(s[4..])??1)-1
+  else if s.starts_with("@") and v.len==2
+   c.mx=parse_int(v[0])??0
+   c.my=parse_int(v[1])??0
+   c.clicked=true
+  # `press:x,y`, `move:x,y`, `up:x,y` and `right:x,y`, as in a window.
+  else if k>=0 and s[k+1..].contains(",")
+   w=s[k+1..].split(",")
+   c.mx=parse_int(w[0])??0
+   c.my=parse_int(w[1])??0
+   match s[..k]
+    "press"
+     c.clicked=true
+     c.down=true
+    "up":c.down=false
+    "right":c.right=true
+    else:give
+  else if s.starts_with("sleep:"):sleep(parse_int(s[6..])??0)
+  else:c.keys.push(s=="space"?" ":s)
+  give
+
+# ---- `shell.` ----
+
+to rt_screen_open(t:text):begin_grid(t)
+to rt_screen_close():rt_screen_restore()
+
+to rt_screen_show()
+ c=take_grid()
+ c.show_grid()
+ closed=c.closed
+ keep_grid(c)
+ if closed:rt_screen_restore()
+
+to rt_screen_width()->int
+ c=take_grid()
+ n=c.w
+ keep_grid(c)
+ give n
+
+to rt_screen_height()->int
+ c=take_grid()
+ n=c.h
+ keep_grid(c)
+ give n
+
+to rt_screen_key()->text
+ c=take_grid()
+ k=""
+ if c.keys.len>0:k=c.keys.remove(0)
+ keep_grid(c)
+ # Always a way out, whatever the program does with keys.
+ if k=="ctrl+c"
+  rt_screen_restore()
+  exit(130)
+ give k
+
+to rt_screen_text(x:int,y:int,t:text,k:text)
+ c=take_grid()
+ c.put_line(x,y,t,look_words(k))
+ keep_grid(c)
+
+to rt_screen_fill(x:int,y:int,w:int,h:int,k:text)
+ c=take_grid()
+ c.fill_cells(x,y,min(max(w,0),100000),min(max(h,0),100000),look_words(k))
+ keep_grid(c)
+
+# An icon with the paths of `draw.icon`: `size` lines high, two cells wide for each line.
+to rt_screen_icon(x:int,y:int,size:int,k:text,paths:[text],other:text)
+ # The terminal is asked what it can do before the screen is opened.
+ v=icon_text(paths.join("|"),other,size).split("\n")
+ c=take_grid()
+ each i in 0..v.len:c.put_line(x,y+i,v[i],look_words(k))
+ keep_grid(c)
+
+# What was drawn with `draw`
+to rt_screen_picture(x:int,y:int,w:int,h:int)
+ d=mem.canvas_main()
+ c=take_grid()
+ c.put_canvas(d,x,y,w,h,0,false)
+ keep_grid(c)
+
+to rt_screen_window(t:text,x:int,y:int,w:int,h:int,focus:int)
+ if w<2 or h<2:give
+ c=take_grid()
+ k=look(focus!=0?7:9,0)
+ c.fill_cells(x,y,w,h,0)
+ each i in max(x,0)..min(x+w,c.w)
+  c.put_cell(i,y,0x2500,k)
+  c.put_cell(i,y+h-1,0x2500,k)
+ each j in max(y,0)..min(y+h,c.h)
+  c.put_cell(x,j,0x2502,k)
+  c.put_cell(x+w-1,j,0x2502,k)
+ c.put_cell(x,y,0x256d,k)
+ c.put_cell(x+w-1,y,0x256e,k)
+ c.put_cell(x,y+h-1,0x2570,k)
+ c.put_cell(x+w-1,y+h-1,0x256f,k)
+ if t!="" and w>6:c.put_line(x+2,y," {fit(t,w-6)} ",with_attr(k,BOLD))
+ keep_grid(c)
+
+to rt_screen_table(name:text,x:int,y:int,w:int,h:int,head:[text],rows_:[[text]],sel:int)
+ c=take_grid()
+ body=max(0,h-1)
+ n=rows_.len
+ t=c.tables.get(name)??Rows()
+ if sel>=0:t.top=max(min(t.top,sel),sel+1-body)
+ t.top=min(t.top,max(0,n-body))
+ t.x=x
+ t.y=y+1
+ t.w=w
+ t.h=body
+ t.n=n
+ c.tables[name]=t
+ top=t.top
+ # Columns get what they need; the widest one takes the rest.
+ till=min(n,top+body)
+ size:[int]=[]
+ sum=0
+ widest=-1
+ each k in 0..head.len
+  m=columns(head[k])
+  each r in top..till:if k<rows_[r].len:m=max(m,columns(rows_[r][k]))
+  size.push(min(m,w/2)+2)
+  sum+=size[k]
+ each k in 0..head.len:if widest<0 or size[k]>size[widest]:widest=k
+ if widest>=0:size[widest]=max(4,size[widest]+w-1-sum)
+ c.fill_cells(x,y,w,h,0)
+ bar=n>body and body>0
+ less=bar?1:0
+ each l in 0..till-top+1
+  k=l==0?look_bold(7,0):(top+l-1==sel?look_bold(8,5):0)
+  if l>0 and back_of_look(k)!=0:c.fill_cells(x,y+l,w-less,1,k)
+  cx=x
+  each i in 0..size.len
+   s=l==0?head[i]:(i<rows_[top+l-1].len?rows_[top+l-1][i]:"")
+   c.put_line(cx,y+l,fit(s,min(size[i]-1,x+w-cx-less)),k)
+   cx+=size[i]
+ if bar
+  size_=max(1,body*body/n)
+  at=top*(body-size_)/(n-body)
+  each i in 0..body:c.put_cell(x+w-1,y+1+i,i>=at and i<at+size_?0x2588:0x2502,look(9,0))
+ keep_grid(c)
+
+to rt_screen_row_at(name:text,x:int,y:int)->int
+ c=take_grid()
+ r=-1
+ if let t=c.tables.get(name)
+  if x>=t.x and x<t.x+t.w and y>=t.y and y<t.y+t.h and y-t.y+t.top<t.n:r=y-t.y+t.top
+ keep_grid(c)
+ give r
+
+to rt_screen_progress(x:int,y:int,w:int,f_:num)
+ f=f_-f_==0.0?within(f_,0.0,1.0):0.0
+ eighths=int(round(f*num(max(w,0))*8.0))
+ c=take_grid()
+ k=look(7,0x1303030)
+ each i in 0..min(w,c.w)
+  n=max(0,min(eighths-i*8,8))
+  c.put_cell(x+i,y,n==0?32:0x2590-n,k)
+ keep_grid(c)
+
+to rt_screen_edit(v:text,k:text)->text
+ if k=="backspace":give v==""?v:v[..v.len-1]
+ give k.len==1?v+k:v
+
+# One frame of `animate x to TARGET over MS`: the next value of `x`. It needs no memory, so the
+# target may change at any time, and any number of values can move.
+to rt_screen_move(x:num,to_:num,ms:int)->num
+ # After `ms` less than 1% of the way is left.
+ left=(to_-x)*exp(-4.6*frame_step()/num(max(ms,1)))
+ give abs(left)<0.01?to_:to_-left
+
+to ease_at(e:Ease,t:num)->num
+ p=e.ms<=0.0?1.0:within((t-e.start_)/e.ms,0.0,1.0)
+ if p>=1.0:give e.to_
+ q=1.0-p
+ give e.from_+(e.to_-e.from_)*(1.0-q*q*q)
+
+# Moves smoothly toward a value, fast at first. A new name starts at 0.
+to rt_screen_ease(name:text,to_:num,ms:int)->num
+ c=take_grid()
+ t=c.grid_time
+ e=c.eases.get(name)??Ease(from_:0.0,to_:to_,start_:t,ms:num(ms))
+ if e.to_!=to_:e=Ease(from_:ease_at(e,t),to_:to_,start_:t,ms:num(ms))
+ c.eases[name]=e
+ keep_grid(c)
+ give ease_at(e,t)
+
+to spin_at(t:num)->text
+ k="⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+ i=int(t/80.0)%10
+ give part_of(k,3*i,3*i+3)
+
+to rt_screen_spinner()->text
+ c=take_grid()
+ t=c.grid_time
+ keep_grid(c)
+ give spin_at(t)
+
+to rt_screen_clicked()->int
+ c=take_grid()
+ n=int(c.clicked)
+ keep_grid(c)
+ give n
+
+to rt_screen_mouse_x()->int
+ c=take_grid()
+ n=c.mx
+ keep_grid(c)
+ give n
+
+to rt_screen_mouse_y()->int
+ c=take_grid()
+ n=c.my
+ keep_grid(c)
+ give n

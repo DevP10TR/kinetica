@@ -4,7 +4,6 @@
 use crate::draw;
 use crate::marks;
 use crate::style;
-use crate::tui;
 use crate::window;
 use crate::P;
 use std::collections::HashMap;
@@ -1389,7 +1388,7 @@ fn list_widget(st: &mut AppState, name: &str, items: &[String], selected: i64, h
         let i = ((st.mouse.1 - r.y - 2.0 + scroll) / ROW_H).floor() as isize;
         if i >= 0 && (i as usize) < items.len() {
             sel = i as i64;
-            tui::mark();
+            crate::memory::set_shared_word(464, 1);
         }
     }
     draw_scroll_box(st, r, focused);
@@ -1519,11 +1518,11 @@ pub extern "C" fn app_open(title: P, w: f64, h: f64) {
 }
 
 pub extern "C" fn app_close() {
-    if tui::on() {
-        return tui::end_all();
+    if cells() {
+        return lib!(kui_close() -> ());
     }
-    if crate::screen::on() {
-        return crate::screen::screen_close();
+    if crate::memory::shared_word(416) != 0 {
+        return crate::restore();
     }
     let mut g = APP.lock().unwrap();
     let st = g.get_or_insert_with(AppState::new);
@@ -1536,11 +1535,11 @@ pub extern "C" fn app_close() {
 }
 
 pub extern "C" fn app_show() -> i64 {
-    if tui::on() {
-        return tui::show() as i64;
+    if cells() {
+        return lib!(kui_show() -> i64);
     }
-    if crate::screen::on() {
-        crate::screen::screen_show();
+    if crate::memory::shared_word(416) != 0 {
+        crate::lib!(screen_show() -> ());
         return 1;
     }
     let mut g = APP.lock().unwrap();
@@ -1572,8 +1571,8 @@ pub extern "C" fn app_show() -> i64 {
 }
 
 pub extern "C" fn app_theme(name: P) {
-    if tui::on() {
-        return tui::theme(text_of(name) == "light");
+    if cells() {
+        return lib!(kui_theme((text_of(name) == "light") as i64 => i64) -> ());
     }
     let s = text_of(name);
     with_app(|st| {
@@ -1586,8 +1585,8 @@ pub extern "C" fn app_theme(name: P) {
 }
 
 pub extern "C" fn app_accent(color: P) {
-    if tui::on() {
-        return tui::accent(&text_of(color));
+    if cells() {
+        return lib!(kui_accent(color => P) -> ());
     }
     let s = text_of(color);
     if let Some(c) = parse_color(&s) {
@@ -1599,24 +1598,24 @@ pub extern "C" fn app_accent(color: P) {
 }
 
 pub extern "C" fn app_title(text: P) {
-    if tui::on() {
-        return tui::title(&text_of(text));
+    if cells() {
+        return lib!(kui_title(text => P) -> ());
     }
     let s = text_of(text);
     with_app(|st| title_widget(st, &s));
 }
 
 pub extern "C" fn app_text(text: P) {
-    if tui::on() {
-        return tui::text(&text_of(text));
+    if cells() {
+        return lib!(kui_text(text => P) -> ());
     }
     let s = text_of(text);
     with_app(|st| label_widget(st, &s));
 }
 
 pub extern "C" fn app_space(h: f64) {
-    if tui::on() {
-        return tui::space(h);
+    if cells() {
+        return lib!(kui_space(h => f64) -> ());
     }
     let h = if h.is_finite() { h.clamp(0.0, 5000.0) } else { 0.0 };
     with_app(|st| {
@@ -1629,8 +1628,8 @@ pub extern "C" fn app_space(h: f64) {
 }
 
 pub extern "C" fn app_line() {
-    if tui::on() {
-        return tui::line();
+    if cells() {
+        return lib!(kui_line() -> ());
     }
     with_app(|st| {
         let r = commit_slot(st, 17.0);
@@ -1640,22 +1639,22 @@ pub extern "C" fn app_line() {
 }
 
 pub extern "C" fn app_button(label: P) -> i64 {
-    if tui::on() {
-        return tui::button(&text_of(label)) as i64;
+    if cells() {
+        return lib!(kui_button(label => P) -> i64);
     }
     let s = text_of(label);
     with_app(|st| button_widget(st, &s) as i64)
 }
 pub extern "C" fn app_link(label: P) -> i64 {
-    if tui::on() {
-        return tui::link(&text_of(label)) as i64;
+    if cells() {
+        return lib!(kui_link(label => P) -> i64);
     }
     let s = text_of(label);
     with_app(|st| link_widget(st, &s) as i64)
 }
 pub extern "C" fn app_input(label: P, text: P) -> P {
-    if tui::on() {
-        return crate::mk_str(&tui::input(&text_of(label), &text_of(text)));
+    if cells() {
+        return lib!(kui_input(label => P, text => P) -> P);
     }
     let l = text_of(label);
     let t = text_of(text);
@@ -1663,8 +1662,8 @@ pub extern "C" fn app_input(label: P, text: P) -> P {
     crate::mk_str(&out)
 }
 pub extern "C" fn app_area(label: P, text: P, lines: i64) -> P {
-    if tui::on() {
-        return crate::mk_str(&tui::area_(&text_of(label), &text_of(text), lines));
+    if cells() {
+        return lib!(kui_area(label => P, text => P, lines => i64) -> P);
     }
     let l = text_of(label);
     let t = text_of(text);
@@ -1672,52 +1671,52 @@ pub extern "C" fn app_area(label: P, text: P, lines: i64) -> P {
     crate::mk_str(&out)
 }
 pub extern "C" fn app_check(label: P, on: i64) -> i64 {
-    if tui::on() {
-        return tui::check(&text_of(label), on != 0, false) as i64;
+    if cells() {
+        return lib!(kui_check(label => P, on => i64, 0 => i64) -> i64);
     }
     let s = text_of(label);
     with_app(|st| check_widget(st, &s, on != 0) as i64)
 }
 pub extern "C" fn app_toggle(label: P, on: i64) -> i64 {
-    if tui::on() {
-        return tui::check(&text_of(label), on != 0, true) as i64;
+    if cells() {
+        return lib!(kui_check(label => P, on => i64, 1 => i64) -> i64);
     }
     let s = text_of(label);
     with_app(|st| toggle_widget(st, &s, on != 0) as i64)
 }
 pub extern "C" fn app_slider(label: P, value: f64, from: f64, to: f64) -> f64 {
-    if tui::on() {
-        return tui::slider(&text_of(label), value, from, to);
+    if cells() {
+        return lib!(kui_slider(label => P, value => f64, from => f64, to => f64) -> f64);
     }
     let s = text_of(label);
     with_app(|st| slider_widget(st, &s, value, from, to))
 }
 pub extern "C" fn app_choose(label: P, options: P, selected: i64) -> i64 {
-    if tui::on() {
-        return tui::choose(&text_of(label), &strings_of(options), selected);
+    if cells() {
+        return lib!(kui_choose(label => P, options => P, selected => i64) -> i64);
     }
     let l = text_of(label);
     let opts = strings_of(options);
     with_app(|st| choose_widget(st, &l, &opts, selected))
 }
 pub extern "C" fn app_tabs(names: P, selected: i64) -> i64 {
-    if tui::on() {
-        return tui::tabs(&strings_of(names), selected);
+    if cells() {
+        return lib!(kui_tabs(names => P, selected => i64) -> i64);
     }
     let names = strings_of(names);
     with_app(|st| tabs_widget(st, &names, selected))
 }
 pub extern "C" fn app_list(name: P, items: P, selected: i64, h: f64) -> i64 {
-    if tui::on() {
-        return tui::list(&text_of(name), &strings_of(items), selected, h);
+    if cells() {
+        return lib!(kui_list(name => P, items => P, selected => i64, h => f64) -> i64);
     }
     let n = text_of(name);
     let items = strings_of(items);
     with_app(|st| list_widget(st, &n, &items, selected, h))
 }
 pub extern "C" fn app_table(name: P, headers: P, rows: P, selected: i64, h: f64) -> i64 {
-    if tui::on() {
-        return tui::table(&text_of(name), &strings_of(headers), &rows_of(rows), selected, h);
+    if cells() {
+        return lib!(kui_table(name => P, headers => P, rows => P, selected => i64, h => f64) -> i64);
     }
     let n = text_of(name);
     let headers = strings_of(headers);
@@ -1725,8 +1724,8 @@ pub extern "C" fn app_table(name: P, headers: P, rows: P, selected: i64, h: f64)
     with_app(|st| table_widget(st, &n, &headers, &rows, selected, h))
 }
 pub extern "C" fn app_progress(part: f64) {
-    if tui::on() {
-        return tui::progress(if part.is_finite() { part.clamp(0.0, 1.0) } else { 0.0 });
+    if cells() {
+        return lib!(kui_progress(part => f64) -> ());
     }
     let part = if part.is_finite() { part.clamp(0.0, 1.0) } else { 0.0 };
     with_app(|st| {
@@ -1741,8 +1740,8 @@ pub extern "C" fn app_progress(part: f64) {
     });
 }
 pub extern "C" fn app_message(text: P) {
-    if tui::on() {
-        return tui::message(&text_of(text));
+    if cells() {
+        return lib!(kui_message(text => P) -> ());
     }
     let s = text_of(text);
     with_app(|st| {
@@ -1751,8 +1750,8 @@ pub extern "C" fn app_message(text: P) {
     });
 }
 pub extern "C" fn app_row() {
-    if tui::on() {
-        return tui::row();
+    if cells() {
+        return lib!(kui_row() -> ());
     }
     with_app(|st| {
         let idx = st.row_seq;
@@ -1791,8 +1790,8 @@ pub fn has_window() -> bool {
     APP.lock().unwrap().as_ref().is_some_and(|s| s.window_open && !s.closed)
 }
 /// `app.style("button", "white on blue round 10")`: for all of a kind, or `button Save` for one.
-pub extern "C" fn app_style(part: P, look: P, pos: i64) {
-    let (part, look) = (text_of(part), text_of(look));
+pub extern "C" fn app_style(part_: P, look_: P, pos: i64) {
+    let (part, look) = (text_of(part_), text_of(look_));
     if let Some(e) = style::bad_part(&part) {
         crate::fail("R09", pos, &e);
     }
@@ -1800,11 +1799,11 @@ pub extern "C" fn app_style(part: P, look: P, pos: i64) {
         Ok(s) => style::set(&part, s),
         Err(e) => crate::fail("R09", pos, &e),
     }
-    tui::restyle();
+    lib!(kui_style(part_ => P, look_ => P) -> ());
 }
 pub extern "C" fn app_box(look: P, pos: i64) {
     match style::parse(&text_of(look)) {
-        Ok(s) if tui::on() => tui::card(Some(s)),
+        Ok(_) if cells() => lib!(kui_box(look => P) -> ()),
         Ok(s) => with_app(|st| card_with(st, s)),
         Err(e) => crate::fail("R09", pos, &e),
     }
@@ -1899,10 +1898,10 @@ fn ink(st: &AppState, s: &style::Style) -> Col {
     s.color.map_or(pal(st.light).text, col)
 }
 pub extern "C" fn app_markdown(t: P) {
-    let t = text_of(t);
-    if tui::on() {
-        return tui::markdown(&t);
+    if cells() {
+        return lib!(kui_markdown(t => P) -> ());
     }
+    let t = text_of(t);
     with_app(|st| {
         let v = marked(&t, slot_geom(st).2);
         let r = commit_slot(st, v.len() as f64 * MARK_H);
@@ -1911,10 +1910,10 @@ pub extern "C" fn app_markdown(t: P) {
     });
 }
 pub extern "C" fn app_bubble(who: P, t: P) {
-    let (who, t) = (text_of(who), text_of(t));
-    if tui::on() {
-        return tui::bubble(&who, &t);
+    if cells() {
+        return lib!(kui_bubble(who => P, t => P) -> ());
     }
+    let (who, t) = (text_of(who), text_of(t));
     with_app(|st| {
         let s = of(st, "bubble", &who, "");
         let all = slot_geom(st).2;
@@ -1933,10 +1932,10 @@ pub extern "C" fn app_bubble(who: P, t: P) {
     });
 }
 pub extern "C" fn app_steps(name: P, title: P, lines: P, running: i64) -> i64 {
-    let (name, title, lines, running) = (text_of(name), text_of(title), strings_of(lines), running != 0);
-    if tui::on() {
-        return tui::steps(&name, &title, &lines, running) as i64;
+    if cells() {
+        return lib!(kui_steps(name => P, title => P, lines => P, running => i64) -> i64);
     }
+    let (name, title, lines, running) = (text_of(name), text_of(title), strings_of(lines), running != 0);
     with_app(|st| {
         let key = format!("steps:{name}");
         let mut open = st.open.get(&key).copied().unwrap_or(false);
@@ -1948,7 +1947,7 @@ pub extern "C" fn app_steps(name: P, title: P, lines: P, running: i64) -> i64 {
             open = !open;
         }
         let (p, accent) = (pal(st.light), st.accent);
-        let mark = if running { crate::screen::spin(crate::clock()).to_string() } else if lines.is_empty() { "•".into() } else if shown { "▾".into() } else { "▸".into() };
+        let mark = if running { spin().to_string() } else if lines.is_empty() { "•".into() } else if shown { "▾".into() } else { "▸".into() };
         push_text(st, 1, r.x, r.y + 1.0, &mark, FONT, if running { accent } else { p.muted }, true);
         let base = ink(st, &of(st, "steps", &name, if f || inside(st.mouse, head) { "over" } else { "" }));
         let one = marks::Line { parts: marks::counted(&title, 0), ..Default::default() };
@@ -1963,10 +1962,10 @@ pub extern "C" fn app_steps(name: P, title: P, lines: P, running: i64) -> i64 {
     }) as i64
 }
 pub extern "C" fn app_prompt(hint: P, text: P) -> P {
-    let (hint, text) = (text_of(hint), text_of(text));
-    if tui::on() {
-        return crate::mk_str(&tui::prompt(&hint, &text));
+    if cells() {
+        return lib!(kui_prompt(hint => P, text => P) -> P);
     }
+    let (hint, text) = (text_of(hint), text_of(text));
     let t = with_app(|st| {
         let key = "area:the prompt".to_string();
         if st.foot_click || !st.fields.contains_key(&key) {
@@ -2018,16 +2017,16 @@ pub extern "C" fn app_prompt(hint: P, text: P) -> P {
     crate::mk_str(&t)
 }
 pub extern "C" fn app_sent() -> i64 {
-    if tui::on() {
-        return tui::sent() as i64;
+    if cells() {
+        return lib!(kui_sent() -> i64);
     }
     with_app(|st| std::mem::take(&mut st.sent)) as i64
 }
 pub extern "C" fn app_status(left: P, right: P) {
-    let (left, right) = (text_of(left), text_of(right));
-    if tui::on() {
-        return tui::status(&left, &right);
+    if cells() {
+        return lib!(kui_status(left => P, right => P) -> ());
     }
+    let (left, right) = (text_of(left), text_of(right));
     with_app(|st| st.status = Some((left, right)));
 }
 fn draw_status(st: &mut AppState) {
@@ -2048,10 +2047,10 @@ fn draw_status(st: &mut AppState) {
     push_marks(st, 2, (st.fw - MARGIN - w, y, w), &[r], c);
 }
 pub extern "C" fn app_picture(file: P, wide: f64) -> i64 {
-    let file = text_of(file);
-    if tui::on() {
-        return tui::picture(&file, wide) as i64;
+    if cells() {
+        return lib!(kui_picture(file => P, wide => f64) -> i64);
     }
+    let file = text_of(file);
     let Some(i) = crate::image::get(&file) else { return 0 };
     with_app(|st| {
         let room = slot_geom(st).2;
@@ -2063,8 +2062,8 @@ pub extern "C" fn app_picture(file: P, wide: f64) -> i64 {
     1
 }
 pub extern "C" fn app_card() {
-    if tui::on() {
-        return tui::card(None);
+    if cells() {
+        return lib!(kui_card() -> ());
     }
     with_app(|st| {
         let s = of(st, "card", "", "");
@@ -2101,8 +2100,8 @@ fn card_with(st: &mut AppState, s: style::Style) {
     st.containers.push(Ctr { kind: Kind::Card, x: x.0 + pad, y: y + pad, w: (x.1 - 2.0 * pad).max(0.0), cursor: y + pad, max_bottom: y + pad, guess: idx, col: st.pending.len(), maxh: 0.0, row_index: 0, card_cmd: idx, outer_y: y, pad, least: s.high.unwrap_or(0.0), gap, floating });
 }
 pub extern "C" fn app_side(w: f64) {
-    if tui::on() {
-        return tui::side(w);
+    if cells() {
+        return lib!(kui_side(w => f64) -> ());
     }
     let w = if w.is_finite() { w.clamp(0.0, 10000.0) } else { 200.0 };
     with_app(|st| {
@@ -2133,8 +2132,8 @@ pub extern "C" fn app_side(w: f64) {
     });
 }
 pub extern "C" fn app_end() {
-    if tui::on() {
-        return tui::end();
+    if cells() {
+        return lib!(kui_end() -> ());
     }
     with_app(|st| {
         if st.containers.len() > 1 {
@@ -2143,186 +2142,21 @@ pub extern "C" fn app_end() {
     });
 }
 
-/// The same parts in the terminal instead of a window.
-pub extern "C" fn app_terminal(title: P) {
-    tui::open(&text_of(title));
+/// Whether an app of cells is open: `kui.terminal` or `kui.window`, in `library/screens.kin`.
+/// The sign that turns while something works.
+fn spin() -> char {
+    ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'][(crate::clock() / 80.0) as usize % 10]
 }
-/// The look of a terminal in a window of its own.
-pub extern "C" fn app_window(title: P, w: f64, h: f64) {
-    tui::open_window(title, w, h);
-}
-/// These parts are made of cells.
-fn need(name: &str, pos: i64) {
-    if !tui::on() {
-        crate::fail("R11", pos, &format!("`kui.{name}` works after `kui.terminal` or `kui.window`, not after `kui.open`"));
-    }
-}
-fn nums(p: P) -> Vec<f64> {
-    unsafe { crate::items(p) }.iter().map(|x| f64::from_bits(*x as u64)).collect()
-}
-fn t<'a>(p: P) -> &'a str {
-    unsafe { crate::st(p) }
-}
-pub extern "C" fn app_columns(name: P, sizes: P, pos: i64) {
-    need("columns", pos);
-    tui::split(t(name), &nums(sizes), true);
-}
-pub extern "C" fn app_stack(name: P, sizes: P, pos: i64) {
-    need("stack", pos);
-    tui::split(t(name), &nums(sizes), false);
-}
-pub extern "C" fn app_pane(title: P, pos: i64) {
-    need("pane", pos);
-    tui::pane(t(title));
-}
-pub extern "C" fn app_menu(label: P, items: P, pos: i64) -> i64 {
-    need("menu", pos);
-    tui::menu(t(label), &strings_of(items))
-}
-pub extern "C" fn app_commands(items: P, pos: i64) -> i64 {
-    need("commands", pos);
-    tui::commands(&strings_of(items))
-}
-pub extern "C" fn app_context(name: P, items: P, pos: i64) -> i64 {
-    need("context", pos);
-    tui::context(t(name), &strings_of(items))
-}
-pub extern "C" fn app_tip(text: P, pos: i64) {
-    need("tip", pos);
-    tui::tip(t(text));
-}
-pub extern "C" fn app_key(name: P, pos: i64) -> i64 {
-    need("key", pos);
-    tui::key(t(name)) as i64
-}
-pub extern "C" fn app_focus(name: P, pos: i64) {
-    need("focus", pos);
-    tui::focus(t(name));
-}
-pub extern "C" fn app_pop(name: P, pos: i64) {
-    need("pop", pos);
-    tui::pop(t(name));
-}
-pub extern "C" fn app_palette(name: P, hint: P, items: P, pos: i64) -> i64 {
-    need("palette", pos);
-    // A closed one costs nothing, however long the list is.
-    if tui::is_open(t(name)) { tui::palette(t(name), t(hint), &strings_of(items), true) } else { -1 }
-}
-pub extern "C" fn app_results(name: P, hint: P, items: P, pos: i64) -> i64 {
-    need("results", pos);
-    if tui::is_open(t(name)) { tui::palette(t(name), t(hint), &strings_of(items), false) } else { -1 }
-}
-pub extern "C" fn app_typed(name: P, pos: i64) -> P {
-    need("typed", pos);
-    crate::mk_str(&tui::typed_in(t(name)))
-}
-pub extern "C" fn app_confirm(name: P, text: P, buttons: P, pos: i64) -> i64 {
-    need("confirm", pos);
-    tui::question(t(name), t(text), &strings_of(buttons), None).0
-}
-pub extern "C" fn app_question(name: P, text: P, start: P, pos: i64) -> P {
-    need("question", pos);
-    tui::question(t(name), t(text), &[], Some(t(start))).1.map_or(std::ptr::null_mut(), |s| crate::mk_str(&s))
-}
-pub extern "C" fn app_files(names: P, at: i64, pos: i64) -> i64 {
-    need("files", pos);
-    tui::files(&strings_of(names), at)
-}
-pub extern "C" fn app_closed(pos: i64) -> i64 {
-    need("closed", pos);
-    tui::closed()
-}
-pub extern "C" fn app_quit(pos: i64) -> i64 {
-    need("quit", pos);
-    tui::quit() as i64
-}
-pub extern "C" fn app_code(name: P, text: P, lang: P, h: f64, pos: i64) -> P {
-    need("code", pos);
-    match tui::code(t(name), t(text), t(lang), h) {
-        Some(s) => crate::mk_str(&s),
-        None => {
-            unsafe { crate::retain(text as i64) };
-            text
-        }
-    }
-}
-pub extern "C" fn app_mark(name: P, line: i64, text: P, pos: i64) {
-    need("mark", pos);
-    let m = (line.max(0) as usize, t(text).to_string());
-    tui::code_do(t(name), |c| c.marks.push(m));
-}
-pub extern "C" fn app_suggest(name: P, items: P, pos: i64) {
-    need("suggest", pos);
-    let v = strings_of(items);
-    tui::code_do(t(name), |c| c.given = v);
-}
-pub extern "C" fn app_word(name: P, pos: i64) -> P {
-    need("word", pos);
-    crate::mk_str(&tui::code_do(t(name), |c| c.before()))
-}
-pub extern "C" fn app_picked(name: P, pos: i64) -> P {
-    need("picked", pos);
-    crate::mk_str(&tui::code_do(t(name), |c| {
-        let (a, b) = c.range();
-        c.between(a, b)
-    }))
-}
-pub extern "C" fn app_insert(name: P, text: P, pos: i64) {
-    need("insert", pos);
-    tui::code_do(t(name), |c| {
-        c.insert(t(text), false);
-        c.changed = true;
-    });
-}
-pub extern "C" fn app_line_at(name: P, pos: i64) -> i64 {
-    need("line_at", pos);
-    tui::code_do(t(name), |c| c.cur.0 as i64 + 1)
-}
-pub extern "C" fn app_gutter(name: P, pos: i64) -> i64 {
-    need("gutter", pos);
-    tui::code_do(t(name), |c| {
-        c.edge_used = true;
-        std::mem::take(&mut c.edge)
-    })
-}
-pub extern "C" fn app_column_at(name: P, pos: i64) -> i64 {
-    need("column_at", pos);
-    tui::code_do(t(name), |c| c.cur.1 as i64 + 1)
-}
-pub extern "C" fn app_go(name: P, line: i64, column: i64, pos: i64) {
-    need("go", pos);
-    tui::code_do(t(name), |c| c.jump(((line - 1).max(0) as usize, (column - 1).max(0) as usize)));
-}
-pub extern "C" fn app_changes(name: P, old: P, new: P, lang: P, h: f64, pos: i64) {
-    need("changes", pos);
-    let lines = lib!(diff(old => P, new => P) -> P);
-    let d: Vec<String> = unsafe { crate::items(lines) }.iter().map(|l| t(*l as P).to_string()).collect();
-    crate::release_texts(lines);
-    tui::changes(t(name), &d, t(lang), h);
-}
-pub extern "C" fn app_shell(name: P, cmd: P, h: f64, pos: i64) -> i64 {
-    need("shell", pos);
-    tui::shell(t(name), t(cmd), h) as i64
-}
-pub extern "C" fn app_stop(name: P, pos: i64) {
-    need("stop", pos);
-    tui::shell_stop(t(name));
-}
-pub extern "C" fn app_ready(name: P, pos: i64) -> i64 {
-    need("ready", pos);
-    tui::shell_ready(t(name)) as i64
-}
-pub extern "C" fn app_send(name: P, text: P, pos: i64) {
-    need("send", pos);
-    tui::shell_send(t(name), t(text));
+fn cells() -> bool {
+    crate::memory::shared_word(456) != 0
 }
 
 /// A line through the values, with the largest and the smallest on the left.
 pub extern "C" fn app_chart(values: P, h: f64) {
-    let v: Vec<f64> = unsafe { crate::items(values) }.iter().map(|x| f64::from_bits(*x as u64)).collect();
-    if tui::on() {
-        return tui::chart(&v, h);
+    if cells() {
+        return lib!(kui_chart(values => P, h => f64) -> ());
     }
+    let v: Vec<f64> = unsafe { crate::items(values) }.iter().map(|x| f64::from_bits(*x as u64)).collect();
     let v: Vec<f64> = v.into_iter().filter(|x| x.is_finite()).collect();
     with_app(|st| {
         let h = if h.is_finite() { h.clamp(20.0, 4000.0) } else { 100.0 };
@@ -2346,59 +2180,3 @@ pub extern "C" fn app_chart(values: P, h: f64) {
     });
 }
 
-/// Which branches are closed, by the name of the tree and the path of the branch.
-static CLOSED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
-
-/// A list whose lines start with two spaces for every step inward. A click on a line that has
-/// others under it closes or opens it.
-pub extern "C" fn app_tree(name: P, lines: P, chosen: i64, h: f64) -> i64 {
-    let (n, all) = (text_of(name), strings_of(lines));
-    let deep: Vec<usize> = all.iter().map(|l| (l.len() - l.trim_start_matches(' ').len()) / 2).collect();
-    // `+ ` before a name: a branch that is closed until somebody opens it.
-    let bare = |i: usize| all[i].trim().strip_prefix("+ ").unwrap_or(all[i].trim());
-    let mut path: Vec<&str> = vec![];
-    let ids: Vec<String> = (0..all.len())
-        .map(|i| {
-            path.truncate(deep[i]);
-            path.push(bare(i).split('\t').next().unwrap_or(""));
-            format!("{n}\t{}", path.join("\t"))
-        })
-        .collect();
-    let mut g = CLOSED.lock().unwrap();
-    let closed = g.get_or_insert_default();
-    for i in (0..all.len()).filter(|i| all[*i].trim_start().starts_with("+ ")) {
-        // Its number in the set tells that it was seen before.
-        if closed.insert(format!("+{}", ids[i])) {
-            closed.insert(ids[i].clone());
-        }
-    }
-    // When another line is chosen, the branches around it open.
-    let now = usize::try_from(chosen).ok().and_then(|i| ids.get(i)).map_or("", |x| x);
-    let mark = format!("={n}\t");
-    if !closed.contains(&format!("{mark}{now}")) {
-        closed.retain(|x| !x.starts_with(&mark));
-        closed.insert(format!("{mark}{now}"));
-        let around: Vec<String> = now.match_indices('\t').skip(1).map(|(i, _)| now[..i].to_string()).collect();
-        around.iter().for_each(|x| _ = closed.remove(x));
-    }
-    let parent = |i: usize| deep.get(i + 1).is_some_and(|d| *d > deep[i]);
-    let (mut seen, mut items, mut skip) = (vec![], vec![], usize::MAX);
-    for i in 0..all.len() {
-        if deep[i] > skip {
-            continue;
-        }
-        let shut = parent(i) && closed.contains(&ids[i]);
-        skip = if shut { deep[i] } else { usize::MAX };
-        items.push(format!("{}{} {}", "  ".repeat(deep[i]), if !parent(i) { " " } else if shut { "▸" } else { "▾" }, bare(i)));
-        seen.push(i);
-    }
-    // A chosen line in a closed branch gives its place to the branch.
-    let at = seen.iter().rposition(|i| *i as i64 <= chosen).map_or(-1, |i| i as i64);
-    tui::hit();
-    let new = if tui::on() { tui::list(&n, &items, at, h) } else { with_app(|st| list_widget(st, &n, &items, at, h)) };
-    let Some(i) = usize::try_from(new).ok().and_then(|i| seen.get(i).copied()) else { return chosen };
-    if tui::hit() && parent(i) && !closed.remove(&ids[i]) {
-        closed.insert(ids[i].clone());
-    }
-    if new == at { chosen } else { i as i64 }
-}

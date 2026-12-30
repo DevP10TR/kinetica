@@ -19,17 +19,14 @@ pub mod draw;
 pub mod debug;
 mod dll;
 pub mod map;
-mod tui;
 pub mod scene;
-mod screen;
 mod image;
 mod marks;
 pub mod style;
-pub mod sixel;
 pub mod host;
+mod bridge;
 mod memory;
 pub use memory::visited;
-pub mod lines;
 mod tasks;
 mod threads;
 mod window;
@@ -41,10 +38,9 @@ use draw::{
 use app::*;
 use dll::*;
 use debug::{debug_enter, debug_leave, debug_line, debug_round, debug_var, debug_wait};
+use bridge::*;
 use memory::*;
-use lines::*;
 use scene::*;
-use screen::*;
 use host::host;
 use tasks::{none_failed, task_done, task_join, task_start, task_wait};
 use threads::*;
@@ -234,16 +230,28 @@ pub extern "C" fn check_stop() {
     }
 }
 
+/// Gives the terminal back.
+pub fn restore() {
+    if memory::shared_word(416) != 0 {
+        lib!(screen_restore() -> ());
+    }
+}
 pub fn flush() {
     let mut o = OUT.lock().unwrap();
     let mut s = std::io::stdout().lock();
     // Only a terminal with pictures needs more than the bytes as they are.
     let _ = match std::str::from_utf8(&o) {
-        Ok(t) if !SHAPES.lock().unwrap().is_empty() => {
+        Ok(t) if memory::shared_word(392) > 0 => {
             drop(s);
-            let t = sixel::out(t);
+            let a = mk_str(t);
+            let b = lib!(icons_out(a => P) -> P);
             s = std::io::stdout().lock();
-            s.write_all(t.as_bytes())
+            let r = s.write_all(unsafe { st(b) }.as_bytes());
+            unsafe {
+                release_str(b);
+                release_str(a);
+            }
+            r
         }
         _ => s.write_all(&o),
     };
@@ -252,7 +260,7 @@ pub fn flush() {
 }
 
 pub fn fail(code: &str, pos: i64, msg: &str) -> ! {
-    screen::restore();
+    restore();
     flush();
     // The upper bits of the line number select the file.
     let line = pos >> 32;
@@ -371,7 +379,7 @@ pub fn run_entry(f: usize) {
         start(f);
     });
     let _ = h.unwrap().join();
-    screen::restore();
+    restore();
     flush();
     if COUNT_OBJECTS.load(Relaxed) && HOOK.lock().unwrap().is_none() {
         eprintln!("live objects: {}", LIVE_OBJECTS.load(Relaxed));
@@ -1188,16 +1196,6 @@ extern "C" fn str_next(s: P, sep: P, mode: i64, at: P, prev: P) -> P {
         mk_bytes(&[part])
     }
 }
-/// Gives back a list of texts that the library has made.
-fn release_texts(p: P) {
-    unsafe {
-        items(p).iter().for_each(|t| release_str(*t as P));
-        if *p.add(2) > 0 {
-            dealloc(*p.add(3) as *mut u8, data_layout(*p.add(2) as usize, 8));
-        }
-        free_obj(p, 5);
-    }
-}
 unsafe fn release_str(p: P) {
     unsafe {
         if !p.is_null() && *p > 0 {
@@ -1305,68 +1303,16 @@ extern "C" fn print(s: P) {
         flush();
     }
 }
-/// Shapes that were sent to the terminal, with their letters.
-pub(crate) static SHAPES: std::sync::Mutex<Vec<(String, char)>> = std::sync::Mutex::new(vec![]);
-
-/// An icon as text: `size` lines high and twice as many cells wide.
-/// Our terminal learns the shape of a private letter, others get a picture for it if they can
-/// (`sixel`), and the rest shows `other`. A letter
-/// depends only on the shape and the line, so that an icon printed long ago stays what it was.
 /// The lines, which line of it and how many it has, for a letter that stands for an icon.
 pub fn icon_shape(c: char) -> Option<(String, usize, usize)> {
     if !('\u{e000}'..'\u{f770}').contains(&c) {
         return None;
     }
-    let v = SHAPES.lock().unwrap();
-    let mut p = v.iter().find(|x| x.1 == c)?.0.splitn(3, ';');
+    let p = lib!(icon_shape(c as i64 => i64) -> P);
+    let t = unsafe { st(p) }.to_string();
+    unsafe { release_str(p) };
+    let mut p = t.splitn(3, ';');
     Some((p.next()?.into(), p.next()?.parse().ok()?, p.next()?.parse().ok()?))
-}
-pub fn icon_text(paths: &str, other: &str, size: i64) -> String {
-    let how = sixel::how();
-    let size = size.clamp(1, 20) as usize;
-    // A window draws the letters itself.
-    if how == sixel::How::Text && !app::has_window() {
-        let n = unicode_width::UnicodeWidthStr::width(other);
-        let line = |i| if i == (size - 1) / 2 { format!("{other}{}", " ".repeat((2 * size).saturating_sub(n))) } else { " ".repeat(2 * size) };
-        return (0..size).map(line).collect::<Vec<_>>().join("\n");
-    }
-    let paths: String = paths.chars().filter(|c| *c >= ' ' && *c != ';').collect();
-    let mut v = SHAPES.lock().unwrap();
-    let mut out = vec![];
-    for i in 0..size {
-        let name = format!("{paths};{i};{size}");
-        let c = match v.iter().find(|x| x.0 == name) {
-            Some(x) => x.1,
-            None => {
-                let mut n = name.bytes().fold(0u32, |h, b| h.wrapping_mul(16777619) ^ b as u32) % 6000;
-                // With all letters taken the oldest one gets a new shape.
-                if v.len() >= 5000 {
-                    v.remove(0);
-                }
-                while v.iter().any(|x| x.1 as u32 == 0xe000 + n) {
-                    n = (n + 1) % 6000;
-                }
-                let c = char::from_u32(0xe000 + n).unwrap();
-                if how == sixel::How::Ours {
-                    let mut o = std::io::stdout().lock();
-                    let _ = write!(o, "\x1b]7777;{c};{name}\x07");
-                    let _ = o.flush();
-                }
-                v.push((name, c));
-                if how == sixel::How::Script {
-                    sixel::OTHERS.lock().unwrap().insert(c, if i == (size - 1) / 2 { other.into() } else { String::new() });
-                }
-                c
-            }
-        };
-        out.push(format!("{c}{}", " ".repeat(2 * size - 1)));
-    }
-    out.join("\n")
-}
-extern "C" fn icon(paths: P, other: P, size: i64) -> P {
-    flush();
-    let v: Vec<&str> = unsafe { items(paths) }.iter().map(|p| unsafe { st(*p as P) }).collect();
-    mk_str(&icon_text(&v.join("|"), unsafe { st(other) }, size))
 }
 extern "C" fn input(prompt: P, pos: i64) -> P {
     OUT.lock().unwrap().extend_from_slice(unsafe { st(prompt) }.as_bytes());
@@ -1458,9 +1404,6 @@ extern "C" fn round(x: f64) -> f64 {
 extern "C" fn ceil(x: f64) -> f64 {
     x.ceil()
 }
-extern "C" fn str_columns(a: P) -> i64 {
-    unsafe { st(a) }.chars().map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0) as i64).sum()
-}
 extern "C" fn clock() -> f64 {
     let t = SCRIPTED.load(Relaxed);
     if t != 0 { f64::from_bits(t) } else { now_ms() }
@@ -1474,7 +1417,7 @@ extern "C" fn args() -> P {
     str_list(ARGS.lock().unwrap().iter().map(|s| s.as_str()))
 }
 extern "C" fn exit(code: i64) {
-    screen::restore();
+    restore();
     flush();
     std::process::exit(code as i32)
 }
@@ -1509,16 +1452,12 @@ pub fn own_symbols() -> Vec<Symbol> {
         parse_f64 "i>i" random "iii>i" clock ">f" sleep "i>" args ">i" exit "i>" 
         
         pow "ff>f" fmod "ff>f"
-        screen_open "i>" screen_close ">" screen_show ">" screen_width ">i" screen_height ">i" screen_key ">i"
-        screen_text "iiii>" screen_fill "iiiii>" screen_window "iiiiii>" screen_table "iiiiiiii>"
-        screen_progress "iiif>" screen_edit "ii>i" screen_ease "ifi>f" screen_spinner ">i" screen_clicked ">i"
-        screen_move "ffi>f" screen_picture "iiii>" screen_icon "iiiiii>"
         chr "i>i" ord "i>i" num_bits "f>i" bits_num "i>f" str_bytes "i>i" 
         
- mem_shared ">i" mem_thread ">i" mem_kind "i>i" mem_fail "iii>" mem_flush ">" mem_tell "i>" mem_prepare ">" mem_stopping ">i" mem_forever "i>i" mem_drawing "f>i" mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
+ mem_shared ">i" mem_thread ">i" mem_kind "i>i" mem_fail "iii>" mem_flush ">" mem_tell "i>" mem_prepare ">" mem_stopping ">i" mem_forever "i>i" mem_drawing "f>i" mem_typed_line ">i" mem_clipboard ">i" mem_set_clipboard "i>" mem_canvas "iif>i" mem_canvas_drop "i>" mem_canvas_main ">i" mem_canvas_dots "i>i" mem_canvas_wide "i>i" mem_canvas_high "i>i" mem_canvas_scale "i>f" mem_canvas_icon "ifffii>" mem_canvas_rect "iffffi>" mem_canvas_text "iffifi>" mem_canvas_letter "i>f" mem_canvas_line "if>f" mem_canvas_image "iffffiii>" mem_canvas_save "ii>i" mem_picture "ii>i" mem_has_window ">i" mem_window_frame "ii>" mem_window_border "i>" mem_window_stays "i>" mem_window_leaves ">i" mem_window_ready ">i" mem_make "i>i" mem_free "i>" mem_free_object "ii>" mem_map_kinds "i>i" mem_no_key "iii>"
         host "ii>i" dll_wide "i>i" dll_plain "i>i" dll_whole "i>i" dll_uint "iiii>i" dll_int "iiii>i" dll_flag "iiii>i" dll_nothing "iiii>" dll_num "iiii>f" dll_text "iiii>i" dll_error ">i" dll_memory "ii>i" dll_free "i>" dll_read "iii>i" dll_write "iiii>" dll_read_text "iii>i" debug_enter "i>" debug_leave ">" debug_round ">" debug_line "i>i" debug_var "ii>" debug_wait ">"
         
-        bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" str_columns "i>i"
+        bytes_text "i>i" sin "f>f" cos "f>f" tan "f>f" atan2 "ff>f" exp "f>f" log "f>f" round "f>f" ceil "f>f" 
         window_open_bare "iff>" window_drag_area "ffff>" window_minimize ">" window_maximize ">" window_maximized ">i"
         window_right_clicked ">i" window_pointer "i>" window_open "iff>" window_show ">i" window_close ">" window_title "i>" window_width ">f" window_height ">f"
         window_key ">i" window_held "i>i" window_mouse_x ">f" window_mouse_y ">f" window_clicked ">i"
@@ -1547,18 +1486,17 @@ pub fn own_symbols() -> Vec<Symbol> {
         
         const_get "i>i" const_set "iii>i" 
         parallel "iiiii>i"
-        screen_mouse_x ">i" screen_mouse_y ">i" screen_row_at "iii>i"
+        
         check_stop ">" 
         
         
         
-        app_window "iff>" app_columns "iii>" app_stack "iii>" app_pane "ii>" app_menu "iii>i" app_context "iii>i" app_commands "ii>i" app_tip "ii>" app_key "ii>i" app_focus "ii>" app_pop "ii>" app_palette "iiii>i" app_results "iiii>i" app_typed "ii>i" app_confirm "iiii>i" app_question "iiii>i" app_files "iii>i" app_closed "i>i" app_quit "i>i" app_code "iiifi>i" app_mark "iiii>" app_suggest "iii>" app_word "ii>i" app_picked "ii>i" app_insert "iii>" app_line_at "ii>i" app_gutter "ii>i" app_column_at "ii>i" app_go "iiii>" app_changes "iiiifi>" app_shell "iifi>i" app_send "iii>" app_stop "ii>" app_ready "ii>i"
-        app_terminal "i>" app_style "iii>" app_box "ii>" app_bubble "ii>" app_markdown "i>" app_steps "iiii>i" app_prompt "ii>i" app_sent ">i" app_status "ii>" app_picture "if>i" app_chart "if>" app_tree "iiif>i" icon "iii>i" none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
+        app_style "iii>" app_box "ii>" app_bubble "ii>" app_markdown "i>" app_steps "iiii>i" app_prompt "ii>i" app_sent ">i" app_status "ii>" app_picture "if>i" app_chart "if>" none_failed "i>" task_start "iiii>i" task_done "i>i" task_join "i>" task_wait "i>i"
         
         
         
         
-        shell_color "ii>i" shell_clear ">" shell_table "ii>" shell_progress "if>" shell_choose "ii>i" 
+         
     }
 }
 

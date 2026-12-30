@@ -1,0 +1,391 @@
+# Icons in terminals. A program holds an icon as a private letter and spaces; only on the way out
+# the letter becomes a picture, so lengths and tables need to know nothing about it.
+#
+# Our own terminal learns the shape of a letter. Windows Terminal (from 1.22) shows pictures that
+# are sent as text, "sixel"; there one cell is always 10 x 20 dots, whatever the font is.
+use base
+use console
+use files
+use process
+use tables
+use unicode
+
+const S_ICONS=360
+const S_ICONS_AT=368
+# How icons are shown, 0 when nobody asked yet
+const S_HOW=376
+# Cells are drawn in a window of our own.
+const S_CELLS=384
+# How many icons there are; `flush` in Rust looks here.
+const S_SHAPES=392
+
+const HOW_TEXT=1
+const HOW_OURS=2
+const HOW_SIXEL=3
+# KIN_SCREEN: the letters stay, `print` shows the other text and `save` the picture.
+const HOW_SCRIPT=4
+
+# The colors of a terminal that sets none
+const FRONT_COLOR=0xcccccc
+const BACK_COLOR=0x0c0c0c
+
+const FIRST_ICON=0xe000
+const PICTURE_LETTERS=0xf770
+
+# `names` is what is sent for a letter, `others` what stands for it in plain text. `sent` are
+# pictures of our own terminal, which gets the dots once.
+thing Icons(letters_:{text:int}={},names:{int:text}={},others:{int:text}={},ready:{text:text}={},front:int=0,back:int=0,sent:[text]=[],next:int=0)
+
+to take_icons()->Icons
+ lock(S_ICONS)
+ p=uint(shared_at(S_ICONS_AT))
+ share(S_ICONS_AT,0)
+ if p==0:give Icons()
+ v:Icons=mem.take(p)
+ give v
+
+to keep_icons(v:Icons)
+ share(S_SHAPES,v.names.len)
+ share(S_ICONS_AT,int(mem.give(v)))
+ unlock(S_ICONS)
+
+to drop_icons()
+ v=take_icons()
+ if v.next<0:give
+ share(S_SHAPES,0)
+ unlock(S_ICONS)
+
+to how_icons()->int
+ if shared_at(S_CELLS)!=0:give HOW_SCRIPT
+ if shared_at(S_HOW)==0:share(S_HOW,find_how())
+ give shared_at(S_HOW)
+
+to find_how()->int
+ if variable("KIN_SCREEN")!=none:give HOW_SCRIPT
+ # For tests, and for terminals that do not tell the truth.
+ t=variable("KIN_SIXEL")??""
+ if t=="1":give HOW_SIXEL
+ if t=="0" or not is_terminal(console_out()):give HOW_TEXT
+ if variable("KIN_ICONS")!=none:give HOW_OURS
+ give can_sixel()?HOW_SIXEL:HOW_TEXT
+
+# Asks the terminal what it can do; the answer comes as if it was typed.
+to can_sixel()->flag
+ h=console_in()
+ old=console_mode(h)
+ if old<0 or SetConsoleMode(h,0x200)==0:give false
+ tell_out("\e[c")
+ t=""
+ other=buffer()
+ till=clock()+400.0
+ done=false
+ p=mem.make(32)
+ while not done
+  left=int(till-clock())
+  if left<=0 or not typed_waits(left):break
+  if ReadConsoleInputW(h,p,1,p+24)==0 or mem.get4(p,24)==0:break
+  c=mem.get2(p,14)
+  ours=mem.get2(p,0)==IS_KEY and (c==27 and t=="" or t!="" and (c>=48 and c<=57 or c is 91 or 63 or 59 or 99))
+  if not ours:other.add_bytes(p,INPUT)
+  else if mem.get4(p,4)!=0
+   t+=chr(c)
+   done=c==99
+ SetConsoleMode(h,uint(old))
+ # What the person typed meanwhile is given back.
+ if other.n>0:WriteConsoleInputW(h,other.p,uint(other.n/INPUT),p)
+ mem.free(p)
+ mem.free(other.p)
+ if not done:give false
+ v=t.replace("\e[?","").replace("c","").split(";")
+ give v[1..].contains("4")
+
+# The colors of a terminal: 0 is its own, 1 to 16 have names, above that 0x1rrggbb.
+to real_color(c:int,own_:int)->int
+ if c>16:give c&0xffffff
+ match c
+  0:give own_
+  1:give 0x0c0c0c
+  2:give 0xc50f1f
+  3:give 0x13a10e
+  4:give 0xc19c00
+  5:give 0x0037da
+  6:give 0x881798
+  7:give 0x3a96dd
+  8:give 0xcccccc
+  9:give 0x767676
+  10:give 0xe74856
+  11:give 0x16c60c
+  12:give 0xf9f1a5
+  13:give 0x3b78ff
+  14:give 0xb4009e
+  15:give 0x61d6d6
+  else:give 0xf2f2f2
+
+to is_icon(c:int)->flag:give c>=FIRST_ICON and c<PICTURE_LETTERS
+
+# The paths, the line and the size behind a private letter, as `paths;0;1`, or "".
+to rt_icon_shape(c:int)->text
+ if not is_icon(c):give ""
+ v=take_icons()
+ t=own(v.names.get(c)??"")
+ keep_icons(v)
+ give t
+
+# How many lines an icon has, 0 when the letter is none that this terminal shows as a picture.
+to icon_size(v:Icons,c:int)->int
+ if not is_icon(c):give 0
+ t=v.names.get(c)??""
+ if t=="":give 0
+ k=t.find_last(";")??0
+ give parse_int(t[k+1..])??0
+
+# The same, for one who does not hold the icons.
+to icon_lines(c:int)->int
+ if not is_icon(c) or shared_at(S_SHAPES)==0:give 0
+ if how_icons()!=HOW_SIXEL and how_icons()!=HOW_SCRIPT:give 0
+ v=take_icons()
+ n=icon_size(v,c)
+ keep_icons(v)
+ give n
+
+# An icon as text: `size` lines high and twice as many cells wide. A letter depends only on the
+# shape and the line, so that an icon printed long ago stays what it was.
+to icon_text(paths:text,other:text,size_:int)->text
+ how=how_icons()
+ size=max(1,min(size_,20))
+ half=(size-1)/2
+ out:[text]=[]
+ # A window draws the letters itself.
+ if how==HOW_TEXT and not mem.has_window()
+  each i in 0..size:out.push(i==half?other+" ".repeat(max(0,2*size-text_columns(other))):" ".repeat(2*size))
+  give out.join("\n")
+ b=buffer()
+ each i in 0..size_of(paths):if byte_of(paths,i)>=32 and byte_of(paths,i)!=59:b.add_byte(byte_of(paths,i))
+ clean=b.finish
+ v=take_icons()
+ each i in 0..size
+  name="{clean};{i};{size}"
+  c=v.letters_.get(name)??0
+  if c==0
+   h=0
+   each k in 0..size_of(name):h=h*16777619&0xffffffff^byte_of(name,k)
+   n=h%6000
+   # With all letters taken the oldest one gets a new shape.
+   if v.names.len>=5000
+    old=0
+    each k,_ in v.names
+     old=k
+     break
+    v.letters_.remove(v.names[old])
+    v.names.remove(old)
+   while v.names.contains(FIRST_ICON+n):n=(n+1)%6000
+   c=FIRST_ICON+n
+   if how==HOW_OURS:tell_out("\e]7777;{chr(c)};{name}\u{7}")
+   v.names[c]=name
+   v.letters_[name]=c
+   if how==HOW_SCRIPT:v.others[c]=i==half?own(other):""
+  out.push(chr(c)+" ".repeat(2*size-1))
+ keep_icons(v)
+ give out.join("\n")
+
+to rt_icon(paths:[text],other:text,size:int)->text
+ mem.flush()
+ give icon_text(paths.join("|"),other,size)
+
+to hex_color(c:int)->text
+ b=buffer()
+ b.add_byte(35)
+ each k in 0..6
+  d=c>>(20-4*k)&15
+  b.add_byte(d<10?48+d:87+d)
+ give b.finish
+
+# One line of an icon as a picture, `cells_` wide.
+to icon_picture(mut v:Icons,c:int,cells_:int,front:int,back:int)->text
+ key_="{c} {cells_} {front} {back}"
+ if let t=v.ready.get(key_):give t
+ p=v.names[c].split(";")
+ paths=p[0]
+ line_=parse_int(p[1])??0
+ side=20*(parse_int(p[2])??1)
+ d=mem.canvas(side,side,num(side)/24.0)
+ mem.canvas_icon(d,0.0,0.0,24.0,hex_color(front),paths)
+ w=min(side,10*cells_)
+ # Seven steps between the color of the icon and the color behind it make smooth edges.
+ # One color is exact; only an icon with colors of its own is read back from the dots.
+ many=paths.contains("#")
+ px=mem.make(80*w+8)
+ from_=mem.canvas_dots(d)
+ each i in 0..20*w
+  q=mem.get4(from_+uint(4*((line_*20+i/w)*side+i%w)),0)
+  a=q>>24
+  n=(a*7+127)/255
+  o=0
+  if n>0
+   o=0xff000000
+   each j in 0..3
+    k=8*j
+    one=many?min(255,(q>>k&255)*255/a):front>>k&255
+    o|=(one*n+(back>>k&255)*(7-n))/7<<k
+  mem.put4(px+uint(4*i),0,o)
+ mem.canvas_drop(d)
+ t=sixel_text(px,w,20)
+ mem.free(px)
+ if v.ready.len>4000:v.ready.clear()
+ v.ready[key_]=t
+ give t
+
+# Text on its way to the terminal, with pictures in place of the private letters.
+to rt_icons_out(t:text)->text
+ how=how_icons()
+ if how!=HOW_SIXEL and how!=HOW_SCRIPT:give t
+ v=take_icons()
+ o=buffer()
+ n=size_of(t)
+ p=mem.at(t)+16
+ i=0
+ while i<n
+  from_=i
+  c=letter_at(p+uint(i))
+  i+=letter_wide(c)
+  if c==27 and i<n and byte_of(t,i)==91
+   a=i+1
+   k=a
+   while k<n and (byte_of(t,k)>=48 and byte_of(t,k)<=57 or byte_of(t,k)==59):k+=1
+   if k<n and byte_of(t,k)==109:follow_colors(part_of(t,a,k),mut v)
+   i=k
+  else
+   size=icon_size(v,c)
+   if size>0
+    blank=0
+    while blank<2*size-1 and i<n and byte_of(t,i)==32
+     blank+=1
+     i+=1
+    if how==HOW_SCRIPT
+     other=v.others.get(c)??""
+     o.put_text(other)
+     o.put_text(" ".repeat(max(0,1+blank-text_columns(other))))
+    else
+     one=icon_picture(mut v,c,1+blank,real_color(v.front,FRONT_COLOR),real_color(v.back,BACK_COLOR))
+     o.put_text("\e7{" ".repeat(1+blank)}\e8{one}\e8\e[{1+blank}C")
+    continue
+  o.add_bytes(p+uint(from_),i-from_)
+ keep_icons(v)
+ give o.finish
+
+# Follows the colors of `\e[...m`.
+to follow_colors(codes:text,mut now:Icons)
+ v=codes.split(";").map(parse_int(it)??0)
+ i=0
+ while i<v.len
+  c=v[i]
+  if c==0
+   now.front=0
+   now.back=0
+  else if c>=30 and c<=37:now.front=c-29
+  else if c>=90 and c<=97:now.front=c-81
+  else if c==39:now.front=0
+  else if c>=40 and c<=47:now.back=c-39
+  else if c>=100 and c<=107:now.back=c-91
+  else if c==49:now.back=0
+  else if c is 38 or 48
+   if i+4<v.len and v[i+1]==2
+    x=0x1000000|(v[i+2]&255)<<16|(v[i+3]&255)<<8|v[i+4]&255
+    if c==38:now.front=x
+    else:now.back=x
+    i+=4
+   else:i+=2
+  i+=1
+
+to add_count(mut b:Buffer,n:int)
+ if n<0
+  b.add_byte(45)
+  b.add_count(0-n)
+  give
+ if n>9:b.add_count(n/10)
+ b.add_byte(48+n%10)
+
+# Pixels, `h` rows of them, as sixel text. Those without alpha stay as they are on the screen.
+to sixel_text(px:uint,w:int,h:int)->text
+ n=w*h
+ # At most 255 colors: fewer steps until they fit.
+ lost=0
+ dots=mem.make(2*n+8)
+ names:{int:int}={}
+ while true
+  names={}
+  half=(1<<lost)>>1
+  last_=-1
+  mine=0
+  each i in 0..n
+   q=mem.get4(px+uint(4*i),0)
+   k=0
+   if q>>24!=0
+    c=lost==0?q&0xffffff:min(255,(q>>16&255)+half)>>lost<<16|min(255,(q>>8&255)+half)>>lost<<8|min(255,(q&255)+half)>>lost
+    if c!=last_
+     mine=names.get(c)??0
+     if mine==0
+      mine=names.len+1
+      names[c]=mine
+     last_=c
+    k=mine
+   mem.put2(dots+uint(2*i),0,k)
+  if names.len<256:break
+  lost+=1
+ o=buffer()
+ o.put_text("\eP0;1;0q\"1;1;{w};{h}")
+ each c,k in names
+  o.add_byte(35)
+  o.add_count(k)
+  o.put_text(";2")
+  each j in 0..3
+   o.add_byte(59)
+   o.add_count((min(255,(c>>(16-8*j)&255)<<lost)*100+127)/255)
+ row=mem.make(w+8)
+ y=0
+ while y<h
+  if y>0:o.add_byte(45)
+  high=min(6,h-y)
+  each k in 1..names.len+1
+   # The six dots under each other are one letter.
+   end=0
+   each x in 0..w
+    bits=0
+    each j in 0..high:if mem.get2(dots+uint(2*((y+j)*w+x)),0)==k:bits|=1<<j
+    mem.put1(row+uint(x),0,63+bits)
+    if bits!=0:end=x+1
+   if end==0:continue
+   o.add_byte(35)
+   o.add_count(k)
+   x=0
+   while x<end
+    g=mem.get1(row+uint(x),0)
+    m=1
+    while x+m<end and mem.get1(row+uint(x+m),0)==g:m+=1
+    x+=m
+    if m>3
+     o.add_byte(33)
+     o.add_count(m)
+     m=1
+    each _ in 0..m:o.add_byte(g)
+   o.add_byte(36)
+  y+=6
+ mem.free(row)
+ mem.free(dots)
+ o.put_text("\e\\")
+ give o.finish
+
+# A letter for a picture in our own terminal.
+to picture_letter(t:text,cells_:int,mut o:Buffer)->int
+ v=take_icons()
+ i=v.sent.index(t)??-1
+ if i<0
+  i=v.next%400
+  v.next+=1
+  if i<v.sent.len:v.sent[i]=t
+  else:v.sent.push(t)
+  body=t[..t.len-2]
+  if body.starts_with("\eP0;1;0q"):body=body[8..]
+  o.put_text("\e]7778;{chr(PICTURE_LETTERS+i)};{cells_};{body}\u{7}")
+ keep_icons(v)
+ give PICTURE_LETTERS+i

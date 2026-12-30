@@ -1,0 +1,158 @@
+# The terminal of Windows: its modes, its size, and what is typed in it.
+use base
+use files
+use process
+use unicode
+
+to GetConsoleMode(h:uint,p:uint)->int from "kernel32.dll"
+to SetConsoleMode(h:uint,m:uint)->int from "kernel32.dll"
+to GetConsoleScreenBufferInfo(h:uint,p:uint)->int from "kernel32.dll"
+to ReadConsoleInputW(h:uint,p:uint,n:uint,got:uint)->int from "kernel32.dll"
+to WriteConsoleInputW(h:uint,p:uint,n:uint,got:uint)->int from "kernel32.dll"
+to WriteConsoleW(h:uint,p:uint,n:uint,got:uint,o:uint)->int from "kernel32.dll"
+to GetFileInformationByHandleEx(h:uint,what:uint,p:uint,n:uint)->int from "kernel32.dll"
+to GetFileType(h:uint)->int from "kernel32.dll"
+to GetForegroundWindow()->uint from "user32.dll"
+to GetWindowThreadProcessId(w:uint,p:uint)->int from "user32.dll"
+to GetKeyboardLayout(id:uint)->uint from "user32.dll"
+to ToUnicodeEx(key_:uint,scan:uint,state:uint,p:uint,n:int,how:uint,layout:uint)->int from "user32.dll"
+
+# Bytes of one event, and what it is
+const INPUT=20
+const IS_KEY=1
+const IS_MOUSE=2
+const IS_SIZE=4
+
+to console_in()->uint:give GetStdHandle(uint(-10)&FOREVER)
+to console_out()->uint:give GetStdHandle(uint(-11)&FOREVER)
+
+# The mode of a console, or -1 when it is none.
+to console_mode(h:uint)->int
+ p=mem.make(8)
+ mem.put(p,0,0)
+ n=GetConsoleMode(h,p)!=0?mem.get4(p,0):-1
+ mem.free(p)
+ give n
+
+# Whether people see it: a console, or the pipe of a terminal like that of Git.
+to is_terminal(h:uint)->flag
+ if console_mode(h)>=0:give true
+ if GetFileType(h)!=3:give false
+ p=mem.make(1100)
+ mem.put4(p,0,0)
+ ok=GetFileInformationByHandleEx(h,2,p,1096)!=0
+ t=ok?from_wide(p+4,mem.get4(p,0)/2):""
+ mem.free(p)
+ give (t.contains("msys-") or t.contains("cygwin-")) and t.contains("-pty")
+
+# Writes past `say`; the terminal gets letters, everything else gets bytes.
+to write_out(p:uint,n:int)
+ h=console_out()
+ if n<=0:give
+ if console_mode(h)<0
+  write_to(h,p,n)
+  give
+ w=mem.make(2*n+16)
+ k=MultiByteToWideChar(65001,0,p,n,w+8,n)
+ at=0
+ while at<k
+  m=min(k-at,16000)
+  # Two halves of one letter stay together.
+  if at+m<k and mem.get2(w+uint(2*(at+m)),6)&0xfc00==0xd800:m-=1
+  if WriteConsoleW(h,w+8+uint(2*at),uint(m),w,0)==0:break
+  at+=m
+ mem.free(w)
+
+to tell_out(t:text):write_out(mem.at(t)+16,size_of(t))
+
+# Codes for colors work from now on.
+to codes_work()
+ h=console_out()
+ m=console_mode(h)
+ if m>=0 and m&4==0:SetConsoleMode(h,uint(m|4))
+
+# Keys come one by one, without an echo.
+to keys_alone(on:flag)->flag
+ h=console_in()
+ m=console_mode(h)
+ if m<0:give false
+ give SetConsoleMode(h,uint(on?m&~7:m|7))!=0
+
+# Columns, lines and the first line that is seen, 0 when nobody knows.
+to console_facts(mut w:int,mut h:int,mut top:int)
+ name=wide("CONOUT$")
+ o=CreateFileW(name,0xc0000000,3,0,3,0,0)
+ mem.free(name)
+ if no_handle(o):give
+ p=empty_memory(24)
+ if GetConsoleScreenBufferInfo(o,p)!=0
+  top=mem.get2(p,12)
+  w=mem.get2(p,14)-mem.get2(p,10)+1
+  h=mem.get2(p,16)-top+1
+ mem.free(p)
+ CloseHandle(o)
+
+# The letter of a key that gives none by itself, such as with ctrl, or 0.
+to letter_of_key(key_:int,scan:int,upper_:flag)->int
+ p=empty_memory(300)
+ layout=GetKeyboardLayout(uint(GetWindowThreadProcessId(GetForegroundWindow(),0)))
+ n=ToUnicodeEx(uint(key_),uint(scan),p,p+256,16,4,layout)
+ c=mem.get2(p,256)
+ mem.free(p)
+ if n!=1 or c&0xf800==0xd800:give 0
+ give upper_?upper_letter(c):lower_letter(c)
+
+to key_word(k:int)->text
+ match k
+  0x26:give "up"
+  0x28:give "down"
+  0x25:give "left"
+  0x27:give "right"
+  0x24:give "home"
+  0x23:give "end"
+  0x21:give "pageup"
+  0x22:give "pagedown"
+  0x2e:give "delete"
+  0x09:give "tab"
+  0x0d:give "enter"
+  else:give ""
+
+# The name of a pressed key, like `ctrl+shift+x`, or "". `half` keeps the first part of a letter
+# that comes in two.
+to key_name(p:uint,mut half:int)->text
+ if mem.get4(p,4)==0:give ""
+ k=mem.get2(p,10)
+ c=mem.get2(p,14)
+ state=mem.get4(p,16)
+ shift=state&16!=0
+ alt=state&3!=0
+ ctrl=state&12!=0
+ if c&0xf800==0xd800
+  if half==0 or c<0xdc00
+   half=c
+   give ""
+  c=0x10000+((half&0x3ff)<<10|c&0x3ff)
+  half=0
+ # These digits are the number of a letter.
+ else if k>=0x60 and k<=0x69 and alt and not ctrl and not shift:give ""
+ else if k is 0x10 or 0x11 or 0x12:give ""
+ else if k==8:give ctrl and not alt?"ctrl+backspace":"backspace"
+ else if k==0x1b:give "esc"
+ else if k==0x2d:give "insert"
+ else if k==9 and shift:give "shift+tab"
+ else if k>=0x70 and k<=0x87:give "{shift?"shift+":""}f{k-0x6f}"
+ else if key_word(k)!=""
+  give (ctrl?"ctrl+":"")+(alt?"alt+":"")+(shift?"shift+":"")+key_word(k)
+ else if c<32
+  c=letter_of_key(k,mem.get2(p,12),shift!=(state&128!=0))
+  if c==0:give ""
+ half=0
+ t=chr(c)
+ if ctrl and not alt
+  if shift and t!="c":give "ctrl+shift+"+t.lower
+  give "ctrl+"+t
+ give alt and not ctrl?"alt+"+t:t
+
+# Waits for something typed, at most so many ms. False when nothing came.
+to typed_waits(ms:int)->flag
+ give WaitForSingleObject(console_in(),uint(ms))==0

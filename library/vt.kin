@@ -1,0 +1,394 @@
+# A terminal in a panel: reads what a program writes and keeps the cells.
+use base
+use console
+use files
+use grid
+use unicode
+
+# A line is a block of memory: how many cells it has, then 16 bytes for each: the letter and its look.
+thing Vt(w:int,h:int,rows_:[uint]=[],past:[uint]=[],gone:int=0,other:[uint]=[],full:flag=false,ox:int=0,oy:int=0,x:int=0,y:int=0,kx:int=0,ky:int=0,kept:int=0,top:int=0,bottom:int=0,now:int=0,app_keys:flag=false,cursor:flag=true,paste:flag=false,rest:text="",answer:text="",ready:flag=false)
+
+to new_row(w:int,k:int)->uint
+ p=mem.make(16*w+8)
+ mem.put(p,0,w)
+ clear_row(p,0,w,k)
+ give p
+
+to row_letter(p:uint,x:int)->int:give mem.get4(p+uint(16*x),8)
+to row_look(p:uint,x:int)->int:give mem.get(p+uint(16*x),16)
+to set_row(p:uint,x:int,c:int,k:int)
+ mem.put(p+uint(16*x),8,c)
+ mem.put(p+uint(16*x),16,k)
+
+to clear_row(p:uint,a:int,z:int,k:int):each i in a..z:set_row(p,i,32,k)
+
+to new_vt(w:int,h:int)->Vt
+ v=Vt(w:w,h:h,bottom:h-1)
+ each _ in 0..h:v.rows_.push(new_row(w,0))
+ give v
+
+to free_vt(v:Vt)
+ each p in v.rows_:mem.free(p)
+ each p in v.other:mem.free(p)
+ each i in v.gone..v.past.len:mem.free(v.past[i])
+
+to past_lines(v:Vt)->int:give v.past.len-v.gone
+
+to keep_past(mut v:Vt,p:uint)
+ v.past.push(p)
+ if v.past.len-v.gone<=5000:give
+ mem.free(v.past[v.gone])
+ v.gone+=1
+ if v.gone<5000:give
+ v.past=v.past[v.gone..]
+ v.gone=0
+
+to blank_look(v:Vt)->int:give look(0,back_of_look(v.now))
+
+to size_rows(mut v:Vt,w:int,h:int,mut rows_:[uint],mut y:int,keeps:flag)
+ # Lines at the top leave first, so that the cursor stays on the page.
+ drop=min(max(y+1-h,0),rows_.len)
+ each i in 0..drop
+  if keeps:v.keep_past(rows_[i])
+  else:mem.free(rows_[i])
+ y-=min(drop,y)
+ new:[uint]=[]
+ each i in drop..rows_.len
+  if new.len==h
+   mem.free(rows_[i])
+   continue
+  p=new_row(w,0)
+  copy_bytes(p+8,rows_[i]+8,16*min(w,mem.get(rows_[i],0)))
+  mem.free(rows_[i])
+  new.push(p)
+ while new.len<h:new.push(new_row(w,0))
+ rows_=new
+
+to resize_vt(mut v:Vt,w:int,h:int)
+ r=v.rows_
+ y=v.y
+ v.size_rows(w,h,mut r,mut y,not v.full)
+ v.rows_=r
+ v.y=y
+ if v.full
+  r=v.other
+  y=v.oy
+  v.size_rows(w,h,mut r,mut y,false)
+  v.other=r
+  v.oy=y
+ v.w=w
+ v.h=h
+ v.top=0
+ v.bottom=h-1
+ v.x=min(v.x,w-1)
+
+to roll(mut v:Vt,up:flag)
+ b=new_row(v.w,v.blank_look)
+ from_=up?v.top:v.bottom
+ to_=up?v.bottom:v.top
+ l=v.rows_[from_]
+ i=from_
+ while i!=to_
+  v.rows_[i]=v.rows_[up?i+1:i-1]
+  i+=up?1:-1
+ v.rows_[to_]=b
+ if up and v.top==0 and not v.full:v.keep_past(l)
+ else:mem.free(l)
+
+to line_down(mut v:Vt)
+ if v.y==v.bottom:v.roll(true)
+ else:v.y=min(v.y+1,v.h-1)
+
+to put_letter(mut v:Vt,c:int)
+ n=columns_of(c)
+ if n==0:give
+ if v.x+n>v.w
+  v.x=0
+  v.line_down()
+ p=v.rows_[v.y]
+ set_row(p,v.x,c,v.now)
+ if n==2 and v.x+1<v.w:set_row(p,v.x+1,0,v.now)
+ v.x+=n
+
+to feed(mut v:Vt,t:text)
+ if t=="" and v.rest=="":give
+ all=v.rest+t
+ v.rest=""
+ n=size_of(all)
+ p=mem.at(all)+16
+ i=0
+ while i<n
+  c=letter_at(p+uint(i))
+  if c==27
+   k=v.read_code(all,i)
+   if k<0
+    if n-i<100000
+     v.rest=part_of(all,i,n)
+     give
+    k=1
+   i+=k
+   continue
+  match c
+   13:v.x=0
+   10,11,12:v.line_down()
+   8:v.x=max(min(v.x,v.w-1)-1,0)
+   9:v.x=min((v.x/8+1)*8,v.w-1)
+   else:if c>=32:v.put_letter(c)
+  i+=letter_wide(c)
+
+# One code at a place; gives its length, or -1 when its end has not come yet.
+to read_code(mut v:Vt,t:text,at:int)->int
+ n=size_of(t)
+ if at+1>=n:give -1
+ c=byte_of(t,at+1)
+ if c==91
+  e=at+2
+  while e<n and (byte_of(t,e)<0x40 or byte_of(t,e)>0x7e):e+=1
+  if e>=n:give -1
+  v.act(part_of(t,at+2,e),byte_of(t,e))
+  give e+1-at
+ if c is 93 or 80 or 95 or 94
+  e=at+1
+  while e<n
+   if byte_of(t,e)==7:break
+   if byte_of(t,e)==27 and e>at+1 and e+1<n and byte_of(t,e+1)==92:break
+   e+=1
+  if e>=n:give -1
+  if place_here(t,at,"\e]133;"):v.ready=byte_of(t,at+6)==65
+  give e+(byte_of(t,e)==7?1:2)-at
+ if c is 40 or 41 or 35:give at+2<n?3:-1
+ match c
+  55
+   v.kx=v.x
+   v.ky=v.y
+   v.kept=v.now
+  56
+   v.x=min(v.kx,v.w-1)
+   v.y=min(v.ky,v.h-1)
+   v.now=v.kept
+  77
+   if v.y==v.top:v.roll(false)
+   else:v.y=max(v.y-1,0)
+  68:v.line_down()
+  69
+   v.x=0
+   v.line_down()
+  99
+   past=v.past
+   gone=v.gone
+   v.past=[]
+   v.gone=0
+   free_vt(v)
+   v=new_vt(v.w,v.h)
+   v.past=past
+   v.gone=gone
+  else:give 1+letter_wide(letter_at(mem.at(t)+16+uint(at+1)))
+ give 2
+
+to place_here(t:text,at:int,m:text)->flag
+ if at+size_of(m)>size_of(t):give false
+ each i in 0..size_of(m):if byte_of(t,at+i)!=byte_of(m,i):give false
+ give true
+
+to other_page(mut v:Vt,on:flag)
+ if on==v.full:give
+ if on
+  v.other=v.rows_
+  v.ox=v.x
+  v.oy=v.y
+  v.rows_=[]
+  each _ in 0..v.h:v.rows_.push(new_row(v.w,0))
+ else
+  each p in v.rows_:mem.free(p)
+  v.rows_=v.other
+  v.other=[]
+  v.x=v.ox
+  v.y=min(v.oy,v.h-1)
+ v.full=on
+
+to act(mut v:Vt,args_:text,c:int)
+ own_=0
+ while own_<size_of(args_) and byte_of(args_,own_)>=60 and byte_of(args_,own_)<=63:own_+=1
+ a:[int]=[]
+ each x in part_of(args_,own_,size_of(args_)).replace(":",";").split(";"):a.push(max(parse_int(rt_str_trim_end(x))??0,0))
+ n=max(a[0],1)
+ w=v.w
+ h=v.h
+ k=v.blank_look
+ x=min(v.x,w-1)
+ if own_>0
+  if c==104 or c==108
+   on=c==104
+   each m in a
+    match m
+     1:v.app_keys=on
+     25:v.cursor=on
+     2004:v.paste=on
+     47,1047,1049:v.other_page(on)
+     else:continue
+  give
+ second=a.len>1?a[1]:0
+ match c
+  65:v.y=max(v.y-n,0)
+  66,101:v.y=min(v.y+n,h-1)
+  67,97:v.x=min(x+n,w-1)
+  68:v.x=max(x-n,0)
+  69
+   v.x=0
+   v.y=min(v.y+n,h-1)
+  70
+   v.x=0
+   v.y=max(v.y-n,0)
+  71,96:v.x=min(n-1,w-1)
+  100:v.y=min(n-1,h-1)
+  72,102
+   v.y=min(n-1,h-1)
+   v.x=min(max(second,1)-1,w-1)
+  74
+   from_=a[0]==0?v.y*w+x:0
+   to_=a[0]==1?v.y*w+x+1:w*h
+   each y in 0..h:clear_row(v.rows_[y],max(from_-y*w,0),min(to_-y*w,w),k)
+   if a[0]==3
+    each i in v.gone..v.past.len:mem.free(v.past[i])
+    v.past=[]
+    v.gone=0
+  75:clear_row(v.rows_[v.y],a[0]==0?x:0,a[0]==1?x+1:w,k)
+  88:clear_row(v.rows_[v.y],x,min(x+n,w),k)
+  80,64
+   m=min(n,w-x)
+   p=v.rows_[v.y]
+   q=new_row(w,k)
+   copy_bytes(q+8,p+8,16*x)
+   if c==80:copy_bytes(q+8+uint(16*x),p+8+uint(16*(x+m)),16*(w-x-m))
+   else:copy_bytes(q+8+uint(16*(x+m)),p+8+uint(16*x),16*(w-x-m))
+   mem.free(p)
+   v.rows_[v.y]=q
+  76,77
+   if v.y>=v.top and v.y<=v.bottom
+    top=v.top
+    past=v.full
+    # The same as rolling the lines from here on.
+    v.top=v.y
+    v.full=true
+    each _ in 0..min(n,h):v.roll(c==77)
+    v.top=top
+    v.full=past
+  83:each _ in 0..min(n,h):v.roll(true)
+  84:each _ in 0..min(n,h):v.roll(false)
+  114
+   b=(second>0?min(second,h):h)-1
+   if n-1<b
+    v.top=n-1
+    v.bottom=b
+    v.x=0
+    v.y=0
+  115
+   v.kx=v.x
+   v.ky=v.y
+   v.kept=v.now
+  117
+   v.x=min(v.kx,w-1)
+   v.y=min(v.ky,h-1)
+  110:if a[0]==6:v.answer+="\e[{v.y+1};{x+1}R"
+  99:v.answer+="\e[?1;2c"
+  109:v.set_looks(a)
+  else:give
+
+to vt_color(n:int)->int
+ if n<16:give 0x1000000|vt_named(n)
+ if n>231:give 0x1000000|(8+10*(min(n,255)-232))*0x010101
+ m=n-16
+ r=m/36
+ g=m/6%6
+ b=m%6
+ give 0x1000000|(r==0?0:55+40*r)<<16|(g==0?0:55+40*g)<<8|(b==0?0:55+40*b)
+
+to vt_named(n:int)->int
+ match n
+  0:give 0x0c0c0c
+  1:give 0xe05561
+  2:give 0x4ebf71
+  3:give 0xd9a33c
+  4:give 0x4a90e2
+  5:give 0xb07fd8
+  6:give 0x3fb6c6
+  7:give 0xcccccc
+  8:give 0x767676
+  9:give 0xff7b86
+  10:give 0x7ee29a
+  11:give 0xf2c55c
+  12:give 0x7cb7ff
+  13:give 0xd3a6f5
+  14:give 0x74dbe8
+  else:give 0xf2f2f2
+
+to set_looks(mut v:Vt,a:[int])
+ i=0
+ while i<a.len
+  n=a[i]
+  k=v.now
+  if n==0:k=0
+  else if n==1:k|=BOLD<<51
+  else if n==2:k|=DIM<<51
+  else if n==4:k|=UNDER<<51
+  else if n==7:k|=REVERSED<<51
+  else if n==22:k&=~((BOLD|DIM)<<51)
+  else if n==24:k&=~(UNDER<<51)
+  else if n==27:k&=~(REVERSED<<51)
+  else if n>=30 and n<=37:k=with_front(k,vt_color(n-30))
+  else if n>=40 and n<=47:k=with_back(k,vt_color(n-40))
+  else if n>=90 and n<=97:k=with_front(k,vt_color(n-82))
+  else if n>=100 and n<=107:k=with_back(k,vt_color(n-92))
+  else if n==39:k=with_front(k,0)
+  else if n==49:k=with_back(k,0)
+  else if n==38 or n==48
+   g=[0,0,0,0,0]
+   each j in 1..5:if i+j<a.len:g[j]=min(a[i+j],255)
+   m=g[1]==5?vt_color(g[2]):0x1000000|g[2]<<16|g[3]<<8|g[4]
+   i+=g[1]==5?2:4
+   k=n==38?with_front(k,m):with_back(k,m)
+  v.now=k
+  i+=1
+
+# What a program expects to read for a key.
+to key_codes(v:Vt,k:text)->text
+ if letter_count(k)==1:give k
+ m=1
+ b=k
+ if b.starts_with("ctrl+") and size_of(b)>5
+  m+=4
+  b=b[5..]
+ if b.starts_with("alt+") and size_of(b)>4
+  m+=2
+  b=b[4..]
+ if b.starts_with("shift+") and size_of(b)>6
+  m+=1
+  b=b[6..]
+ match b
+  "up":give v.arrow_code("A",m)
+  "down":give v.arrow_code("B",m)
+  "right":give v.arrow_code("C",m)
+  "left":give v.arrow_code("D",m)
+  "home":give v.arrow_code("H",m)
+  "end":give v.arrow_code("F",m)
+  "insert":give tilde_code(2,m)
+  "delete":give tilde_code(3,m)
+  "pageup":give tilde_code(5,m)
+  "pagedown":give tilde_code(6,m)
+  "enter":give m>1?"\e\r":"\r"
+  "tab":give m==2?"\e[Z":"\t"
+  "esc":give "\e"
+  "backspace":give m>4?"\u{17}":"\u{7f}"
+  else
+   c=byte_of(b,0)
+   if c==102 and size_of(b)>1
+    n=parse_int(b[1..])??0
+    if n>=1 and n<=4:give "\eO{chr(79+n)}"
+    if n>=5 and n<=12:give tilde_code([15,17,18,19,20,21,23,24][n-5],m)
+    give ""
+   if m>4 and size_of(b)==1 and c>=97 and c<=122:give chr(c-96)
+   if m==3 and letter_count(b)==1:give "\e{b}"
+   give ""
+
+to arrow_code(v:Vt,c:text,m:int)->text:give m>1?"\e[1;{m}{c}":(v.app_keys?"\eO{c}":"\e[{c}")
+to tilde_code(n:int,m:int)->text:give m>1?"\e[{n};{m}~":"\e[{n}~"

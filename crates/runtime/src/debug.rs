@@ -220,7 +220,7 @@ pub extern "C" fn debug_wait() {
                 return;
             }
             "quit" => {
-                crate::screen::restore();
+                crate::restore();
                 std::process::exit(0)
             }
             "all" => now.iter().for_each(|(n, v)| println!("  {n} = {}", short(v, 160))),

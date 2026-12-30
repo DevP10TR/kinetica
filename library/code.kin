@@ -1,0 +1,647 @@
+# A text in a field for code: its lines, the cursor, what can be undone, what was found.
+use base
+use colors
+use files
+use grid
+use marks
+use unicode
+
+# A place in the text: the line and the letter, from 0
+thing At(l:int=0,c:int=0)
+# Letters typed one after another are undone together.
+thing Edited(at:At,del:text,ins:text,cur:At,anchor:At,typed:flag)
+thing Hit(l:int,c:int,n:int)
+# `field`: the keys go to 0 the text, 1 what comes in its place.
+thing Finding(on:flag=false,t:text="",with:text="",field:int=0,replace_:flag=false,hits:[Hit]=[],of:text="",version:int=-1)
+thing Marked(line_:int,t:text)
+
+# `states`: what is open at the end of each line, as far as it is known. `pop`: the suggestions are
+# shown; `pick` is the chosen one. `edge`: the last click on the number of a line, from 1.
+thing Code(src:text="",lines_:[text]=[],crlf:flag=false,cur:At=At(),anchor:At=At(),want:int=0,top:int=0,left:int=0,undo:[Edited]=[],redo:[Edited]=[],states:[int]=[],version:int=0,find:Finding=Finding(),marks_:[Marked]=[],given:[text]=[],given_n:int=0,pop:flag=false,all_:flag=false,pick:int=0,drag:flag=false,click_t:num=-1e9,click_at:At=At(),clicks:int=0,follow:flag=false,edge_used:flag=false,edge:int=0,changed:flag=false,fit_key:text="",fits:[text]=[],lang:Lang=Lang(),ext:text="?")
+
+const FAR_OFF=0x7fffffff
+
+to before_at(a:At,b:At)->flag:give a.l<b.l or a.l==b.l and a.c<b.c
+
+# The byte where a letter begins.
+to byte_place(t:text,c:int)->int
+ n=size_of(t)
+ if c<=0:give 0
+ if c>=n:give n
+ i=0
+ k=0
+ while i<n
+  if byte_of(t,i)&0xc0!=0x80
+   if k==c:give i
+   k+=1
+  i+=1
+ give n
+
+to cut_letters(t:text,a:int,b:int)->text:give part_of(t,byte_place(t,a),byte_place(t,b))
+
+to letter_num(t:text,c:int)->int
+ i=byte_place(t,c)
+ give c<0 or i>=size_of(t)?-1:letter_at(mem.at(t)+16+uint(i))
+
+to split_lines(t:text)->[text]
+ v:[text]=[]
+ p=mem.at(t)+16
+ n=size_of(t)
+ a=0
+ each i in 0..n+1
+  if i<n and mem.get1(p+uint(i),0)!=10:continue
+  z=i
+  while z>a and mem.get1(p+uint(z),-1)==13:z-=1
+  v.push(part_of(t,a,z))
+  a=i+1
+ give v
+
+# The text of the program; the same text as before changes nothing.
+to set_code(mut k:Code,t:text)
+ if t==k.src and k.lines_.len>0:give
+ k.src=own(t)
+ k.crlf=t.contains("\r\n")
+ k.lines_=split_lines(t)
+ k.undo=[]
+ k.redo=[]
+ k.states=[]
+ k.version+=1
+ k.cur=k.fix(k.cur)
+ k.anchor=k.fix(k.anchor)
+
+to set_lang(mut k:Code,name:text)
+ ext=ending_of(name)
+ if ext==k.ext:give
+ k.ext=ext
+ k.lang=lang_named(ext)
+ k.states=[]
+ k.fit_key=""
+
+to long_line(k:Code,l:int)->int:give letter_count(k.lines_[l])
+
+to fix(k:Code,a:At)->At
+ l=max(0,min(a.l,k.lines_.len-1))
+ give At(l:l,c:max(0,min(a.c,k.lines_.len>0?k.long_line(l):0)))
+
+to from_of(k:Code)->At:give before_at(k.anchor,k.cur)?k.anchor:k.cur
+to till_of(k:Code)->At:give before_at(k.anchor,k.cur)?k.cur:k.anchor
+
+to between(k:Code,a:At,b:At)->text
+ if a.l==b.l:give cut_letters(k.lines_[a.l],a.c,b.c)
+ o=buffer()
+ f=k.lines_[a.l]
+ o.put_text(part_of(f,byte_place(f,a.c),size_of(f)))
+ each i in a.l+1..b.l
+  o.add_byte(10)
+  o.put_text(k.lines_[i])
+ o.add_byte(10)
+ o.put_text(cut_letters(k.lines_[b.l],0,b.c))
+ give o.finish
+
+# The only place that changes the lines. Gives the end of the new text.
+to put_code(mut k:Code,a:At,b:At,t:text)->At
+ head=cut_letters(k.lines_[a.l],0,a.c)
+ old=k.lines_[b.l]
+ tail=part_of(old,byte_place(old,b.c),size_of(old))
+ k.version+=1
+ if k.states.len>a.l:k.states=k.states[..a.l]
+ if a.l==b.l and not t.contains("\n")
+  k.lines_[a.l]=head+t+tail
+  give At(l:a.l,c:a.c+letter_count(t))
+ new=t.split("\n")
+ end=At(l:a.l+new.len-1,c:letter_count(new[new.len-1])+(new.len==1?a.c:0))
+ new[0]=head+new[0]
+ new[new.len-1]=new[new.len-1]+tail
+ k.lines_=k.lines_[..a.l]+new+k.lines_[b.l+1..]
+ give end
+
+to change(mut k:Code,a:At,b:At,t:text,typed:flag)
+ del=k.between(a,b)
+ if del=="" and t=="":give
+ end=k.put_code(a,b,t)
+ n=k.undo.len-1
+ joined_=false
+ if n>=0 and typed and del=="" and not t.contains(" ") and not t.contains("\n")
+  u=k.undo[n]
+  joined_=u.typed and u.del=="" and u.at.l==a.l and u.at.c+letter_count(u.ins)==a.c
+ if joined_:k.undo[n].ins+=t
+ else:k.undo.push(Edited(at:a,del:del,ins:own(t),cur:k.cur,anchor:k.anchor,typed:typed))
+ k.redo=[]
+ k.go(end,false)
+
+to go(mut k:Code,to_:At,keep:flag)
+ k.cur=k.fix(to_)
+ k.want=k.cur.c
+ if not keep:k.anchor=k.cur
+ k.follow=true
+
+to jump(mut k:Code,to_:At)
+ k.go(to_,false)
+ k.top=k.cur.l-8
+
+# Text in the place of what is selected.
+to insert_code(mut k:Code,t:text,typed:flag)
+ a=k.from_of
+ b=k.till_of
+ k.change(a,b,t.replace("\r\n","\n"),typed)
+
+to end_after(t:text,a:At)->At
+ n=0
+ z=0
+ each i in 0..size_of(t)
+  if byte_of(t,i)==10
+   n+=1
+   z=i+1
+ give At(l:a.l+n,c:letter_count(part_of(t,z,size_of(t)))+(n==0?a.c:0))
+
+to undo_code(mut k:Code)
+ if k.undo.len==0:give
+ s=k.undo[k.undo.len-1]
+ k.undo.remove(k.undo.len-1)
+ k.put_code(s.at,end_after(s.ins,s.at),s.del)
+ k.cur=s.cur
+ k.anchor=s.anchor
+ k.follow=true
+ k.redo.push(s)
+
+to redo_code(mut k:Code)
+ if k.redo.len==0:give
+ s=k.redo[k.redo.len-1]
+ k.redo.remove(k.redo.len-1)
+ e=k.put_code(s.at,end_after(s.del,s.at),s.ins)
+ k.go(e,false)
+ k.undo.push(s)
+
+to to_left(k:Code)->At
+ if k.cur.c>0:give At(l:k.cur.l,c:k.cur.c-1)
+ if k.cur.l>0:give At(l:k.cur.l-1,c:k.long_line(k.cur.l-1))
+ give At()
+
+to to_right(k:Code)->At
+ if k.cur.c<k.long_line(k.cur.l):give At(l:k.cur.l,c:k.cur.c+1)
+ if k.cur.l+1<k.lines_.len:give At(l:k.cur.l+1,c:0)
+ give k.cur
+
+to letter_list(t:text)->[int]
+ n=0
+ p=letters(t,mut n)
+ v:[int]=[]
+ each i in 0..n:v.push(mem.get4(p+uint(4*i),0))
+ mem.free(p)
+ give v
+
+to list_text(v:[int],a:int,z:int)->text
+ b=buffer()
+ each i in a..z:b.add_letter(v[i])
+ give b.finish
+
+to word_left(k:Code)->At
+ c=k.cur.c
+ if c==0:give k.to_left
+ t=letter_list(k.lines_[k.cur.l])
+ while c>0 and t[c-1]==32:c-=1
+ if c>0
+  w=word_letter(t[c-1])
+  while c>0 and t[c-1]!=32 and word_letter(t[c-1])==w:c-=1
+ give At(l:k.cur.l,c:c)
+
+to word_right(k:Code)->At
+ c=k.cur.c
+ t=letter_list(k.lines_[k.cur.l])
+ if c==t.len:give k.to_right
+ w=word_letter(t[c])
+ while c<t.len and t[c]!=32 and word_letter(t[c])==w:c+=1
+ while c<t.len and t[c]==32:c+=1
+ give At(l:k.cur.l,c:c)
+
+to select_word(mut k:Code,p:At)
+ t=letter_list(k.lines_[p.l])
+ a=min(p.c,t.len)
+ b=a
+ while a>0 and word_letter(t[a-1]):a-=1
+ while b<t.len and word_letter(t[b]):b+=1
+ k.anchor=At(l:p.l,c:a)
+ k.cur=At(l:p.l,c:b)
+
+to select_line(mut k:Code,l:int)
+ k.anchor=At(l:l,c:0)
+ k.cur=l+1<k.lines_.len?At(l:l+1,c:0):At(l:l,c:k.long_line(l))
+
+# The part of a word before the cursor.
+to word_before(k:Code)->text
+ t=letter_list(cut_letters(k.lines_[k.cur.l],0,k.cur.c))
+ a=t.len
+ while a>0 and word_letter(t[a-1]):a-=1
+ give list_text(t,a,t.len)
+
+to words_of_line(t:text,mut m:{text:flag})
+ n=size_of(t)
+ p=mem.at(t)+16
+ a=0
+ i=0
+ while i<=n
+  c=i<n?letter_at(p+uint(i)):0
+  if i<n and word_letter(c)
+   i+=letter_wide(c)
+   continue
+  if i-a>2 and not (byte_of(t,a)>=48 and byte_of(t,a)<=57):m[part_of(t,a,i)]=true
+  i+=i<n?letter_wide(c):1
+  a=i
+
+# The name in `Save  ctrl+s`, before two spaces.
+to name_half(t:text)->text
+ if let i=t.find("  "):give t[..i]
+ give t
+to other_half(t:text)->text
+ if let i=t.find("  "):give t[i+2..].trim
+ give ""
+
+# What can end the word before the cursor.
+to fitting(mut k:Code)->[text]
+ w=k.word_before.lower
+ key_="{k.version} {k.all_} {k.given_n} {w}"
+ if key_==k.fit_key:give k.fits
+ from_=k.given
+ if k.all_
+  m:{text:flag}={}
+  each x,_ in k.lang.words:if size_of(x)>2:m[x]=true
+  each x,_ in k.lang.types_:if size_of(x)>2:m[x]=true
+  each l in k.lines_:words_of_line(l,mut m)
+  v=m.keys
+  v.sort()
+  from_=from_+v
+ first_:[text]=[]
+ more_:[text]=[]
+ each t in from_
+  name=name_half(t).lower
+  if not name.contains(w) or name==w and not t.contains("  "):continue
+  if name.starts_with(w):first_.push(t)
+  else if more_.len<50:more_.push(t)
+  if first_.len>=50:break
+ k.fits=first_+more_
+ if k.fits.len>50:k.fits=k.fits[..50]
+ k.fit_key=key_
+ give k.fits
+
+to accept_word(mut k:Code,t:text)
+ n=letter_count(k.word_before)
+ k.change(At(l:k.cur.l,c:k.cur.c-n),k.cur,name_half(t),false)
+ k.pop=false
+
+# The last line of the selection; one of which nothing is selected does not count.
+to last_row(k:Code)->int
+ a=k.from_of
+ b=k.till_of
+ give b.l>a.l and b.c==0?b.l-1:b.l
+
+const L_OUT=1
+const L_IN=2
+const L_NOTE=3
+const L_PLAIN=4
+
+to spaces_before(t:text)->int
+ n=0
+ while n<size_of(t) and byte_of(t,n)==32:n+=1
+ give n
+
+to changed_line(t:text,how:int,note_:text)->text
+ if how==L_OUT:give part_of(t,min(4,spaces_before(t)),size_of(t))
+ if how==L_IN:give t==""?"":"    "+t
+ bare=rt_str_trim_start(t)
+ if bare=="":give t
+ lead=part_of(t,0,size_of(t)-size_of(bare))
+ if how==L_NOTE:give "{lead}{note_} {bare}"
+ r=part_of(bare,size_of(note_),size_of(bare))
+ give lead+(r.starts_with(" ")?r[1..]:r)
+
+# Changes whole lines, and keeps them selected.
+to each_line(mut k:Code,how:int,note_:text)
+ a=k.from_of.l
+ b=k.last_row
+ cur=k.cur
+ anchor=k.anchor
+ old=k.lines_[a..b+1]
+ new=old.map(changed_line(it,how,note_))
+ k.change(At(l:a,c:0),At(l:b,c:k.long_line(b)),new.join("\n"),false)
+ k.cur=k.fix(moved_place(cur,a,b,old,new))
+ k.anchor=k.fix(moved_place(anchor,a,b,old,new))
+
+to moved_place(p:At,a:int,b:int,old:[text],new:[text])->At
+ if p.l<a or p.l>b:give p
+ give At(l:p.l,c:max(0,p.c+letter_count(new[p.l-a])-letter_count(old[p.l-a])))
+
+to move_lines(mut k:Code,down_:flag)
+ a=k.from_of.l
+ b=k.last_row
+ cur=k.cur
+ anchor=k.anchor
+ if down_?b+1>=k.lines_.len:a==0:give
+ mine=k.lines_[a..b+1].join("\n")
+ if down_
+  t="{k.lines_[b+1]}\n{mine}"
+  k.change(At(l:a,c:0),At(l:b+1,c:k.long_line(b+1)),t,false)
+  k.cur=k.fix(At(l:cur.l+1,c:cur.c))
+  k.anchor=k.fix(At(l:anchor.l+1,c:anchor.c))
+ else
+  t="{mine}\n{k.lines_[a-1]}"
+  k.change(At(l:a-1,c:0),At(l:b,c:k.long_line(b)),t,false)
+  k.cur=At(l:cur.l-1,c:cur.c)
+  k.anchor=At(l:anchor.l-1,c:anchor.c)
+
+to new_line(mut k:Code,lang:text)
+ a=k.from_of
+ before=cut_letters(k.lines_[a.l],0,a.c)
+ n=0
+ while n<size_of(before) and (byte_of(before,n)==32 or byte_of(before,n)==9):n+=1
+ t=part_of(before,0,n)
+ last_=rt_str_trim_end(before)
+ opens=false
+ if lang.ends_with("kin")
+  opens=rt_str_trim_start(last_).split(" ")[0] is "start" or "to" or "if" or "else" or "while" or "each" or "repeat" or "match" or "thing" or "kind" or "test"
+ else if last_!=""
+  c=byte_of(last_,size_of(last_)-1)
+  opens=c<128 and in_letters(k.lang.opens,c)
+ if opens:t+="    "
+ k.insert_code("\n"+t,false)
+
+to small_letters(t:text)->[int]:give letter_list(t).map(lower_letter(it))
+
+to find_hits(mut k:Code)
+ if not k.find.on or k.find.version==k.version and k.find.of==k.find.t:give
+ k.find.of=k.find.t
+ k.find.version=k.version
+ v:[Hit]=[]
+ want=small_letters(k.find.t)
+ m=want.len
+ if m>0
+  each l in 0..k.lines_.len
+   t=k.lines_[l]
+   if size_of(t)<m:continue
+   # One letter stays one letter, so that columns fit.
+   n=0
+   p=letters(t,mut n)
+   i=0
+   while i+m<=n
+    c=mem.get4(p+uint(4*i),0)
+    if c!=want[0] and lower_letter(c)!=want[0]
+     i+=1
+     continue
+    j=1
+    while j<m and lower_letter(mem.get4(p+uint(4*(i+j)),0))==want[j]:j+=1
+    if j==m
+     v.push(Hit(l:l,c:i,n:m))
+     i+=m
+    else:i+=1
+   mem.free(p)
+ k.find.hits=v
+
+to seek_hit(mut k:Code,back:flag,here_:flag)
+ k.find_hits()
+ if not k.find.on or k.find.hits.len==0:give
+ a=k.from_of
+ b=here_?a:k.till_of
+ n=k.find.hits.len
+ at=back?n-1:0
+ if back
+  i=n-1
+  while i>=0
+   if before_at(At(l:k.find.hits[i].l,c:k.find.hits[i].c),a)
+    at=i
+    break
+   i-=1
+ else
+  each i in 0..n
+   if not before_at(At(l:k.find.hits[i].l,c:k.find.hits[i].c),b)
+    at=i
+    break
+ h=k.find.hits[at]
+ k.anchor=At(l:h.l,c:h.c)
+ k.cur=At(l:h.l,c:h.c+h.n)
+ k.follow=true
+
+# Which hit is selected, from 1.
+to hit_number(k:Code)->int
+ a=k.from_of
+ each i in 0..k.find.hits.len:if k.find.hits[i].l==a.l and k.find.hits[i].c==a.c:give i+1
+ give 0
+
+to replace_hits(mut k:Code)
+ h=k.find.hits
+ if h.len==0:give
+ a=h[0].l
+ b=h[h.len-1].l
+ # One step to undo for all of them.
+ rows_:[text]=[]
+ i=0
+ each l in a..b+1
+  t=k.lines_[l]
+  o=""
+  from_=0
+  while i<h.len and h[i].l==l
+   o+=cut_letters(t,from_,h[i].c)+k.find.with
+   from_=h[i].c+h[i].n
+   i+=1
+  rows_.push(o+cut_letters(t,from_,letter_count(t)))
+ k.change(At(l:a,c:0),At(l:b,c:k.long_line(b)),rows_.join("\n"),false)
+
+to add_to_find(mut k:Code,t:text)
+ if k.find.field==1:k.find.with+=t
+ else:k.find.t+=t
+
+to less_letter(t:text)->text:give t==""?"":cut_letters(t,0,letter_count(t)-1)
+
+to find_key(mut k:Code,key_:text)->flag
+ if not k.find.on:give false
+ second=k.find.field==1
+ match key_
+  "esc":k.find=Finding()
+  "tab","shift+tab"
+   k.find.replace_=true
+   k.find.field=1-k.find.field
+  "backspace"
+   if second:k.find.with=less_letter(k.find.with)
+   else
+    k.find.t=less_letter(k.find.t)
+    k.seek_hit(false,true)
+  "ctrl+backspace"
+   if second:k.find.with=""
+   else:k.find.t=""
+  "ctrl+v":k.add_to_find(split_lines(mem.clipboard())[0])
+  "ctrl+enter","alt+enter":k.replace_hits()
+  "enter","down","f3"
+   if key_=="enter" and second
+    a=k.from_of
+    b=k.till_of
+    n=k.hit_number
+    if n>0 and a.l==b.l and b.c-a.c==k.find.hits[n-1].n:k.change(a,b,k.find.with,false)
+    k.seek_hit(false,true)
+   else:k.seek_hit(false,false)
+  "shift+enter","up","shift+f3":k.seek_hit(true,false)
+  else
+   if letter_count(key_)!=1:give false
+   k.add_to_find(key_)
+   if not second:k.seek_hit(false,true)
+ give true
+
+# Does what a key says; false if it has no meaning here.
+to code_key(mut k:Code,key_:text,lang:text,page_:int)->flag
+ if k.find_key(key_):give true
+ if k.pop
+  v=k.fitting()
+  n=v.len
+  if n>0
+   k.pick=min(k.pick,n-1)
+   match key_
+    "down":k.pick=(k.pick+1)%n
+    "up":k.pick=(k.pick+n-1)%n
+    "enter","tab":k.accept_word(v[k.pick])
+    "esc":k.pop=false
+    else:k.pick=0
+   if key_ is "down" or "up" or "enter" or "tab" or "esc":give true
+ shift=key_.contains("shift+")
+ a=k.from_of
+ b=k.till_of
+ some_=before_at(a,b)
+ was=k.pop
+ k.pop=false
+ l=k.cur.l
+ match key_.replace("shift+","")
+  "left":k.go(some_ and not shift?a:k.to_left,shift)
+  "right":k.go(some_ and not shift?b:k.to_right,shift)
+  "ctrl+left":k.go(k.word_left,shift)
+  "ctrl+right":k.go(k.word_right,shift)
+  "up":k.go_lines(-1,1,shift)
+  "down":k.go_lines(1,1,shift)
+  "pageup":k.go_lines(-1,max(page_,2)-1,shift)
+  "pagedown":k.go_lines(1,max(page_,2)-1,shift)
+  "home"
+   # First to the first letter, then to the edge.
+   inward=spaces_before(k.lines_[l])
+   k.go(At(l:l,c:k.cur.c==inward?0:inward),shift)
+  "end":k.go(At(l:l,c:FAR_OFF),shift)
+  "ctrl+home":k.go(At(),shift)
+  "ctrl+end":k.go(At(l:FAR_OFF,c:FAR_OFF),shift)
+  "ctrl+a"
+   k.anchor=At()
+   k.cur=k.fix(At(l:FAR_OFF,c:FAR_OFF))
+  "ctrl+l":k.select_line(l)
+  "ctrl+c","ctrl+x"
+   if not some_:k.select_line(l)
+   mem.set_clipboard(k.between(k.from_of,k.till_of))
+   if key_.ends_with("x"):k.insert_code("",false)
+   else if not some_
+    k.cur=a
+    k.anchor=a
+  "ctrl+v":k.insert_code(mem.clipboard(),false)
+  "ctrl+z"
+   if shift:k.redo_code()
+   else:k.undo_code()
+  "ctrl+y":k.redo_code()
+  "ctrl+f","ctrl+h"
+   t=a.l==b.l?k.between(a,b):""
+   k.find.on=true
+   if t!="":k.find.t=t
+   if key_=="ctrl+h":k.find.replace_=true
+   k.find.field=0
+   k.find_hits()
+  "f3":k.seek_hit(shift,false)
+  "backspace"
+   from_=a
+   if not some_
+    # In front of a line it takes one step inward away.
+    c=k.cur.c
+    from_=c>0 and spaces_before(k.lines_[l])>=c?At(l:l,c:(c-1)/4*4):k.to_left
+   k.change(from_,b,"",false)
+   k.pop=was and not some_
+  "delete":k.change(a,some_?b:k.to_right,"",false)
+  "ctrl+backspace","ctrl+w":k.change(some_?a:k.word_left,b,"",false)
+  "ctrl+delete":k.change(a,some_?b:k.word_right,"",false)
+  "tab"
+   if shift:k.each_line(L_OUT,"")
+   else if a.l!=b.l:k.each_line(L_IN,"")
+   else:k.insert_code(" ".repeat(4-a.c%4),false)
+  "enter":k.new_line(lang)
+  "alt+up":k.move_lines(false)
+  "alt+down":k.move_lines(true)
+  "ctrl+d"
+   y=k.last_row
+   cur=k.cur
+   t=k.lines_[a.l..y+1].join("\n")
+   end=At(l:y,c:k.long_line(y))
+   k.change(end,end,"\n"+t,false)
+   k.go(At(l:cur.l+y-a.l+1,c:cur.c),false)
+  "ctrl+/","ctrl+7","ctrl+_"
+   m=note_mark(k.lang)
+   all_=true
+   each t in k.lines_[a.l..k.last_row+1]
+    bare=rt_str_trim_start(t)
+    if bare!="" and not bare.starts_with(m):all_=false
+   k.each_line(all_?L_PLAIN:L_NOTE,m)
+  "ctrl+ ","ctrl+space"
+   k.pop=true
+   k.all_=true
+   k.pick=0
+  else
+   c=letter_at(mem.at(key_)+16)
+   if letter_count(key_)!=1 or c<32 or c>=127 and c<160
+    k.pop=was
+    give false
+   k.insert_code(key_,true)
+   k.all_=k.all_ and was
+   k.pop=(word_letter(c) or key_==".") and (was or k.given.len>0)
+ give true
+
+to go_lines(mut k:Code,way:int,by:int,shift:flag)
+ l=k.cur.l
+ want=k.want
+ if by==1 and way<0 and l==0:k.go(At(),shift)
+ else if by==1 and way>0 and l+1==k.lines_.len:k.go(At(l:l,c:FAR_OFF),shift)
+ else
+  k.go(At(l:l+way*by,c:want),shift)
+  k.want=want
+
+# The text again, if it changed.
+to save_code(mut k:Code,before:int)->flag
+ k.find_hits()
+ if k.version==before:give false
+ k.src=k.lines_.join(k.crlf?"\r\n":"\n")
+ give true
+
+# The kinds of the letters of a line, see `line_kinds`.
+to kinds_of_line(mut k:Code,n:int,mut count:int)->uint
+ while k.states.len<n
+  i=k.states.len
+  p=line_kinds(k.lines_[i],i==0?0:k.states[i-1],k.ext,k.lang,mut count)
+  k.states.push(mem.get1(p+uint(count),0))
+  mem.free(p)
+ give line_kinds(k.lines_[n],n==0?0:k.states[n-1],k.ext,k.lang,mut count)
+
+# The bracket at the cursor and the one that belongs to it, if both are near; else nothing.
+to bracket_pair(k:Code)->[At]
+ l=letter_list(k.lines_[k.cur.l])
+ at=-1
+ i=-1
+ each d in 0..2
+  c=k.cur.c-d
+  if at<0 and c>=0 and c<l.len
+   i=[40,41,91,93,123,125].index(l[c])??-1
+   if i>=0:at=c
+ if at<0:give []
+ own_=l[at]
+ other=[41,40,93,91,125,123][i]
+ deep=0
+ y=k.cur.l
+ x=at
+ way=i%2==0?1:-1
+ each _ in 0..20000
+  if x>=0 and x<l.len
+   if l[x]==own_:deep+=1
+   if l[x]==other:deep-=1
+   if deep==0:give [At(l:k.cur.l,c:at),At(l:y,c:x)]
+   x+=way
+  else
+   y+=way
+   if y<0 or y>=k.lines_.len:give []
+   l=letter_list(k.lines_[y])
+   x=way>0?0:l.len-1
+ give []

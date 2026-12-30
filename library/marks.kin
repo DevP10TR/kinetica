@@ -1,0 +1,174 @@
+# Text with marks, as AI models write it: **bold**, `code`, # titles, lists, blocks of code and changes.
+use base
+use files
+use grid
+use unicode
+
+const M_BOLD=1
+const M_CODE=2
+const M_HEAD=4
+const M_WEAK=8
+const M_PLUS=16
+const M_MINUS=32
+
+thing Run(t:text,f:int)
+# `inward`: columns in front. `block`: a line of a block of code, its color goes to the right edge.
+thing MarkLine(inward:int=0,block:flag=false,runs:[Run]=[])
+
+# The place of `m` in a text from a byte on, or -1.
+to place_from(t:text,m:text,from_:int)->int
+ i=from_
+ while i+size_of(m)<=size_of(t)
+  k=0
+  while k<size_of(m) and byte_of(t,i+k)==byte_of(m,k):k+=1
+  if k==size_of(m):give i
+  i+=1
+ give -1
+
+# `**bold**` and `` `code` `` in one line. A mark without its end stays as it is.
+to add_inline(t:text,base:int,mut o:[Run])
+ n=size_of(t)
+ a=0
+ i=0
+ while i<n
+  c=byte_of(t,i)
+  if c==42 or c==96
+   hit=false
+   each k in 0..3
+    m=k==0?"**":(k==1?"`":"*")
+    f=k==0?M_BOLD:(k==1?M_CODE:0)
+    w=size_of(m)
+    if c!=byte_of(m,0) or k==0 and (i+1>=n or byte_of(t,i+1)!=42):continue
+    e=place_from(t,m,i+w)
+    # 2 * 3 * 4 is no mark.
+    if e<=i+w or k==2 and (byte_of(t,i+w)==32 or byte_of(t,e-1)==32):continue
+    if i>a:o.push(Run(t:part_of(t,a,i),f:base))
+    inner=part_of(t,i+w,e)
+    if k==1:o.push(Run(t:inner,f:base|f))
+    else:add_inline(inner,base|f,mut o)
+    i=e+w
+    a=i
+    hit=true
+    break
+   if hit:continue
+  i+=1
+ if n>a:o.push(Run(t:part_of(t,a,n),f:base))
+
+to all_digits(t:text,from_:int)->flag
+ if from_>=size_of(t):give false
+ each i in from_..size_of(t):if byte_of(t,i)<48 or byte_of(t,i)>57:give false
+ give true
+
+# `+21 -2` gets the colors of changes.
+to counted_runs(t:text,base:int)->[Run]
+ o:[Run]=[]
+ first_=true
+ each w in t.split(" ")
+  f=base
+  if w.starts_with("+") and all_digits(w,1):f=M_PLUS
+  else if w.starts_with("-") and all_digits(w,1):f=M_MINUS
+  s=first_?w:" "+w
+  first_=false
+  if o.len>0 and o[o.len-1].f==f:o[o.len-1].t+=s
+  else:o.push(Run(t:s,f:f))
+ give o
+
+# Breaks a line into lines that are not wider than `w_`.
+to break_runs(l:MarkLine,w_:int,mut o:[MarkLine])
+ w=max(w_-l.inward,1)
+ now:[Run]=[]
+ used=0
+ each r in l.runs
+  n=size_of(r.t)
+  a=0
+  while a<n
+   b=a
+   while b<n and byte_of(r.t,b)!=32:b+=1
+   if b<n:b+=1
+   word=part_of(r.t,a,b)
+   a=b
+   full=text_columns(rt_str_trim_end(word))
+   if used>0 and used+full>w
+    o.push(MarkLine(inward:l.inward,block:l.block,runs:now))
+    now=[]
+    used=0
+   # A word that is wider than a whole line.
+   while used==0 and full>w and letter_count(word)>1
+    p=mem.at(word)+16
+    end=letter_wide(letter_at(p))
+    sum=columns_of(letter_at(p))
+    while end<size_of(word)
+     c=letter_at(p+uint(end))
+     sum+=columns_of(c)
+     if sum>w:break
+     end+=letter_wide(c)
+    o.push(MarkLine(inward:l.inward,block:l.block,runs:[Run(t:part_of(word,0,end),f:r.f)]))
+    word=part_of(word,end,size_of(word))
+    full=text_columns(rt_str_trim_end(word))
+   if word=="":continue
+   used+=text_columns(word)
+   if now.len>0 and now[now.len-1].f==r.f:now[now.len-1].t+=word
+   else:now.push(Run(t:word,f:r.f))
+ o.push(MarkLine(inward:l.inward,block:l.block,runs:now))
+
+to read_marks(t:text,w:int)->[MarkLine]
+ o:[MarkLine]=[]
+ in_block=false
+ changes_=false
+ each raw in rt_str_trim_end(t).split("\n")
+  l=raw
+  while l.ends_with("\r"):l=part_of(l,0,size_of(l)-1)
+  if l.contains("\t"):l=l.replace("\t","    ")
+  bare=rt_str_trim_start(l)
+  if bare.starts_with("```")
+   in_block=not in_block
+   changes_=in_block and bare[3..].trim.lower=="diff"
+   continue
+  n=MarkLine()
+  if in_block
+   n.block=true
+   n.runs.push(Run(t:l,f:changes_ and l.starts_with("+")?M_PLUS:(changes_ and l.starts_with("-")?M_MINUS:M_CODE)))
+   break_runs(n,w,mut o)
+   continue
+  deep=size_of(l)-size_of(bare)
+  heads=0
+  while heads<size_of(bare) and byte_of(bare,heads)==35:heads+=1
+  digits=0
+  while digits<size_of(bare) and byte_of(bare,digits)>=48 and byte_of(bare,digits)<=57:digits+=1
+  if heads>=1 and heads<=6 and heads<size_of(bare) and byte_of(bare,heads)==32
+   add_inline(part_of(bare,heads,size_of(bare)).trim,M_HEAD|M_BOLD,mut n.runs)
+  else if bare.starts_with("- ") or bare.starts_with("* ")
+   n.inward=deep+2
+   add_inline(part_of(bare,2,size_of(bare)),0,mut n.runs)
+   from_=o.len
+   break_runs(n,w,mut o)
+   o[from_].inward-=2
+   o[from_].runs.insert(0,Run(t:"• ",f:M_WEAK))
+   continue
+  else if digits>0 and digits<4 and place_from(bare,". ",digits)==digits
+   n.inward=deep+digits+2
+   add_inline(part_of(bare,digits+2,size_of(bare)),0,mut n.runs)
+   from_=o.len
+   break_runs(n,w,mut o)
+   o[from_].inward=deep
+   o[from_].runs.insert(0,Run(t:part_of(bare,0,digits)+". ",f:M_WEAK))
+   continue
+  else
+   n.inward=min(deep,20)
+   add_inline(bare,0,mut n.runs)
+  break_runs(n,w,mut o)
+ give o
+
+# A text that stays in one line, with the colors of changes.
+to one_line(t:text)->MarkLine
+ l=read_marks(t,1000000)
+ o=MarkLine(inward:l[0].inward,block:l[0].block)
+ each r in l[0].runs
+  if r.f==0:o.runs=o.runs+counted_runs(r.t,0)
+  else:o.runs.push(r)
+ give o
+
+to runs_wide(l:MarkLine)->int
+ n=0
+ each r in l.runs:n+=columns(r.t)
+ give n
