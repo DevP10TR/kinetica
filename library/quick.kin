@@ -126,6 +126,10 @@ to quick_value(mut q:Quick,t:int)->int
  c=next_letter(mut q)
  match kind_
   IS_INT,IS_UINT:give c==45 or c>=48 and c<=57?quick_int(mut q,kind_==IS_INT):give_up(mut q)
+  IS_BYTE
+   if c<48 or c>57:give give_up(mut q)
+   v=quick_int(mut q,true)
+   give v>255?give_up(mut q):v
   IS_NUM:give c==45 or c>=48 and c<=57?quick_num(mut q):give_up(mut q)
   IS_TEXT
    if c!=34:give give_up(mut q)
@@ -164,7 +168,7 @@ to goes_on(mut q:Quick,end:int)->flag
 
 to quick_list(mut q:Quick,k:uint)->uint
  e=mem.get(k,K_A)
- small=mem.get(shape(e),0)==IS_FLAG
+ small=is_small(mem.get(shape(e),0))
  if next_letter(mut q)==93
   q.p+=1
   give rt_new_list(0,small?1:8)

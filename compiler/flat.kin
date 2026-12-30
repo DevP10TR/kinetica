@@ -15,7 +15,7 @@ thing Flats
 
 to fits_a_word(t:Ty)->flag
  match t
-  Int,Uint,Num,Flag:give true
+  Int,Uint,Num,Flag,Byte:give true
   else:give false
 
 # The thing whose lists `t` is, or "".

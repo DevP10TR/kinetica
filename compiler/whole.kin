@@ -151,15 +151,6 @@ to check_body(env:Names,f:Function,name:text)->Body
 
 thing Started(name:text,at:int,how:text)
 
-# The functions that a value calls or stands for.
-to called(e:TE)->text
- match e.k
-  Call(n,v):give n
-  Parallel(n,v):give n
-  FnRef(n):give n
-  Closure(n,v):give n
-  else:give ""
-
 to not_alone(symbol:text)->text
  each p in ["screen_","draw_","window_","app_","scene_"]:if symbol.starts_with(p):give "draws on the screen"
  if symbol.starts_with("web_") or symbol.starts_with("page_"):give "runs a web server"

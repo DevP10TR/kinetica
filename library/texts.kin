@@ -417,6 +417,41 @@ to rt_str_bytes(s:uint)->uint
  mem.put(o,8,n)
  give o
 
+# The same as `[byte]`.
+to rt_str_bytes_small(s:uint)->uint:give list_from(s+16,mem.get(s,8),1)
+
+to rt_bytes_text_small(l:uint)->uint
+ n=mem.get(l,8)
+ v=uint(mem.get(l,24))
+ if not good_bytes(v,n):give 0
+ o=raw_text(n)
+ copy_bytes(o+16,v,n)
+ give o
+
+# `[int]` as `[byte]` and back.
+to rt_bytes_small(l:uint,pos:int)->uint
+ n=mem.get(l,8)
+ v=uint(mem.get(l,24))
+ o=rt_new_list(n,1)
+ q=uint(mem.get(o,24))
+ wrong=0
+ each i in 0..n
+  x=mem.get(v+uint(i*8),0)
+  wrong|=x
+  mem.put1(q+uint(i),0,x)
+ if wrong&-256!=0:rt_panic(7,pos)
+ mem.put(o,8,n)
+ give o
+
+to rt_bytes_wide(l:uint,pos:int)->uint
+ n=mem.get(l,8)
+ v=uint(mem.get(l,24))
+ o=rt_new_list(n,8)
+ q=uint(mem.get(o,24))
+ each i in 0..n:mem.put(q+uint(i*8),0,mem.get1(v+uint(i),0))
+ mem.put(o,8,n)
+ give o
+
 to rt_bytes_text(l:uint)->uint
  n=mem.get(l,8)
  v=uint(mem.get(l,24))
@@ -628,7 +663,7 @@ to show_value(mut b:Buffer,v:int,t:int,quote:flag)
  k=shape(t)
  p=uint(v)
  match mem.get(k,0)
-  0:put_whole(mut b,v)
+  0,IS_BYTE:put_whole(mut b,v)
   1
    u=uint(v)
    if v>=0:put_whole(mut b,v)

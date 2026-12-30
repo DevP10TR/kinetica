@@ -23,11 +23,16 @@ to rt_list_sort(p:uint,t:int)
  k=mem.get(shape(t),0)
  v=uint(mem.get(p,24))
  if mem.get(p,32)==1
-  # Flags: the false ones first.
-  z=0
-  each i in 0..n:z+=1-mem.get1(v+uint(i),0)
-  mem.fill(v,0,z)
-  mem.fill(v+uint(z),1,n-z)
+  # Flags and bytes: how many there are of each.
+  many=empty_memory(2048)
+  each i in 0..n
+   at=many+uint(mem.get1(v+uint(i),0)*8)
+   mem.put(at,0,mem.get(at,0)+1)
+  each b in 0..256
+   k=mem.get(many+uint(b*8),0)
+   mem.fill(v,b,k)
+   v+=uint(k)
+  mem.free(many)
   give
  if k==4
   sort_text_list(v,n)

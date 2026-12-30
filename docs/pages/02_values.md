@@ -5,6 +5,7 @@ A value has a type. You rarely write types, because Kinetica sees them, but it h
 |---|---|---|
 | `int` | a whole number | `42`, `-7` |
 | `uint` | a whole number that is never below zero | `count: uint = 0` |
+| `byte` | a whole number from 0 to 255, for long lists | `data: [byte] = []` |
 | `num` | a number with a fraction | `3.14` |
 | `flag` | yes or no | `true`, `false` |
 | `text` | text | `"tea"` |

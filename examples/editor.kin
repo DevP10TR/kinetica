@@ -42,7 +42,7 @@ const GRAY="#8a8a8a"
 const GREEN="#4aa564"
 const RED="#f14c4c"
 
-const KIN_NAMES=["start","to","give","if","else","each","while","repeat","kind","match","thing","use","const","mut","ask","say","flag","int","uint","num","text","none","true","false","let","and","or","not","in","continue","is","from","for","break","test","expect",
+const KIN_NAMES=["start","to","give","if","else","each","while","repeat","kind","match","thing","use","const","mut","ask","say","flag","int","uint","num","text","byte","none","true","false","let","and","or","not","in","continue","is","from","for","break","test","expect",
 "parse_int","parse_num","abs","min","max","sqrt","floor","round","ceil","pow","sin","cos","tan","atan2","exp","log","random","clock","sleep","parallel",
 "read_file","write_file","append_file","list_dir","delete_file","delete_folder","make_dir","rename_file","copy_file","file_exists","file_size","file_time","parent_dir","join_path","current_dir","args","env","set_env","program_path","icon","error",
 "split","join","trim","upper","lower","contains","replace","find","find_last","lines","chars","starts_with","ends_with","push","pop","remove","insert","sort","filter","map","sum","any","all","count","index","len","empty","first","last","reverse","unique",

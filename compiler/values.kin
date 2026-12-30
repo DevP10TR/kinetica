@@ -54,6 +54,9 @@ to arith(mut c:Check,op:text,a:TE,b:TE,ea:Expr,eb:Expr)->Ty
  c.out.push(d)
  give Bad
 
+# A list that is added to one of bytes gets bytes, and the other way round.
+to fit_bytes(mut c:Check,t:TE,ty:Ty,e:Expr)->TE:give ty==List(Byte) and t.ty==List(Int) or ty==List(Int) and t.ty==List(Byte)?c.fit(t,ty,e):t
+
 # The same 64 bits as int.
 to as_int(n:uint)->int
  if n<=9223372036854775807:give int(n)
@@ -63,7 +66,32 @@ to to_text(t:TE,digits:int)->TE
  if t.ty==Text:give t
  give te(ToStr(t,digits,false),Text,t.at)
 
+# Where only an int can be computed.
+to wide_place(t:Ty?)->Ty?
+ if let x=t:give x.wide
+ give none
+
+# `byte(x)` as an element of a new list makes a list of bytes.
+to place_of_byte(c:Check,e:Expr)->Ty?
+ match e.k
+  Call(n,v):if n=="byte" and not c.env.fns.contains(c.env.mine(n,e.at)) and not c.has_name(n):give Byte
+  else:give none
+ give none
+
+# A byte is an int as soon as it is read, unless the place wants the byte.
 to value(mut c:Check,e:Expr,expect:Ty?=none)->TE
+ t=c.any_value(e,expect)
+ if t.ty==Byte
+  if let x=expect:if x==Byte or x==Opt(Byte):give t
+  give plain_byte(t)
+ if let x=expect
+  if x.is_bytes
+   match t.k
+    Rt(n,v):if GIVES_SMALL.contains(n):give te(Rt(n+"_small",v),t.ty.is_opt?Opt(List(Byte)):List(Byte),t.at)
+    else:give t
+ give t
+
+to any_value(mut c:Check,e:Expr,expect:Ty?=none)->TE
  at=e.at
  # Places for `T?` pass `T` on to literals.
  inner=expect
@@ -77,6 +105,7 @@ to value(mut c:Check,e:Expr,expect:Ty?=none)->TE
   IntLit(n)
    if inner==Num:give te(KNum(num(n)),Num,at)
    if inner==Uint:give te(KInt(as_int(n)),Uint,at)
+   if inner==Byte and n<=9223372036854775807:give c.to_byte(te(KInt(int(n)),Int,at))
    if n>9223372036854775807:c.err("E214",at,"integer does not fit in int","use uint")
    give te(KInt(as_int(n)),Int,at)
   NumLit(x):give te(KNum(x),Num,at)
@@ -94,17 +123,17 @@ to value(mut c:Check,e:Expr,expect:Ty?=none)->TE
    if let t=inner:if t.is_list:w=t.inside
    y=bad(at)
    if let t=w:y=c.want(x,t)
-   else:y=c.value(x)
+   else:y=c.value(x,c.place_of_byte(x))
    z=c.want(n,Int)
    give te(KFill(y,z),List(w??y.ty),at)
-  Neg(x):give c.neg_value(x,at,inner,expect)
+  Neg(x):give c.neg_value(x,at,inner,wide_place(expect))
   Not(x):give te(Not(c.want(x,Flag)),Flag,at)
   Pick(a,b,d):give c.pick_value(a,b,d,at,expect)
-  Bin(op,a,b):give c.bin_value(op,a,b,at,inner)
+  Bin(op,a,b):give c.bin_value(op,a,b,at,wide_place(inner))
   Index(b,i):give c.index_value(b,i,at)
   Lambda(names,body):give c.lambda(names,body,at,inner)
   Tuple(xs):give c.tuple_value(xs,at,inner)
-  Try(x):give c.try_value(x,at)
+  Try(x):give c.try_value(x,at,maybe_bytes(inner))
   Apply(f,given)
    t=c.value(f)
    match t.ty
@@ -199,7 +228,7 @@ to settle(mut c:Check,xs:[Expr],mut of:Ty)->[TE]
  open=0
  each x in xs
   if of.has_bad
-   t=c.value(x)
+   t=c.value(x,c.place_of_byte(x))
    of=of.filled(t.ty)
    open+=1
    v.push(t)
@@ -329,13 +358,13 @@ to bin_value(mut c:Check,op:text,a:Expr,b:Expr,at:int,inner:Ty?)->TE
   x=c.want(a,Flag)
   give te(Bin(op,x,c.want(b,Flag)),Flag,at)
  if op=="??"
-  l=c.value(a)
+  l=c.value(a,maybe_bytes(inner))
   # `f() ?? error("why")`: the value, or the end of the function with this reason.
   if l.ty.is_opt:if let why=c.reason_in(b)
    other=c.no_value_because(why,l.ty,b.at)
    give c.or_end(te(Bin(op,l,other),l.ty,at),at)
   if l.ty.is_opt
-   t=l.ty.inside
+   t=l.ty.inside.wide
    r=c.value(b,t)
    # `find(x) ?? find(y)` may still be `none`.
    if r.ty==l.ty:t=l.ty
@@ -344,11 +373,15 @@ to bin_value(mut c:Check,op:text,a:Expr,b:Expr,at:int,inner:Ty?)->TE
   give bad(at)
  if not is_compare(op)
   l,r=c.pair(a,b,inner)
+  if op=="+":r=c.fit_bytes(r,l.ty,b)
   ty=c.arith(op,l,r,a,b)
   give te(Bin(op,l,r),ty,at)
  l,r=c.pair(a,b,none)
  if l.ty==Bad or r.ty==Bad:give te(KFlag(false),Flag,at)
  eq=op=="==" or op=="!="
+ # A list of bytes and one of ints are compared as ints.
+ if l.ty==List(Byte):l=c.fit_bytes(l,r.ty,a)
+ else if r.ty==List(Byte):r=c.fit_bytes(r,l.ty,b)
  # `x == 5` where x is optional.
  if eq and l.ty.is_opt and l.ty.inside==r.ty:r=c.fit(r,l.ty,b)
  else if eq and r.ty.is_opt and r.ty.inside==l.ty:l=c.fit(l,r.ty,a)
@@ -419,8 +452,13 @@ to no_value_because(mut c:Check,why:Expr,ty:Ty,at:int)->TE
 
 to is_top(c:Check)->flag:give c.shell or c.name=="main" or c.name.starts_with("test ")
 
-to try_value(mut c:Check,x:Expr,at:int)->TE
- t=c.value(x)
+# `[byte]?` where `[byte]` is needed after `?` or `??`.
+to maybe_bytes(t:Ty?)->Ty?
+ if let x=t:if x.is_bytes and x.is_list:give Opt(x)
+ give none
+
+to try_value(mut c:Check,x:Expr,at:int,expect:Ty?)->TE
+ t=c.value(x,expect)
  if t.ty==Bad:give bad(at)
  # `write_file(p, t)?` goes on when it worked.
  if t.ty==Flag:t=te(Pick(t,te(KSome(te(KFlag(true),Flag,at)),Opt(Flag),at),te(KNone,Opt(Flag),at)),Opt(Flag),at)

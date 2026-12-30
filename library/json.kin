@@ -18,6 +18,10 @@ const IS_OPT=6
 const IS_THING=7
 const IS_MAP=8
 const IS_KIND=9
+# A number from 0 to 255; in a list it takes one byte, like a flag.
+const IS_BYTE=14
+
+to is_small(k:int)->flag:give k==IS_FLAG or k==IS_BYTE
 
 to kind_of(t:int)->int:give mem.get1(mem.kind(t),0)
 to type_in(t:int)->int:give mem.get4(mem.kind(t),1)
@@ -25,7 +29,7 @@ to type_in(t:int)->int:give mem.get4(mem.kind(t),1)
 # Whether `T?` is a box around its value.
 to in_box(t:int)->flag
  k=kind_of(t)
- give k<=IS_FLAG or k==IS_OPT or k==11
+ give k<=IS_FLAG or k==IS_OPT or k==11 or k==IS_BYTE
 
 to skip_name(p:uint)->uint:give p+4+uint(mem.get4(p,0))
 
@@ -337,7 +341,7 @@ to add_value(mut b:Buffer,v:int,t:int)
  d=mem.kind(t)
  p=uint(v)
  match mem.get1(d,0)
-  IS_INT:b.add_number(v)
+  IS_INT,IS_BYTE:b.add_number(v)
   IS_UINT:b.put_text("{uint(v)}")
   IS_NUM
    x=bits_num(uint(v))
@@ -625,6 +629,12 @@ to check_row(mut j:Json,i:int,t:int,top:flag)->flag
     j.whole_number(i,kind_==IS_INT,mut ok)
     if ok:give true
    give j.no_match(i,"a whole number")
+  IS_BYTE
+   if k==J_NUM
+    ok=false
+    n=j.whole_number(i,true,mut ok)
+    if ok and n>=0 and n<256:give true
+   give j.no_match(i,"a whole number from 0 to 255")
   IS_NUM:give k==J_NUM or j.no_match(i,"a number")
   IS_FLAG:give k==J_TRUE or k==J_FALSE or j.no_match(i,"true or false")
   IS_TEXT:give j.is_letters(i) or j.no_match(i,"a text")
@@ -747,9 +757,9 @@ to make_row(j:Json,i:int,t:int)->int
    v=j.make_row(i,mem.get4(d,1))
    if not in_box(mem.get4(d,1)):give v
    give int(boxed_(v))
-  IS_INT,IS_UINT
+  IS_INT,IS_UINT,IS_BYTE
    ok=true
-   give i<0?0:j.whole_number(i,kind_==IS_INT,mut ok)
+   give i<0?0:j.whole_number(i,kind_!=IS_UINT,mut ok)
   IS_NUM
    if i<0:give 0
    a=mem.get(j.row(i),8)
@@ -761,7 +771,7 @@ to make_row(j:Json,i:int,t:int)->int
   IS_LIST
    n=j.row_size(i)
    e=mem.get4(d,1)
-   small=kind_of(e)==IS_FLAG
+   small=is_small(kind_of(e))
    l=mem.list(n,small?1:8)
    all=uint(mem.get(l,24))
    at=i+1

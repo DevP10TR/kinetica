@@ -54,16 +54,16 @@ const MODULES={"shell":true,"kui":true,"web":true,"draw":true,"world":true,"json
 const MAP_METHODS=["len","get","contains","remove","keys","values","clear"]
 const LIST_METHODS=["len","push","pop","insert","remove","clear","sort","reverse","contains","slice","join","map","filter","sum","min","max","any","all","count","find","first","last","index","unique"]
 const SET_METHODS=["len","add","remove","contains","list","clear"]
-const TASK_METHODS=["done","wait"]
+const TASK_METHODS=["done","wait","stop"]
 # Those that take a function.
 const EACH=["map","filter","sort","any","all","count","find"]
-const SPECIAL=["say","text","int","uint","num","flag","abs","min","max","sqrt","floor","pow","len","parallel"]
+const SPECIAL=["say","text","int","uint","num","flag","abs","min","max","sqrt","floor","pow","len","parallel","byte"]
 # Built-in functions whose names a program may use for something else.
 const SOFT={"sin":true,"cos":true,"tan":true,"atan2":true,"exp":true,"log":true,"round":true,"ceil":true,"chr":true,"ord":true,"error":true,"icon":true,"env":true,"set_env":true,"diff":true,"delete_folder":true}
 # Words that start something, so nothing of a program can be called like this.
 const OURS=["to","give","each","repeat","text","int","uint","num","flag"]
 # What other languages call our types.
-const ALIAS={"integer":"int","i32":"int","Int":"int","i16":"int","i8":"int","isize":"int","unsigned":"uint","u32":"uint","u8":"uint","u16":"uint","usize":"uint","float":"num","number":"num","f32":"num","double":"num","Float":"num","string":"text","String":"text","boolean":"flag","Bool":"flag"}
+const ALIAS={"integer":"int","i32":"int","Int":"int","i16":"int","i8":"int","isize":"int","unsigned":"uint","u32":"uint","u8":"byte","u16":"uint","usize":"uint","float":"num","number":"num","f32":"num","double":"num","Float":"num","string":"text","String":"text","boolean":"flag","Bool":"flag"}
 const KEYS_ARE="a key is a text, an int, uint or flag, a thing, a kind, a list, or several like (int, int)"
 
 to known(env:Names,n:text)->flag
@@ -179,7 +179,7 @@ to resolve(env:Names,t:Type,mut out:[Problem])->Ty
    give Fn(v,r)
   Table(k,v)
    n=out.len
-   key=env.resolve(k,mut out)
+   key=env.resolve(k,mut out).wide
    if out.len==n and not key.key_ok
     p=place(1,1)
     match k
@@ -188,8 +188,8 @@ to resolve(env:Names,t:Type,mut out:[Problem])->Ty
     out.push(Problem(code:"E225",at:p,msg:"{key.show} cannot be a map key",hint:KEYS_ARE))
    give Map(key,env.resolve(v,mut out))
   Plain(written,at,end)
-   if let x=plain_type(written):give x
    n=env.resolve_name(written,at)
+   if let x=plain_type(written):if x!=Byte or not (env.things.contains(n) or env.kinds.contains(n)):give x
    if let ls=env.letters_in_things.get(n)
     out.push(Problem(code:"E239",at:at,msg:"`{written}` needs its types",hint:"for example `{written}({ls.map(to(x) "int").join(", ")})`"))
     give Bad
@@ -200,11 +200,11 @@ to resolve(env:Names,t:Type,mut out:[Problem])->Ty
     out.push(d)
     give Bad
    d=Problem(code:"E201",at:at,msg:"unknown type `{n}`")
-   near=ALIAS.get(n)??closest(n,env.things.keys+env.kinds.keys+["int","uint","num","flag","text"])
+   near=ALIAS.get(n)??closest(n,env.things.keys+env.kinds.keys+["int","uint","num","flag","text","byte"])
    if near!="":d=d.repaired(at,end,near)
    else if is_type_letter(n):d.hint="a letter for any type stands in the parameters of a function: `to first(xs: [T]) -> T?`"
    else
-    d.hint="types: int uint num flag text [T] \{K: V\} T? to(T) -> T, a thing or a kind"
+    d.hint="types: int uint num flag text byte [T] \{K: V\} T? to(T) -> T, a thing or a kind"
     d.pending=true
    out.push(d)
    give Bad

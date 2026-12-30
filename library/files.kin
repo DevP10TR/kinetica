@@ -170,6 +170,18 @@ to rt_read_bytes(name:text)->[int]?
  mem.free(d.p)
  give v
 
+# The same with `[byte]`.
+to rt_read_bytes_small(name:text)->uint
+ d=read_all(name)
+ if d.p==0:give 0
+ o=list_from(d.p,d.n,1)
+ mem.free(d.p)
+ give o
+
+to rt_write_bytes_small(name:text,l:uint)->int
+ if not may_change(name):give 0
+ give write_all(name,uint(mem.get(l,24)),mem.get(l,8),false)
+
 to rt_write_bytes(name:text,v:[int])->int
  each x in v
   if x<0 or x>255

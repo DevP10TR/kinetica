@@ -36,9 +36,18 @@ to call_args(mut c:Check,n:text,ps:[Ty],given:[Arg],at:int)->[TE]
   else:v.push(c.fit(t,Num,e))
  give v
 
+# What takes a list of bytes, and what gives one.
+const SMALL_TOO=["write_bytes","bytes_text","to_base64"]
+const GIVES_SMALL=["read_bytes","str_bytes","from_base64"]
+
 # A call of the runtime. A `!` after the name adds the place in the program.
 to runtime(symbol:text,v:[TE],ty:Ty,at:int)->TE
  # What needs no call.
+ # `[byte]` goes as it is where the runtime can read it.
+ if SMALL_TOO.contains(symbol):if let x=v.last
+  match x.k
+   Rt(n,w):if n=="bytes_wide":give te(Rt(symbol+"_small",v[..v.len-1]+[w[0]]),ty,at)
+   else:_=0
  if symbol.starts_with("="):give te(Inline(symbol,v),ty,at)
  if symbol.ends_with("!"):give te(Rt(symbol[..symbol.len-1],v+[te(KInt(at),Int,at)]),ty,at)
  give te(Rt(symbol,v),ty,at)
@@ -473,7 +482,7 @@ to pass(mut c:Check,n:text,sig:Sig,given:[Arg],at:int,before:TE?,mut v:[TE])->fl
    if not a.changes:c.err_fix("E303",a.e.at,"`{n}` changes `{p.name}`",a.e.at,a.e.at,"mut ")
    t=bad(at)
    if let r=ready:t=r
-   else:t=c.value(a.e)
+   else:t=c.any_value(a.e)
    ready=none
    if t.ty==Bad or not c.changeable(t,a.e):continue
    if let r=t.root_of
@@ -494,8 +503,9 @@ to right_count(mut c:Check,n:text,given:[Arg],k:int,at:int)->flag
  give false
 
 # Functions of the language that take several types.
-to special(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?)->TE
+to special(mut c:Check,n:text,given:[Arg],e:Expr,wanted:Ty?)->TE
  at=e.at
+ expect=wide_place(wanted)
  match n
   "parallel":give c.parallel_value(given,e)
   "say"
@@ -512,7 +522,7 @@ to special(mut c:Check,n:text,given:[Arg],e:Expr,expect:Ty?)->TE
   "text"
    if not c.right_count(n,given,1,at):give bad(at)
    give to_text(c.value(given[0].e),-1)
-  "int","uint","num"
+  "int","uint","num","byte"
    if not c.right_count(n,given,1,at):give bad(at)
    give c.convert(n,c.value(given[0].e),at)
   "len"
@@ -552,6 +562,7 @@ to convert(mut c:Check,n:text,t:TE,at:int)->TE
  to_type=plain_type(n)??Int
  if t.ty==Bad:give te(KInt(0),to_type,at)
  if t.ty==to_type:give t
+ if to_type==Byte and (t.ty.is_num or t.ty==Flag):give c.to_byte(c.convert("int",t,at))
  if t.ty.is_num
   how="sign"
   if to_type==Num:how=t.ty==Int?"i2f":"u2f"

@@ -1,7 +1,7 @@
 # functions: every built-in function
 keys: generic generics template any type bit bits bitwise hex shift dowolny typ bity callback callbacks function functions builtin builtins math random time sleep clock funkcje matematyka losowe czas dice kostka simulation symulacja
 say a, b, ...   ask(prompt) -> text   exit(code)   args() -> [text]
-text(x)  int(x)  uint(x)  num(x)   parse_int(s) -> int?   parse_num(s) -> num?
+text(x)  int(x)  uint(x)  num(x)  byte(x)   parse_int(s) -> int?   parse_num(s) -> num?
 abs(x)  min(a, b)  max(a, b)   sqrt(num)  floor(num)  pow(num, num) -> num
 sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own names may replace these
 random(from, to) -> int, both ends included   clock() -> num in ms   sleep(ms)

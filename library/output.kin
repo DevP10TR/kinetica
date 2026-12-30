@@ -291,8 +291,9 @@ to rt_clock()->num
  t=shared_at(S_PASSED)
  give t!=0?bits_num(uint(t)):real_time()
 
-to rt_sleep(ms:int)
+to rt_sleep(ms_:int)
  rt_mem_flush()
+ ms=task_nap(ms_)
  if ms>0
   h=CreateWaitableTimerExW(0,0,2,0x1f0003)
   if h==0:Sleep(uint(min(ms,0x7fffffff)))
@@ -303,7 +304,7 @@ to rt_sleep(ms:int)
    mem.free(w)
    WaitForSingleObject(h,0xffffffff)
    CloseHandle(h)
- rt_check_stop()
+ if mem.stopping():rt_stop_here()
 
 to rt_random(a:int,b:int,pos:int)->int
  if b<a:mem.fail("R04",pos,"empty random range {a} to {b}")

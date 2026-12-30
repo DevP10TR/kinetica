@@ -105,7 +105,7 @@ to give_line(mut c:Check,e:Expr?,at:int,mut v:[TS])
 to if_let(mut c:Check,k:Cond,a:[Stmt],b:[Stmt],mut v:[TS])
  t=c.value(k.e)
  inner=Bad
- if t.ty.is_opt:inner=t.ty.inside
+ if t.ty.is_opt:inner=t.ty.inside.wide
  else if t.ty!=Bad:c.err("E204",k.e.at,"`if let` needs an optional, got {t.ty.show}","the value is always there; use a plain assignment")
  c.check_name(k.name,k.at)
  c.scopes.push({})
@@ -141,7 +141,7 @@ to each_line_of(mut c:Check,names:[Naming],over:Span,b:[Stmt],mut v:[TS])
     if vt==Nothing and names.len>1:c.err("E226",names[1].at,"a set gives one value")
     c.scopes.push({})
     ids=[c.new_var(n.name,kt)]
-    if names.len>1:ids.push(c.new_var(names[1].name,vt==Nothing?Bad:vt))
+    if names.len>1:ids.push(c.new_var(names[1].name,vt==Nothing?Bad:vt.wide))
     each i in ids:c.fixed[i]="a loop variable"
     y=c.loop_body(ids,b)
     v.push(ForMap(ids[0],names.len>1?ids[1]:-1,t,y))
@@ -159,10 +159,10 @@ to each_line_of(mut c:Check,names:[Naming],over:Span,b:[Stmt],mut v:[TS])
      code:[TS]=[]
      each i in 0..names.len
       if names[i].name=="_":continue
-      id=c.new_var(names[i].name,parts_[i])
+      id=c.new_var(names[i].name,parts_[i].wide)
       c.fixed[id]="a loop variable"
       ids.push(id)
-      code.push(Set(te(Local(id),parts_[i],names[i].at),"",te(Field(te(Local(me),t.ty.inside,names[i].at),i),parts_[i],names[i].at)))
+      code.push(Set(te(Local(id),parts_[i].wide,names[i].at),"",te(Field(te(Local(me),t.ty.inside,names[i].at),i),parts_[i],names[i].at)))
      v.push(ForList(me,t,code+c.loop_body(ids,b)))
      give
     else:mark=mark
@@ -193,7 +193,7 @@ to each_line_of(mut c:Check,names:[Naming],over:Span,b:[Stmt],mut v:[TS])
   else if t.ty.is_int:d=Problem(code:d.code,at:d.at,msg:d.msg).repaired(e.at,e.at,"0..")
   c.out.push(d)
  c.scopes.push({})
- id=c.new_var(n.name,ty)
+ id=c.new_var(n.name,ty.wide)
  c.fixed[id]="a loop variable"
  v.push(ForList(id,t,c.loop_body([id],b)))
 
@@ -329,10 +329,10 @@ to match_line(mut c:Check,e:Expr,cases:[Case],at:int,mut v:[TS])
   gone:[int]=[]
   each b in bound
    c.check_name(b.name,b.at)
-   id=c.new_var(b.name,b.ty)
+   id=c.new_var(b.name,b.ty.wide)
    c.fixed[id]="a `match` name"
    if b.ty.is_heap:gone.push(id)
-   code.push(Set(te(Local(id),b.ty,b.at),"",te(Field(te(Local(me),ty,b.at),1+b.i),b.ty,b.at)))
+   code.push(Set(te(Local(id),b.ty.wide,b.at),"",te(Field(te(Local(me),ty,b.at),1+b.i),b.ty,b.at)))
   code+=c.lines_of(x.body)
   c.scopes.pop()
   if gone.len>0:code.push(Drop(gone))
@@ -466,7 +466,8 @@ to assign(mut c:Check,target:Expr,of:Type?,op:text,e:Expr,mut v:[TS])
  else if of!=none
   c.err("E210",target.at,"only a new variable takes a type")
   give
- t=c.value(target)
+ # The place itself, which may be for a byte.
+ t=c.any_value(target)
  if t.ty==Bad
   c.value(e)
   give
@@ -474,8 +475,8 @@ to assign(mut c:Check,target:Expr,of:Type?,op:text,e:Expr,mut v:[TS])
  if op==""
   v.push(Set(t,"",c.want(e,t.ty)))
   give
- r=c.value(e,t.ty)
- c.arith(op,t,r,target,e)
+ r=c.fit_bytes(c.value(e,t.ty.wide),t.ty,e)
+ c.arith(op,t.ty==Byte?plain_byte(t):t,r,target,e)
  v.push(Set(t,op,r))
 
 to set_new(mut c:Check,n:text,t:TE,of:Ty,found:TE?,top:flag,at:int,mut v:[TS])

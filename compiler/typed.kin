@@ -112,6 +112,15 @@ to parts(e:TE)->[TE]
   Concat(v):give v
   Closure(name,v):give v
 
+# The functions that a value calls or stands for.
+to called(e:TE)->text
+ match e.k
+  Call(n,v):give n
+  Parallel(n,v):give n
+  FnRef(n):give n
+  Closure(n,v):give n
+  else:give ""
+
 # A value and all that is in it, from left to right.
 to flat(e:TE,mut o:[TE])
  o.push(e)

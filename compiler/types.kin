@@ -8,6 +8,8 @@ kind Ty
  Uint
  Num
  Flag
+ # 0 to 255. Only fields, lists and places with this type hold one; a value that is read is an int.
+ Byte
  Text
  List(of:Ty)
  Opt(of:Ty)
@@ -25,14 +27,27 @@ kind Ty
  # Reported already; it silences the errors that would only follow from it.
  Bad
 
+# What is read from a place of this type.
+to wide(t:Ty)->Ty
+ match t
+  Byte:give Int
+  else:give t
+
+# `[byte]` or `[byte]?`
+to is_bytes(t:Ty)->flag
+ match t
+  List(of):give of==Byte
+  Opt(of):give of.is_list and of.is_bytes
+  else:give false
+
 to is_int(t:Ty)->flag
  match t
-  Int,Uint:give true
+  Int,Uint,Byte:give true
   else:give false
 
 to is_num(t:Ty)->flag
  match t
-  Int,Uint,Num:give true
+  Int,Uint,Num,Byte:give true
   else:give false
 
 # Values that live on the heap and are counted.
@@ -115,7 +130,7 @@ to with(t:Ty,m:{text:Ty})->Ty
   List(of):give List(of.with(m))
   Opt(of):give Opt(of.with(m))
   Task(of):give Task(of.with(m))
-  Map(k,v):give Map(k.with(m),v.with(m))
+  Map(k,v):give Map(k.with(m).wide,v.with(m))
   Fn(takes,gives):give Fn(takes.map(it.with(m)),gives.with(m))
   else:give t
 
@@ -164,6 +179,7 @@ to show(t:Ty)->text
   Uint:give "uint"
   Num:give "num"
   Flag:give "flag"
+  Byte:give "byte"
   Text:give "text"
   List(of):give "[{of.show}]"
   Opt(of):give "{of.show}?"
@@ -190,6 +206,7 @@ to code_of(t:Ty)->text
   Uint:give "u"
   Num:give "n"
   Flag:give "f"
+  Byte:give "b"
   Text:give "t"
   List(of):give "L"+of.code_of
   Opt(of):give "O"+of.code_of
@@ -215,6 +232,7 @@ to read_from(cs:[text],mut i:int)->Ty
   "u":give Uint
   "n":give Num
   "f":give Flag
+  "b":give Byte
   "t":give Text
   "0":give Nothing
   "x":give Bad
@@ -242,7 +260,7 @@ to read_from(cs:[text],mut i:int)->Ty
    if c=="E":give Env(v)
    give Fn(v,read_from(cs,mut i))
 
-const PLAIN_TYPES={"int":true,"uint":true,"num":true,"flag":true,"text":true}
+const PLAIN_TYPES={"int":true,"uint":true,"num":true,"flag":true,"text":true,"byte":true}
 
 to plain_type(n:text)->Ty?
  match n
@@ -250,12 +268,13 @@ to plain_type(n:text)->Ty?
   "uint":give Uint
   "num":give Num
   "flag":give Flag
+  "byte":give Byte
   "text":give Text
   else:give none
 
 to key_ok(t:Ty)->flag
  match t
-  Text,Int,Uint,Flag,Any,Bad,Thing,Kind:give true
+  Text,Int,Uint,Flag,Byte,Any,Bad,Thing,Kind:give true
   List(of):give of==Num or of.key_ok
   Opt(of):give of==Num or of.key_ok
   else:give false
@@ -322,6 +341,7 @@ to type_lines(mut ts:Types,env:Names)->[text]
    Uint:w=["1"]
    Num:w=["2"]
    Flag:w=["3"]
+   Byte:w=["14"]
    Text:w=["4"]
    List(of):w=["5",text(ts.id_of(of))]
    Opt(of):w=["6",text(ts.id_of(of))]

@@ -213,7 +213,7 @@ to windows_lines(funs:[Body_])->text
 const HOT_SIZE=400
 # Not these: the first two are one instruction already, and a rare step does not belong into the
 # middle of a loop.
-const ALONE=["rt_num_bits","rt_bits_num","rt_round","rt_ceil","rt_list_grow","rt_map_room","rt_map_add","rt_map_clear","rt_map_copy","rt_str_step"]
+const ALONE=["rt_num_bits","rt_bits_num","rt_round","rt_ceil","rt_list_grow","rt_map_room","rt_map_add","rt_map_clear","rt_map_copy","rt_str_step","rt_task_over"]
 # These steps are in the code of the library alone.
 const ONLY_THERE=["mem_dll","mem_dll_num","mem_cpu","mem_image"]
 

@@ -310,6 +310,33 @@ test "functions are values and errors go up"
  expect r.err.starts_with("R13 b.kin:5:9 nofile: ")
  gone(d)
 
+test "bytes, and tasks that are stopped or take too long"
+ d=scratch("bytes")
+ copy_file("tests/bytes.kin",join_path(d,"a.kin"))
+ expect both_ways(d,must_have("tests/bytes.out"))==""
+ expect not_refused("check",[
+  Case(error_:"E214 b.kin:2:9 256 does not fit in byte",code:"start\n b:byte=256\n say b\n"),
+  Case(error_:"E214 b.kin:2:14 -1 does",code:"start\n b:[byte]=[2,-1]\n say b\n"),
+  Case(error_:"E204 b.kin:3:10 expected byte, got num",code:"start\n xs:[byte]=[]\n xs.push(2.5)\n"),
+  Case(error_:"E201 b.kin:2:4 unknown type `u8`",code:"start\n b:u8=2\n say b\n"),
+  Case(error_:"E204",code:"to f()->int:give 1\nstart\n t=bg f()\n say t.wait(\"x\")??0\n")
+ ])==[]
+ # What is wrong only when the program runs.
+ stops=[
+  Case(error_:"R04 b.kin:4:4 the number does not fit in a byte",code:"start\n b:byte=2\n n=300\n b=n\n say b\n"),
+  Case(error_:"R04 b.kin:3:9 the number does not fit in a byte",code:"start\n xs:[byte]=[250]\n xs[0]+=6\n say xs\n"),
+  Case(error_:"R04 b.kin:3:12 the number does not fit in a byte",code:"start\n v=[1,300]\n xs:[byte]=v\n say xs\n"),
+  Case(error_:"R15 b.kin:7:6 the task was stopped",code:"to f()->int\n while true:sleep(1)\n give 1\nstart\n t=bg f()\n t.stop\n say t.wait\n")
+ ]
+ each x in stops
+  put(d,"b.kin",x.code)
+  r=run_in(d,["run","b.kin"])
+  expect r.code==1 and r.err.starts_with(x.error_)
+ # These names were free before there were bytes.
+ put(d,"b.kin","to byte(n:int)->int:give n*1000\nstart\n each byte in [1,2]:say byte\n x=byte(3)\n say x\n")
+ expect run_in(d,["run","b.kin"]).out=="1\n2\n3000\n"
+ gone(d)
+
 test "names of several files and reasons are told exactly"
  d=scratch("several")
  put(d,"one.kin","thing Box(w:int)\nto twice(n:int)->int:give n*2\nto _own()->int:give 1\n")

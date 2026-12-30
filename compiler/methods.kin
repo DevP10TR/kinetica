@@ -211,7 +211,14 @@ to method(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr)->TE
   Map(k,v):give c.map_method(recv,k,v,b,n,n_at,given,at)
   Task(of)
    if own
+    # `t.wait(500)`: the result, or `none` when it takes longer.
+    if n=="wait" and given.len>0
+     v=[recv]+c.call_args(n,[Int],given,n_at)
+     if v.len!=2:give bad(at)
+     if of==Nothing:give te(Rt("task_join_for",v),Flag,at)
+     give te(Rt("task_wait_for",v),of.is_opt?of:Opt(of),at)
     c.call_args(n,[],given,n_at)
+    if n=="stop":give te(Rt("task_stop",[recv]),Nothing,at)
     if n=="done":give te(Rt("task_done",[recv]),Flag,at)
     if of==Nothing:give te(Rt("task_join",[recv]),Nothing,at)
     give te(Inline("task_wait",[recv]),of,at)
@@ -259,13 +266,13 @@ to list_method(mut c:Check,recv:TE,of:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:i
   "unique"
    c.call_args(n,none_given,given,n_at)
    give te(Inline("list_unique",[recv]),recv.ty,at)
-  "index":give te(Inline("list_index",[recv]+c.call_args(n,[of],given,n_at)),Opt(Int),at)
+  "index":give te(Inline("list_index",[recv]+c.call_args(n,[of.wide],given,n_at)),Opt(Int),at)
   "sum","min","max"
    c.call_args(n,none_given,given,n_at)
    if not (of.is_num or of==Bad or of==Text and n!="sum")
     c.err("E211",n_at,"`{n}` does not work on a list of {of.show}","xs.map(to(x) x.price).{n}()")
     give bad(at)
-   give te(Inline("list_"+n,[recv]),n=="sum"?of:Opt(of),at)
+   give te(Inline("list_"+n,[recv]),n=="sum"?of.wide:Opt(of),at)
   "push":give c.list_change(recv,b,n,[of],Nothing,n_at,given,at)
   "pop":give c.list_change(recv,b,n,none_given,Opt(of),n_at,given,at)
   "insert":give c.list_change(recv,b,n,[Int,of],Nothing,n_at,given,at)
@@ -277,7 +284,7 @@ to list_method(mut c:Check,recv:TE,of:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:i
   "len"
    c.call_args(n,none_given,given,n_at)
    give te(Inline("list_len",[recv]),Int,at)
-  "contains":give te(Inline("list_contains",[recv]+c.call_args(n,[of],given,n_at)),Flag,at)
+  "contains":give te(Inline("list_contains",[recv]+c.call_args(n,[of.wide],given,n_at)),Flag,at)
   "slice":give te(Inline("list_slice",[recv]+c.call_args(n,[Int,Int],given,n_at)),recv.ty,at)
   "join"
    if of!=Text and of!=Bad:c.err("E211",n_at,"`join` needs [text], got {recv.ty.show}")
@@ -361,10 +368,10 @@ to each_value(mut c:Check,what:text,xs:TE,src:Expr,of:Ty,given:[Arg],at:int)->TE
    c.err("E204",a.at,"`{what}` needs a function",how)
    give bad(at)
  c.scopes.push({})
- id=c.new_var(name,of)
+ id=c.new_var(name,of.wide)
  c.fixed[id]="a parameter of `fn`"
  c.short+=1
- b=what=="map" or what=="sort"?c.value(body):c.want(body,Flag)
+ b=what=="map" or what=="sort"?c.value(body,c.place_of_byte(body)):c.want(body,Flag)
  c.short-=1
  c.scopes.pop()
  if b.ty==Bad:give bad(at)

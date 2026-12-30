@@ -3,6 +3,7 @@ use base
 
 to CreateThread(a:uint,stack:uint,f:uint,x:uint,flags:uint,id:uint)->uint from "kernel32.dll"
 # Waits without the lock until somebody wakes it, at most `ms`.
+to ExitThread(code:uint) from "kernel32.dll"
 to SleepConditionVariableSRW(c:uint,l:uint,ms:uint,flags:uint)->int from "kernel32.dll"
 to WakeConditionVariable(c:uint) from "kernel32.dll"
 to WakeAllConditionVariable(c:uint) from "kernel32.dll"

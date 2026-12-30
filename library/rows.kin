@@ -115,6 +115,7 @@ to rt_panic(what:int,pos:int)
  match what
   1:mem.fail("R01",pos,"integer overflow")
   2:mem.fail("R02",pos,"division by zero")
+  7:mem.fail("R04",pos,"the number does not fit in a byte, which is 0 to 255")
   4:mem.fail("R04",pos,"the number does not fit in the new type")
   6:mem.fail("R12",pos,"a shift is 0 to 63 bits")
   else:mem.fail("R05",pos,"recursion is too deep")
@@ -179,6 +180,10 @@ to rt_list_reverse(p:uint)
 to rt_list_sum(p:uint,unsigned:int,pos:int)->int
  v=uint(mem.get(p,24))
  n=mem.get(p,8)
+ if mem.get(p,32)==1
+  all=0
+  each i in 0..n:all+=mem.get1(v+uint(i),0)
+  give all
  a=0
  b=0
  c=0
@@ -339,7 +344,7 @@ to rt_list_unique(p:uint,t:int)->uint
  o=rt_new_list(min(n,8),size)
  k=mem.get(shape(t),0)
  words=k==4
- if words or k<=IS_FLAG and k!=2
+ if words or (k<=IS_FLAG or k==IS_BYTE) and k!=2
   # Places in the new list, plus one; 0 is free.
   most:uint=16
   while most<uint(n)*2:most*=2

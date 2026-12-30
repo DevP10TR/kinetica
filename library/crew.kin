@@ -25,6 +25,8 @@ const T_RUN=1344
 # Whether this thread runs the compiler or a command, which look at ctrl+c themselves.
 const T_HOST=1352
 const T_INSIDE=1360
+# The task that this thread runs, or 0.
+const T_TASK=1488
 
 const ROOM_FOR_CALLS=67108864
 
@@ -193,7 +195,9 @@ to rt_mem_stopping()->int
  w=mem.thread()
  give int(mem.get(w,T_RUN)<=shared_at(S_STOPPED) and mem.get(w,T_HOST)==0)
 
-to rt_check_stop():if mem.get(mem.thread(),T_RUN)<=shared_at(S_STOPPED):rt_stop_here()
+to rt_check_stop()
+ if rt_task_over()!=0:rt_task_end()
+ if mem.get(mem.thread(),T_RUN)<=shared_at(S_STOPPED):rt_stop_here()
 
 # Its thread waits for ever; the shell goes on without it.
 to rt_stop_here():if rt_mem_stopping()!=0:while true:Sleep(0xffffffff)
@@ -269,6 +273,15 @@ to cores()->int:give max(1,GetActiveProcessorCount(0xffff)&0xffffffff)
 # `args_` holds pairs of value and type; the first is the list. `ret` is the type of the results
 # of `f`, or -1.
 to rt_parallel(f:uint,args_:uint,count_:int,inside_:int,ret:int)->uint
+ # The others wait for its parts, so a task that is stopped finishes them first.
+ w=mem.thread()
+ task=mem.get(w,T_TASK)
+ mem.put(w,T_TASK,0)
+ o=in_parallel(f,args_,count_,ret)
+ mem.put(w,T_TASK,task)
+ give o
+
+to in_parallel(f:uint,args_:uint,count_:int,ret:int)->uint
  v=uint(mem.get(args_,0))
  n=mem.get(v,8)
  o=rt_new_list(n,8)
@@ -314,7 +327,7 @@ to rt_parallel(f:uint,args_:uint,count_:int,inside_:int,ret:int)->uint
   free_elements(o)
   free_object(o,5)
   give 0
- if mem.get(shape(ret),0)!=IS_FLAG:give o
+ if not is_small(mem.get(shape(ret),0)):give o
  q=rt_new_list(n,1)
  each i in 0..n:mem.put1(uint(mem.get(q,24)+i),0,mem.get(out+uint(i*8),0))
  mem.put(q,8,n)
@@ -344,7 +357,9 @@ const B_NEXT=96
 # Why it failed, for `error()` of the one who waits: the letters and how many.
 const B_WHY=104
 const B_WHY_N=112
-const BG_SIZE=120
+# 1 when somebody wants it to stop, 2 when it did.
+const B_STOP=120
+const BG_SIZE=128
 
 # The lock, what wakes a thread, the first and the last task that waits for one, and how many
 # threads have nothing to do. Starting one is slow, so they stay.
@@ -394,7 +409,14 @@ to run_task(b:uint)
  # The reason of the task before is not of this one.
  if rt_error()!="":why("")
  c=uint(mem.get(b,B_WITH))
+ if mem.get(b,B_STOP)!=0
+  why_stopped(b)
+  rt_release(c,mem.get(b,B_WITH_T))
+  task_ended(b,true)
+  give
+ mem.put(mem.thread(),T_TASK,int(b))
  mem.call(uint(mem.get(b,B_FUN)),c,int(b+B_VALUE),0)
+ mem.put(mem.thread(),T_TASK,0)
  rt_release(c,mem.get(b,B_WITH_T))
  ret=mem.get(b,B_RET)
  if ret>=0:if is_counted(ret)
@@ -402,6 +424,14 @@ to run_task(b:uint)
   freeze_all(uint(mem.get(b,B_VALUE)),ret,mut s)
   mem.put(b,B_SAVED,int(s.p))
   mem.put(b,B_SAVED_N,s.n)
+ task_ended(b,true)
+
+to why_stopped(b:uint)
+ mem.put(b,B_STOP,2)
+ why("the task was stopped")
+
+# Tells those who wait. `stays`: its thread takes other tasks.
+to task_ended(b:uint,stays:flag)
  reason=rt_error()
  if reason!=""
   s=buffer()
@@ -409,14 +439,57 @@ to run_task(b:uint)
   mem.put(b,B_WHY,int(s.p))
   mem.put(b,B_WHY_N,s.n)
  # This thread is free from here on; whoever waits often has the next task at once.
- lock(S_IDLE)
- share(S_IDLE_N,shared_at(S_IDLE_N)+1)
- unlock(S_IDLE)
+ if stays
+  lock(S_IDLE)
+  share(S_IDLE_N,shared_at(S_IDLE_N)+1)
+  unlock(S_IDLE)
  AcquireSRWLockExclusive(b)
  mem.put(b,B_DONE,1)
  WakeAllConditionVariable(b+BG_WAKE)
  ReleaseSRWLockExclusive(b)
  forget_task(b)
+
+# ---- stopping a task ----
+
+# `t.stop`: the task ends at the next round of a loop or in `sleep`, and nobody waits for that here.
+to rt_task_stop(p:uint)
+ b=uint(mem.get(p,8))
+ AcquireSRWLockExclusive(b)
+ if mem.get(b,B_DONE)==0 and mem.get(b,B_STOP)==0:mem.put(b,B_STOP,1)
+ WakeAllConditionVariable(b+BG_WAKE)
+ ReleaseSRWLockExclusive(b)
+
+# Whether the task of this thread has to stop. Never put in the place of its call: a loop would
+# look only once.
+to rt_task_over()->int
+ b=mem.get(mem.thread(),T_TASK)
+ if b==0:give 0
+ give mem.get(uint(b),B_STOP)
+
+# Ends the task in the middle of its work, and its thread.
+to rt_task_end()
+ w=mem.thread()
+ b=uint(mem.get(w,T_TASK))
+ mem.put(w,T_TASK,0)
+ why_stopped(b)
+ rt_release(uint(mem.get(b,B_WITH)),mem.get(b,B_WITH_T))
+ task_ended(b,false)
+ ExitThread(0)
+
+# Sleeps most of the time where `t.stop` can wake it; the end is for the exact clock of `sleep`.
+# Gives what is left.
+to task_nap(ms:int)->int
+ b=uint(mem.get(mem.thread(),T_TASK))
+ if b==0 or ms<50:give ms
+ till=GetTickCount64()+min(ms,1<<50)
+ left=till-GetTickCount64()
+ AcquireSRWLockExclusive(b)
+ while mem.get(b,B_STOP)==0 and left>40
+  SleepConditionVariableSRW(b+BG_WAKE,b,uint(min(left-30,0x7fffffff)),0)
+  left=till-GetTickCount64()
+ if mem.get(b,B_STOP)!=0:left=0
+ ReleaseSRWLockExclusive(b)
+ give left
 
 # One holder less; the last one frees it.
 to forget_task(b:uint)
@@ -452,6 +525,9 @@ to rt_task_join(p:uint)
  AcquireSRWLockExclusive(b)
  while mem.get(b,B_DONE)==0:SleepConditionVariableSRW(b+BG_WAKE,b,0xffffffff,0)
  ReleaseSRWLockExclusive(b)
+ task_reason(b)
+
+to task_reason(b:uint)
  if mem.get(b,B_WHY)!=0:why(piece(uint(mem.get(b,B_WHY)),mem.get(b,B_WHY_N)))
 
 to rt_task_wait(p:uint)->int
@@ -461,6 +537,39 @@ to rt_task_wait(p:uint)->int
  v=mem.get(b,B_VALUE)
  if ret<0:give v
  give is_counted(ret)?int(own_value(uint(v),ret)):v
+
+# `t.wait` of a task whose result cannot be `none`.
+to rt_task_result(p:uint,pos:int)->int
+ v=rt_task_wait(p)
+ if mem.get(uint(mem.get(p,8)),B_STOP)==2:mem.fail("R15",pos,"the task was stopped, so it has no result")
+ give v
+
+# `t.wait(ms)`: whether it ended in this time.
+to rt_task_join_for(p:uint,ms:int)->int
+ b=uint(mem.get(p,8))
+ till=GetTickCount64()+max(0,min(ms,1<<50))
+ AcquireSRWLockExclusive(b)
+ while mem.get(b,B_DONE)==0
+  left=till-GetTickCount64()
+  if left<=0:break
+  SleepConditionVariableSRW(b+BG_WAKE,b,uint(min(left,0x7fffffff)),0)
+ ok=mem.get(b,B_DONE)
+ ReleaseSRWLockExclusive(b)
+ if ok==0
+  why("the task is not done yet")
+  give 0
+ task_reason(b)
+ give int(mem.get(b,B_STOP)!=2)
+
+# The same with its result, as an optional.
+to rt_task_wait_for(p:uint,ms:int)->uint
+ if rt_task_join_for(p,ms)==0:give 0
+ b=uint(mem.get(p,8))
+ v=rt_task_wait(p)
+ ret=mem.get(b,B_RET)
+ # A result that may be `none` is one already.
+ if mem.get(shape(ret),0)==6 or not is_boxed(ret):give uint(v)
+ give boxed_value(v)
 
 # `f()?` outside of a function that can give `none`.
 to rt_none_failed(pos:int)

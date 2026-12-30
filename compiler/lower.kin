@@ -63,6 +63,8 @@ thing Whole_
  flat:{text:int}={}
  # List variables that alone hold their list, by function.
  soles:{text:{int:flag}}={}
+ # The functions that a task may run which somebody stops.
+ stops:{text:flag}={}
 
 thing Low
  p:Whole_
@@ -94,13 +96,19 @@ thing Low
  sole:{int:flag}={}
  # Variables of loops whose value is held by the list or map that the loop goes through.
  lent:{int:flag}={}
+ # Whether a task that runs this may be stopped, and the block that ends it there.
+ stops:flag=false
+ stop:int=-1
 
 to sort_of(t:Ty)->text:give t==Num?"f":"i"
 
 # Memory class and size of the elements of a list.
-to mem_of(t:Ty)->text:give t==Flag?"Byte":"Elem"
+to mem_of(t:Ty)->text:give size_of(t)==1?"Byte":"Elem"
 
-to size_of(t:Ty)->int:give t==Flag?1:8
+to size_of(t:Ty)->int
+ match t
+  Flag,Byte:give 1
+  else:give 8
 
 # Whether an optional of this type needs a box: a number has no spare value for `none`.
 to boxed(t:Ty)->flag
@@ -179,6 +187,30 @@ to row_place(mut l:Low,e:TE)->int
    give l.checked_elem(list,x.r,e.at,e.ty)
   else:give 0
 
+# The functions that a task may run, when the program stops any: they look whether they have to end.
+to stopped(funs:[TFunc])->{text:flag}
+ calls:{text:[text]}={}
+ seen:{text:flag}={}
+ todo:[text]=[]
+ any_=false
+ each f in funs
+  all:[TE]=[]
+  flat_lines(f.body,mut all)
+  v:[text]=[]
+  each e in all
+   match e.k
+    Rt(n,x):if n=="task_stop":any_=true
+    Call(n,x):v.push(n)
+    FnRef,Closure:todo.push(e.called)
+    else:continue
+  calls[f.name]=v
+ if not any_:give seen
+ while let n=todo.pop()
+  if seen.contains(n):continue
+  seen[n]=true
+  todo+=calls.get(n)??[]
+ give seen
+
 to lower_all(mut p:Whole_,funs:[TFunc])
  marked=funs
  # In the shell and in the debugger a variable keeps its value to its end, and the library
@@ -187,6 +219,7 @@ to lower_all(mut p:Whole_,funs:[TFunc])
   marked,takes=mark_all(funs)
   p.takes=takes
   p.soles=sole_lists(marked)
+ if not p.bare and p.globals==0:p.stops=stopped(marked)
  each f in marked
   b=lower_one(mut p,f)
   p.names[b.name]=true
@@ -205,7 +238,7 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
    else:continue
  # Block 0 is the set-up, 1 the exit, 2 the first real one.
  b=Body_(name:f.name,gives:f.gives==Nothing?"-":sort_of(f.gives),blocks:[[],[],[]])
- l=Low(p:p,f:b,params:f.params,takes:p.takes.get(f.name)??0,names:p.debug?f.vars:[],sole:p.soles.get(f.name)??{})
+ l=Low(p:p,f:b,params:f.params,takes:p.takes.get(f.name)??0,names:p.debug?f.vars:[],sole:p.soles.get(f.name)??{},stops:p.stops.contains(f.name))
  p=Whole_()
  # Parameters that the function takes over: its variable, and the register they come in.
  given:[int]=[]
@@ -233,8 +266,17 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
  if l.p.debug
   each i in 0..f.params:l.shown.push(i)
   l.rt_do("debug_enter",[l.text_reg(f.name=="main"?"start":shown_names(without_marks(f.name)))])
+ if l.stops and all.any(it.called==f.name):l.stop_here
  l.lower_lines(f.body)
  l.jump(1)
+ if l.stop>=0
+  # What the function holds goes; the task does not come back.
+  l.cur=l.stop
+  each s in l.held
+   r=l.fetch(l.place_at(s.loc),s.ty)
+   l.release(r,s.ty)
+  l.rt_do("task_end",[])
+  l.emit(IDead)
  l.cur=1
  if l.p.debug:l.rt_do("debug_leave",[])
  each s in l.held
@@ -327,7 +369,16 @@ to rt(mut l:Low,n:text,v:[int])->int
 to rt_do(mut l:Low,n:text,v:[int]):l.emit(IRt(-1,n,v))
 
 # Loops typed in the shell can be stopped with ctrl+c.
-to watch(mut l:Low):if l.p.globals!=0:l.rt_do("check_stop",[])
+to watch(mut l:Low)
+ if l.p.globals!=0:l.rt_do("check_stop",[])
+ else if l.stops:l.stop_here
+
+# Goes on, or ends the task that runs here.
+to stop_here(mut l:Low)
+ if l.stop<0:l.stop=l.open_block
+ on=l.open_block
+ l.emit(IBr(l.rt("task_over",[]),l.stop,on,true))
+ l.cur=on
 
 to type_id(mut l:Low,t:Ty)->int
  n=id_of(mut l.p.types,t)
@@ -1138,7 +1189,8 @@ to lower_set(mut l:Low,t:TE,op:text,e:TE)
   l.rt_do("list_extend",[list,v.r,id])
   l.let_go(v,t.ty)
  else
-  n=l.math(op,old,v.r,t.ty,e.at,e)
+  n=l.math(op,old,v.r,t.ty.wide,e.at,e)
+  if t.ty==Byte:l.stop_if(l.bin("ULt",l.whole(255),n),7,e.at)
   l.save_to(p,n)
 
 to lower_range(mut l:Low,id:int,from:TE,till:TE,all:flag,b:[TS])
@@ -1465,7 +1517,7 @@ to lower_list(mut l:Low,id:int,e:TE,b:[TS])
  list=l.hold(x,e.ty)
  i=l.new_reg("i")
  l.emit(IMov(i,l.whole(0)))
- ty=l.vars[id].ty
+ ty=e.ty.inside
  u=uses_of(b)
  u.set[id]=true
  pins=l.pin_lists(u)

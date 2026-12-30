@@ -19,10 +19,10 @@ start
 - Write short: 1 space per level, none round signs, one-line bodies `if x<0:give 0`; a block below has no `:`.
 - `c ? a : b`, `s[2..5]`, `xs.len`, `xs.empty`, `k is "a" or "b"`, `xs.filter(it>2)`, `Point(x,y)` from variables.
 - No `let`, classes, exceptions or null. `x.f(a)` calls your `f(x, a)`.
-- Types: `int uint num flag text [T] {K: V} T?`. `none`: empty `T?`.
+- Types: `int uint num flag text byte [T] {K: V} T?`. `none`: empty `T?`.
 - Map: `m[k]` is the value, which must be there; `m.get(k)` is `T?`. Counting: `m[k]=(m.get(k)??0)+1`.
 - Optional: `if let x=maybe`, `maybe??0`, only for a `T?`. `f()?` ends with `none`, `f()??error("why")` with a reason: `error()`.
-- One letter: `cs=s.chars`, then `cs[i]`. `const` holds any value.
+- Letter: `cs=s.chars`, then `cs[i]`. `const` holds any value.
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.
 - `use lib/shapes` reads `lib/shapes.kin`.
 - `and or not`, `else if`, `each i in 0..n`, `repeat 3`, `while`, `ask "Name? "`. `kind` and `match`: `kin learn kinds`.
@@ -57,7 +57,7 @@ start
 ```
 A variable lives in its block: give it a value before `if` to use it after.
 Integers never wrap: overflow, division by zero and bad indexes stop the program with a position.
-`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt.
+`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int.
 
 # bg: work while the screen goes on: commands, AI models, searching files
 Nothing here waits. `start` gives a number; ask for its new text once in every frame. Any number of them can run.
@@ -348,12 +348,12 @@ start
  delete_file(path)
  say args(),file_exists(path),parent_dir(path)
 ```
-`DirEntry` has `name: text`, `is_dir: flag`, `size: int`. Also `make_dir(p)`, `rename_file(from, to)`, `copy_file(from, to)` (never overwrite); all give `flag`. `file_size(p)`, `file_time(p) -> int?`. Any file as bytes 0..255: `read_bytes(p) -> [int]?`, `write_bytes(p, bytes) -> flag`. `error()` tells why something failed. `delete_file` also removes an empty directory.
+`DirEntry` has `name: text`, `is_dir: flag`, `size: int`. Also `make_dir(p)`, `rename_file(from, to)`, `copy_file(from, to)` (never overwrite); all give `flag`. `file_size(p)`, `file_time(p) -> int?`. Any file as bytes 0..255: `read_bytes(p) -> [int]?`, `write_bytes(p, bytes) -> flag`; large ones as `data:[byte]=read_bytes(p)?`, eight times smaller. `error()` tells why something failed. `delete_file` also removes an empty directory.
 program_path() -> text   the file of this program   delete_folder(path) -> flag   with all in it, into the recycle bin   diff(old, new) -> [text]   lines of two texts with `  `, `- ` or `+ ` in front
 
 # functions: every built-in function
 say a, b, ...   ask(prompt) -> text   exit(code)   args() -> [text]
-text(x)  int(x)  uint(x)  num(x)   parse_int(s) -> int?   parse_num(s) -> num?
+text(x)  int(x)  uint(x)  num(x)  byte(x)   parse_int(s) -> int?   parse_num(s) -> num?
 abs(x)  min(a, b)  max(a, b)   sqrt(num)  floor(num)  pow(num, num) -> num
 sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own names may replace these
 random(from, to) -> int, both ends included   clock() -> num in ms   sleep(ms)
@@ -654,6 +654,21 @@ start
  if not t.done:say "still busy"
  say t.wait??0, all.map(it.wait) # wait gives the result, as often as you ask
 ```
+Not for ever: `t.wait(500)` gives `none` when there is no result after 500 ms, and `t.stop` ends the task:
+```kin
+to slow(n:int)->int
+ repeat n:sleep(10)
+ give n
+
+start
+ t=bg slow(1000)
+ if let n=t.wait(50):say n
+ else
+  t.stop
+  say "took too long"
+```
+`t.stop` does not wait. The task ends at the next round of a loop, in a call of itself or in `sleep`; a command, a website or `parallel` in it ends first. After it use `t.wait(ms)`: `t.wait` has nothing to give and stops the program (R15). A plain `bg` gives `true` for `t.wait(ms)` when it has ended by itself.
+
 The task works with copies of its values. When the program ends, tasks end too: `t.wait` first. Same limits: no screen, no input. In an app ask `t.done` once in every frame. Commands and AI models: `kin learn bg`.
 
 # pattern: find and replace with regular expressions
@@ -1182,7 +1197,7 @@ Functions:
 | `E211` | The operation does not exist for these types. |
 | `E212` | Wrong number of arguments. |
 | `E213` | `mut` is only for parameters marked `mut`. |
-| `E214` | The number does not fit in 64 bits. |
+| `E214` | The number does not fit in 64 bits, or in a `byte`, which is 0 to 255. |
 | `E215` | Call it with `()`. A function that changes an argument, or a built-in one, cannot be a value; wrap it in a function of your own. |
 | `E216` | Unknown name. A variable lives only in the block where it was created: assign it before the `if` or loop. |
 | `E217` | Only lists and maps can be indexed. For text use `.chars()` or `.slice(from, to)`. |
@@ -1224,5 +1239,6 @@ Functions:
 | `R11` | This part is made of cells: begin with `kui.terminal(title)` or `kui.window(title, w, h)`. See `kin learn editor`. |
 | `R13` | A `?` or `error("why")` in `start` found no value; this is the reason. To go on without the value use `??` or `if let`. |
 | `R14` | A .dll file or its function is missing, or it stopped inside. Compare names and types with its description; see `kin learn dll`. |
+| `R15` | `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gives `none` then, and never stops the program. |
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |
 

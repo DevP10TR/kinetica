@@ -710,7 +710,7 @@ to painted(t:text)->text
     i+=letter_wide(x)
    w=part_of(t,a,i)
    if is_word_of_kin(w):class="k"
-   else if is_big(c) or c>=48 and c<=57 or w is "int" or "uint" or "num" or "flag" or "text":class="t"
+   else if is_big(c) or c>=48 and c<=57 or w is "int" or "uint" or "num" or "flag" or "text" or "byte":class="t"
    else if i<n and mem.get1(p+uint(i),0)==40:class="fn"
   else:i+=letter_wide(c)
   if class!="":b.put_text("<i class={class}>")

@@ -105,3 +105,27 @@ start
 | `xs[1..3]` | a new list, cut to what is there |
 
 `push` and `pop` cost almost nothing. `insert(0, x)` and `remove(0)` move all other elements, so a long queue is faster with a number that goes on: `x = queue[at]`, `at += 1`.
+
+## Long lists of small numbers
+A `byte` is a whole number from 0 to 255. In a `[byte]` it takes one byte of memory instead of the eight of an `int`: right for pictures, sounds, files and data from the net.
+```kin
+start
+    pixels: [byte] = [0; 4]
+    pixels[1] = 200
+    pixels[1] += 55
+    say pixels, pixels.sum
+    half = pixels[1] / 2 - 200
+    say half
+    letters: [byte] = "tea".bytes()
+    letters.push(33)
+    say letters, bytes_text(letters) ?? "?"
+```
+```out
+[0, 255, 0, 0] 255
+-73
+[116, 101, 97, 33] tea!
+```
+- What you read from the list is an `int`, so you calculate as always, also below zero and above 255.
+- What you put in must fit. `pixels[0] = 256` is an error before the program runs (E214); a computed number that does not fit stops the program (R04). `x & 255` keeps the lowest bits.
+- `byte` also stands in things and functions: `thing Pixel(r: byte, g: byte, b: byte)`. Only lists get smaller by it.
+- A `[int]` becomes a `[byte]` where one is needed, and the other way round. Both copy the list, so give the variable its type at once: `data: [byte] = read_bytes(path) ?? []`.

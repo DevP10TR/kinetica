@@ -15,7 +15,7 @@
         { "name": "keyword.operator.word.kinetica", "match": "\\b(and|or|not|is|bg|to)\\b" },
         { "name": "storage.modifier.kinetica", "match": "\\b(let|mut|const)\\b" },
         { "name": "constant.language.kinetica", "match": "\\b(true|false|none|it)\\b" },
-        { "name": "support.type.kinetica", "match": "\\b(int|uint|num|text|flag)\\b(?!\\s*[(.=])" },
+        { "name": "support.type.kinetica", "match": "\\b(int|uint|num|text|flag|byte)\\b(?!\\s*[(.=])" },
         { "name": "support.function.kinetica", "match": "\\bsay\\b" },
         { "name": "constant.numeric.kinetica", "match": "\\b(0x[0-9a-fA-F_]+|0b[01_]+|\\d[\\d_]*(\\.\\d+)?([eE][+-]?\\d+)?)\\b" },
         { "match": "\\b([a-z_]\\w*)(?=\\()", "name": "entity.name.function.call.kinetica" },

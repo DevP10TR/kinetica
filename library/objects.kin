@@ -536,7 +536,7 @@ to same_at(p:uint,q:uint,t:int)->flag
  if k==2:give same_num(p,q)
  a=mem.get(p,0)
  b=mem.get(q,0)
- if k<=IS_FLAG:give a==b
+ if k<=IS_FLAG or k==IS_BYTE:give a==b
  give rt_eq(a,b,t)!=0
 
 to same_elements(p:uint,q:uint,n:int,size:int,t:int)->int
@@ -547,7 +547,7 @@ to same_elements(p:uint,q:uint,n:int,size:int,t:int)->int
  k=mem.get(shape(t),0)
  z=uint(n*8)
  i:uint=0
- if k<=IS_FLAG and k!=2:give int(mem.compare(p,q,n*8)==0)
+ if (k<=IS_FLAG or k==IS_BYTE) and k!=2:give int(mem.compare(p,q,n*8)==0)
  while i<z
   if not same_at(p+i,q+i,t):give 0
   i+=8

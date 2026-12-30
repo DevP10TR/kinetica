@@ -54,7 +54,7 @@ to rt_types_read(p_:uint,which:int)
   what=mem.get1(p,0)
   p+=1
   mem.put(k,0,what)
-  mem.put1(k,K_COUNTED,int(what>IS_FLAG and what!=IS_NOTHING))
+  mem.put1(k,K_COUNTED,int(what>IS_FLAG and what!=IS_NOTHING and what!=IS_BYTE))
   match what
    5,6:mem.put(k,K_A,next4(mut p))
    7
@@ -108,8 +108,8 @@ to read_refs(k:uint,mut o:uint)
   5:mem.put1(k,K_INSIDE,int(is_counted(mem.get(k,K_A))))
   6
    inner=mem.get(shape(mem.get(k,K_A)),0)
-   mem.put1(k,K_INSIDE,int(inner>IS_FLAG))
-   mem.put1(k,K_BOX,int(inner<=IS_FLAG or inner==6 or inner==IS_CAUGHT))
+   mem.put1(k,K_INSIDE,int(inner>IS_FLAG and inner!=IS_BYTE))
+   mem.put1(k,K_BOX,int(inner<=IS_FLAG or inner==6 or inner==IS_CAUGHT or inner==IS_BYTE))
   7
    skip_letters(mut p)
    c=next4(mut p)
@@ -118,7 +118,7 @@ to read_refs(k:uint,mut o:uint)
   8
    a=mem.get(k,K_A)
    b=mem.get(k,K_B)
-   mem.put(k,K_REFS,int(is_counted(a))|int(mem.get(shape(a),0)==IS_FLAG)<<1|int(is_counted(b))<<2|int(mem.get(shape(b),0)==IS_FLAG)<<3|int(is_boxed(b))<<4|int(is_counted(a) and mem.get(shape(a),0)!=4)<<5|a<<8|b<<32)
+   mem.put(k,K_REFS,int(is_counted(a))|int(mem.get(shape(a),0)==IS_FLAG)<<1|int(is_counted(b))<<2|int(is_small(mem.get(shape(b),0)))<<3|int(is_boxed(b))<<4|int(is_counted(a) and mem.get(shape(a),0)!=4)<<5|a<<8|b<<32)
   9
    skip_letters(mut p)
    c=next4(mut p)
@@ -139,7 +139,7 @@ to read_refs(k:uint,mut o:uint)
 # Whether an optional of it needs a box.
 to is_boxed(t:int)->flag
  k=mem.get(shape(t),0)
- give k<=IS_FLAG or k==6 or k==IS_CAUGHT
+ give k<=IS_FLAG or k==6 or k==IS_CAUGHT or k==IS_BYTE
 
 to rt_mem_kind(t:int)->uint:give uint(mem.get(shape(t),K_PLACE))
 

@@ -4,7 +4,7 @@ Three ways, from the simplest:
 | You want | Use | What you get |
 |---|---|---|
 | the same work for every element of a list | `parallel(f, xs)` | a list of results, in the order of the list |
-| something slow while the program goes on | `t = bg f(x)` | a task: `t.done`, `t.wait` |
+| something slow while the program goes on | `t = bg f(x)` | a task: `t.done`, `t.wait`, `t.stop` |
 | other programs or websites while the program goes on | `bg.run`, `bg.ask` | a number; its text comes in parts |
 
 No variable is ever shared. Every task gets copies, so there are no locks and nothing can be spoiled by two tasks at the same moment.
@@ -61,6 +61,37 @@ going on
 - In an app ask `t.done` once in every frame. `t.wait` before that would freeze the window.
 - When the program ends, its tasks end too. Wait for those that matter.
 - An error in a task, such as a division by zero, stops the whole program and names the line.
+
+## Waiting only for some time, and stopping
+```kin
+to count_up(n: int) -> int
+    done = 0
+    while done < n
+        sleep(10)
+        done += 1
+    give done
+
+start
+    quick = bg count_up(2)
+    slow = bg count_up(100000)
+    say quick.wait(5000) ?? -1
+    say slow.wait(50) ?? -1
+    slow.stop
+    say slow.wait(5000) == none, error()
+```
+```out
+2
+-1
+true the task was stopped
+```
+- `t.wait(ms)` waits at most so many milliseconds. It gives `T?`: `none` when the task is still busy, and it goes on. For a task without a result it gives `true` or `false`.
+- `t.stop` asks the task to end and does not wait for it. The task ends at the next round of one of its loops, when a function calls itself, or in the middle of a `sleep`.
+- What takes long without a loop of your own ends first: `web.get`, `process.run`, `parallel`. Then the task stops.
+- A stopped task has no result. `t.wait(ms)` gives `none`, and `error()` says why. `t.wait` without a time stops the program with R15, unless the task gives a `T?` or nothing.
+- A task that has ended already keeps its result; `t.stop` does nothing then.
+- Whatever the task was writing stays half done, for example a file. Let such a task look at something itself and end in peace.
+- Some memory of a stopped task may stay in use until the program ends. Do not stop thousands of tasks with large lists in them.
+- Only programs with `.stop` in them look for it in loops of tasks. All others lose no speed.
 
 ## Other programs
 ```kin

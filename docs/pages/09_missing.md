@@ -35,7 +35,7 @@ start
 | `append_file(path, text)` | adds to the end |
 | `list_dir(path)` | what is in a folder |
 | `copy_file(from, to)` | copies a file |
-| `read_bytes(path)`, `write_bytes(path, bytes)` | files that are not text, as numbers from 0 to 255 |
+| `read_bytes(path)`, `write_bytes(path, bytes)` | files that are not text, as numbers from 0 to 255: `data: [byte] = read_bytes(path) ?? []` |
 | `file_exists(path)`, `delete_file(path)`, `rename_file(from, to)`, `make_dir(path)` | the rest |
 
 ## Pass it on with `?`

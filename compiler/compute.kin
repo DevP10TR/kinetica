@@ -88,6 +88,7 @@ to lower_do(mut l:Low,e:TE)
    x=l.compute_all(v)
    l.rt_do(n,regs_of(x))
    l.let_all_go(x,v)
+   if n=="sleep" and l.stops:l.stop_here
   Call(n,v):l.call_named(n,v,-1)
   ListOp(n,v):l.list_op(n,v,e)
   Parallel(n,v):l.run_parallel(n,v,Nothing)
@@ -314,7 +315,7 @@ to push_to(mut l:Low,list:int,v:int,elem:Ty)
 to lower_each(mut l:Low,what:text,xs:TE,id:int,x:TE)->int
  list=l.hold(l.own(xs),xs.ty)
  keeps=what=="filter" or what=="some"
- ty=l.vars[id].ty
+ ty=xs.ty.inside
  made=keeps?ty:x.ty
  o=l.whole(0)
  rows=l.flat_in(ty)
@@ -875,7 +876,7 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
  if n.starts_with("="):give l.direct(n[1..],args_,e)
  if n=="task_wait"
   t=l.compute(args_[0])
-  r=l.rt("task_wait",[t.r])
+  r=e.ty.is_opt?l.rt("task_wait",[t.r]):l.rt("task_result",[t.r,l.whole(e.at)])
   l.let_go(t,args_[0].ty)
   if e.ty==Num:r=l.un("BitsF",r)
   give val(r,e.ty.is_heap)
@@ -890,6 +891,7 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
   "i2f":r=l.un("I2F",x)
   "u2f":r=l.un("U2F",x)
   "b2i":r=x
+  "byte":l.stop_if(l.bin("ULt",l.whole(255),x),7,at)
   "f2i","f2u"
    i=n=="f2i"
    if l.p.bare:give borrowed(l.un(i?"F2I":"F2U",x))

@@ -49,6 +49,7 @@ A value has a type. You rarely write types, because Kinetica sees them, but it h
 |---|---|---|
 | `int` | a whole number | `42`, `-7` |
 | `uint` | a whole number that is never below zero | `count: uint = 0` |
+| `byte` | a whole number from 0 to 255, for long lists | `data: [byte] = []` |
 | `num` | a number with a fraction | `3.14` |
 | `flag` | yes or no | `true`, `false` |
 | `text` | text | `"tea"` |
@@ -254,6 +255,30 @@ start
 | `xs[1..3]` | a new list, cut to what is there |
 
 `push` and `pop` cost almost nothing. `insert(0, x)` and `remove(0)` move all other elements, so a long queue is faster with a number that goes on: `x = queue[at]`, `at += 1`.
+
+## Long lists of small numbers
+A `byte` is a whole number from 0 to 255. In a `[byte]` it takes one byte of memory instead of the eight of an `int`: right for pictures, sounds, files and data from the net.
+```kin
+start
+    pixels: [byte] = [0; 4]
+    pixels[1] = 200
+    pixels[1] += 55
+    say pixels, pixels.sum
+    half = pixels[1] / 2 - 200
+    say half
+    letters: [byte] = "tea".bytes()
+    letters.push(33)
+    say letters, bytes_text(letters) ?? "?"
+```
+```out
+[0, 255, 0, 0] 255
+-73
+[116, 101, 97, 33] tea!
+```
+- What you read from the list is an `int`, so you calculate as always, also below zero and above 255.
+- What you put in must fit. `pixels[0] = 256` is an error before the program runs (E214); a computed number that does not fit stops the program (R04). `x & 255` keeps the lowest bits.
+- `byte` also stands in things and functions: `thing Pixel(r: byte, g: byte, b: byte)`. Only lists get smaller by it.
+- A `[int]` becomes a `[byte]` where one is needed, and the other way round. Both copy the list, so give the variable its type at once: `data: [byte] = read_bytes(path) ?? []`.
 === /functions
 # Functions
 A function is a piece of a program with a name. You write it once and use it many times.
@@ -677,7 +702,7 @@ start
 | `append_file(path, text)` | adds to the end |
 | `list_dir(path)` | what is in a folder |
 | `copy_file(from, to)` | copies a file |
-| `read_bytes(path)`, `write_bytes(path, bytes)` | files that are not text, as numbers from 0 to 255 |
+| `read_bytes(path)`, `write_bytes(path, bytes)` | files that are not text, as numbers from 0 to 255: `data: [byte] = read_bytes(path) ?? []` |
 | `file_exists(path)`, `delete_file(path)`, `rename_file(from, to)`, `make_dir(path)` | the rest |
 
 ## Pass it on with `?`
@@ -1032,7 +1057,7 @@ Three ways, from the simplest:
 | You want | Use | What you get |
 |---|---|---|
 | the same work for every element of a list | `parallel(f, xs)` | a list of results, in the order of the list |
-| something slow while the program goes on | `t = bg f(x)` | a task: `t.done`, `t.wait` |
+| something slow while the program goes on | `t = bg f(x)` | a task: `t.done`, `t.wait`, `t.stop` |
 | other programs or websites while the program goes on | `bg.run`, `bg.ask` | a number; its text comes in parts |
 
 No variable is ever shared. Every task gets copies, so there are no locks and nothing can be spoiled by two tasks at the same moment.
@@ -1089,6 +1114,37 @@ going on
 - In an app ask `t.done` once in every frame. `t.wait` before that would freeze the window.
 - When the program ends, its tasks end too. Wait for those that matter.
 - An error in a task, such as a division by zero, stops the whole program and names the line.
+
+## Waiting only for some time, and stopping
+```kin
+to count_up(n: int) -> int
+    done = 0
+    while done < n
+        sleep(10)
+        done += 1
+    give done
+
+start
+    quick = bg count_up(2)
+    slow = bg count_up(100000)
+    say quick.wait(5000) ?? -1
+    say slow.wait(50) ?? -1
+    slow.stop
+    say slow.wait(5000) == none, error()
+```
+```out
+2
+-1
+true the task was stopped
+```
+- `t.wait(ms)` waits at most so many milliseconds. It gives `T?`: `none` when the task is still busy, and it goes on. For a task without a result it gives `true` or `false`.
+- `t.stop` asks the task to end and does not wait for it. The task ends at the next round of one of its loops, when a function calls itself, or in the middle of a `sleep`.
+- What takes long without a loop of your own ends first: `web.get`, `process.run`, `parallel`. Then the task stops.
+- A stopped task has no result. `t.wait(ms)` gives `none`, and `error()` says why. `t.wait` without a time stops the program with R15, unless the task gives a `T?` or nothing.
+- A task that has ended already keeps its result; `t.stop` does nothing then.
+- Whatever the task was writing stays half done, for example a file. Let such a task look at something itself and end in peace.
+- Some memory of a stopped task may stay in use until the program ends. Do not stop thousands of tasks with large lists in them.
+- Only programs with `.stop` in them look for it in loops of tasks. All others lose no speed.
 
 ## Other programs
 ```kin
@@ -1700,6 +1756,7 @@ Their order does not matter: a function may use one that stands below. A name ex
 |---|---|
 | `int` | whole numbers from -9223372036854775808 to 9223372036854775807 |
 | `uint` | whole numbers from 0 to 18446744073709551615 |
+| `byte` | whole numbers from 0 to 255; one byte in a list. Every calculation with it is one with `int` |
 | `num` | fractions with 64 bits (IEEE 754), about 15 exact digits |
 | `flag` | `true` and `false` |
 | `text` | letters of Unicode; it never changes, `+=` makes a new one |
@@ -1724,6 +1781,7 @@ Their order does not matter: a function may use one that stands below. A name ex
 - There are no global variables, only `const`.
 
 ## Numbers
+- A number that does not fit into a `byte` stops the program with R04; `n & 255` cuts it.
 - A result that does not fit into `int` or `uint` stops the program with R01. Numbers never wrap around.
 - `/` of whole numbers cuts off the fraction: `-7 / 2` is `-3`. `%` has the sign of the left number: `-7 % 2` is `-1`. A zero on the right stops the program with R02.
 - Fractions follow IEEE 754: `1.0 / 0.0` is infinite, and a `num` that is no number is not equal to itself.
@@ -1809,7 +1867,7 @@ start
 ```
 A variable lives in its block: give it a value before `if` to use it after.
 Integers never wrap: overflow, division by zero and bad indexes stop the program with a position.
-`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt.
+`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int.
 === /ref/bg
 # bg: work while the screen goes on: commands, AI models, searching files
 Nothing here waits. `start` gives a number; ask for its new text once in every frame. Any number of them can run.
@@ -2100,12 +2158,12 @@ start
  delete_file(path)
  say args(),file_exists(path),parent_dir(path)
 ```
-`DirEntry` has `name: text`, `is_dir: flag`, `size: int`. Also `make_dir(p)`, `rename_file(from, to)`, `copy_file(from, to)` (never overwrite); all give `flag`. `file_size(p)`, `file_time(p) -> int?`. Any file as bytes 0..255: `read_bytes(p) -> [int]?`, `write_bytes(p, bytes) -> flag`. `error()` tells why something failed. `delete_file` also removes an empty directory.
+`DirEntry` has `name: text`, `is_dir: flag`, `size: int`. Also `make_dir(p)`, `rename_file(from, to)`, `copy_file(from, to)` (never overwrite); all give `flag`. `file_size(p)`, `file_time(p) -> int?`. Any file as bytes 0..255: `read_bytes(p) -> [int]?`, `write_bytes(p, bytes) -> flag`; large ones as `data:[byte]=read_bytes(p)?`, eight times smaller. `error()` tells why something failed. `delete_file` also removes an empty directory.
 program_path() -> text   the file of this program   delete_folder(path) -> flag   with all in it, into the recycle bin   diff(old, new) -> [text]   lines of two texts with `  `, `- ` or `+ ` in front
 === /ref/functions
 # functions: every built-in function
 say a, b, ...   ask(prompt) -> text   exit(code)   args() -> [text]
-text(x)  int(x)  uint(x)  num(x)   parse_int(s) -> int?   parse_num(s) -> num?
+text(x)  int(x)  uint(x)  num(x)  byte(x)   parse_int(s) -> int?   parse_num(s) -> num?
 abs(x)  min(a, b)  max(a, b)   sqrt(num)  floor(num)  pow(num, num) -> num
 sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own names may replace these
 random(from, to) -> int, both ends included   clock() -> num in ms   sleep(ms)
@@ -2406,6 +2464,21 @@ start
  if not t.done:say "still busy"
  say t.wait??0, all.map(it.wait) # wait gives the result, as often as you ask
 ```
+Not for ever: `t.wait(500)` gives `none` when there is no result after 500 ms, and `t.stop` ends the task:
+```kin
+to slow(n:int)->int
+ repeat n:sleep(10)
+ give n
+
+start
+ t=bg slow(1000)
+ if let n=t.wait(50):say n
+ else
+  t.stop
+  say "took too long"
+```
+`t.stop` does not wait. The task ends at the next round of a loop, in a call of itself or in `sleep`; a command, a website or `parallel` in it ends first. After it use `t.wait(ms)`: `t.wait` has nothing to give and stops the program (R15). A plain `bg` gives `true` for `t.wait(ms)` when it has ended by itself.
+
 The task works with copies of its values. When the program ends, tasks end too: `t.wait` first. Same limits: no screen, no input. In an app ask `t.done` once in every frame. Commands and AI models: `kin learn bg`.
 === /ref/pattern
 # pattern: find and replace with regular expressions
@@ -2934,7 +3007,7 @@ Functions:
 | `E211` | The operation does not exist for these types. |
 | `E212` | Wrong number of arguments. |
 | `E213` | `mut` is only for parameters marked `mut`. |
-| `E214` | The number does not fit in 64 bits. |
+| `E214` | The number does not fit in 64 bits, or in a `byte`, which is 0 to 255. |
 | `E215` | Call it with `()`. A function that changes an argument, or a built-in one, cannot be a value; wrap it in a function of your own. |
 | `E216` | Unknown name. A variable lives only in the block where it was created: assign it before the `if` or loop. |
 | `E217` | Only lists and maps can be indexed. For text use `.chars()` or `.slice(from, to)`. |
@@ -2976,4 +3049,5 @@ Functions:
 | `R11` | This part is made of cells: begin with `kui.terminal(title)` or `kui.window(title, w, h)`. See `kin learn editor`. |
 | `R13` | A `?` or `error("why")` in `start` found no value; this is the reason. To go on without the value use `??` or `if let`. |
 | `R14` | A .dll file or its function is missing, or it stopped inside. Compare names and types with its description; see `kin learn dll`. |
+| `R15` | `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gives `none` then, and never stops the program. |
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |
