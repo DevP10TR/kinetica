@@ -16,4 +16,4 @@ start
         each c in 0..n
             total += grid[r][c]
     ms = clock() - t
-    say "{total}", "{ms:.0}"
+    say "{total}", "{ms:.2}"

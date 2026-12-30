@@ -258,6 +258,6 @@ test "numbers that lie close together"
    a=0
    each x in xs:a+=x%1000003
    xs.sort()
-   each i in 1..xs.len:check xs[i-1]<=xs[i]
+   each i in 1..xs.len:expect xs[i-1]<=xs[i]
    each x in xs:a-=x%1000003
-   check a==0
+   expect a==0

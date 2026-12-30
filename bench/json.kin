@@ -18,4 +18,4 @@ start
         if out.len > 0
             total += ps.len
     ms = clock() - t
-    say "{total}", "{ms:.0}"
+    say "{total}", "{ms:.2}"

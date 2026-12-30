@@ -13,6 +13,8 @@ thing Uses
  changed:{int:flag}={}
  # Variables that get a value in the body.
  set:{int:flag}={}
+ # Those that a line there gives a value or passes as `mut`.
+ given:{int:flag}={}
  has_loop:flag=false
 
 to more_of(mut m:{int:int},i:int):m[i]=(m.get(i)??0)+1
@@ -44,7 +46,9 @@ to uses_in(mut u:Uses,b:[TS])
   match s
    Set(t,op,e)
     v=local_of(t)
-    if v>=0:u.set[v]=true
+    if v>=0
+     u.set[v]=true
+     u.given[v]=true
     else:note_change(mut u,t)
     note_uses(mut u,t)
     note_uses(mut u,e)
@@ -107,7 +111,9 @@ to note_uses(mut u:Uses,e:TE)
      else:u.has_loop=u.has_loop
   MutArg(a)
    v=local_of(a)
-   if v>=0:u.set[v]=true
+   if v>=0
+    u.set[v]=true
+    u.given[v]=true
    else:note_change(mut u,a)
   ListOp(n,a):note_change(mut u,a[0])
   Each(how,xs,i,x)

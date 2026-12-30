@@ -1,18 +1,24 @@
 # Maps keep the order in which keys were added.
 #
-# A map: count, how many keys, address of the entries, how many of them are used (removed ones
-# too), address of the index, its size or 0, the entry used last. An entry has 24 bytes: its hash
-# (0 when it is removed), the key and the value. The index has 4 bytes for each place: 0 is empty,
-# n+1 is entry n. Its size is a power of two; at most three quarters of it are used. So n+1 needs
-# only the lower bits, and those above it are from the hash: most entries that are not the wanted
-# one need no look at the entry itself, which is far away in a large map.
+# A map: count, how many keys, where the entries begin, how many of them are used (removed ones
+# too), address of the index, its size or 0, the entry used last, the bytes from one entry to the
+# next, a bit for every entry that is removed. An entry has a key at 8 and a value at 16. With texts
+# as keys it has 24 bytes and begins with the hash of the key; otherwise 16 bytes, and what is
+# before the key belongs to the entry before.
+#
+# The index has 4 bytes for each place: 0 is empty, 1 was removed. Its size is a power of two; at
+# most three quarters of it are used. So n+1 for entry n needs only the lower bits, and those above
+# it are from the hash, the highest one always set: most entries that are not the wanted one need no
+# look at the entry itself, which is far away in a large map. The first places stand once more after
+# the last, so that four can be read at once.
 const LEN=8
 const ENTRIES=16
 const USED=24
 const INDEX=32
 const SIZE=40
 const LAST=48
-const ENTRY=24
+const STEP=56
+const REMOVED=64
 # What `mem.map_kinds` tells.
 const KEY_TEXT=1
 const KEY_FLAG=2
@@ -60,14 +66,54 @@ to same_text(a:int,b:int)->flag
  if n==0:give true
  give uint(mem.get(x,0)^mem.get(y,0))<<uint(64-n*8)==0
 
-to entry_at(p:uint,n:int)->uint:give uint(mem.get(p,ENTRIES))+uint(n)*24
+to entry_at(p:uint,n:int)->uint:give uint(mem.get(p,ENTRIES))+uint(n*mem.get(p,STEP))
+
+to was_removed(p:uint,n:int)->flag
+ if mem.get(p,LEN)==mem.get(p,USED):give false
+ give mem.get(uint(mem.get(p,REMOVED))+uint(n/64*8),0)>>(n%64)&1!=0
+
+# The memory for entries, index and marks of removed ones.
+to block_of(p:uint)->uint
+ e=uint(mem.get(p,ENTRIES))
+ give e==0?0:e+uint(24-mem.get(p,STEP))
 
 # The address of the entry of a key, or 0.
-to find_entry(p:uint,h:uint,k:int,words:flag)->uint
+to find_entry(p:uint,k:int,words:flag)->uint:give words?find_text(p,hash_of(k,true),k):find_number(p,mixed(uint(k)),k)
+
+# Four places at once: only one with the right mark gives a small number, and nothing has to be
+# guessed about which one it is.
+to nearest(a:uint,mark:uint)->uint
+ x=min(uint(mem.get4(a,0))^mark,uint(mem.get4(a,4))^mark)
+ y=min(uint(mem.get4(a,8))^mark,uint(mem.get4(a,12))^mark)
+ give min(x,y)
+
+to find_number(p:uint,h:uint,k:int)->uint
  size=uint(mem.get(p,SIZE))
  if size==0:give 0
  index=uint(mem.get(p,INDEX))
- all=uint(mem.get(p,ENTRIES))
+ all=uint(mem.get(p,ENTRIES))-16
+ low=size-1
+ mark=mark_of(h,low)
+ i=h&low
+ m=nearest(index+i*4,mark)
+ if m<=low
+  e=all+m*16
+  if mem.get(e,8)==k:give e
+ while true
+  x=uint(mem.get4(index+i*4,0))
+  if x==0:give 0
+  n=x^mark
+  if n<=low
+   e=all+n*16
+   if mem.get(e,8)==k:give e
+  i=(i+1)&low
+ give 0
+
+to find_text(p:uint,h:uint,k:int)->uint
+ size=uint(mem.get(p,SIZE))
+ if size==0:give 0
+ index=uint(mem.get(p,INDEX))
+ all=uint(mem.get(p,ENTRIES))-24
  low=size-1
  mark=mark_of(h,low)
  i=h&low
@@ -76,101 +122,127 @@ to find_entry(p:uint,h:uint,k:int,words:flag)->uint
   if x==0:give 0
   n=x^mark
   if n<=low
-   e=all+n*24-24
-   if words
-    if uint(mem.get(e,0))==h and same_text(mem.get(e,8),k):give e
-   else if mem.get(e,8)==k and mem.get(e,0)!=0:give e
+   e=all+n*24
+   if uint(mem.get(e,0))==h and same_text(mem.get(e,8),k):give e
   i=(i+1)&low
  give 0
 
 # The bits of a hash that stand above the number of an entry.
-to mark_of(h:uint,low:uint)->uint:give h>>32&~low&0xFFFFFFFF
+to mark_of(h:uint,low:uint)->uint:give (h>>32|0x80000000)&~low&0xFFFFFFFF
 
-# The same, but it looks at the entry used last first, for `m[k] = (m.get(k) ?? 0) + 1`.
+# The same as `find_entry`, but these look at the entry used last first, for
+# `m[k] = (m.get(k) ?? 0) + 1`.
 # Only one thread may change a map; a map that several have has a count below zero.
-to near_entry(p:uint,k:int,words:flag)->uint
+to near_number(p:uint,k:int)->uint
  last=uint(mem.get(p,LAST))
- if last!=0:if mem.get(last,8)==k and mem.get(last,0)!=0:give last
- e=find_entry(p,hash_of(k,words),k,words)
+ if last!=0:if mem.get(last,8)==k:give last
+ e=find_number(p,mixed(uint(k)),k)
  if e!=0 and mem.get(p,0)>0:mem.put(p,LAST,int(e))
  give e
+
+to near_text(p:uint,k:int)->uint
+ last=uint(mem.get(p,LAST))
+ if last!=0:if same_text(mem.get(last,8),k):give last
+ e=find_text(p,hash_of(k,true),k)
+ if e!=0 and mem.get(p,0)>0:mem.put(p,LAST,int(e))
+ give e
+
+to near_entry(p:uint,k:int,words:flag)->uint:give words?near_text(p,k):near_number(p,k)
 
 to value_or_none(e:uint)->uint:give e==0?0:e+16
 
 to link(index:uint,size:uint,h:uint,n:uint)
  i=h&(size-1)
  while mem.get4(index+i*4,0)!=0:i=(i+1)&(size-1)
- mem.put4(index+i*4,0,int(mark_of(h,size-1)|(n+1)))
+ set_place(index,size,i,int(mark_of(h,size-1)|(n+1)))
 
-# Gives the map room for one more key than it has, and leaves out what was removed.
-to rt_map_room(p:uint)
- live=uint(mem.get(p,LEN))
- size:uint=8
- while size<live*2+2:size<<=1
- most=size/4*3
- # Too many for 4 bytes: this ends the program.
- if size>0xFFFFFFFF:size=mem.make(-1)
- all=mem.make(int(most*24+size*4))
- index=all+most*24
- i:uint=0
- while i<size
-  mem.put(index+i*4,0,0)
-  i+=2
- from=uint(mem.get(p,ENTRIES))
- end=from+uint(mem.get(p,USED))*24
- e=from
- n:uint=0
- while e<end
-  h=mem.get(e,0)
-  if h!=0
-   to_=all+n*24
-   mem.put(to_,0,h)
-   mem.put(to_,8,mem.get(e,8))
-   mem.put(to_,16,mem.get(e,16))
-   link(index,size,uint(h),n)
-   n+=1
-  e+=24
- mem.free(from)
- mem.put(p,ENTRIES,int(all))
- mem.put(p,USED,int(n))
- mem.put(p,INDEX,int(index))
+to set_place(index:uint,size:uint,i:uint,x:int)
+ mem.put4(index+i*4,0,x)
+ if i<4:mem.put4(index+(size+i)*4,0,x)
+
+# The bytes for an index and the marks after `entries` bytes of entries.
+to block_size(entries:uint,size:uint)->uint:give entries+size*4+16+size/8+8
+
+to set_block(p:uint,all:uint,entries:uint,size:uint)
+ mem.put(p,ENTRIES,int(all)-24+mem.get(p,STEP))
+ mem.put(p,INDEX,int(all+entries))
+ mem.put(p,REMOVED,int(all+entries+size*4+16))
  mem.put(p,SIZE,int(size))
  mem.put(p,LAST,0)
 
+# Gives the map room for one more key than it has, and leaves out what was removed.
+to rt_map_room(p:uint,words:int)
+ live=uint(mem.get(p,LEN))
+ size:uint=8
+ while size<live*2+2:size<<=1
+ # Too many for 4 bytes: this ends the program.
+ if size>0x7FFFFFFF:size=mem.make(-1)
+ step=uint(words!=0?24:16)
+ entries=size/4*3*step
+ all=mem.make(int(block_size(entries,size)))
+ index=all+entries
+ z=all+block_size(entries,size)
+ i=index
+ while i<z
+  mem.put(i,0,0)
+  i+=8
+ to_=all+step-24
+ n:uint=0
+ each j in 0..mem.get(p,USED)
+  if was_removed(p,j):continue
+  e=entry_at(p,j)
+  k=mem.get(e,8)
+  h=words!=0?uint(mem.get(e,0)):mixed(uint(k))
+  if words!=0:mem.put(to_,0,int(h))
+  mem.put(to_,8,k)
+  mem.put(to_,16,mem.get(e,16))
+  link(index,size,h,n)
+  to_+=step
+  n+=1
+ mem.free(block_of(p))
+ mem.put(p,STEP,int(step))
+ mem.put(p,USED,int(n))
+ set_block(p,all,entries,size)
+
 # Adds a key that is not there, with the value 0.
-to add_entry(p:uint,h:uint,k:int)->uint
- if (mem.get(p,USED)+1)*4>mem.get(p,SIZE)*3:rt_map_room(p)
+to rt_map_add(p:uint,h:int,k:int,words:int)->uint
+ if (mem.get(p,USED)+1)*4>mem.get(p,SIZE)*3:rt_map_room(p,words)
  n=mem.get(p,USED)
  e=entry_at(p,n)
- mem.put(e,0,int(h))
+ if words!=0:mem.put(e,0,h)
  mem.put(e,8,k)
  mem.put(e,16,0)
  mem.put(p,USED,n+1)
  mem.put(p,LEN,mem.get(p,LEN)+1)
  mem.put(p,LAST,int(e))
- link(uint(mem.get(p,INDEX)),uint(mem.get(p,SIZE)),h,uint(n))
+ link(uint(mem.get(p,INDEX)),uint(mem.get(p,SIZE)),uint(h),uint(n))
  give e
 
 to rt_map_new()->uint
- p=mem.object(6)
- each i in 1..7:mem.put(p,i*8,0)
+ p=mem.object(8)
+ each i in 1..9:mem.put(p,i*8,0)
  give p
 
-to rt_map_find(p:uint,k:int)->uint:give value_or_none(near_entry(p,k,false))
+to rt_map_find(p:uint,k:int)->uint:give value_or_none(near_number(p,k))
 
-to rt_map_find_str(p:uint,k:int)->uint:give value_or_none(near_entry(p,k,true))
+to rt_map_find_str(p:uint,k:int)->uint:give value_or_none(near_text(p,k))
 
 # The place for the value of a key; a new one begins with 0.
 to rt_map_put(p:uint,k:int)->uint
- e=near_entry(p,k,false)
- if e==0:e=add_entry(p,hash_of(k,false),k)
+ # Mostly it was read just before.
+ last=uint(mem.get(p,LAST))
+ if last!=0:if mem.get(last,8)==k:give last+16
+ e=near_number(p,k)
+ if e==0:e=rt_map_add(p,int(mixed(uint(k))),k,0)
  give e+16
 
 to rt_map_put_str(p:uint,k:int)->uint
- e=near_entry(p,k,true)
+ last=uint(mem.get(p,LAST))
+ if last!=0:if same_text(mem.get(last,8),k):give last+16
+ e=near_text(p,k)
  if e==0
   keep_one(k)
-  e=add_entry(p,hash_of(k,true),k)
+  e=rt_map_add(p,int(hash_of(k,true)),k,1)
  give e+16
 
 to rt_map_slot(p:uint,k:int,t:int)->uint:give mem.map_kinds(t)&KEY_TEXT!=0?rt_map_put_str(p,k):rt_map_put(p,k)
@@ -202,76 +274,78 @@ to rt_map_remove(p:uint,k:int,t:int)->uint
  e=near_entry(p,k,kinds&KEY_TEXT!=0)
  if e==0:give 0
  v=mem.get(e,16)
- mem.put(e,0,0)
+ n=(int(e)-mem.get(p,ENTRIES))/mem.get(p,STEP)
+ index=uint(mem.get(p,INDEX))
+ size=uint(mem.get(p,SIZE))
+ h=hash_of(k,kinds&KEY_TEXT!=0)
+ x=int(mark_of(h,size-1))|(n+1)
+ i=h&(size-1)
+ while mem.get4(index+i*4,0)&0xFFFFFFFF!=x:i=(i+1)&(size-1)
+ set_place(index,size,i,1)
+ g=uint(mem.get(p,REMOVED))+uint(n/64*8)
+ mem.put(g,0,mem.get(g,0)|1<<(n%64))
  mem.put(p,LEN,mem.get(p,LEN)-1)
+ mem.put(p,LAST,0)
  if kinds&KEY_TEXT!=0:mem.release(uint(mem.get(e,8)),(kinds>>8)&0xFFFFFF)
  give as_optional(v,kinds)
 
 to rt_map_clear(p:uint,t:int)
  kinds=mem.map_kinds(t)
- all=uint(mem.get(p,ENTRIES))
- end=all+uint(mem.get(p,USED))*24
- each i in 1..7:mem.put(p,i*8,0)
+ # The map is empty before its keys and values end.
+ q=mem.object(8)
+ each i in 1..9
+  mem.put(q,i*8,mem.get(p,i*8))
+  mem.put(p,i*8,0)
  if kinds&(KEY_TEXT|VALUE_COUNTED)!=0
-  e=all
-  while e<end
-   if mem.get(e,0)!=0
-    if kinds&KEY_TEXT!=0:mem.release(uint(mem.get(e,8)),(kinds>>8)&0xFFFFFF)
-    if kinds&VALUE_COUNTED!=0:mem.release(uint(mem.get(e,16)),kinds>>32)
-   e+=24
- mem.free(all)
+  each i in 0..mem.get(q,USED)
+   if was_removed(q,i):continue
+   e=entry_at(q,i)
+   if kinds&KEY_TEXT!=0:mem.release(uint(mem.get(e,8)),(kinds>>8)&0xFFFFFF)
+   if kinds&VALUE_COUNTED!=0:mem.release(uint(mem.get(e,16)),kinds>>32)
+ rt_map_drop(q)
 
 # Ends a map whose keys and values are gone already.
 to rt_map_drop(p:uint)
- mem.free(uint(mem.get(p,ENTRIES)))
- mem.free_object(p,6)
+ mem.free(block_of(p))
+ mem.free_object(p,8)
 
 # A copy that shares keys and values.
 to rt_map_copy(p:uint,t:int)->uint
  kinds=mem.map_kinds(t)
  q=rt_map_new()
  if mem.get(p,LEN)==0:give q
- # It borrows the entries for a moment, and gets its own.
- mem.put(q,LEN,mem.get(p,LEN))
  used=mem.get(p,USED)
- from=uint(mem.get(p,ENTRIES))
+ words=mem.get(p,STEP)==24
  if used==mem.get(p,LEN)
   size=uint(mem.get(p,SIZE))
-  bytes_=size/4*3*24+size*4
-  all=mem.make(int(bytes_))
+  entries=size/4*3*uint(mem.get(p,STEP))
+  n=block_size(entries,size)
+  all=mem.make(int(n))
+  from=block_of(p)
   i:uint=0
-  n=uint(used)*24
   while i<n
    mem.put(all+i,0,mem.get(from+i,0))
    i+=8
-  i=size/4*3*24
-  while i<bytes_
-   mem.put(all+i,0,mem.get(from+i,0))
-   i+=8
-  mem.put(q,ENTRIES,int(all))
+  mem.put(q,LEN,used)
   mem.put(q,USED,used)
-  mem.put(q,INDEX,int(all+size/4*3*24))
-  mem.put(q,SIZE,int(size))
- else:copy_live(p,q)
+  mem.put(q,STEP,mem.get(p,STEP))
+  set_block(q,all,entries,size)
+ else
+  # Room for all of them at once.
+  mem.put(q,LEN,mem.get(p,LEN)-1)
+  rt_map_room(q,int(words))
+  mem.put(q,LEN,0)
+  each j in 0..used
+   if was_removed(p,j):continue
+   e=entry_at(p,j)
+   k=mem.get(e,8)
+   mem.put(rt_map_add(q,int(words?uint(mem.get(e,0)):mixed(uint(k))),k,int(words)),16,mem.get(e,16))
  if kinds&(KEY_TEXT|VALUE_COUNTED)!=0
-  e=uint(mem.get(q,ENTRIES))
-  end=e+uint(mem.get(q,USED))*24
-  while e<end
+  each j in 0..mem.get(q,USED)
+   e=entry_at(q,j)
    if kinds&KEY_TEXT!=0:keep_one(mem.get(e,8))
    if kinds&VALUE_COUNTED!=0:keep_one(mem.get(e,16))
-   e+=24
  give q
-
-to copy_live(p:uint,q:uint)
- e=uint(mem.get(p,ENTRIES))
- end=e+uint(mem.get(p,USED))*24
- mem.put(q,LEN,mem.get(p,LEN)-1)
- rt_map_room(q)
- mem.put(q,LEN,0)
- while e<end
-  h=mem.get(e,0)
-  if h!=0:mem.put(add_entry(q,uint(h),mem.get(e,8)),16,mem.get(e,16))
-  e+=24
 
 # All keys, or all values, as a list.
 to column(p:uint,off:uint,counted:flag,small:flag)->uint
@@ -279,19 +353,16 @@ to column(p:uint,off:uint,counted:flag,small:flag)->uint
  l=mem.list(n,small?1:8)
  mem.put(l,8,n)
  to_=uint(mem.get(l,24))
- e=uint(mem.get(p,ENTRIES))
- end=e+uint(mem.get(p,USED))*24
- while e<end
-  if mem.get(e,0)!=0
-   v=mem.get(e+off,0)
-   if small
-    mem.put1(to_,0,v)
-    to_+=1
-   else
-    if counted:keep_one(v)
-    mem.put(to_,0,v)
-    to_+=8
-  e+=24
+ each i in 0..mem.get(p,USED)
+  if was_removed(p,i):continue
+  v=mem.get(entry_at(p,i)+off,0)
+  if small
+   mem.put1(to_,0,v)
+   to_+=1
+  else
+   if counted:keep_one(v)
+   mem.put(to_,0,v)
+   to_+=8
  give l
 
 to rt_map_keys(p:uint,t:int)->uint
@@ -307,7 +378,7 @@ to rt_map_next(p:uint,from:int)->int
  used=mem.get(p,USED)
  i=from
  while i<used
-  if mem.get(entry_at(p,i),0)!=0:give i
+  if not was_removed(p,i):give i
   i+=1
  give -1
 

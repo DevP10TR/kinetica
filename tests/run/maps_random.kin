@@ -1,0 +1,60 @@
+# Adding, changing and removing in any order, with keys that are numbers, flags and texts, with
+# copies that must not change, and loops over what is left.
+thing Box(name: text, xs: [int])
+
+to next(mut r: int) -> int
+    r = (r * 48271 + 11) % 2147483647
+    give r
+
+to sum_of(m: {int: int}) -> int
+    s = 0
+    each k, v in m
+        s = (s * 31 + k * 7 + v) % 1000000007
+    give s
+
+start
+    r = 5
+    each size in [1, 5, 30, 1000]
+        m: {int: int} = {}
+        t: {text: int} = {}
+        b: {int: Box} = {}
+        n: {uint: text} = {}
+        old = m
+        kept: {text: Box} = {}
+        repeat 6000
+            k = next(mut r) % size - size / 2
+            what = next(mut r) % 10
+            key = "k{k}" + (k % 3 == 0 ? " and some more letters" : "")
+            if what < 5
+                m[k] = (m.get(k) ?? 0) + what
+                t[key] = (t.get(key) ?? 0) + 1
+                b[k] = Box(name: key, xs: [k, what])
+                n[uint(k + 9999)] = key
+            else if what < 8
+                m.remove(k)
+                t.remove(key)
+                b.remove(k)
+                n.remove(uint(k + 9999))
+            else if what == 8
+                old = m
+                if let x = b.get(k)
+                    kept[x.name] = x
+            else if k == 0
+                m.clear()
+                t.clear()
+                b.clear()
+                n.clear()
+        each k, v in b
+            expect m.contains(k) and v.xs[0] == k and t.contains(v.name)
+        say size, m.len, t.len, b.len, n.len, old.len, kept.len, sum_of(m), sum_of(old)
+        c = m
+        c[77777] = 1
+        c.remove(77777)
+        say c == m, m == old, t.values.sum, b.keys == m.keys
+        if size <= 5
+            say m, t, b, n
+    f: {flag: int} = {true: 1}
+    f[false] = 2
+    f.remove(true)
+    f[true] = 3
+    say f, f.keys, f.values

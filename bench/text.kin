@@ -11,4 +11,4 @@ start
             if w.starts_with("user")
                 total += w.len()
     ms = clock() - t
-    say total, "{ms:.0}"
+    say total, "{ms:.2}"

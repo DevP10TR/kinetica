@@ -18,6 +18,7 @@ use maps
 to HeapAlloc(h:uint,how:uint,n:uint)->uint from "kernel32.dll"
 to HeapFree(h:uint,how:uint,p:uint)->int from "kernel32.dll"
 to HeapReAlloc(h:uint,how:uint,p:uint,n:uint)->uint from "kernel32.dll"
+to VirtualAlloc(at:uint,size:uint,how:uint,access:uint)->uint from "kernel32.dll"
 to GetProcessHeap()->uint from "kernel32.dll"
 to ExitProcess(code:int) from "kernel32.dll"
 
@@ -35,6 +36,13 @@ const SMALL=32
 const T_CUT=1288
 const T_LEFT=1296
 const CUT=65536
+# After the first piece of memory much larger ones come straight from Windows, which makes every
+# new page three times cheaper than through its heap. What is not used yet takes no memory.
+const LARGE_CUT=1048576
+# What a thread had left of its piece when it ended, for the next one that needs memory.
+const S_SPARE_LOCK=1192
+const S_SPARE=1200
+const S_SPARE_LEFT=1208
 # What `end_object` still has to free: the memory, how much is used, how much fits.
 const T_TODO=1304
 const T_TODO_N=1312
@@ -78,14 +86,51 @@ to take_words(n:int)->uint
 
 to rt_more_words(n:int)->uint
  if n>SMALL:give mem.make(n*8)
+ k=1024/(n*8)
+ if k<2 or shared_at(S_COUNTING)!=0:give cut_words(n)
+ # A few of one size at once, side by side: a loop over them then finds them close together.
+ p=cut_words(n*k)
+ size=uint(n*8)
+ e=p+size*uint(k-1)
+ q=p+size
+ mem.put(mem.thread()+T_POOL+uint(n*8),0,int(q))
+ while q<e
+  mem.put(q,0,int(q+size))
+  q+=size
+ mem.put(e,0,0)
+ give p
+
+to cut_words(n:int)->uint
  w=mem.thread()
- if mem.get(w,T_LEFT)<n
-  mem.put(w,T_CUT,int(mem.make(CUT)))
-  mem.put(w,T_LEFT,CUT/8)
+ if mem.get(w,T_LEFT)<n and not takes_spare(w,n)
+  more_=mem.get(w,T_CUT)==0?CUT:LARGE_CUT
+  p=more_==CUT?mem.make(CUT):VirtualAlloc(0,LARGE_CUT,0x3000,4)
+  if p==0:no_memory(0)
+  mem.put(w,T_CUT,int(p))
+  mem.put(w,T_LEFT,more_/8)
  p=mem.get(w,T_CUT)
  mem.put(w,T_CUT,p+n*8)
  mem.put(w,T_LEFT,mem.get(w,T_LEFT)-n)
  give uint(p)
+
+to takes_spare(w:uint,n:int)->flag
+ if shared_at(S_SPARE_LEFT)<n:give false
+ lock(S_SPARE_LOCK)
+ left_=shared_at(S_SPARE_LEFT)
+ if left_>=n
+  mem.put(w,T_CUT,shared_at(S_SPARE))
+  mem.put(w,T_LEFT,left_)
+  share(S_SPARE_LEFT,0)
+ unlock(S_SPARE_LOCK)
+ give left_>=n
+
+# At the end of a thread; the larger rest stays.
+to leave_spare(w:uint)
+ lock(S_SPARE_LOCK)
+ if mem.get(w,T_LEFT)>shared_at(S_SPARE_LEFT)
+  share(S_SPARE,mem.get(w,T_CUT))
+  share(S_SPARE_LEFT,mem.get(w,T_LEFT))
+ unlock(S_SPARE_LOCK)
 
 to give_words(p:uint,n:int)
  if n>SMALL
@@ -204,10 +249,14 @@ to drop_parts(w:uint,p:uint,refs:uint,n:int)
   r+=16
 
 # Nobody holds it any more. The work waits in a row, so that long chains need no deep calls.
-to end_object(p_:uint,t_:int)
+to end_object(p:uint,t:int):end_parts(mem.thread(),p,t,0)
+
+# `deep`: how many lists around it are at work. The elements of a list end one after the other,
+# each with all that is in it; far inside they wait in the memory for what is still to do, so
+# that no nesting can fill the stack.
+to end_parts(w:uint,p_:uint,t_:int,deep:int)
  p=p_
  t=t_
- w=mem.thread()
  first_=mem.get(w,T_TODO_N)
  while true
   k=shape(t)
@@ -219,7 +268,9 @@ to end_object(p_:uint,t_:int)
      z=v+uint(mem.get(p,8)*8)
      inside=mem.get(k,K_A)
      while v<z
-      drop_part(w,uint(mem.get(v,0)),inside)
+      x=uint(mem.get(v,0))
+      if deep<8 and x!=0 and mem.get(x,0)==1:end_parts(w,x,inside,deep+1)
+      else:drop_part(w,x,inside)
       v+=8
     free_elements(p)
     free_object(p,5)
@@ -235,13 +286,11 @@ to end_object(p_:uint,t_:int)
    8
     kinds=mem.get(k,K_REFS)
     if kinds&(KEY_TEXT|VALUE_COUNTED)!=0
-     e=uint(mem.get(p,ENTRIES))
-     z=e+uint(mem.get(p,USED))*24
-     while e<z
-      if mem.get(e,0)!=0
-       if kinds&KEY_TEXT!=0:drop_part(w,uint(mem.get(e,8)),mem.get(k,K_A))
-       if kinds&VALUE_COUNTED!=0:drop_part(w,uint(mem.get(e,16)),mem.get(k,K_B))
-      e+=24
+     each i in 0..mem.get(p,USED)
+      if was_removed(p,i):continue
+      e=entry_at(p,i)
+      if kinds&KEY_TEXT!=0:drop_part(w,uint(mem.get(e,8)),mem.get(k,K_A))
+      if kinds&VALUE_COUNTED!=0:drop_part(w,uint(mem.get(e,16)),mem.get(k,K_B))
     rt_map_drop(p)
    9
     r=uint(mem.get(k,K_REFS))+uint(mem.get(p,8)*16)
@@ -412,15 +461,13 @@ to same_elements(p:uint,q:uint,n:int,size:int,t:int)->int
 
 to same_map(p:uint,q:uint,kinds:int,t:int)->int
  if mem.get(p,LEN)!=mem.get(q,LEN):give 0
- e=uint(mem.get(p,ENTRIES))
- z=e+uint(mem.get(p,USED))*24
  words=kinds&KEY_TEXT!=0
- while e<z
-  if mem.get(e,0)!=0
-   f=find_entry(q,hash_of(mem.get(e,8),words),mem.get(e,8),words)
-   if f==0:give 0
-   if not same_at(e+16,f+16,t):give 0
-  e+=24
+ each i in 0..mem.get(p,USED)
+  if was_removed(p,i):continue
+  e=entry_at(p,i)
+  f=find_entry(q,mem.get(e,8),words)
+  if f==0:give 0
+  if not same_at(e+16,f+16,t):give 0
  give 1
 
 # A text whose bytes somebody else writes.

@@ -270,13 +270,18 @@ to soft(j:Json,from_:int,z:int,mut b:Buffer)
 
 const HEX_LETTERS="0123456789abcdef"
 
+# Whether one of eight letters is below 32, `"` or `\`.
+to needs_escape(x:int)->flag:give zero_bytes(x^34*LOW_BITS)|zero_bytes(x^92*LOW_BITS)|(x-32*LOW_BITS)&~x&TOP_BITS!=0
+
 # Whether the letters need no `\`.
 to no_escapes(p:uint,n:int)->flag
  i=0
  while i+8<=n
-  x=mem.get(p+uint(i),0)
-  if zero_bytes(x^34*LOW_BITS)|zero_bytes(x^92*LOW_BITS)|(x-32*LOW_BITS)&~x&TOP_BITS!=0:give false
+  if needs_escape(mem.get(p+uint(i),0)):give false
   i+=8
+ # The last eight or four, though some of them were looked at already.
+ if n>=8:give i==n or not needs_escape(mem.get(p+uint(n),-8))
+ if n>=4:give not needs_escape(mem.get4(p,0)&0xffffffff|mem.get4(p+uint(n),-4)<<32)
  while i<n
   c=mem.get1(p+uint(i),0)
   if c<32 or c==34 or c==92:give false
@@ -348,9 +353,11 @@ to add_value(mut b:Buffer,v:int,t:int)
    if kind_of(e)==IS_INT
     all=uint(mem.get(p,24))
     at=b.n
+    from_=at
     each i in 0..mem.get(p,8)
      if at+24>b.most
       b.n=at
+      if i>=64:b.room_for_rest(from_,i,mem.get(p,8))
       b.room(24)
      if i>0
       mem.put1(b.p+uint(at),0,44)
@@ -361,7 +368,9 @@ to add_value(mut b:Buffer,v:int,t:int)
      at+=k
     b.n=at
    else
+    from_=b.n
     each i in 0..mem.get(p,8)
+     if i==64:b.room_for_rest(from_,i,mem.get(p,8))
      if i>0:b.add_byte(44)
      b.add_value(element_value(p,i),e)
    b.add_byte(93)
@@ -387,7 +396,7 @@ to add_value(mut b:Buffer,v:int,t:int)
    some=false
    each i in 0..mem.get(p,USED)
     q=entry_at(p,i)
-    if mem.get(q,0)==0:continue
+    if was_removed(p,i):continue
     if some:b.add_byte(44)
     some=true
     key=mem.get(q,8)
@@ -416,21 +425,47 @@ to skip_case(p:uint)->uint
 to add_fields(mut b:Buffer,names:uint,n:int,values_:uint)
  b.add_byte(123)
  at=names
+ # The place in the buffer stays in a register from one field to the next.
+ o=b.p+uint(b.n)
+ end=b.p+uint(b.most)
  each i in 0..n
   # `,"name":`; a name of the program has nothing to hide.
   k=mem.get4(at,0)
-  b.room(k+4)
-  o=b.p+uint(b.n)
+  if o+uint(k)+28>end
+   b.n=int(o-b.p)
+   b.room(k+28)
+   o=b.p+uint(b.n)
+   end=b.p+uint(b.most)
   if i>0
    mem.put1(o,0,44)
    o+=1
   mem.put1(o,0,34)
   copy_bytes(o+1,at+4,k)
   mem.put2(o+uint(k),1,0x3a22)
-  b.n+=k+3+int(i>0)
+  o+=uint(k)+3
   at=skip_name(at)
-  b.add_value(mem.get(values_+uint(i)*8,0),mem.get4(at,0))
+  v=mem.get(values_+uint(i)*8,0)
+  t=mem.get4(at,0)
   at+=4
+  kind_=kind_of(t)
+  if kind_==IS_INT
+   k=digits_of(v)
+   put_digits(o,v,k)
+   o+=uint(k)
+   continue
+  if kind_==IS_TEXT
+   k=mem.get(uint(v),8)
+   if o+uint(k)+2<=end and no_escapes(uint(v)+16,k)
+    mem.put1(o,0,34)
+    copy_bytes(o+1,uint(v)+16,k)
+    mem.put1(o+uint(k),1,34)
+    o+=uint(k)+2
+    continue
+  b.n=int(o-b.p)
+  b.add_value(v,t)
+  o=b.p+uint(b.n)
+  end=b.p+uint(b.most)
+ b.n=int(o-b.p)
  b.add_byte(125)
 
 # A row as text again, without spaces.

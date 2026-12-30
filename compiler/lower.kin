@@ -84,6 +84,8 @@ thing Low
  shown:[int]=[]
  # The list variables that alone hold their list.
  sole:{int:flag}={}
+ # Variables of loops whose value is held by the list or map that the loop goes through.
+ lent:{int:flag}={}
 
 to sort_of(t:Ty)->text:give t==Num?"f":"i"
 
@@ -388,7 +390,7 @@ to let_go(mut l:Low,v:Val,ty:Ty):if v.own:l.release(v.r,ty)
 to let_all_go(mut l:Low,v:[Val],from:[TE]):each i in 0..v.len:l.let_go(v[i],from[i].ty)
 
 # Whether a variable's value is the function's own, so that it can be handed over.
-to owns(l:Low,i:int)->flag:give i>=l.params or (i<=62 and l.takes&(1<<i)!=0)
+to owns(l:Low,i:int)->flag:give not l.lent.contains(i) and (i>=l.params or i<=62 and l.takes&(1<<i)!=0)
 
 to ends_here(l:Low,e:TE)->flag
  i=last_of(e)
@@ -835,6 +837,7 @@ to lower_line(mut l:Low,s:TS)
   Drop(ids)
    if l.ended[l.cur]==1:give
    each i in ids
+    if l.lent.contains(i):continue
     ty=l.vars[i].ty
     at=l.var_place(i)
     r=l.fetch(at,ty)
@@ -1142,6 +1145,9 @@ to next_object(mut l:Low,a:int,id:int,ty:Ty)
 
 # Puts the next element into the variable of a loop.
 to next_value(mut l:Low,x:int,id:int,ty:Ty)
+ if l.lent.contains(id)
+  l.save_to(l.var_place(id),x)
+  give
  l.retain(x,ty)
  p=l.var_place(id)
  if ty.is_heap
@@ -1149,6 +1155,15 @@ to next_value(mut l:Low,x:int,id:int,ty:Ty)
   old=l.fetch(p,ty)
   l.release(old,ty)
  l.save_to(p,x)
+
+# A variable of a loop that only reads it needs no hold of its own: the loop holds the whole list
+# or map, and nobody can change that one. Gives how the variable was before.
+to lend(mut l:Low,id:int,u:Uses)->Spot
+ s=l.vars[id]
+ if s.ty.is_heap and not l.p.debug and not l.p.bare and not u.given.contains(id) and not u.changed.contains(id)
+  l.vars[id]=Spot(loc:InReg(l.new_reg("i")),ty:s.ty)
+  l.lent[id]=true
+ give s
 
 to lower_map(mut l:Low,k:int,v:int,e:TE,b:[TS])
  kt=Bad
@@ -1165,6 +1180,8 @@ to lower_map(mut l:Low,k:int,v:int,e:TE,b:[TS])
  u=uses_of(b)
  u.set[k]=true
  if v>=0:u.set[v]=true
+ usual_k=l.lend(k,u)
+ usual_v=v<0?usual_k:l.lend(v,u)
  pins=l.pin_lists(u)
  head=l.open_block
  body=l.open_block
@@ -1182,6 +1199,11 @@ to lower_map(mut l:Low,k:int,v:int,e:TE,b:[TS])
  l.next_value(l.fetch_from("Elem",sort_of(kt),a,8),k,kt)
  if v>=0:l.next_value(l.fetch_from("Elem",sort_of(vt),a,16),v,vt)
  l.loop_lines(b,end,next)
+ l.vars[k]=usual_k
+ l.lent.remove(k)
+ if v>=0
+  l.vars[v]=usual_v
+  l.lent.remove(v)
  l.done(next)
  l.one_more(i)
  l.jump(head)
@@ -1214,6 +1236,7 @@ to lower_list(mut l:Low,id:int,e:TE,b:[TS])
  a=l.spot_at(l.head_of(list,24),i,ty)
  rows=l.flat_in(ty)
  usual=l.vars[id]
+ if rows==0:l.lend(id,u)
  if rows==0:l.next_value(l.fetch_from(mem_of(ty),sort_of(ty),a,0),id,ty)
  else if only_fields(id,b)
   # The loop holds the list, so the element stays where it is and needs no object.
@@ -1223,6 +1246,7 @@ to lower_list(mut l:Low,id:int,e:TE,b:[TS])
  else:l.next_object(a,id,ty)
  l.loop_lines(b,end,next)
  l.vars[id]=usual
+ l.lent.remove(id)
  l.done(next)
  l.one_more(i)
  l.jump(head)

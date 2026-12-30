@@ -23,7 +23,6 @@ use canvas
 to TlsAlloc()->int from "kernel32.dll"
 to TlsGetValue(i:uint)->uint from "kernel32.dll"
 to TlsSetValue(i:uint,v:uint)->int from "kernel32.dll"
-to VirtualAlloc(at:uint,size:uint,how:uint,access:uint)->uint from "kernel32.dll"
 to VirtualProtect(at:uint,size:uint,access:uint,old:uint)->int from "kernel32.dll"
 to GetCommandLineW()->uint from "kernel32.dll"
 to AttachConsole(id:uint)->int from "kernel32.dll"
@@ -61,7 +60,9 @@ to rt_thread_changes(why:int)
  else if why==3
   p=TlsGetValue(i)
   TlsSetValue(i,0)
-  if p!=0:HeapFree(GetProcessHeap(),0,p)
+  if p!=0
+   leave_spare(p)
+   HeapFree(GetProcessHeap(),0,p)
 
 to names_table(b:uint)->uint:give uint(mem.get4(b,20))
 

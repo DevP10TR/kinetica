@@ -12,4 +12,4 @@ start
     each k, v in counts
         total += k.len * v
     ms = clock() - t
-    say "{total}", "{ms:.0}"
+    say "{total}", "{ms:.2}"

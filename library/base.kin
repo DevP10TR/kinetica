@@ -168,6 +168,15 @@ to room(mut b:Buffer,n:int)
  if b.n+n<=b.most:give
  most=b.most*2
  while most<b.n+n:most*=2
+ b.resize(most)
+
+# When `n` of `all` equal steps are done, which began at `from_`: room for the others at once, and
+# a little more. Growing step by step would copy everything a few times.
+to room_for_rest(mut b:Buffer,from_:int,n:int,all:int)
+ most=b.n+(b.n-from_)/n*(all-n)/8*9
+ if most>b.most:b.resize(most)
+
+to resize(mut b:Buffer,most:int)
  p=mem.make(most)
  copy_bytes(p,b.p,b.n)
  mem.free(b.p)

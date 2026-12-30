@@ -10,4 +10,4 @@ start
     each k, v in m
         s = (s + k * (v % 1000)) % 1000000007
     ms = clock() - t
-    say s, "{ms:.0}"
+    say s, "{ms:.2}"

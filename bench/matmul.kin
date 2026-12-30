@@ -14,4 +14,4 @@ start
                 each j in 0..n
                     c[i * n + j] += x * b[k * n + j]
     ms = clock() - t
-    say "{c[12345]:.0}", "{ms:.0}"
+    say "{c[12345]:.0}", "{ms:.2}"

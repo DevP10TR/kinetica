@@ -25,4 +25,4 @@ start
     each i in 0..n
         total += ps[i].x + ps[i].life
     ms = clock() - t
-    say "{total:.2}", "{ms:.0}"
+    say "{total:.2}", "{ms:.2}"

@@ -10,7 +10,7 @@ use objects
 use rows
 use texts
 
-thing Quick(p:uint,z:uint,ok:flag=true,deep:int=0)
+thing Quick(p:uint,z:uint,ok:flag=true,deep:int=0,from_:uint=0)
 
 to give_up(mut q:Quick)->int
  q.ok=false
@@ -162,13 +162,33 @@ to goes_on(mut q:Quick,end:int)->flag
 to quick_list(mut q:Quick,k:uint)->uint
  e=mem.get(k,K_A)
  small=mem.get(shape(e),0)==IS_FLAG
- l=rt_new_list(0,small?1:8)
  if next_letter(mut q)==93
   q.p+=1
-  give l
+  give rt_new_list(0,small?1:8)
+ l=rt_new_list(small?0:4,small?1:8)
+ start_=q.p
+ if mem.get(shape(e),0)==IS_INT
+  # Plain numbers with nothing between them; for anything else the usual way goes on.
+  p=q.p
+  while p+20<q.z
+   a=p
+   v=0
+   c=mem.get1(p,0)
+   while c>=48 and c<=57 and p<a+18
+    v=v*10+c-48
+    p+=1
+    c=mem.get1(p,0)
+   if p==a or c!=44 and c!=93:break
+   add_element(l,v)
+   p+=1
+   q.p=p
+   if c==93:give l
  while true
   v=quick_value(mut q,e)
   if not q.ok:give l
+  # The list that is the whole text: its first elements tell how many there will be.
+  if start_==q.from_+1 and mem.get(l,8)==64 and not small
+   rt_list_room(l,64+int(q.z-q.p)/(int(q.p-start_)/65)*9/8)
   if small
    n=mem.get(l,8)
    if n==mem.get(l,16):rt_list_grow(l)
@@ -194,6 +214,36 @@ to quick_name(mut q:Quick,mut n:int)->uint
  q.p+=1
  give a
 
+# Reads `"name":value,` with the name at `at`, when the value is a whole number or a text without
+# any `\`. Gives the place behind it, or 0 when it looks different.
+to quick_field(q:Quick,at:uint,to_:uint)->uint
+ k=mem.get4(at,0)
+ p=q.p
+ z=p+uint(k)
+ if z+24>q.z:give 0
+ if mem.get1(p,0)!=34 or mem.get2(z,1)!=0x3a22 or not equal_bytes(at+4,p+1,k):give 0
+ p=z+3
+ kind_=mem.get(shape(mem.get4(skip_name(at),0)),0)
+ c=mem.get1(p,0)
+ if kind_==IS_INT
+  v=0
+  # At most 18 digits, and all of them are there.
+  e=p+18
+  a=p
+  while c>=48 and c<=57 and p<e
+   v=v*10+c-48
+   p+=1
+   c=mem.get1(p,0)
+  if c!=44 or p==a:give 0
+  mem.put(to_,8,v)
+  give p+1
+ if kind_==IS_TEXT and c==34
+  z=closing_mark(p+1,q.z-1)
+  if z==0 or mem.get1(z,1)!=44:give 0
+  mem.put(to_,8,int(part_at(p+1,int(z-p)-1)))
+  give z+2
+ give 0
+
 to quick_thing(mut q:Quick,k:uint)->uint
  fields=skip_name(uint(mem.get(k,K_PLACE))+1)
  n=mem.get4(fields,0)
@@ -209,15 +259,33 @@ to quick_thing(mut q:Quick,k:uint)->uint
  if next_letter(mut q)==125:q.p+=1
  else
   while true
+   # Mostly it is the next name, a plain value, and `,` right behind it.
+   while i<n and have>>i&1==0
+    x=q.quick_field(at,o+uint(i*8))
+    if x==0:break
+    q.p=x
+    have|=1<<i
+    at=skip_name(at)+4
+    i+=1
    size=0
-   a=quick_name(mut q,mut size)
-   if not q.ok:give o
-   if i==n or mem.get4(at,0)!=size or not equal_bytes(at+4,a,size)
-    at=fields+4
-    i=0
-    while i<n and (mem.get4(at,0)!=size or not equal_bytes(at+4,a,size))
-     at=skip_name(at)+4
-     i+=1
+   # Mostly it is the next name, with `":` right behind it.
+   if next_letter(mut q)==34 and i<n
+    k_=mem.get4(at,0)
+    a=q.p+1
+    z=a+uint(k_)
+    if z+2<=q.z
+     if mem.get2(z,0)==0x3a22 and equal_bytes(at+4,a,k_)
+      size=-1
+      q.p=z+2
+   if size==0
+    a=quick_name(mut q,mut size)
+    if not q.ok:give o
+    if i==n or mem.get4(at,0)!=size or not equal_bytes(at+4,a,size)
+     at=fields+4
+     i=0
+     while i<n and (mem.get4(at,0)!=size or not equal_bytes(at+4,a,size))
+      at=skip_name(at)+4
+      i+=1
    if i==n or have>>i&1!=0
     q.ok=false
     give o
@@ -265,7 +333,7 @@ to quick_map(mut q:Quick,k:uint)->uint
 # The value of the whole text; `ok` is false when the slow way has to look at it.
 to quick_read(s:text,t:int,mut ok:flag)->int
  p=mem.at(s)+16
- q=Quick(p:p,z:p+uint(size_of(s)))
+ q=Quick(p:p,z:p+uint(size_of(s)),from_:p)
  v=quick_value(mut q,t)
  if q.ok
   next_letter(mut q)

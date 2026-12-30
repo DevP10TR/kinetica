@@ -16,4 +16,4 @@ start
     each i in 0..10
         total += count(5000000)
     ms = clock() - t
-    say total, "{ms:.0}"
+    say total, "{ms:.2}"

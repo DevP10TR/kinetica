@@ -1,0 +1,11 @@
+1 1 1 1 1 1 1 1 1
+true true 1 true
+{0: 1} {"k0 and some more letters": 1} {0: Box(name: "k0 and some more letters", xs: [0, 1])} {9999: "k0 and some more letters"}
+5 3 3 3 3 1 5 6016 6
+true false 7 true
+{-1: 13, 1: 1, 0: 2} {"k-1": 5, "k1": 1, "k0 and some more letters": 1} {-1: Box(name: "k-1", xs: [-1, 4]), 1: Box(name: "k1", xs: [1, 1]), 0: Box(name: "k0 and some more letters", xs: [0, 2])} {9998: "k-1", 10000: "k1", 9999: "k0 and some more letters"}
+30 13 13 13 13 14 30 -679981432 -79514741
+true false 27 true
+1000 549 549 549 549 549 151 7398344 43072234
+true false 892 true
+{false: 2, true: 3} [false, true] [2, 3]

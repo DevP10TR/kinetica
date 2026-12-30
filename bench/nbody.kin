@@ -40,4 +40,4 @@ start
     each i in 0..5000000
         step(mut b, 0.01)
     ms = clock() - t
-    say "{b[0].x:.6}", "{ms:.0}"
+    say "{b[0].x:.6}", "{ms:.2}"

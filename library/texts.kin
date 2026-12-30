@@ -24,6 +24,11 @@ to first_byte(m:int)->int
 to find_byte(p:uint,n:int,c:int)->int
  i=0
  all=c*LOW_BITS
+ # It is often near.
+ if n>=8
+  m=zero_bytes(mem.get(p,0)^all)
+  if m!=0:give first_byte(m)
+  i=8
  while i+32<=n
   q=p+uint(i)
   if zero_bytes(mem.get(q,0)^all)|zero_bytes(mem.get(q,8)^all)|zero_bytes(mem.get(q,16)^all)|zero_bytes(mem.get(q,24)^all)!=0:break
@@ -156,16 +161,22 @@ to digits_of(v:int)->int
   n+=4
  give n+int(u>=10)+int(u>=100)+int(u>=1000)
 
+to two_digits(u:uint)->int
+ q=u*103>>10
+ give int(q|(u-q*10)<<8)+0x3030
+
 # Writes `n` letters of a whole number.
 to put_digits(p:uint,v:int,n:int)
  u=v<0?0-uint(v):uint(v)
  at=p+uint(n)
- while u>=10
-  q=u/10
-  at-=1
-  mem.put1(at,0,int(u-q*10)+48)
+ # Two at a time.
+ while u>=100
+  q=u/100
+  at-=2
+  mem.put2(at,0,two_digits(u-q*100))
   u=q
- mem.put1(at,-1,int(u)+48)
+ if u>=10:mem.put2(at,-2,two_digits(u))
+ else:mem.put1(at,-1,int(u)+48)
  if v<0:mem.put1(p,0,45)
 
 # Joins the parts at `p`. A bit of `ints` says that one is a whole number.
@@ -192,7 +203,22 @@ to rt_concat_n(p:uint,n:int,ints:int)->uint
 
 # One step of `each x in s.split(by)`, `s.lines` (1) or `s.chars` (2) without a list. `at` has the
 # place in `s`, or -1 after the last part. Takes the part before and uses it again.
-to rt_str_next(s:uint,by:uint,mode_:int,at:uint,before:uint)->uint
+to rt_str_next(s:uint,by:uint,mode:int,at:uint,before:uint)->uint
+ from_=mem.get(at,0)
+ # Most parts are short, end at one byte, and take the place of a short one.
+ if mode==0 and from_>=0 and from_+16<=mem.get(s,8)
+  if mem.get(by,8)==1 and is_short_and_mine(before)
+   x=mem.get(s+16+uint(from_),0)
+   m=zero_bytes(x^mem.get1(by,16)*LOW_BITS)
+   i=first_byte(m)
+   if m!=0 and i>0
+    mem.put(at,0,from_+i+1)
+    mem.put(before,8,i)
+    mem.put(before,16,x&((1<<(i*8))-1))
+    give before
+ give rt_str_step(s,by,mode,at,before)
+
+to rt_str_step(s:uint,by:uint,mode_:int,at:uint,before:uint)->uint
  n=mem.get(s,8)
  from_=mem.get(at,0)
  mode=mode_
@@ -221,6 +247,11 @@ to rt_str_next(s:uint,by:uint,mode_:int,at:uint,before:uint)->uint
   give before
  rt_drop_text(before)
  give part_at(p,k)
+
+# Whether a text has from 1 to 8 bytes, and nobody else has it.
+to is_short_and_mine(o:uint)->flag
+ if o==0:give false
+ give mem.get(o,0)==1 and uint(mem.get(o,8)-1)<8
 
 to part_at(p:uint,n:int)->uint
  o=raw_text(n)
@@ -643,7 +674,7 @@ to show_value(mut b:Buffer,v:int,t:int,quote:flag)
    first_=true
    each i in 0..mem.get(p,USED)
     e=entry_at(p,i)
-    if mem.get(e,0)==0:continue
+    if was_removed(p,i):continue
     if not first_:b.put_text(", ")
     first_=false
     show_value(mut b,mem.get(e,8),mem.get(k,K_A),true)

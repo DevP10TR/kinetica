@@ -7,4 +7,4 @@ start
     t = clock()
     r = fib(42)
     ms = clock() - t
-    say r, "{ms:.0}"
+    say r, "{ms:.2}"
