@@ -145,8 +145,7 @@ to longer_text(a:uint,old:int,new:int)->uint
  p=a
  if new!=old
   if old>SMALL
-   p=HeapReAlloc(heap(),0,a,uint(new*8))
-   if p==0:no_memory(0)
+   p=resized(a,old*8,new*8)
   else
    p=new_object(new)
    copy_bytes(p+8,a+8,old*8-8)

@@ -1,0 +1,58 @@
+# Large blocks of memory are used again: what comes out must be as good as new.
+to dirty(n: int) -> int
+    xs = [7; n]
+    give xs[n - 1]
+
+to empty(n: int) -> int
+    xs = [0; n]
+    fs = [false; n * 8]
+    bad = 0
+    each x in xs
+        if x != 0: bad += 1
+    each f in fs
+        if f: bad += 1
+    give bad
+
+to grown(n: int) -> int
+    xs: [int] = []
+    each i in 0..n
+        xs.push(i * 3)
+    bad = 0
+    each i in 0..n
+        if xs[i] != i * 3: bad += 1
+    big = xs.filter(to(x) x % 100 == 0)
+    each x in big
+        if x % 100 != 0: bad += 1
+    give bad + big.len - (n + 99) / 100
+
+to written(n: int) -> int
+    s = ""
+    each i in 0..n
+        s += "line {i}\n"
+    t = s + "end"
+    bad = 0
+    i = 0
+    each l in s.lines
+        if l != "line {i}": bad += 1
+        i += 1
+    if i != n or not t.starts_with(s) or not t.ends_with("end"): bad += 1
+    give bad
+
+# Several threads take and give back at once.
+to all_of(seed: int) -> int
+    bad = 0
+    each r in 0..12
+        n = 30000 + (seed * 7919 + r * 10007) % 90000
+        if dirty(n) != 7: bad += 1
+        bad += empty(n) + grown(n) + written(n / 8)
+    give bad
+
+start
+    bad = 0
+    # Around the size where a block becomes a large one, and past the most that is kept.
+    each n in [32760, 32767, 32768, 32769, 33280, 65536, 500000, 5000000]
+        if dirty(n) != 7: bad += 1
+        bad += empty(n)
+    say "sizes {bad}"
+    say "alone {all_of(1)}"
+    say "threads {parallel(all_of, [1, 2, 3, 4]).sum}"

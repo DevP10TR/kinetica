@@ -18,6 +18,7 @@ use maps
 to HeapAlloc(h:uint,how:uint,n:uint)->uint from "kernel32.dll"
 to HeapFree(h:uint,how:uint,p:uint)->int from "kernel32.dll"
 to HeapReAlloc(h:uint,how:uint,p:uint,n:uint)->uint from "kernel32.dll"
+to VirtualFree(at:uint,size:uint,how:uint)->int from "kernel32.dll"
 to VirtualAlloc(at:uint,size:uint,how:uint,access:uint)->uint from "kernel32.dll"
 to GetProcessHeap()->uint from "kernel32.dll"
 to ExitProcess(code:int) from "kernel32.dll"
@@ -47,6 +48,11 @@ const S_SPARE_LEFT=1208
 const T_TODO=1304
 const T_TODO_N=1312
 const T_TODO_MOST=1320
+# Large blocks that are free, the oldest first, and how many bytes they have together.
+const S_LARGE_LOCK=1216
+const S_LARGE_BYTES=1224
+const S_LARGE=1232
+const LARGE_KEPT=8
 # Two numbers that somebody needs at an address for a moment.
 const T_NUMBER=1328
 
@@ -63,16 +69,104 @@ to no_memory(pos:int):mem.fail("R07",pos,"out of memory")
 
 # Memory of `n` bytes; what is in it is not known.
 to rt_mem_make(n:int)->uint
+ if n>=LARGE:give large_block(n,false)
  p=n<0?0:HeapAlloc(heap(),0,uint(n))
  if p==0:no_memory(0)
  give p
 
 to rt_mem_zeros(n:int)->uint
+ if n>=LARGE:give large_block(n,true)
  p=n<0?0:HeapAlloc(heap(),8,uint(n))
  if p==0:no_memory(0)
  give p
 
-to rt_mem_free(p:uint):if p!=0:HeapFree(heap(),0,p)
+to rt_mem_free(p:uint)
+ if p&0xFFFF==LARGE_HEAD and is_large(p):free_large(p)
+ else if p!=0:HeapFree(heap(),0,p)
+
+# Large blocks come straight from Windows, and a few of them wait here to be used again: Windows
+# takes every page of 4 KB anew and empties it, which costs more than most work with it.
+# Before the block stand a number that only such a block has, made of its address, and its room.
+const LARGE=262144
+const LARGE_HEAD=64
+const LARGE_SIGN=0x4B696E4C61726765
+const LARGE_MOST=33554432
+
+to is_large(p:uint)->flag:give uint(mem.get(p-LARGE_HEAD,0))==p^LARGE_SIGN
+
+to large_block(n:int,empty:flag)->uint
+ if shared_at(S_LARGE_BYTES)>=n
+  p=kept_block(n)
+  if p!=0
+   if empty:mem.fill(p,0,n)
+   give p
+ if n>1<<46:no_memory(0)
+ size=(n+LARGE_HEAD+4095)&~4095
+ b=VirtualAlloc(0,uint(size),0x3000,4)
+ if b==0:no_memory(0)
+ p=b+LARGE_HEAD
+ mem.put(b,0,int(p^LARGE_SIGN))
+ mem.put(b,8,size-LARGE_HEAD)
+ give p
+
+to room_of(p:uint)->int:give mem.get(p-LARGE_HEAD,8)
+
+# The smallest one with room for `n` bytes that is not much too large, or 0.
+to kept_block(n:int)->uint
+ lock(S_LARGE_LOCK)
+ best=-1
+ room=2*n+1
+ each i in 0..LARGE_KEPT
+  p=uint(shared_at(S_LARGE+8*i))
+  if p!=0
+   r=room_of(p)
+   if r>=n and r<room
+    best=i
+    room=r
+ p:uint=best<0?0:take_kept(best)
+ unlock(S_LARGE_LOCK)
+ give p
+
+to take_kept(at:int)->uint
+ p=uint(shared_at(S_LARGE+8*at))
+ each i in at..LARGE_KEPT-1:share(S_LARGE+8*i,shared_at(S_LARGE+8*i+8))
+ share(S_LARGE+8*LARGE_KEPT-8,0)
+ share(S_LARGE_BYTES,shared_at(S_LARGE_BYTES)-room_of(p))
+ give p
+
+to free_large(p:uint)
+ n=room_of(p)
+ if n>LARGE_MOST
+  VirtualFree(p-LARGE_HEAD,0,0x8000)
+  give
+ lock(S_LARGE_LOCK)
+ while shared_at(S_LARGE_BYTES)+n>LARGE_MOST or shared_at(S_LARGE+8*LARGE_KEPT-8)!=0:VirtualFree(take_kept(0)-LARGE_HEAD,0,0x8000)
+ i=0
+ while shared_at(S_LARGE+8*i)!=0:i+=1
+ share(S_LARGE+8*i,int(p))
+ share(S_LARGE_BYTES,shared_at(S_LARGE_BYTES)+n)
+ unlock(S_LARGE_LOCK)
+
+# The same memory with room for `n` bytes instead of `old`; it may move.
+to resized(p:uint,old:int,n:int)->uint
+ large=p&0xFFFF==LARGE_HEAD and is_large(p)
+ if not large and n<LARGE
+  q=n<0?0:HeapReAlloc(heap(),0,p,uint(n))
+  if q==0:no_memory(0)
+  give q
+ if large
+  room=room_of(p)
+  if n<=room and n>=room/4*3:give p
+  if n<room and n>=LARGE
+   # What is too much goes back to Windows.
+   size=(n+LARGE_HEAD+4095)&~4095
+   VirtualFree(p-LARGE_HEAD+uint(size),uint(room+LARGE_HEAD-size),0x4000)
+   mem.put(p-LARGE_HEAD,8,size-LARGE_HEAD)
+   give p
+ q=mem.make(n)
+ copy_bytes(q,p,min(old,n))
+ mem.free(p)
+ give q
 
 # Room for so many words.
 to take_words(n:int)->uint

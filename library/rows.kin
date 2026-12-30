@@ -61,8 +61,7 @@ to rt_list_room(p:uint,n:int)
  at=uint(mem.get(p,24))
  to_:uint=0
  if old>SMALL and new>SMALL
-  to_=HeapReAlloc(heap(),0,at,uint(new*8))
-  if to_==0:no_memory(0)
+  to_=resized(at,old*8,new*8)
  else
   to_=take_words(new)
   if most>0
