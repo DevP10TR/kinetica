@@ -43,18 +43,11 @@ start
 | **Made for AI models** | A guide of 2 KB in `AGENTS.md`, `kin learn "TASK"` for the rest, and `kin short` for the fewest tokens. |
 | **Written in itself** | About 95% of this repository is Kinetica: [compiler](compiler/README.md), [library](library/README.md), [commands](commands/README.md). |
 
-## What you can make
+## The editor
 
-<table>
-<tr>
-<td width="50%"><img src="docs/pictures/world.png" alt="A 3D scene with solids, light and shadows"><br><b>3D</b>: <a href="examples/planets.kin">planets.kin</a></td>
-<td width="50%"><img src="docs/pictures/editor.png" alt="The editor with a Kinetica program"><br><b>Apps</b>: the editor, <code>kin code</code> (an early draft)</td>
-</tr>
-</table>
+![The editor of Kinetica with a chess program, a list of files and a terminal](docs/pictures/editor.png)
 
-The same few words work everywhere: `shell` for terminal programs and scripts, `kui` for apps in the terminal or in a window, `web` for websites and APIs without HTML, `draw` for graphics and icons, `world` for 3D.
-
-Larger programs, each in one file: [chess against the computer](examples/chess.kin), [a spreadsheet with formulas](examples/sheet.kin), [a board of tasks with accounts and a database](examples/board.kin).
+`kin code` opens it. It is written in Kinetica itself, in one file: [examples/editor.kin](examples/editor.kin). It has tabs, search, errors while you write, a debugger, git and a terminal.
 
 ## Get it
 
