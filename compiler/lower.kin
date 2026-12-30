@@ -36,6 +36,11 @@ thing Cand(e:TE,id:int,i:TE,list:int,pin:Pin,how:text,x:TE,object:flag)
 
 thing Kept(r:int,i:int,q:int)
 
+# A row of a list of lists: `grid[i]`, where `i` has this shape, stays the same while a loop runs.
+thing Row(v:int,shape:text,pin:Pin)
+
+thing RowUse(v:int,i:TE,at:TE,changes:flag)
+
 # What all functions of a program share.
 thing Whole_
  funs:[Body_]=[]
@@ -74,6 +79,9 @@ thing Low
  loops:[Loop]=[]
  ret:int=-1
  pins:[Pin]=[]
+ rows:[Row]=[]
+ # The element of a list that is being set, for `sum_again`.
+ target:TE?=none
  # Index expressions proved to be in range by a check before the loop, by their number. If the
  # element is a thing, its address may already be in a register; -1 if not.
  safe:{int:int}={}
@@ -551,7 +559,15 @@ to found_in(mut l:Low,m:int,key:int,of:Ty,ty:Ty,at:int)->int
 
 to pin_of(l:Low,b:TE)->Pin?
  v=local_of(b)
- if v<0:give none
+ if v<0
+  if l.rows.empty:give none
+  match b.k
+   Index(list,i,id)
+    v=local_of(list)
+    key=shape(i)
+    each r in l.rows:if r.v==v and r.shape==key:give r.pin
+   else:give none
+  give none
  i=l.pins.len-1
  while i>=0
   if l.pins[i].v==v:give l.pins[i]
@@ -681,6 +697,158 @@ to candidates(l:Low,id:int,b:[TS],u:Uses)->[Cand]
      out.push(Cand(e:e,id:n,i:i,list:v,pin:pin,how:how,x:x,object:object))
    else:continue
  give out
+
+# In `grid[i][j]` the row `grid[i]` can be looked up once before the loop over `j`, when the loop
+# only reads and sets single elements of rows, and every row that it changes is one of these.
+to rows_of(l:Low,id:int,b:[TS],u:Uses)->[RowUse]
+ out:[RowUse]=[]
+ if l.p.debug or l.pins.empty:give out
+ all:[TE]=[]
+ flat_lines(b,mut all)
+ fine:{int:int}={}
+ each e in all
+  match e.k
+   Index(row,j,n)
+    v=row_list(row)
+    if v>=0 and row.ty.is_list and not e.ty.is_heap
+     more_of(mut fine,v)
+     add_row(l,mut out,row,id,u)
+   Inline(n,a)
+    if n=="list_len"
+     v=row_list(a[0])
+     if v>=0:more_of(mut fine,v)
+   MutArg:give []
+   else:continue
+ if out.empty:give out
+ # Rows that change: their index has to be one that stays, too.
+ no:{int:flag}={}
+ changed_rows(b,mut out,mut no)
+ give out.filter(u.all.get(it.v)==fine.get(it.v) and not no.contains(it.v))
+
+# The variable `grid` in `grid[i]`, or -1.
+to row_list(e:TE)->int
+ match e.k
+  Index(list,i,id):give list.ty.is_list?local_of(list):-1
+  else:give -1
+
+to add_row(l:Low,mut out:[RowUse],row:TE,id:int,u:Uses)
+ match row.k
+  Index(list,i,n)
+   v=local_of(list)
+   if i.ty!=Int or not l.is_fixed(i,id,u) or l.pin_of(list)==none:give
+   key=shape(i)
+   if not out.any(it.v==v and shape(it.i)==key):out.push(RowUse(v:v,i:i,at:row,changes:false))
+  else:give
+
+to changed_rows(b:[TS],mut out:[RowUse],mut no:{int:flag})
+ each s in b
+  match s
+   Set(t,op,e)
+    match t.k
+     Index(row,j,n)
+      v=row_list(row)
+      if v<0:continue
+      key=index_shape(row)
+      found=false
+      each k in 0..out.len
+       if out[k].v==v and shape(out[k].i)==key
+        out[k].changes=true
+        found=true
+      if not found:no[v]=true
+     else:continue
+   If(c,x,y)
+    changed_rows(x,mut out,mut no)
+    changed_rows(y,mut out,mut no)
+   IfLet(i,c,x,y)
+    changed_rows(x,mut out,mut no)
+    changed_rows(y,mut out,mut no)
+   else:continue
+
+to index_shape(e:TE)->text
+ match e.k
+  Index(b,i,id):give shape(i)
+  else:give ""
+
+to is_element(e:TE)->flag
+ match e.k
+  Index(b,i,id):give b.ty.is_list
+  else:give false
+
+# In `xs[i] = a + xs[i - 1] + b` the element `xs[i - 1]` was set one pass earlier.
+to set_before(t:TE,e:TE)->flag
+ match t.k
+  Index(b,i,id)
+   match e.k
+    Index(c,j,n)
+     if c.ty!=b.ty or not shape(j).starts_with("({shape(i)} - ") or shape(j).contains("?"):give false
+     v=local_of(b)
+     if v>=0:give v==local_of(c)
+     give row_list(b)>=0 and row_list(b)==row_list(c) and index_shape(b)==index_shape(c) and index_shape(b)!="?"
+    else:give false
+  else:give false
+
+# `at`: where the sign before each part is.
+to terms_of(e:TE,mut o:[TE],mut at:[int])
+ match e.k
+  Bin(op,a,b)
+   if op=="+" and e.ty==Int
+    terms_of(a,mut o,mut at)
+    o.push(b)
+    at.push(e.at)
+    give
+  else:at=at
+ o.push(e)
+ at.push(e.at)
+
+# Such a sum has to wait for the pass before. So that element is added last, and the other parts
+# can be added while it is not ready yet. Overflow is still found in the order of the program.
+# Gives -1 for any other sum.
+to sum_again(mut l:Low,e:TE)->int
+ if l.p.bare:give -1
+ if let t=l.target
+  v:[TE]=[]
+  signs:[int]=[]
+  terms_of(e,mut v,mut signs)
+  at=-1
+  each i in 0..v.len:if at<0 and set_before(t,v[i]):at=i
+  if v.len<3 or at<0 or at==v.len-1 or at==0 and v.len==2:give -1
+  l.target=none
+  r=l.compute_all(v)
+  l.target=t
+  sum_=r[0].r
+  rest=at==0?-1:r[0].r
+  each i in 1..v.len
+   sum_=l.math("+",sum_,r[i].r,Int,signs[i],v[i])
+   if i!=at:rest=rest<0?r[i].r:l.bin("Add",rest,r[i].r)
+  give l.bin("Add",rest,r[at].r)
+ give -1
+
+# Looks the rows up; `slow` is where to go when one of them does not exist.
+to pin_rows(mut l:Low,v:[RowUse],slow:int)
+ bad=l.new_reg("i")
+ l.emit(IMov(bad,l.whole(0)))
+ xs:[int]=[]
+ lists:[Pin]=[]
+ each r in v
+  x=l.flagged(r.i,bad)
+  match r.at.k
+   Index(list,i,id):if let p=l.pin_of(list):lists.push(p)
+   else:continue
+  l.note(bad,l.bin("ULe",lists[lists.len-1].len,x))
+  xs.push(x)
+ on=l.open_block
+ l.emit(IBr(bad,slow,on,true))
+ l.cur=on
+ # First those that change, for another one may be the same row.
+ rows:[Row]=[]
+ each first in [true,false]
+  each k in 0..v.len
+   if v[k].changes!=first:continue
+   a=l.spot_at(lists[k].data,xs[k],v[k].at.ty)
+   p=first?l.alone(PMem("Elem",a,0),v[k].at.ty):l.fetch_from("Elem","i",a,0)
+   n=l.head_of(p,8)
+   rows.push(Row(v:v[k].v,shape:shape(v[k].i),pin:Pin(v:-1,len:n,data:l.head_of(p,24),only:first)))
+ l.rows=rows
 
 # ---- statements ----
 
@@ -868,13 +1036,76 @@ to loop_lines(mut l:Low,b:[TS],out:int,next:int)
  l.lower_lines(b)
  l.loops.pop()
 
+# `m[k] = (m.get(k) ?? 0) + x`: the sign and `x`, when `m` and `k` are the same variables and
+# nothing in `x` can change them. A new key begins with 0, so one look into the map is enough.
+thing Adding(op:text,x:TE)
+
+to summed(t:TE,e:TE)->Adding?
+ if t.ty.is_heap:give none
+ match t.k
+  Index(m,k,id)
+   if not m.ty.is_map or local_of(m)<0 or k.ty.is_heap and k.ty!=Text:give none
+   match e.k
+    Bin(op,a,x)
+     if not ["+","-","*"].contains(op) or not is_plain(x):give none
+     match a.k
+      Bin(or_,g,zero)
+       if or_!="??" or not is_zero(zero) or g.ty==a.ty:give none
+       match g.k
+        Inline(n,v):if n=="map_get" and local_of(v[0])==local_of(m) and same_key(v[1],k):give Adding(op,x)
+        else:give none
+      else:give none
+    else:give none
+  else:give none
+ give none
+
+to is_zero(e:TE)->flag
+ match e.k
+  KInt(n):give n==0
+  KNum(x):give x==0.0
+  else:give false
+
+to same_key(a:TE,b:TE)->flag
+ match a.k
+  Local(i):give i==local_of(b)
+  KInt(n)
+   match b.k
+    KInt(m):give n==m
+    else:give false
+  else:give false
+
+# Only variables and arithmetic.
+to is_plain(e:TE)->flag
+ match e.k
+  KInt,KNum,Local:give true
+  Bin(op,a,b):give not e.ty.is_heap and op!="??" and is_plain(a) and is_plain(b)
+  Neg(a):give is_plain(a)
+  else:give false
+
+to lower_sum(mut l:Low,t:TE,op:text,x:TE,at:int)
+ match t.k
+  Index(m,k,id)
+   v=l.compute(x)
+   key=l.compute(k)
+   a=l.rt(k.ty==Text?"map_sum_str":"map_sum",[l.alone(l.place_of(m),m.ty),key.r])
+   l.let_go(key,k.ty)
+   p=PMem("Elem",a,0)
+   old=l.fetch(p,t.ty)
+   l.save_to(p,l.math(op,old,v.r,t.ty,at,x))
+  else:give
+
 to lower_set(mut l:Low,t:TE,op:text,e:TE)
  if l.is_flat(t)
   v=l.row_value(e)
   l.put_row(l.row_place(t),v,t.ty)
   give
  if op==""
+  if let s=summed(t,e)
+   l.lower_sum(t,s.op,s.x,e.at)
+   give
+  if t.ty==Int and is_element(t):l.target=t
   r=l.own(e)
+  l.target=none
   p=PReg(0)
   new=false
   match t.k
@@ -923,8 +1154,15 @@ to lower_range(mut l:Low,id:int,from:TE,till:TE,all:flag,b:[TS])
  # An innermost loop gets a second version without index checks, used when one test
  # up front shows that every index fits.
  cand:[Cand]=[]
- if not u.has_loop and signed and b.len<=40:cand=l.candidates(id,b,u)
- if cand.empty
+ rows:[RowUse]=[]
+ slow=-1
+ if not u.has_loop and signed and b.len<=40
+  rows=l.rows_of(id,b,u)
+  if not rows.empty
+   slow=l.open_block
+   l.pin_rows(rows,slow)
+  cand=l.candidates(id,b,u)
+ if cand.empty and rows.empty
   l.range_loop(id,i,end,signed,all,b,[])
   l.unpin(pins)
   give
@@ -951,7 +1189,7 @@ to lower_range(mut l:Low,id:int,from:TE,till:TE,all:flag,b:[TS])
   p=l.bin("SLt",lo,o)
   q=l.bin("SLe",c.pin.len,hi)
   l.note(bad,l.bin("Or",p,q))
- slow=l.open_block
+ if slow<0:slow=l.open_block
  fast=l.open_block
  end_all=l.open_block
  l.emit(IBr(bad,slow,fast,true))
@@ -963,6 +1201,7 @@ to lower_range(mut l:Low,id:int,from:TE,till:TE,all:flag,b:[TS])
  each k in changed:l.emit(IStore("Field",k.r,8+8*k.i,k.q))
  l.kept=[]
  each c in cand:l.safe.remove(c.id)
+ l.rows=[]
  l.jump(end_all)
  l.cur=slow
  l.range_loop(id,i,end,signed,all,b,[])

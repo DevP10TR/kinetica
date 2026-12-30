@@ -1285,43 +1285,49 @@ jmp 1
 block
 jmp 1
 fun i 0 *rt_map_put
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1
 slots
 block
-int 26 0
-mov 2 26
-int 27 0
-mov 3 27
-int 28 0
-mov 4 28
+int 29 0
+mov 2 29
+int 30 0
+mov 3 30
+int 31 0
+mov 4 31
+int 32 0
+mov 5 32
 jmp 2
 block
-ret 4
+ret 5
 block
-load Raw 5 0 48
-int 6 13511864034000903
-int 7 0
-mov 2 5
+load Raw 6 0 48
+int 7 13511864034000903
 int 8 0
-bin Ne 9 2 8
-br 9 3 4 0
+mov 2 6
+int 9 0
+bin Ne 10 2 9
+br 10 3 4 0
 block
-load Raw 10 2 8
-bin Eq 11 10 1
-br 11 6 7 0
+load Raw 11 2 8
+bin Eq 12 11 1
+br 12 6 7 0
 block
 jmp 5
 block
-call 14 0 1 : *near_number
-mov 3 14
-int 15 0
-bin Eq 16 3 15
-br 16 10 11 0
+int 16 13511872623935498
+int 17 0
+call 15 1 : *mixed
+mov 3 15
+call 18 0 3 1 : *find_number
+mov 4 18
+int 19 0
+bin Eq 20 4 19
+br 20 10 11 0
 block
-int 12 16
-bin Add 13 2 12
-mov 4 13
+int 13 16
+bin Add 14 2 13
+mov 5 14
 jmp 1
 block
 jmp 8
@@ -1330,21 +1336,171 @@ jmp 5
 block
 jmp 8
 block
-int 19 13511876918902819
-int 20 0
-call 18 1 : *mixed
-int 21 13511876918902809
-int 22 0
+int 22 13511881213870105
 int 23 0
-rt 17 0 18 1 23 : map_add
+int 24 0
+rt 21 0 3 1 24 : map_add
+mov 4 21
+jmp 12
+block
+int 25 13511885508837398
+int 26 0
+store Raw 0 48 4
+jmp 12
+block
+int 27 16
+bin Add 28 4 27
+mov 5 28
+jmp 1
+block
+jmp 1
+fun i 0 *rt_map_sum
+regs iiiiiiiiiiiiiiiiiiii
+params 0 1
+slots
+block
+int 17 0
+mov 2 17
+int 18 0
+mov 3 18
+int 19 0
+mov 4 19
+jmp 2
+block
+ret 4
+block
+int 6 13511906983673866
+int 7 0
+call 5 1 : *mixed
+mov 2 5
+call 8 0 2 1 : *find_number
+mov 3 8
+int 9 0
+bin Eq 10 3 9
+br 10 3 4 0
+block
+int 12 13511915573608473
+int 13 0
+int 14 0
+rt 11 0 2 1 14 : map_add
+mov 3 11
+jmp 5
+block
+jmp 5
+block
+int 15 16
+bin Add 16 3 15
+mov 4 16
+jmp 1
+block
+jmp 1
+fun i 0 *rt_map_sum_str
+regs iiiiiiiiiiiiiiiiiii
+params 0 1
+slots
+block
+int 16 0
+mov 2 16
+int 17 0
 mov 3 17
+int 18 0
+mov 4 18
+jmp 2
+block
+ret 4
+block
+int 6 1
+call 5 1 6 : *hash_of
+mov 2 5
+call 7 0 2 1 : *find_text
+mov 3 7
+int 8 0
+bin Eq 9 3 8
+br 9 3 4 0
+block
+call - 1 : *keep_one
+int 11 13511949933346834
+int 12 0
+int 13 1
+rt 10 0 2 1 13 : map_add
+mov 3 10
+jmp 5
+block
+jmp 5
+block
+int 14 16
+bin Add 15 3 14
+mov 4 15
+jmp 1
+block
+jmp 1
+fun i 0 *rt_map_put_str
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
+params 0 1
+slots
+block
+int 28 0
+mov 2 28
+int 29 0
+mov 3 29
+int 30 0
+mov 4 30
+int 31 0
+mov 5 31
+jmp 2
+block
+ret 5
+block
+load Raw 6 0 48
+int 7 13511967113216007
+int 8 0
+mov 2 6
+int 9 0
+bin Ne 10 2 9
+br 10 3 4 0
+block
+load Raw 12 2 8
+call 11 12 1 : *same_text
+br 11 6 7 0
+block
+jmp 5
+block
+int 16 1
+call 15 1 16 : *hash_of
+mov 3 15
+call 17 0 3 1 : *find_text
+mov 4 17
+int 18 0
+bin Eq 19 4 18
+br 19 10 11 0
+block
+int 13 16
+bin Add 14 2 13
+mov 5 14
+jmp 1
+block
+jmp 8
+block
+jmp 5
+block
+jmp 8
+block
+call - 1 : *keep_one
+int 21 13511992883019794
+int 22 0
+int 23 1
+rt 20 0 3 1 23 : map_add
+mov 4 20
 jmp 12
 block
+int 24 13511997177987094
+int 25 0
+store Raw 0 48 4
 jmp 12
 block
-int 24 16
-bin Add 25 3 24
-mov 4 25
+int 26 16
+bin Add 27 4 26
+mov 5 27
 jmp 1
 block
 jmp 1
@@ -1450,7 +1606,7 @@ rt 14 4 11 : new_list
 mov 5 14
 store Raw 5 8 4
 load Raw 15 5 24
-int 16 13512838991577094
+int 16 13512920595955718
 int 17 0
 mov 6 15
 int 18 0

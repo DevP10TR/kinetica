@@ -674,6 +674,9 @@ to join_parts(mut l:Low,parts_:[TE])->Val
  give val(r,true)
 
 to compute_two(mut l:Low,op:text,a:TE,b:TE,e:TE)->Val
+ if op=="+" and e.ty==Int and l.target!=none
+  r=l.sum_again(e)
+  if r>=0:give borrowed(r)
  heap=e.ty.is_heap
  k=sort_of(e.ty)
  if op=="and" or op=="or"

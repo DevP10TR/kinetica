@@ -69,3 +69,13 @@ start
     say big.len, big[(3, 3)]
     big.remove((3, 3))
     say big.len, s.empty, s.list
+
+    # Several values, or none, as the result of a function.
+    if let p = parts_of("abc")
+        word, size = p
+        say word, size
+    say parts_of("") == none
+
+to parts_of(s: text) -> (text, int)?
+    if s == "": give none
+    give (s, s.len)

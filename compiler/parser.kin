@@ -289,14 +289,7 @@ to function(mut p:Parser)->Function
   f.params.push(x)
   if not p.sign_here(","):break
  p.need(")")
- if p.sign_here("->")
-  if p.sign_here("(")
-   v=[p.type()]
-   while p.sign_here(","):v.push(p.type())
-   p.need(")")
-   f.gives=v[0]
-   if v.len>1:f.gives=Several(of:v)
-  else:f.gives=p.type()
+ if p.sign_here("->"):f.gives=p.type()
  if p.is_word("from"):f.body=p.from_dll(f)
  else:f.body=p.block()
  give f

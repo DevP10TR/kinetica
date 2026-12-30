@@ -1,0 +1,111 @@
+# Rows of a list of lists are looked up once before a loop; the answers have to stay the same.
+to at(g: [[int]], r: int, c: int) -> int: give g[r][c]
+
+to put(mut g: [[int]], r: int, c: int, v: int): g[r][c] = v
+
+to smooth(mut g: [[int]], r: int, a: int, b: int)
+    each c in 1..g[r].len - 1
+        g[r][c] = (g[a][c] + g[b][c] + g[r][c - 1] + g[r][c + 1]) / 4
+
+to smooth_slowly(mut g: [[int]], r: int, a: int, b: int)
+    each c in 1..g[r].len - 1
+        put(mut g, r, c, (at(g, a, c) + at(g, b, c) + at(g, r, c - 1) + at(g, r, c + 1)) / 4)
+
+# Two rows change, and may be the same one.
+to mix(mut g: [[int]], r: int, s: int, k: int)
+    each c in 2..g[r].len
+        g[r][c] += g[s][c - 1]
+        if c % 3 != k: g[s][c] = g[s][c - 2] + g[r][c - 1] - 7 + c
+
+to mix_slowly(mut g: [[int]], r: int, s: int, k: int)
+    each c in 2..g[r].len
+        put(mut g, r, c, at(g, r, c) + at(g, s, c - 1))
+        if c % 3 != k: put(mut g, s, c, at(g, s, c - 2) + at(g, r, c - 1) - 7 + c)
+
+# A row that changes has no fixed place here.
+to turn(mut g: [[int]], r: int)
+    each c in 0..g.len
+        g[c][r] = g[r][c] + g[r][0]
+
+to turn_slowly(mut g: [[int]], r: int)
+    each c in 0..g.len
+        put(mut g, c, r, at(g, r, c) + at(g, r, 0))
+
+to flags(n: int) -> int
+    seen = [[false; n]; n]
+    each r in 0..n
+        each c in 0..n
+            seen[r][c] = (r * c) % 3 == 1
+    all = 0
+    each r in 0..n
+        each c in 0..seen[r].len
+            if seen[r][c] and (r == 0 or not seen[r - 1][c]): all += 1
+    give all
+
+to half(n: int) -> num
+    a = [[0.0; n]; n]
+    b = [[0.0; n]; n]
+    each r in 0..n
+        each c in 0..n
+            a[r][c] = num(r + c)
+            b[r][c] = num(r) - num(c)
+    o = [[0.0; n]; n]
+    each r in 0..n
+        each k in 0..n
+            each c in 0..n
+                o[r][c] += a[r][k] * b[k][c]
+    give o[n - 1][1] + o[3][n - 1]
+
+start
+    x = 4711
+    bad = 0
+    each t in 0..300
+        n = 9
+        # The same row in many places, until one of them changes.
+        row = [0; n]
+        each i in 0..n
+            x = (x * 1103515245 + 12345) % 2147483648
+            row[i] = x / 1000 % 2001 - 1000
+        g = [row; n]
+        x = (x * 1103515245 + 12345) % 2147483648
+        a = x / 77 % n
+        b = x / 7777 % n
+        c = x / 777777 % n
+        h = g
+        kept = g
+        smooth(mut g, a, b, c)
+        smooth_slowly(mut h, a, b, c)
+        if g != h: bad += 1
+        mix(mut g, b, c, t % 3)
+        mix_slowly(mut h, b, c, t % 3)
+        if g != h: bad += 1
+        mix(mut g, a, a, t % 3)
+        mix_slowly(mut h, a, a, t % 3)
+        turn(mut g, c)
+        turn_slowly(mut h, c)
+        if g != h: bad += 1
+        if kept != [row; n]: bad += 1
+    say "bad {bad}"
+    say flags(20), half(12)
+
+    # A sum that needs the element set just before it.
+    d = [1, 2, 3, 4, 5, 6]
+    each i in 1..d.len
+        d[i] = d[i] + d[i - 1] + i * 10
+    say d
+    each i in 1..d.len
+        d[i] = d[i - 1] + d[i] + i
+    say d
+
+    # Counting looks for the key once.
+    m: {text: num} = {}
+    n: {int: int} = {}
+    each w in "a b a c a bb".split(" ")
+        m[w] = (m.get(w) ?? 0) + 0.5
+        n[w.len] = (n.get(w.len) ?? 0) - 1
+        q = w.len
+        n[q] = (n.get(q) ?? 0) + n[q] * 2 + 3
+        n[8] = (n.get(8) ?? 0) + q
+    k = m
+    each w in ["a", "z"]: k[w] = (k.get(w) ?? 0) + 1
+    say m, n, k

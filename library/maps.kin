@@ -247,17 +247,36 @@ to rt_map_put(p:uint,k:int)->uint
  # Mostly it was read just before.
  last=uint(mem.get(p,LAST))
  if last!=0:if mem.get(last,8)==k:give last+16
- e=near_number(p,k)
- if e==0:e=rt_map_add(p,int(mixed(uint(k))),k,0)
+ h=mixed(uint(k))
+ e=find_number(p,h,k)
+ if e==0:e=rt_map_add(p,int(h),k,0)
+ else:mem.put(p,LAST,int(e))
+ give e+16
+
+# The same for `m[k] = (m.get(k) ?? 0) + x`, which was not read before: one look instead of two.
+to rt_map_sum(p:uint,k:int)->uint
+ h=mixed(uint(k))
+ e=find_number(p,h,k)
+ if e==0:e=rt_map_add(p,int(h),k,0)
+ give e+16
+
+to rt_map_sum_str(p:uint,k:int)->uint
+ h=hash_of(k,true)
+ e=find_text(p,h,k)
+ if e==0
+  keep_one(k)
+  e=rt_map_add(p,int(h),k,1)
  give e+16
 
 to rt_map_put_str(p:uint,k:int)->uint
  last=uint(mem.get(p,LAST))
  if last!=0:if same_text(mem.get(last,8),k):give last+16
- e=near_text(p,k)
+ h=hash_of(k,true)
+ e=find_text(p,h,k)
  if e==0
   keep_one(k)
-  e=rt_map_add(p,int(hash_of(k,true)),k,1)
+  e=rt_map_add(p,int(h),k,1)
+ else:mem.put(p,LAST,int(e))
  give e+16
 
 to rt_map_find_any(p:uint,k:int,t:int)->uint:give value_or_none(near_any(p,k,t))
