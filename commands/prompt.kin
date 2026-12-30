@@ -162,8 +162,7 @@ to next_line(mut sh:Shell,prompt:text)->Typed
  if sh.person
   first=prompt=="~ "
   sh.typing.names=sh.vars.map(it.name)+all_links().map(it.name)+sh.defs.map(it.name)
-  # Our own terminal has a list of the jobs at the top.
-  sh.typing.with_jobs=first and env("KIN_ICONS")==none
+  sh.typing.with_jobs=first and env("KIN_TASKS")==none and env("KIN_ICONS")==none
   # Red after a command that failed.
   give type_line(mut sh.typing,first?current_dir()+" ":"",prompt,sh.code==0?"\e[1;94m":"\e[1;91m")
  if let v=sh.script
@@ -315,13 +314,10 @@ to talk(env_:Names,script:[text]?,version:text)->int
  sh=Shell(env:env_,slots:dll.memory(SHELL_SLOTS*8),script:script,own:own,version:version)
  sh.person=script==none and is_console(-10) and is_console(-11)
  if sh.person:say "\e]0;Kinetica\u{7}\e[1;94m~\e[0m Kinetica {version}"
- # Jobs that ended before the last command were already seen.
- sh.typing.since=windows_now()
  while true
   l=next_line(mut sh,"~ ")
   if l.how=="stop":continue
   if l.how=="end":break
-  if sh.person:sh.typing.since=windows_now()
   t=l.line.trim
   if t=="exit" or t=="quit":break
   if t.starts_with("exit ")

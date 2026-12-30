@@ -1,0 +1,78 @@
+# Drawing
+`draw` makes pictures, icons and windows with the same functions. The point 0, 0 is at the top left, y goes down.
+
+## A picture in a file
+```kin
+start
+    draw.canvas(200, 120, 2)
+    draw.clear("white")
+    draw.round(10, 10, 180, 100, 12, "#3b82f6")
+    draw.circle(60, 60, 30, "yellow")
+    draw.text(104, 48, "Sun", 20, "bold white")
+    say draw.save("sun.png")
+    say delete_file("sun.png")
+```
+```out
+true
+true
+```
+- `draw.canvas(width, height, dots)`: 2 dots for every unit make a picture of 400 by 240.
+- The end of the name says what is saved: `.png` or `.svg`.
+- Colors: names such as `red`, `"#rrggbb"`, `"#rrggbbaa"` with aa for how solid it is, and `"yellow to orange"` for a change from top to bottom.
+
+## Lines and shapes
+```kin
+start
+    draw.canvas(100, 100, 1)
+    draw.start(10, 90)
+    draw.to(50, 10)
+    draw.to(90, 90)
+    draw.close()
+    draw.fill("green")
+    draw.start(0, 50)
+    draw.curve(30, 0, 70, 100, 100, 50)
+    draw.stroke(3, "black")
+    say draw.look(20).lines.len > 0
+```
+```out
+true
+```
+A path begins with `start`, goes on with `to` and `curve`, and is shown by `fill(color)` or `stroke(width, color)`. `draw.path("M2 2l20 20")` takes the text of `d` from an SVG file. `draw.look(48)` gives the picture as letters: a program without eyes can check it.
+
+## Moving and turning
+`draw.shift(x, y)`, `draw.turn(degrees)` and `draw.scale(s)` hold for all that is drawn later. Put them between `draw.push()` and `draw.pop()`:
+```kin
+start
+    draw.canvas(100, 100, 1)
+    each i in 0..12
+        draw.push()
+        draw.shift(50, 50)
+        draw.turn(i * 30)
+        draw.rect(-1, -45, 2, 10, "black")
+        draw.pop()
+    say draw.save("clock.svg")
+    say delete_file("clock.svg")
+```
+```out
+true
+true
+```
+
+## A window
+```kin
+start
+    draw.open("Move with the arrows", 400, 300)
+    x = 200.0
+    while draw.show()
+        if draw.held("left")
+            x -= 3.0
+        if draw.held("right")
+            x += 3.0
+        draw.clear("#101418")
+        draw.circle(x, 150, 20, "#3b82f6")
+```
+- The loop runs once for every picture on the screen, usually 60 times in a second.
+- `draw.key()` gives a key that was just pressed, `draw.held(key)` tells whether it is down.
+- Try it without a window: `KIN_WINDOW="400x300 wait5 right wait5 look close" kin run main.kin`.
+
+Ready buttons, fields and lists: `kin learn kui`. 3D: `kin learn world`.

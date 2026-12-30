@@ -37,7 +37,7 @@ Tasks in the background: our terminal shows them behind the button next to "mini
 | `now`, `info`, `set` | the time, the computer, variables for programs |
 | `run game.kin` | runs a program |
 | `bg npm run dev` | starts something and lets it run in the background |
-| `bg` | what is running |
+| `bg`, `jobs all` | what is running in this window, or everywhere |
 | `wait 1`, `wait 5s` | waits for bg 1, waits five seconds |
 | `out 1`, `out 1 error` | what bg 1 printed, only the lines with that word |
 | `stop 1` | ends bg 1 |

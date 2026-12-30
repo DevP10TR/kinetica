@@ -42,6 +42,7 @@ const TEXTS="""
         topic terminal crates/kin/guide/terminal.md
         topic functions crates/kin/guide/functions.md
         topic modules crates/kin/guide/modules.md
+        topic traps crates/kin/guide/traps.md
         topic parallel crates/kin/guide/parallel.md
         topic agents crates/kin/guide/hook.md
         module lists crates/kin/lib/lists.kin
@@ -59,6 +60,7 @@ const TEXTS="""
         terminal look.kin terminal/look.kin
         agents agents crates/kin/guide/AGENTS.md
         errors errors crates/kin/guide/errors.txt
+        fixes fixes crates/kin/guide/fixes.txt
         session session commands/session.ps1
         hot hot library/kin.library.hot
         editor editor examples/editor.kin

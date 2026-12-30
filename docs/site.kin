@@ -66,7 +66,7 @@ to show(text:text)
     code.push(lines[i])
     i+=1
    i+=1
-   web.code(code.join("\n"),line[3..line.len])
+   web.code(code.join("\n"),line=="```out"?"":line[3..line.len])
   else if line.starts_with("# "):web.title(line[2..line.len])
   else if line.starts_with("## "):web.heading(line[3..line.len])
   else if line.starts_with("- ")

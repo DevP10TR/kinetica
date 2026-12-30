@@ -299,9 +299,11 @@ to panel(tasks:[Task],open:int,text:[text],width:num,height:num)->text
  each t in tasks[..shown]
   if inside(x+4.0,y,w-8.0,44):draw.round(x+4.0,y,w-8.0,44,5,"#ffffff10")
   if t.running:ring(x+16.0,y+14.0,16,"#4cc2ff")
-  else if t.code==0:draw.icon(x+16.0,y+14.0,16,"#6ccb5f",["M4 12l6 6l10 -12"])
-  else if t.code<0:draw.icon(x+16.0,y+14.0,16,"#9a9a9a",["M6 6h12v12h-12z"])
-  else:icons.cross(x+17.0,y+15.0,14,"#ff7b72")
+  else
+   dot="#6ccb5f"
+   if t.code<0:dot="#9a9a9a"
+   else if t.code>0:dot="#ff7b72"
+   draw.circle(x+24.0,y+22.0,4,dot)
   how="done, {t.time}"
   if t.running:how=t.time
   else if t.code>0:how="exit {t.code}, {t.time}"
@@ -325,9 +327,12 @@ to panel(tasks:[Task],open:int,text:[text],width:num,height:num)->text
 
 start
  set_env("KIN_ICONS","1")
+ set_env("KIN_TASKS","terminal {hash.secret(8)}")
  state=join_path(env("TEMP")??".","kin-terminal-{clock()}.json")
  watcher=process.start("kin.exe bg --watch \"{state}\"",80,24)??-1
  tasks:[Task]=[]
+ # How many tasks had ended when the list was last open; more of them give the button a dot.
+ seen_ends=0
  looked=0.0
  panel_open=false
  output_of=-1
@@ -669,6 +674,8 @@ start
    ring(bx+12.0,13,14,"#4cc2ff")
   else:draw.icon(bx+12.0,13,14,color,["M12 3l9 5l-9 5l-9 -5z","M3 13l9 5l9 -5"])
   draw.text(bx+33.0,12,"{running}",12,color)
+  if panel_open:seen_ends=tasks.len-running
+  else if tasks.len-running>seen_ends:draw.circle(bx+44.0,11,3,tasks.any(not it.running and it.code>0)?"#ff7b72":"#6ccb5f")
   if panel_open
    did=panel(tasks,output_of,output,width,height)
    if did.starts_with("stop "):process.run("kin.exe {did}")

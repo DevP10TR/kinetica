@@ -9,12 +9,12 @@ thing Typed
 
 thing Typing
  past:[text]=[]
- # The jobs that are shown are those that ended after this time.
- since:int=0
  # How many jobs the title of the tab tells about.
  told:int=0
- # Whether running jobs stand under the prompt, and what tab can complete.
+ # Whether the title of the tab tells how many jobs run. They are never written into the text:
+ # our terminal and the editor have a button for them.
  with_jobs:flag=false
+ # What tab can complete.
  names:[text]=[]
 
 # Row and column after some letters, on a screen that is `wide` cells wide.
@@ -38,15 +38,13 @@ to word_before(t:[text],at:int)->int
  while i>0 and t[i-1]!=" ":i-=1
  give i
 
-to lines_below(mut y:Typing,wide:int)->[text]
- if not y.with_jobs:give []
- v=jobs_below(y.since,wide)
- on=parse_int(v[0])??0
+to tell_jobs(mut y:Typing)
+ if not y.with_jobs:give
+ on=our_jobs().count(job_runs(it))
  # The tab at the top tells what runs, with the moving ring of Windows Terminal.
  if y.told!=on
   y.told=on
   kin.host("write",on==0?"\e]0;Kinetica\u{7}\e]9;4;0;0\u{7}":"\e]0;Kinetica · {on} bg\u{7}\e]9;4;3;0\u{7}")
- give v[1..]
 
 to rows_up(n:int)->text:give n>0?"\e[{n}A":""
 
@@ -74,14 +72,13 @@ to type_keys(mut y:Typing,place_:text,prompt:text,color:text)->Typed
  head=(place_+prompt).chars
  while true
   wide=max(2,parse_int(kin.host("width",""))??80)
-  below=lines_below(mut y,wide)
+  tell_jobs(mut y)
   end_row,end_col=cell_after(head+t,wide)
   o="\e[?25l{rows_up(row)}\r\e[J\e[90m{place_}{color}{prompt}\e[0m{t.join("")}"
   # At the very edge the terminal waits with the next row.
   if end_col==0 and end_row>0:o+="\r\n"
-  each l in below:o+="\r\n"+l
   now_row,now_col=cell_after(head+t[..at],wide)
-  o+=rows_up(end_row+below.len-now_row)+"\r"
+  o+=rows_up(end_row-now_row)+"\r"
   if now_col>0:o+="\e[{now_col}C"
   o+="\e[?25h"
   if empty!=(t.empty?1:0)
@@ -93,8 +90,8 @@ to type_keys(mut y:Typing,place_:text,prompt:text,color:text)->Typed
   k=""
   while k==""
    k=kin.host("key","500")
-   if k=="" and lines_below(mut y,wide)!=below:k="again"
-  if k!="tab" and k!="back tab" and k!="again":tab_all=[]
+   if k=="":tell_jobs(mut y)
+  if k!="tab" and k!="back tab":tab_all=[]
   match k
    "enter"
     kin.host("write",leave+"\r\n")

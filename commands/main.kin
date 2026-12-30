@@ -50,6 +50,7 @@ to all_guides()->Guide
  g.topics=inside_files("topic").map(to(f) Topic(name:f.name,body:f.text))
  g.library=inside_files("module").map(to(f) Topic(name:f.name,body:f.text))
  g.errors=inside_file("errors").lines
+ g.fixes=inside_file("fixes").lines
  g.names=named_builtins(NAMES_OURS)
  g.texts=named_builtins(NAMES_OF_TEXT)
  give g
@@ -136,6 +137,7 @@ to run_kin_word(w:text,a:[text],version:text)->int
    t=explain_error(all_guides(),code)
    if t==none:stop_with("no error is called {code}")
    say t??""
+   kin.host("write",shown_fix(all_guides(),code))
   # One of our short commands inside a line for `cmd`; they exist only in our shell.
   "word"
    if env("KIN_SHELL")==none:give unknown_command(w)

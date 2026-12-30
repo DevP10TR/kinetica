@@ -1,0 +1,192 @@
+E103
+- say 'tea'
++ say "tea"
+E105
+- if true && false:say 1
++ if true and false:say 1
+E106
+- say "one
+- two"
++ say "one\ntwo"
+E112
+- if true:
+-  say 1
++ if true
++  say 1
++ if true:say 1
+E114
+- x=1
+- start:say x
++ const LIMIT=1
++ start
++  x=2
++  say x+LIMIT
+E116
+- to double(n)->int:give n*2
+- start:say double(2)
++ to double(n:int)->int:give n*2
++ start:say double(2)
+E117
+- x=1
+- if x=1:say "one"
++ x=1
++ if x==1:say "one"
+E118
+- x=1
+- if x==1:say 1
+- elif x==2:say 2
++ x=1
++ if x==1:say 1
++ else if x==2:say 2
+E119
+- let x=1
+- say x
++ x=1
++ say x
+E120
+- x=3
+- if 1<x<5:say "between"
++ x=3
++ if 1<x and x<5:say "between"
+E202
+- to f(n:int)->int:give n
+- to f(n:int)->int:give n+1
+- start:say f(1)
++ to f(n:int)->int:give n
++ to f(s:text)->int:give s.len
++ start:say f(1),f("ab")
+E204
+- m={"a":1}
+- say m["a"]??0
++ m={"a":1}
++ say m["a"],m.get("b")??0 # `??` only after a value that may be missing
++ n=3
++ say num(n)*1.5,parse_int("7")??0
+E206
+- to size(n:int)->text
+-  if n>9:give "big"
+- start:say size(3)
++ to size(n:int)->text
++  if n>9:give "big"
++  give "small"
++ start:say size(3)
+E207
+- s=" tea "
+- s.trim
++ s=" tea "
++ s=s.trim
++ say s
+E209
+- xs=[]
+- xs.push(1)
++ xs:[int]=[]
++ xs.push(1)
++ say xs
+E211
+- a=[1,2]
+- say a-[1]
++ a=[1,2]
++ say a.filter(it!=1),{1,2}-{1}
+E212
+- to add(a:int,b:int)->int:give a+b
+- start:say add(1)
++ to add(a:int,b:int=1)->int:give a+b
++ start:say add(1),add(1,2)
+E216
+- if true:x=1
+- say x
++ x=0
++ if true:x=1
++ say x
+E217
+- s="tea"
+- say s[0]
++ s="tea"
++ say s[0..1],s.chars[0]
+E218
+- thing P(x:int)
+- start
+-  p=P(x:1)
+-  say p.y
++ thing P(x:int,y:int=0)
++ start
++  p=P(x:1)
++  say p.y
+E220
+- thing P(x:int,y:int)
+- start:say P(1,2)
++ thing P(x:int,y:int)
++ start:say P(x:1,y:2)
+E222
+- xs=[1]
+- xs.append(2)
++ xs=[1]
++ xs.push(2)
++ say xs
+E225
+- m={1.5:"a"}
+- say m
++ m={"1.5":"a"}
++ say m
+E226
+- xs=["a","b"]
+- each i,x in xs:say i,x
++ xs=["a","b"]
++ each i in 0..xs.len:say i,xs[i]
+E230
+- kind Light(Red,Green)
+- to go(l:Light)->flag
+-  match l
+-   Green:give true
+-  give false
+- start:say go(Light.Red)
++ kind Light(Red,Green)
++ to go(l:Light)->flag
++  match l
++   Green:give true
++   Red:give false
++ start:say go(Light.Red)
+E236
+- to first(s:text)->int:give parse_int(s)?
+- start:say first("1")
++ to first(s:text)->int?:give parse_int(s)?
++ start:say first("1")??0
+E301
+- to half(n:int)->int
+-  n=n/2
+-  give n
+- start:say half(4)
++ to half(n:int)->int
++  left=n/2
++  give left
++ start:say half(4)
+E303
+- to add(mut xs:[int]):xs.push(1)
+- start
+-  xs=[0]
+-  add(xs)
++ to add(mut xs:[int]):xs.push(1)
++ start
++  xs=[0]
++  add(mut xs)
++  say xs
+R02
+- n=0
+- say 6/n
++ n=0
++ say n==0?0:6/n
+R03
+- xs=[1,2]
+- say xs[2]
++ xs=[1,2]
++ say xs[xs.len-1],xs.last??0
+R06
+- while true:say ask ""
++ line=ask "Name? "
++ if line!="":say line
+R08
+- m={"a":1}
+- say m["b"]
++ m={"a":1}
++ say m.get("b")??0
++ m["b"]=(m.get("b")??0)+1

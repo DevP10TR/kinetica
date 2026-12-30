@@ -11,6 +11,7 @@ thing Guide
  topics:[Topic]=[]
  library:[Topic]=[]
  errors:[text]=[]
+ fixes:[text]=[]
  names:{text:Builtin}={}
  texts:{text:Builtin}={}
 
@@ -19,6 +20,13 @@ thing Hit
  topic:Topic
 
 const EMPTY_WORDS=["for","if","while","set","with","that","and","the","in","my","to","of","use"]
+
+# Which chapter of `kin doc` tells everything about a topic.
+const CHAPTERS={"maps":"maps","lists":"lists","text":"values","things":"things","kinds":"kinds","functions":"functions","optional":"missing","files":"missing","data":"data","test":"tests","parallel":"parallel","bg":"parallel","web":"websites","web.server":"websites","db":"databases","draw":"drawing","draw.window":"drawing","dll":"dll","basics":"rules","traps":"rules","modules":"functions","library":"library","habits":"python"}
+
+to more_about(topic:text)->text
+ if let c=CHAPTERS.get(topic):give "All of it: kin doc {c}\n"
+ give ""
 
 # The topic without its search words.
 to shown_topic(t:Topic)->text:give t.body.lines.filter(not it.starts_with("keys: ")).map(it+"\n").join("")
@@ -140,6 +148,18 @@ to explain_error(g:Guide,code:text)->text?
  c=code.upper
  give g.errors.find(it.split(" ")[0]==c)
 
+# The lines of `fixes.txt` for an error: `-` how it comes, `+` how it is right.
+to fix_lines(g:Guide,code:text)->[text]
+ out:[text]=[]
+ on=false
+ each l in g.fixes
+  if l.starts_with("- ") or l.starts_with("+ ")
+   if on:out.push(l)
+  else:on=l==code.upper
+ give out
+
+to shown_fix(g:Guide,code:text)->text:give fix_lines(g,code).map("  "+it+"\n").join("")
+
 to learn_names(g:Guide,q:text)->text?
  s=""
  each w in q.split(" "):if w!="":s+=learn_name(g,w)?
@@ -148,14 +168,14 @@ to learn_names(g:Guide,q:text)->text?
 to learn_text(g:Guide,asked:text)->text
  q=asked.replace("\t"," ").replace("\n"," ").trim
  if q=="":give topic_index(g)
- if let t=g.topics.find(it.name==q or it.name==q+"s"):give shown_topic(t)
- if let e=explain_error(g,q):give e+"\n"
+ if let t=g.topics.find(it.name==q or it.name==q+"s"):give shown_topic(t)+more_about(t.name)
+ if let e=explain_error(g,q):give e+"\n"+shown_fix(g,q)
  if let s=learn_names(g,q):give s
  hits=search_topics(g,q)
  if hits.empty:give "nothing matches\n"+topic_index(g)
  # The best topic in full, a second one only when it fits almost as well.
  full=hits.len>1 and hits[1].points>=hits[0].points*0.6?2:1
- s=hits[..full].map(shown_topic(it.topic)).join("\n")
+ s=hits[..full].map(shown_topic(it.topic)+more_about(it.topic.name)).join("\n")
  if hits.len>full
   s+="\nMaybe also, with kin learn TOPIC:\n"
   each h in hits[full..full+3]:s+="  {topic_title(h.topic)}\n"

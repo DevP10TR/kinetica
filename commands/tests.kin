@@ -72,6 +72,12 @@ test "examples in the guide and in the documentation"
  expect bad==[]
  expect n>50
 
+test "topics lead to chapters"
+ names=doc_chapters(inside_file("book")).map(it.name)
+ topics=all_guides().topics.map(it.name)
+ expect CHAPTERS.keys.filter(not topics.contains(it))==[]
+ expect CHAPTERS.values.filter(not names.contains(it))==[]
+
 # About four letters are one token.
 test "the guide stays small"
  expect inside_file("agents").bytes.len<1900
@@ -84,6 +90,24 @@ test "every error is explained"
  each f in files+["commands/program.kin","library/output.kin","library/crew.kin","library/outside.kin"]
   each w in must_read(f).find_all("\"[ER][0-9][0-9][0-9]?\"")
    if explain_error(g,w[1..w.len-1])==none and not bad.contains(w):bad.push(w)
+ expect bad==[]
+
+# What stands in fixes.txt as a program; lines without `start` belong into one.
+to fix_program(lines_:[text],sign:text)->text
+ ls=lines_.filter(it.starts_with(sign)).map(it[2..])
+ give ls.any(it.starts_with("start"))?ls.join("\n")+"\n":"start\n"+ls.map(" "+it+"\n").join("")
+
+test "examples of errors are right"
+ g=all_guides()
+ env_=language_names()
+ bad:[text]=[]
+ each code in g.fixes.filter(not it.starts_with("- ") and not it.starts_with("+ ") and it!="")
+  ls=fix_lines(g,code)
+  wrong=checked(env_,sources_of("a.kin",fix_program(ls,"- "))).out.map(shown_problem(it,["a.kin"],0))
+  right=checked(env_,sources_of("a.kin",fix_program(ls,"+ "))).out.map(shown_problem(it,["a.kin"],0))
+  if code.starts_with("E") and not (wrong.first??"").starts_with(code):bad.push("{code} is: {wrong}")
+  if code.starts_with("R") and wrong.len>0:bad.push("{code}: {wrong}")
+  if right.len>0:bad.push("{code} repaired: {right}")
  expect bad==[]
 
 test "a description finds its topic"

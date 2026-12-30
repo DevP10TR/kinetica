@@ -208,6 +208,52 @@ start
     xs += [4, 5]
     say xs
 ```
+
+## Sorting
+```kin
+thing Player
+    name: text
+    points: int
+
+start
+    xs = [3, 1, 2]
+    xs.sort()
+    say xs
+    xs.sort(-it)
+    say xs
+    all = [Player(name: "Cy", points: 5), Player(name: "Ann", points: 5), Player(name: "Bo", points: 7)]
+    all.sort(it.name)
+    all.sort(-it.points)
+    say all.map(it.name)
+```
+```out
+[1, 2, 3]
+[3, 2, 1]
+["Bo", "Ann", "Cy"]
+```
+- `sort` changes the list and gives nothing: not `ys = xs.sort()`, but `ys = xs` and then `ys.sort()`.
+- Equal elements keep their order. So sort by the less important thing first, then by the more important one.
+
+## All methods
+| Method | Gives |
+|---|---|
+| `xs[i]` | the element; a place that is not there stops the program (R03) |
+| `xs.first`, `xs.last` | `T?` |
+| `xs.push(x)`, `xs.insert(i, x)` | adds at the end, or at a place |
+| `xs.pop()` | `T?`: takes the last one out |
+| `xs.remove(i)` | takes out by place, not by value |
+| `xs.len`, `xs.empty`, `xs.contains(x)` | |
+| `xs.index(x)` | `int?`: the first place of a value |
+| `xs.find(it > 2)` | `T?`: the first element that fits |
+| `xs.any(..)`, `xs.all(..)`, `xs.count(..)` | about the elements that fit |
+| `xs.filter(..)`, `xs.map(..)` | a new list |
+| `xs.sum`, `xs.min()`, `xs.max()` | the last two give `T?`: a list may be empty |
+| `xs.unique` | a new list without the second of equal ones |
+| `xs.reverse()`, `xs.sort()` | change the list |
+| `xs.join(", ")` | one text from a list of texts |
+| `xs[1..3]` | a new list, cut to what is there |
+
+`push` and `pop` cost almost nothing. `insert(0, x)` and `remove(0)` move all other elements, so a long queue is faster with a number that goes on: `x = queue[at]`, `at += 1`.
 === /functions
 # Functions
 A function is a piece of a program with a name. You write it once and use it many times.
@@ -381,13 +427,64 @@ start
 - `fruit.list` gives a list, `fruit.remove("pear")` takes a value out.
 - An empty set needs its type: `seen: {int} = {}`.
 
+## All methods
+| Map `m` | Gives |
+|---|---|
+| `m[k]` | the value; stops the program when the key is missing (R08) |
+| `m.get(k)` | `V?`: the value or `none` |
+| `m[k] = v` | adds the key or replaces its value |
+| `m.remove(k)` | `V?`: the value that was there |
+| `m.contains(k)`, `m.len`, `m.empty` | |
+| `m.keys`, `m.values` | lists, in the order in which the keys were added |
+| `m.clear()` | |
+
+| Set `s` | Gives |
+|---|---|
+| `s.add(x)` | `true` when it was not there yet |
+| `s.remove(x)` | `true` when it was there |
+| `s.contains(x)`, `s.len`, `s.list`, `s.clear()` | |
+
+A map has no order of its own but that of adding. To go through it by key, sort the keys:
+```kin
+start
+    m = {"b": 2, "a": 1}
+    names = m.keys
+    names.sort()
+    each n in names
+        say n, m[n]
+```
+```out
+a 1
+b 2
+```
+Looking up, adding and removing take about the same short time, however large the map is.
+
 ## Counting words
 ```kin
 start
     count: {text: int} = {}
     each word in "to be or not to be".split(" ")
         count[word] = (count.get(word) ?? 0) + 1
-    say count
+    say count, count["to"]
+```
+```out
+{"to": 2, "be": 2, "or": 1, "not": 1} 2
+```
+- `count.get(word)` may find nothing, so it takes `?? 0`.
+- `count["to"]` is the number itself. `count["to"] ?? 0` is error E204: there is nothing to replace.
+
+## Groups
+```kin
+start
+    groups: {int: [text]} = {}
+    each w in ["tea", "milk", "egg"]
+        if not groups.contains(w.len)
+            groups[w.len] = []
+        groups[w.len].push(w)
+    say groups
+```
+```out
+{3: ["tea", "egg"], 4: ["milk"]}
 ```
 === /things
 # Things: your own data
@@ -778,7 +875,7 @@ Tasks in the background: our terminal shows them behind the button next to "mini
 | `now`, `info`, `set` | the time, the computer, variables for programs |
 | `run game.kin` | runs a program |
 | `bg npm run dev` | starts something and lets it run in the background |
-| `bg` | what is running |
+| `bg`, `jobs all` | what is running in this window, or everywhere |
 | `wait 1`, `wait 5s` | waits for bg 1, waits five seconds |
 | `out 1`, `out 1 error` | what bg 1 printed, only the lines with that word |
 | `stop 1` | ends bg 1 |
@@ -928,6 +1025,393 @@ It stops before line 4 and waits. Press Enter to run one line. Write the name of
 The file `kinetica.vsix` from the page of the releases teaches VS Code Kinetica. Open Extensions, then `...`, then "Install from VSIX".
 - Mistakes are marked while you write, and `Ctrl` with `.` repairs those that have one clear repair.
 - Click left of a line number to stop there, then press `F5`. Values are shown next to the program.
+=== /parallel
+# Several things at once
+Three ways, from the simplest:
+
+| You want | Use | What you get |
+|---|---|---|
+| the same work for every element of a list | `parallel(f, xs)` | a list of results, in the order of the list |
+| something slow while the program goes on | `t = bg f(x)` | a task: `t.done`, `t.wait` |
+| other programs or websites while the program goes on | `bg.run`, `bg.ask` | a number; its text comes in parts |
+
+No variable is ever shared. Every task gets copies, so there are no locks and nothing can be spoiled by two tasks at the same moment.
+
+## A list on all cores
+```kin
+to primes(from_: int, below: int) -> int
+    n = 0
+    each x in max(from_, 2)..below
+        ok = true
+        d = 2
+        while d * d <= x and ok
+            ok = x % d != 0
+            d += 1
+        if ok
+            n += 1
+    give n
+
+to part(k: int, size: int) -> int
+    give primes(k * size, (k + 1) * size)
+
+start
+    say parallel(part, [0, 1, 2, 3], 5000)
+    say parallel(part, [0, 1, 2, 3], 5000).sum
+```
+```out
+[669, 560, 525, 508]
+2262
+```
+- The function gets one element, then the values that stand after the list.
+- Cut large work into some more parts than there are cores. A part that takes less than 0.01 ms is not worth it.
+- The function cannot have `mut` parameters, draw, or read input: E227 says so.
+
+## One task in the background
+```kin
+to slow(n: int) -> int
+    sleep(50)
+    give n * n
+
+start
+    one = bg slow(3)
+    say "going on"
+    say one.wait
+    many = [1, 2, 3].map(bg slow(it))
+    say many.map(it.wait)
+```
+```out
+going on
+9
+[1, 4, 9]
+```
+- `t.wait` waits and gives the result, as often as you ask. `t.done` never waits.
+- The type of a task is `bg int`; a list of them is `jobs: [bg int] = []`.
+- In an app ask `t.done` once in every frame. `t.wait` before that would freeze the window.
+- When the program ends, its tasks end too. Wait for those that matter.
+- An error in a task, such as a division by zero, stops the whole program and names the line.
+
+## Other programs
+```kin
+start
+    id = bg.run("echo hello")
+    out = ""
+    while bg.running(id)
+        out += bg.read(id)
+        sleep(5)
+    out += bg.read(id)
+    say out.trim, bg.code(id)
+```
+```out
+hello 0
+```
+`bg.read` gives what is new, or `""`. `bg.stop(id)` ends the program with all that it started. `bg.ask("POST", url, headers, body)` asks a website the same way, and `bg.find(folder, word)` looks for a word in all files.
+
+## What it costs
+Starting a task and waiting for it costs a few thousandths of a millisecond. Lists and maps are not copied when a task begins, only when somebody changes them.
+=== /websites
+# Websites
+There are two ways. With `web.run` you write a page from ready parts and never see HTML. With `web.open` you answer every request yourself, for an API or your own HTML.
+
+## A page from parts
+`web.run(port, visit)` calls your function once for every visitor. Its variables belong to that visitor alone, so there is no session to manage.
+```kin
+to visit()
+    name = ""
+    while web.show()
+        web.title("Guests")
+        name = web.input("Name", name)
+        if web.button("Sign") and name != ""
+            shared.push("guests", name)
+            name = ""
+            web.message("Thank you")
+        each guest in shared.list("guests")
+            web.text(guest)
+
+start
+    shared.file("guests.txt")
+    if not web.run(8080, visit)
+        say "port 8080 is busy"
+```
+- The loop runs again after everything that the visitor does.
+- A part gets its present value and gives back the new one: `name = web.input("Name", name)`.
+- Two parts of one kind need different labels.
+- `web.row()`, `web.card()`, `web.side()` and `web.columns(3)` go on until `web.end()`.
+
+## Several pages
+```kin
+to visit()
+    while web.show()
+        web.bar()
+        web.row()
+        web.link("Home", "/")
+        web.link("About", "/about")
+        web.end()
+        web.end()
+        match web.path()
+            "/"
+                web.title("Home")
+            "/about"
+                web.title("About")
+            else
+                web.title("There is no such page")
+
+start
+    web.run(8080, visit)
+```
+`web.go("/about")` sends the visitor to another page.
+
+## What all visitors share
+| Function | What it does |
+|---|---|
+| `shared.get(name) -> text`, `shared.set(name, text)` | one value |
+| `shared.add(name, n) -> int` | adds to a number and gives the new one, also when two visitors click at the same moment |
+| `shared.push(name, text)`, `shared.list(name) -> [text]`, `shared.remove(name, text) -> flag` | a list |
+| `shared.file(path)` | keeps all of them in a file |
+
+Pages of other visitors show a change after their next click, or with `web.refresh(5)` every five seconds. For more data use a database: `kin doc databases`.
+
+## An API
+```kin
+thing Item
+    name: text
+    price: num
+
+start
+    items = [Item(name: "tea", price: 2.5)]
+    if not web.open(8080)
+        say "port 8080 is busy"
+        exit(1)
+    while web.next()
+        if web.method() == "GET" and web.path() == "/items"
+            web.send_json(json.write(items))
+        else if web.method() == "POST" and web.path() == "/items"
+            item: Item? = json.read(web.body())
+            if let i = item
+                items.push(i)
+                web.status(201)
+                web.send_json(json.write(i))
+            else
+                web.status(400)
+                web.send_text(error())
+        else if web.match("/items/:n")
+            n = parse_int(web.part("n")) ?? -1
+            if n >= 0 and n < items.len
+                web.send_json(json.write(items[n]))
+            else
+                web.status(404)
+                web.send_text("no such item")
+```
+- `web.next()` waits for a request. Answer it with one `web.send...`; without an answer the visitor gets 404.
+- `web.status(code)` stands before the answer.
+- What comes from outside goes into HTML only through `web.escape(text)`, and into SQL only through `?`.
+
+## Trying it without a browser
+`KIN_WEB` holds steps, and the program prints the pages as text:
+```
+KIN_WEB="/ ; input Name=Ann ; click Sign" kin run main.kin
+KIN_WEB="GET /items ; POST /items {\"name\":\"milk\",\"price\":1.2}" kin run main.kin
+```
+
+## Asking other websites
+`web.get(url)` gives a `text?`, `web.download(url, path)` a flag, and `error()` the reason. With headers or another method:
+```kin
+start
+    reply = web.ask("POST", "https://example.com/api", ["Content-Type: application/json"], "[]")
+    if let r = reply
+        say r.status, r.text.len
+    else
+        say error()
+```
+
+## Limits
+A body may have 10 MB, the headers 32 KB. `web.open` and `web.run` answer only this computer; `web.open_all` and `web.run_all` the whole network. There is no HTTPS in it: on the internet put a server such as Caddy in front.
+=== /databases
+# Databases
+SQLite is built in: a database is one file, and nothing has to be installed.
+```kin
+thing Person
+    id: int
+    name: text
+    age: int
+
+start
+    d = db.open(":memory:") ?? -1
+    db.run(d, "create table people (id integer primary key, name text, age integer)", [])
+    each name, age in {"Ann": "30", "Bo": "12", "Cy": "41"}
+        db.run(d, "insert into people (name, age) values (?, ?)", [name, age])
+    found: [Person]? = json.read(db.json(d, "select * from people where age > ? order by name", ["18"]))
+    each p in found ?? []
+        say p.id, p.name, p.age
+    say db.value(d, "select count(*) from people", []) ?? "0"
+    db.close(d)
+```
+```out
+1 Ann 30
+3 Cy 41
+3
+```
+- `db.open("shop.db")` opens the file or makes it; `":memory:"` is gone at the end.
+- Values are texts in a list, one for each `?`. The column makes numbers of them. Never put them into the command itself: then a name like `O'Neill` breaks it, and a visitor could write commands of their own.
+
+## The functions
+| Function | Gives |
+|---|---|
+| `db.open(path) -> int?` | a number for the other functions |
+| `db.run(d, sql, values) -> flag` | false when it failed; `error()` tells why. Without values several commands with `;` may stand together |
+| `db.rows(d, sql, values) -> [[text]]?` | every row as texts |
+| `db.value(d, sql, values) -> text?` | the first value of the first row |
+| `db.json(d, sql, values) -> text` | for `json.read` into things whose fields are called like the columns |
+| `db.columns(d, sql) -> [text]` | the names of the columns |
+| `db.last_id(d)`, `db.changes(d)` | the number of the new row, how many rows were changed |
+| `db.close(d)` | |
+
+## Many changes
+Between `begin` and `commit` they are about 100 times faster, and all of them happen or none:
+```kin
+start
+    d = db.open(":memory:") ?? -1
+    db.run(d, "create table numbers (n integer)", [])
+    db.run(d, "begin", [])
+    ok = true
+    each i in 0..1000
+        ok = ok and db.run(d, "insert into numbers values (?)", [text(i)])
+    db.run(d, ok ? "commit" : "rollback", [])
+    say db.value(d, "select sum(n) from numbers", []) ?? "nothing"
+```
+```out
+499500
+```
+
+## Often wrong
+- A result that is not there: `db.value` gives `none` for an empty table, so say what to use then.
+- A column that may be empty (NULL) needs a field like `note: text?`.
+- A search that is slow needs an index: `create index by_name on people (name)`.
+=== /drawing
+# Drawing
+`draw` makes pictures, icons and windows with the same functions. The point 0, 0 is at the top left, y goes down.
+
+## A picture in a file
+```kin
+start
+    draw.canvas(200, 120, 2)
+    draw.clear("white")
+    draw.round(10, 10, 180, 100, 12, "#3b82f6")
+    draw.circle(60, 60, 30, "yellow")
+    draw.text(104, 48, "Sun", 20, "bold white")
+    say draw.save("sun.png")
+    say delete_file("sun.png")
+```
+```out
+true
+true
+```
+- `draw.canvas(width, height, dots)`: 2 dots for every unit make a picture of 400 by 240.
+- The end of the name says what is saved: `.png` or `.svg`.
+- Colors: names such as `red`, `"#rrggbb"`, `"#rrggbbaa"` with aa for how solid it is, and `"yellow to orange"` for a change from top to bottom.
+
+## Lines and shapes
+```kin
+start
+    draw.canvas(100, 100, 1)
+    draw.start(10, 90)
+    draw.to(50, 10)
+    draw.to(90, 90)
+    draw.close()
+    draw.fill("green")
+    draw.start(0, 50)
+    draw.curve(30, 0, 70, 100, 100, 50)
+    draw.stroke(3, "black")
+    say draw.look(20).lines.len > 0
+```
+```out
+true
+```
+A path begins with `start`, goes on with `to` and `curve`, and is shown by `fill(color)` or `stroke(width, color)`. `draw.path("M2 2l20 20")` takes the text of `d` from an SVG file. `draw.look(48)` gives the picture as letters: a program without eyes can check it.
+
+## Moving and turning
+`draw.shift(x, y)`, `draw.turn(degrees)` and `draw.scale(s)` hold for all that is drawn later. Put them between `draw.push()` and `draw.pop()`:
+```kin
+start
+    draw.canvas(100, 100, 1)
+    each i in 0..12
+        draw.push()
+        draw.shift(50, 50)
+        draw.turn(i * 30)
+        draw.rect(-1, -45, 2, 10, "black")
+        draw.pop()
+    say draw.save("clock.svg")
+    say delete_file("clock.svg")
+```
+```out
+true
+true
+```
+
+## A window
+```kin
+start
+    draw.open("Move with the arrows", 400, 300)
+    x = 200.0
+    while draw.show()
+        if draw.held("left")
+            x -= 3.0
+        if draw.held("right")
+            x += 3.0
+        draw.clear("#101418")
+        draw.circle(x, 150, 20, "#3b82f6")
+```
+- The loop runs once for every picture on the screen, usually 60 times in a second.
+- `draw.key()` gives a key that was just pressed, `draw.held(key)` tells whether it is down.
+- Try it without a window: `KIN_WINDOW="400x300 wait5 right wait5 look close" kin run main.kin`.
+
+Ready buttons, fields and lists: `kin learn kui`. 3D: `kin learn world`.
+=== /dll
+# Functions of Windows and other libraries
+A function from a `.dll` is written like your own, with `from` in the place of the body:
+```kin
+to GetTickCount64() -> uint from "kernel32.dll"
+to longer(s: text) -> int from "kernel32.dll lstrlenW"
+
+start
+    say GetTickCount64() > 0, longer("hello")
+```
+```out
+true 5
+```
+After the name of the file stands the name of the function; without it both are the same.
+
+## Types
+| In C | In Kinetica |
+|---|---|
+| `int`, `DWORD`, `LONG`: 32 bits | `int` |
+| handles, pointers, `size_t`, 64 bits | `uint` |
+| `double` | `num` |
+| `BOOL`, `bool` | `flag` |
+| `wchar_t*`, when the name in the file ends with W | `text` |
+| `char*` in UTF-8 | `text` |
+
+`float` and structs that are passed by value are not possible. A text is only lent for the call.
+
+## Memory and structs
+A struct is memory in which every number has its place:
+```kin
+to GetLocalTime(into: uint) from "kernel32.dll"
+
+start
+    time_ = dll.memory(16)
+    GetLocalTime(time_)
+    year = dll.read(time_, 2)
+    month = dll.read(time_ + 2, 2)
+    dll.free(time_)
+    say year > 2000, month >= 1 and month <= 12
+```
+```out
+true true
+```
+`dll.memory(n)` gives n bytes of zeros. `dll.read(at, 1|2|4|8)` and `dll.write(at, 1|2|4|8, value)` read and write whole numbers, `dll.read_text(at, wide)` a text. `dll.error()` is `GetLastError` of the last call. `dll.entry(f)` gives a place at which a library can call your function `f`.
+
+## This part is not safe
+Here the rules of Kinetica end. Nobody compares your types with those of the library. A wrong size, or memory that is used after `dll.free`, can damage the program without an error. Keep these calls in one small file, and free what you took.
 === /python
 # Coming from Python
 ## The same thing in both
@@ -2052,6 +2536,56 @@ start
 ```
 For any type: `thing Stack(items:[T]=[])`, a value `s:Stack(int)=Stack()`, a function `to push(mut s:Stack(T),x:T):s.items.push(x)`. `Pair(a:1,b:"x")` finds its types itself.
 `b.finish()` is the same as `finish(mut b)`: a method is a function whose first parameter has this type. On one line: `thing Point(x: int, y: int = 0)`. `Point(x, y)` takes the variables x and y. A field may have a default value: `tags: [text] = []`. Loop variables are read-only: to change elements, use `each i in 0..tasks.len()` and `tasks[i]`.
+=== /ref/traps
+# traps: where models go wrong most often
+```kin
+thing Item(name:text,price:num)
+
+to half(n:int)->int
+ left=n # a parameter cannot be changed: copy it
+ left/=2
+ give left
+
+to add(mut xs:[int]):xs.push(1)
+
+to load(path:text)->[Item]? # `?` inside needs `T?` as the result
+ items:[Item]?=json.read(read_file(path)?) # the type on the left says what to read
+ give items
+
+start
+ n:{text:int}={}
+ each w in ["a","b","a"]:n[w]=(n.get(w)??0)+1 # get gives T?, so it takes `??`
+ say n["a"] # [ ] gives the value itself: never `n["a"]??0`
+ xs=[3,1]
+ add(mut xs) # `mut` in the call too
+ xs.sort() # changes xs and gives nothing
+ xs.sort(-it) # the other way round
+ pair=(2,"b")
+ k,name=pair # several values are taken apart, never pair[0]
+ s="tea"
+ say s[0..1],s.chars[0],half(k),name # a text has no s[0]
+ say num(k)*1.5,"{num(k)/3.0:.2}" # int and num do not mix
+ found=0 # made before the `if`, or it ends with the block
+ if xs.len>1:found=xs[1]
+ say found,(load("no.json")??[]).len
+```
+| Wrong | Right |
+|---|---|
+| `if x>0:` and a block below | `if x>0` and a block, or `if x>0:give 1` |
+| `each i,x in xs` | `each i in 0..xs.len`, then `xs[i]`; pairs only from a map or a list of pairs |
+| `ys=xs.sort()` | `ys=xs`, then `ys.sort()` |
+| two things to sort by at once | sort by the less important one first, then by the other: equal ones keep their order |
+| `seen.has(x)` | `seen.contains(x)`, for lists, maps, sets and texts |
+| `s+=1` with a text | `s+="1"` or `s="{s}{n}"` |
+| `7/2` for 3.5 | `7.0/2.0`; whole numbers drop the fraction |
+| `x=none` | `x:int?=none` |
+| `a==b==c`, `1<x<5` | `a==b and b==c` |
+| `print`, `len(x)`, `append`, `null` | `say`, `x.len`, `push`, `none` |
+| changing `b` after `b=a` and expecting it in `a` | assignment copies; pass it with `mut` |
+| `ask` after the input has ended stops the program | stop at an empty line |
+| `match` as a value | `c ? a : b`, or a function with `give` in each case |
+
+Numbers that do not fit, a place outside of a list, a missing key and a division by zero stop the program: nothing goes on with a wrong value.
 === /ref/web
 # web: websites from ready parts, without HTML
 `web.run` calls your function once for every visitor, on a thread of its own: its variables belong to that visitor. Parts work like those of `kui`.

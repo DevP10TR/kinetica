@@ -560,3 +560,27 @@ test "the rules hold"
   Case(error_:"E303",code:"to f(mut xs:[int]):xs.push(1)\nstart\n xs=[1]\n f(xs)\n"),
   Case(error_:"E304",code:"to f(mut a:[int],mut b:[int]):a.push(b.len)\nstart\n xs=[1]\n f(mut xs,mut xs)\n")
  ])==[]
+
+# In the documentation ```out after an example is what it prints.
+test "the documentation tells the truth about output"
+ d=scratch("book")
+ book=(read_file(join_path(root_dir(),"docs/book.txt"))??"").replace("\r","")
+ codes:[text]=[]
+ wants:[text]=[]
+ each part in book.split("```kin\n")[1..]
+  if let end=part.find("```\n")
+   rest=part[end+4..]
+   if rest.starts_with("```out\n")
+    codes.push(part[..end])
+    wants.push(rest[7..].split("```")[0])
+ expect codes.len>10
+ jobs:[Job]=[]
+ each i in 0..codes.len
+  own=join_path(d,"{i}")
+  make_dir(own)
+  put(own,"a.kin",codes[i])
+  jobs.push(begin(own,program_path(),["run","a.kin"],"",[]))
+ each i in 0..jobs.len
+  r=done(jobs[i])
+  expect r.out.replace("\r","")==wants[i]
+ gone(d)

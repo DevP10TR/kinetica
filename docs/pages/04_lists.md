@@ -59,3 +59,49 @@ start
     xs += [4, 5]
     say xs
 ```
+
+## Sorting
+```kin
+thing Player
+    name: text
+    points: int
+
+start
+    xs = [3, 1, 2]
+    xs.sort()
+    say xs
+    xs.sort(-it)
+    say xs
+    all = [Player(name: "Cy", points: 5), Player(name: "Ann", points: 5), Player(name: "Bo", points: 7)]
+    all.sort(it.name)
+    all.sort(-it.points)
+    say all.map(it.name)
+```
+```out
+[1, 2, 3]
+[3, 2, 1]
+["Bo", "Ann", "Cy"]
+```
+- `sort` changes the list and gives nothing: not `ys = xs.sort()`, but `ys = xs` and then `ys.sort()`.
+- Equal elements keep their order. So sort by the less important thing first, then by the more important one.
+
+## All methods
+| Method | Gives |
+|---|---|
+| `xs[i]` | the element; a place that is not there stops the program (R03) |
+| `xs.first`, `xs.last` | `T?` |
+| `xs.push(x)`, `xs.insert(i, x)` | adds at the end, or at a place |
+| `xs.pop()` | `T?`: takes the last one out |
+| `xs.remove(i)` | takes out by place, not by value |
+| `xs.len`, `xs.empty`, `xs.contains(x)` | |
+| `xs.index(x)` | `int?`: the first place of a value |
+| `xs.find(it > 2)` | `T?`: the first element that fits |
+| `xs.any(..)`, `xs.all(..)`, `xs.count(..)` | about the elements that fit |
+| `xs.filter(..)`, `xs.map(..)` | a new list |
+| `xs.sum`, `xs.min()`, `xs.max()` | the last two give `T?`: a list may be empty |
+| `xs.unique` | a new list without the second of equal ones |
+| `xs.reverse()`, `xs.sort()` | change the list |
+| `xs.join(", ")` | one text from a list of texts |
+| `xs[1..3]` | a new list, cut to what is there |
+
+`push` and `pop` cost almost nothing. `insert(0, x)` and `remove(0)` move all other elements, so a long queue is faster with a number that goes on: `x = queue[at]`, `at += 1`.

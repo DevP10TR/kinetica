@@ -21,6 +21,9 @@ const UP=["M5 15l7 -7l7 7"]
 const DOWN=["M5 9l7 7l7 -7"]
 const CROSS=["M6 6l12 12","M18 6l-12 12"]
 const SHELL=["M3 4h18v16h-18z","M7 9l3 3l-3 3","M12 15h5"]
+# Sheets one above another, as in the terminal of Kinetica
+const DOT=["M12 8a4 4 0 1 0 .01 0z","M12 10a2 2 0 1 0 .01 0z","M12 11.500a.5 .5 0 1 0 .01 0z"]
+const TASKS=["M12 3l9 5l-9 5l-9 -5z","M3 13l9 5l9 -5"]
 const PANEL=["M3 4h18v16h-18z","M3 14h18"]
 const NEXT=["M4 11a8 7 0 0 1 15 0","M20 5v6h-6","M12 17a1.500 1.500 0 1 0 .01 0z"]
 const INTO=["M12 3v10","M7 9l5 5l5 -5","M12 18a1.500 1.500 0 1 0 .01 0z"]
@@ -93,6 +96,9 @@ thing Term(id:int,run:text,name:text,send:text="",busy:flag=false)
 thing Last(folder:text,files:[text])
 thing Prefs(light:flag,no_side:flag,no_check:flag,recents:[Last],no_bottom:flag?)
 
+# A task in the background, as `kin bg --watch` writes it.
+thing Task(n:int,name:text,running:flag,code:int,time:text,last:text)
+
 thing Editor
  folder:text
  found:Found
@@ -108,6 +114,11 @@ thing Editor
  bottom:flag=true
  page:int=0 # of the side: files, search, git, debug, settings
  big:flag=false # the bottom takes all
+ tasks:[Task]=[] # in the background
+ task_file:text=""
+ task_seen:int=0
+ task:int=-1 # whose output is shown
+ task_out:text=""
  terms:[Term]=[]
  term:int=0
  made:int=0
@@ -717,8 +728,8 @@ to look(light:flag)
  kui.style("tab over","#3b3b3b|#ffffff on #ffffff|#1f1f1f")
  kui.style("tab chosen","plain #3b3b3b|#ffffff on #ffffff|#1f1f1f border #005fb8|#0078d4")
  kui.style("palette","on #ffffff|#222222 border #cecece|#454545 round 8")
- kui.style("menu","#3b3b3b|#cccccc on #ffffff|#1f1f1f")
- kui.style("menu chosen","plain #ffffff on #005fb8|#0078d4")
+ kui.style("menu","#3b3b3b|#cccccc on #ffffff|#252526 border #cecece|#454545 round 8")
+ kui.style("menu chosen","plain #000000|#ffffff on #e4e6f1|#37373d")
  kui.style("tip","#3b3b3b|#cccccc on #e8e8e8|#303031")
  kui.style("message","plain #ffffff on #005fb8|#0078d4 round 6")
  kui.style("status","#3b3b3b|#cccccc on #f0f0f0|#181818")
@@ -990,6 +1001,40 @@ to tools(mut e:Editor)
  if small(SPLIT,GRAY,"Two files side by side  f7"):split(mut e)
  if small(PANEL,GRAY,"Bottom panel  ctrl+j"):e.bottom=not e.bottom
 
+# The button of the tasks in the background: how many run, and a menu with all of them.
+to task_button(mut e:Editor)
+ on=e.tasks.count(it.running)
+ ended=e.tasks.len-on
+ color=on>0?"#005fb8|#3794ff":ended>e.task_seen?(e.tasks.any(not it.running and it.code>0)?RED:GREEN):GRAY
+ items=e.tasks.map(to(t) "{paint(DOT,t.running?"#005fb8|#3794ff":t.code<0?GRAY:t.code>0?RED:GREEN)}{t.name}  {how_far(t)}")
+ if items.empty:items=["Nothing runs in the background","Start something:  bg COMMAND"]
+ n=kui.menu(paint(TASKS,color)+" {on}",items)
+ kui.tip("In the background")
+ if n>=0 and n<e.tasks.len
+  e.task=e.tasks[n].n
+  e.task_seen=ended
+  e.task_out=process.run("{kin()} out {e.task} all")
+  kui.pop("task")
+
+to how_far(t:Task)->text:give t.running?t.time:t.code<0?"stopped":t.code>0?"exit {t.code}, {t.time}":"done, {t.time}"
+
+# The output of the task that was chosen, with a button that ends it.
+to task_window(mut e:Editor)
+ if e.task<0:give
+ t=e.tasks.find(it.n==e.task)
+ if t==none
+  e.task=-1
+  give
+ if let x=t
+  told=e.task_out.trim
+  if told=="":told="It has written nothing yet."
+  told_lines=told.lines
+  kui.style("button Close","#3b3b3b|#cccccc on #e5e5e5|#313131")
+  kui.style("button Stop","#ffffff on #c42b1c")
+  n=kui.confirm("task","{x.name}\n{how_far(x)}\n\n{told_lines[max(0,told_lines.len-12)..].join("\n")}",x.running?["Close","Stop"]:["Close"])
+  if n==1:process.run("{kin()} stop {x.n}")
+  if n>=0:e.task=-1
+
 to crumbs(e:Editor)
  f=e.open[e.at]
  t=rel(e.folder,f.path).split("\\").join(" › ")
@@ -1146,6 +1191,7 @@ to bottom_panel(mut e:Editor)
  at=order.index(e.tab)??0
  kui.row()
  e.tab=order[kui.tabs(tabs,at)]
+ task_button(mut e)
  if e.tab==0
   kind_of=kui.menu("+",["Kinetica","PowerShell","Command Prompt"])
   if kind_of>=0:kui.focus("terminal {e.made+1}")
@@ -1322,6 +1368,11 @@ start
  e.side=not e.prefs.no_side
  e.checks=not e.prefs.no_check
  e.bottom=not (e.prefs.no_bottom??false)
+ # The shells inside show no tasks: the button has them, and only those of this window.
+ set_env("KIN_TASKS","editor {hash.secret(8)}")
+ e.task_file=join_path(env("TEMP")??folder,"kin-editor-{hash.secret(6)}.json")
+ watcher=process.start("{kin()} bg --watch {quote(e.task_file)}",80,24)??-1
+ task_looked=0.0
  if window:kui.window("Kinetica",1280,800)
  else:kui.terminal("Kinetica")
  look(e.light)
@@ -1349,6 +1400,10 @@ start
   if kui.quit() or what==COMMANDS.len-1
    if e.open.any(it.text!=it.saved):be_sure(mut e,"quit","Some files are not saved.",["Save all","Do not save","Cancel"],"")
    else:e.done=true
+  if clock()-task_looked>400.0
+   task_looked=clock()
+   now:[Task]?=json.read(read_file(e.task_file)??"")
+   e.tasks=now??e.tasks
   # The disk, in the background
   if scans.len==0 and clock()-scanned>2500:scans=[bg scan_all(e.folder)]
   if scans.len>0 and scans[0].done
@@ -1414,6 +1469,7 @@ start
   else:work(mut e)
   kui.end()
   status(e)
+  task_window(mut e)
   pick=kui.palette("files","Open a file",e.found.names)
   if pick>=0:load(mut e,join_path(e.folder,e.found.names[pick]))
   if e.open.len>0
@@ -1424,6 +1480,8 @@ start
   if e.done:break
  if e.dbg.on:debug_end(mut e)
  save_prefs(mut e)
+ process.stop(watcher)
+ delete_file(e.task_file)
  delete_file(temp)
 
 test "problems are read from the checker"

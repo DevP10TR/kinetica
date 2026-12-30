@@ -318,10 +318,13 @@ to drop_list(mut s:Kui,c:Grid,name:text,items:[text],x:int,y:int)->int
   left=max(left,columns(name_half(t)))
   right=max(right,columns(other_half(t)))
   if t=="-":bars+=1
- w=min(left+right+(right>0?7:4),c.w)
- r=Rect(x:max(min(x,c.w-w),0),y:max(min(y,c.h-n),0),w:w,h:n)
+ # With a border in its style the list has a frame of its own.
+ e=s.style("menu","","").border>0?1:0
+ w=min(left+right+(right>0?7:4)+2*e,c.w)
+ r=Rect(x:max(min(x,c.w-w),0),y:max(min(y,c.h-n-2*e),0),w:w,h:n+2*e)
+ lines_=Rect(x:r.x,y:r.y+e,w:w,h:n)
  if p.sel<n and items[p.sel]=="-":p.sel+=1
- if p.moved and holds(r,p.mx,p.my) and items[p.my-r.y]!="-":p.sel=p.my-r.y
+ if p.moved and holds(lines_,p.mx,p.my) and items[p.my-lines_.y]!="-":p.sel=p.my-lines_.y
  hit=-1
  stay=n>0
  each k in p.keys
@@ -343,7 +346,7 @@ to drop_list(mut s:Kui,c:Grid,name:text,items:[text],x:int,y:int)->int
    else:_=0
  if p.hit
   if not holds(r,p.cx,p.cy):stay=false
-  else if items[p.cy-r.y]!="-":hit=p.cy-r.y
+  else if holds(lines_,p.cx,p.cy) and items[p.cy-lines_.y]!="-":hit=p.cy-lines_.y
  if hit>=0 or not stay:give hit
  s.over.push(Over(what:O_LIST,r:r,items:items.map(own(it)),sel:p.sel))
  s.put_pop(p)
@@ -660,18 +663,24 @@ to draw_over(mut s:Kui,mut c:Grid,o:Over)
  weak=look(s.weak_,KEEP)
  match o.what
   O_LIST
-   c.fill_cells(r.x,r.y,r.w,r.h,look(s.text_,some(s.style("menu","","").back,s.pane_)))
+   m=s.style("menu","","")
+   e=m.border>0?1:0
+   if e>0:s.draw_panel(mut c,r,m,false,"")
+   else:c.fill_cells(r.x,r.y,r.w,r.h,look(s.text_,some(m.back,s.pane_)))
    each i in 0..o.items.len
     t=o.items[i]
+    y=r.y+e+i
     if t=="-"
-     s.put_rule(c,r.x,r.y+i,0x2500,r.w,s.ink(s.style("line","","")))
+     s.put_rule(c,r.x+e,y,0x2500,r.w-2*e,s.ink(s.style("line","","")))
      continue
     x=s.style("menu","",i==o.sel?"chosen":"")
-    if i==o.sel:c.fill_cells(r.x,r.y+i,r.w,1,look(s.text_,some(x.back,s.pane_)))
+    if i==o.sel
+     if e>0:s.fill_at(c,r.x+1,y,r.w-2,1,some(x.back,s.pane_))
+     else:c.fill_cells(r.x,y,r.w,1,look(s.text_,some(x.back,s.pane_)))
     k=s.ink(x)
     b=other_half(t)
-    c.put_line(r.x+2,r.y+i,fit(name_half(t),r.w-3),k)
-    if b!="":c.put_line(r.x+r.w-2-columns(b),r.y+i,b,i==o.sel?k:weak)
+    c.put_line(r.x+2,y,fit(name_half(t),r.w-3),k)
+    if b!="":c.put_line(r.x+r.w-2-columns(b),y,b,i==o.sel?k:weak)
   O_TIP
    x=s.style("tip","","")
    c.fill_cells(r.x,r.y,r.w,r.h,look(s.text_,some(x.back,s.pane_)))
