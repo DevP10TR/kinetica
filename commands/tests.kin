@@ -98,6 +98,15 @@ test "a description finds its topic"
  expect bad==[]
 
 # Every function and method can be looked up, and the guide mentions it.
+test "the documentation as text"
+ book="=== /maps\n# Maps\nA map.\n```kin\n## no part\n```\n## Sets\nA set.\n## Counting\nOne look.\n=== /ref/web_look\n# web.look: colors\n"
+ expect doc_text(book,["maps","sets"])=="## Sets\nA set.\n"
+ expect doc_text(book,["map"]).contains("One look.")
+ expect doc_text(book,["web.look"]).starts_with("# web.look")
+ expect doc_text(book,[]).contains("maps: Maps\n  Sets | Counting")
+ expect doc_text(book,["find","LOOK"])=="maps: Counting\n  One look.\n"
+ expect doc_text(book,["nothing"]).starts_with("no chapter is called")
+
 test "every name can be looked up"
  g=all_guides()
  names=g.names.keys+g.texts.keys+"push pop insert remove clear sort reverse join map filter sum min max any all find first last index unique".split(" ")

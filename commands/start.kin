@@ -428,8 +428,14 @@ to is_our_server(port:int)->flag
  if file_exists(place_):delete_file(place_)
  give a=="405"
 
-to doc_word(topic:text)->int
+# A person gets the documentation in the browser. A program that reads the output, such as an AI
+# model, gets it as text: the contents, a chapter, a part of one, or the places of a word.
+to doc_word(asked:[text])->int
  book=inside_file("book")
+ topic=asked.first??""
+ if not in_terminal() and env("KIN_NO_BROWSER")==none or topic=="find" or asked.len>1
+  kin.host("write",doc_text(book,asked))
+  give 0
  path="/"
  each p in ["/ref/{topic}","/{topic}"]:if book.contains("=== {p}\n"):path=p
  start_net()

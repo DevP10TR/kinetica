@@ -1,0 +1,125 @@
+# The exam for models: how many of the tasks in tasks.txt does a model solve in Kinetica?
+#   kin run bench/exam/run.kin answers [NAME..]              runs the answers, to check the exam itself
+#   kin run bench/exam/run.kin model FOLDER KIN [NAME..]     asks the model that `cmdai code` uses
+# Every task gets a new folder below FOLDER, with the AGENTS.md of KIN. The first program that the
+# model writes and the last one are tested, and the results stay in FOLDER/results.txt.
+
+thing Task(name:text,parts:[(text,text)])
+
+to part(t:Task,name:text)->text
+ each k,v in t.parts:if k==name:give v
+ give ""
+
+to tasks()->[Task]
+ out:[Task]=[]
+ kind_=""
+ body=""
+ each l in (read_file("bench/exam/tasks.txt")??"").lines
+  head=l.starts_with("=== ") or l.starts_with("--- ")
+  if head and kind_!="" and out.len>0:out[out.len-1].parts.push((kind_,body.trim_end))
+  if head
+   kind_=""
+   body=""
+   if l.starts_with("=== "):out.push(Task(name:l[4..],parts:[]))
+   else:kind_=l[4..]
+  else:body+=l+"\n"
+ if kind_!="":out[out.len-1].parts.push((kind_,body.trim_end))
+ give out
+
+to put_files(t:Task,dir:text)
+ each k,v in t.parts
+  if k.starts_with("file ")
+   p=join_path(dir,k[5..])
+   if list_dir(parent_dir(p))==none:make_dir(parent_dir(p))
+   write_file(p,v)
+
+# "" when the program in `dir` does the task, else what is wrong.
+to wrong(t:Task,kin:text,dir:text)->text
+ checked=process.run("\"{kin}\" check \"{dir}\\main.kin\"")
+ if process.code()!=0:give checked.replace(dir+"\\","").trim
+ put_files(t,dir)
+ write_file(join_path(dir,"_in.txt"),part(t,"in")+"\n\n")
+ set=""
+ if let e=part(t,"env").lines.first:set="set \"{e}\"&& "
+ ran=process.run("cmd /c \"cd /d \"{dir}\"&& {set}\"{kin}\" run main.kin {part(t,"args")} < _in.txt\"")
+ code=process.code()
+ got=ran.replace("\r","").trim_end
+ each k,v in t.parts:if k.starts_with("show "):got+=(read_file(join_path(dir,k[5..]))??"").trim_end
+ got=got.lines.map(it.trim_end).join("\n")
+ if code!=0:give "ends with {code}: {got[..200]}"
+ if part(t,"has")!=""
+  each l in part(t,"has").lines:if not got.contains(l):give "`{l}` is not in: {got[..300]}"
+  give ""
+ want=part(t,"out")
+ if want.contains("[\{"):want=want.replace("\n","")
+ if got.contains("[\{"):got=got.replace("\n","")
+ give got==want?"":"expected {want[..200]}\n got {got[..200]}"
+
+to fresh(dir:text)
+ make_dir(dir)
+
+to answers(kin:text,only:[text])->int
+ bad=0
+ root=join_path(env("TEMP")??".","kin_exam_{hash.secret(6)}")
+ make_dir(root)
+ each t in tasks()
+  if not only.empty and not only.contains(t.name):continue
+  dir=join_path(root,t.name)
+  fresh(dir)
+  write_file(join_path(dir,"main.kin"),part(t,"answer")+"\n")
+  w=wrong(t,kin,dir)
+  if w!=""
+   bad+=1
+   say "{t.name}: {w}"
+ say bad==0?"OK":"{bad} wrong"
+ give bad==0?0:1
+
+const ABOUT="Write the program main.kin in the language Kinetica. Read AGENTS.md first; the command `kin` is .kin/kin.exe. Work only in this folder, write no other files than the program needs, and check the program before you finish. The task: "
+
+to model(root:text,kin:text,only:[text])->int
+ make_dir(root)
+ first_ok=0
+ last_ok=0
+ all=0
+ cost=0.0
+ each t in tasks()
+  if not only.empty and not only.contains(t.name):continue
+  dir=join_path(root,t.name)
+  if list_dir(dir)!=none:continue
+  all+=1
+  fresh(dir)
+  put_files(t,dir)
+  process.run("cmd /c \"cd /d \"{dir}\"&& \"{kin}\" into .\"")
+  asked=(ABOUT+part(t,"task")).replace("\"","'").replace("\n"," ")
+  log=join_path(root,t.name+".json")
+  c=clock()
+  process.run("cmd /c \"cd /d \"{dir}\"&& call \"{env("APPDATA")??""}\\npm\\cmdai.cmd\" code --run --format stream-json --max-turns 25 --max-budget-usd 0.4 --workdir \"{dir}\" \"{asked}\" < nul > \"{log}\" 2>&1\"")
+  secs=(clock()-c)/1000.0
+  told=""
+  each l in (read_file(log)??"").lines:if l.contains("\"type\": \"result\""):told=l
+  first=""
+  calls=json.items(told,"tool_calls")
+  each a in calls:if first=="" and (json.get(a,"args.path")??"").ends_with("main.kin"):first=json.get(a,"args.content")??""
+  other=join_path(root,t.name+"_first")
+  fresh(other)
+  each f in list_dir(dir)??[]:if f.name.ends_with(".kin") and f.name!="main.kin" and not f.is_dir:copy_file(join_path(dir,f.name),join_path(other,f.name))
+  write_file(join_path(other,"main.kin"),first)
+  a=first==""?"no program":wrong(t,kin,other)
+  b=wrong(t,kin,dir)
+  paid=parse_num(json.get(told,"cost_usd")??"")??0.0
+  cost+=paid
+  if a=="":first_ok+=1
+  if b=="":last_ok+=1
+  line="{t.name}: first {a==""?"OK":"wrong"}, last {b==""?"OK":"wrong"}, {calls.len} steps, {secs:.0} s, {paid:.3} usd"
+  say line
+  append_file(join_path(root,"results.txt"),line+"\n"+(a==""?"":"  first: "+a.replace("\n","\n  ")+"\n")+(b==""?"":"  last: "+b.replace("\n","\n  ")+"\n"))
+ say "first {first_ok}, last {last_ok} of {all}, {cost:.2} usd"
+ give 0
+
+start
+ a=args()
+ if a.empty
+  say "answers [NAME..]  or  model FOLDER KIN [NAME..]"
+  exit(2)
+ if a[0]=="model":exit(model(a[1],a[2],a[3..]))
+ exit(answers(join_path(current_dir(),"target/release/kin.exe"),a[1..]))

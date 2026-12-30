@@ -36,7 +36,7 @@ const HELP="""
           kin live --stream FILE   read a program from input, report errors while it
                                    is still being written, then save it to FILE
           kin learn [TOPIC]        what to know before writing; also takes a description
-          kin doc [TOPIC]          the documentation, in the browser
+          kin doc [TOPIC]          the documentation, in the browser; as text for a program
           kin test [FILE] [WORD]   runs the tests in a file, tells only failures
           kin add NAME/PROJECT     a package from GitHub, or from a folder; `kin remove NAME`
           kin explain E204         more about one error
@@ -145,7 +145,7 @@ to run_kin_word(w:text,a:[text],version:text)->int
    give run_our_word(word_or_stop(b,0,"which word?"),b[1..],input,version)
   "do":give do_word(a)
   "job":give job_process(parse_int(a.first??"")??0,version)
-  "doc":give doc_word(a.first??"")
+  "doc":give doc_word(a)
   "debug-server":give serve_editor()
   "help":say HELP
   "--help":say HELP

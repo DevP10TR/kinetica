@@ -1,0 +1,672 @@
+# The exam for models: `task` is what the model reads, `file NAME` lies beside its program,
+# `args`, `in` and `env` are for the run, `out` is what the program must print, `answer` is a program that passes.
+
+=== repeated
+--- task
+Read words.txt (one word in a line) and print each word that is there more than once as `word: count`, sorted by the count from the largest, then by the word.
+--- file words.txt
+tea
+milk
+tea
+egg
+milk
+tea
+bun
+egg
+--- out
+tea: 3
+egg: 2
+milk: 2
+--- answer
+start
+ counts:{text:int}={}
+ each w in (read_file("words.txt")??"").lines:if w.trim!="":counts[w.trim]=(counts.get(w.trim)??0)+1
+ names=counts.keys.filter(counts[it]>1)
+ names.sort()
+ names.sort(-counts[it])
+ each n in names:say "{n}: {counts[n]}"
+
+=== average
+--- task
+The arguments are numbers, some are not. Print the average of the good ones with two decimals, then in a second line `bad: ` and the wrong arguments joined by a comma and a space. With no good number print `no numbers` and end with the exit code 0.
+--- args
+1.5 x 2 3 yy
+--- out
+2.17
+bad: x, yy
+--- answer
+start
+ good:[num]=[]
+ bad:[text]=[]
+ each a in args()
+  if let n=parse_num(a):good.push(n)
+  else:bad.push(a)
+ if good.empty
+  say "no numbers"
+  exit(0)
+ say "{good.sum/num(good.len):.2}"
+ say "bad: {bad.join(", ")}"
+
+=== palindrome
+--- task
+Read lines from the input until an empty line. For each print `yes` if it reads the same from both ends when only letters and digits count and upper and lower case are the same, else `no`.
+--- in
+A man, a plan, a canal: Panama
+hello
+No 1 on
+
+--- out
+yes
+no
+yes
+--- answer
+to same(s:text)->flag
+ cs=s.lower.chars.filter(it.is_letters or it.is_digits)
+ each i in 0..cs.len:if cs[i]!=cs[cs.len-1-i]:give false
+ give true
+
+start
+ while true
+  s=ask ""
+  if s=="":break
+  say same(s)?"yes":"no"
+
+=== json_sum
+--- task
+orders.json holds a list of orders like {"customer": "Ann", "items": [{"name": "tea", "price": 2.5, "count": 2}]}. Print for every customer the sum of price times count over all their orders as `customer: sum` with two decimals, customers by name.
+--- file orders.json
+[{"customer":"Bo","items":[{"name":"tea","price":2.5,"count":2}]},{"customer":"Ann","items":[{"name":"egg","price":0.25,"count":12},{"name":"bun","price":1.1,"count":1}]},{"customer":"Bo","items":[{"name":"milk","price":1.2,"count":1}]}]
+--- out
+Ann: 4.10
+Bo: 6.20
+--- answer
+thing Item(name:text,price:num,count:int)
+thing Order(customer:text,items:[Item])
+
+start
+ orders:[Order]?=json.read(read_file("orders.json")??"")
+ sums:{text:num}={}
+ each o in orders??[]
+  each i in o.items:sums[o.customer]=(sums.get(o.customer)??0.0)+i.price*num(i.count)
+ names=sums.keys
+ names.sort()
+ each n in names:say "{n}: {sums[n]:.2}"
+
+=== json_write
+--- task
+Read people.csv (first line: name,age) and write people.json: a list of objects with "name" (text) and "age" (whole number), only for people who are at least 18. Then print how many there are.
+--- file people.csv
+name,age
+Ann,30
+Bo,12
+Cy,18
+--- out
+2
+[{"name":"Ann","age":30},{"name":"Cy","age":18}]
+--- show people.json
+--- answer
+thing Person(name:text,age:int)
+
+start
+ people:[Person]=[]
+ each l in (read_file("people.csv")??"").lines[1..]
+  parts=l.split(",")
+  if parts.len==2
+   age=parse_int(parts[1].trim)??0
+   if age>=18:people.push(Person(name:parts[0],age:age))
+ write_file("people.json",json.write(people))
+ say people.len
+
+=== shapes
+--- task
+Make a type for a shape that is a circle (radius), a rectangle (width, height) or a triangle (base, height). Print the area with one decimal of a circle 1.0, a rectangle 2.0 by 3.0 and a triangle 4.0 by 5.0, in three lines that begin with `circle`, `rectangle` and `triangle`, like `circle 3.1`.
+--- out
+circle 3.1
+rectangle 6.0
+triangle 10.0
+--- answer
+kind Shape(Circle(r:num),Box(w:num,h:num),Triangle(b:num,h:num))
+
+to area(s:Shape)->text
+ match s
+  Circle(r):give "circle {3.14159265*r*r:.1}"
+  Box(w,h):give "rectangle {w*h:.1}"
+  Triangle(b,h):give "triangle {b*h/2.0:.1}"
+
+start:each s in [Circle(r:1.0),Box(w:2.0,h:3.0),Triangle(b:4.0,h:5.0)]:say area(s)
+
+=== calculator
+--- task
+The first argument is an expression with whole numbers, + - * / and round brackets, without spaces. Print its value as a whole number (/ rounds toward zero). Mind the order: * and / before + and -.
+--- args
+2+3*(4-1)-8/3
+--- out
+9
+--- answer
+thing P(s:[text],at:int)
+
+to here(p:P)->text:give p.at<p.s.len?p.s[p.at]:""
+
+to atom(mut p:P)->int
+ if here(p)=="("
+  p.at+=1
+  v=sums(mut p)
+  p.at+=1
+  give v
+ n=0
+ while here(p).is_digits
+  n=n*10+(parse_int(here(p))??0)
+  p.at+=1
+ give n
+
+to products(mut p:P)->int
+ v=atom(mut p)
+ while here(p) is "*" or "/"
+  op=here(p)
+  p.at+=1
+  w=atom(mut p)
+  if op=="*":v*=w
+  else:v/=w
+ give v
+
+to sums(mut p:P)->int
+ v=products(mut p)
+ while here(p) is "+" or "-"
+  op=here(p)
+  p.at+=1
+  w=products(mut p)
+  if op=="+":v+=w
+  else:v-=w
+ give v
+
+start
+ p=P(s:args()[0].chars,at:0)
+ say sums(mut p)
+
+=== grid
+--- task
+map.txt is a maze: # is a wall, S the start, E the end, a dot is free. Moves go up, down, left and right. Print the length of the shortest way from S to E, or `no way`.
+--- file map.txt
+S.#.....
+..#.###.
+#...#...
+#.###.#.
+#.....#E
+--- out
+15
+--- answer
+start
+ rows=(read_file("map.txt")??"").lines.filter(it!="").map(it.chars)
+ queue:[(int,int,int)]=[]
+ seen:{(int,int)}={}
+ each y in 0..rows.len
+  each x in 0..rows[y].len:if rows[y][x]=="S":queue.push((y,x,0))
+ at=0
+ while at<queue.len
+  y,x,d=queue[at]
+  at+=1
+  if y<0 or x<0 or y>=rows.len or x>=rows[y].len or rows[y][x]=="#" or seen.contains((y,x)):continue
+  seen.add((y,x))
+  if rows[y][x]=="E"
+   say d
+   exit(0)
+  each a,b in [(0,1),(1,0),(0,-1),(-1,0)]:queue.push((y+a,x+b,d+1))
+ say "no way"
+
+=== database
+--- task
+Open the SQLite database shop.db (make it when it is not there) with a table goods (name text, price real). Empty the table, put in tea 2.5, milk 1.2, coffee 8.9 and O'Neill bun 1.1, then print the names with a price below 3, cheapest first.
+--- out
+O'Neill bun
+milk
+tea
+--- answer
+start
+ d=db.open("shop.db")??-1
+ db.run(d,"create table if not exists goods (name text, price real); delete from goods",[])
+ each n,p in {"tea":"2.5","milk":"1.2","coffee":"8.9","O'Neill bun":"1.1"}:db.run(d,"insert into goods values (?, ?)",[n,p])
+ each r in db.rows(d,"select name from goods where price < 3 order by price",[])??[]:say r[0]
+ db.close(d)
+
+=== website
+--- task
+Make a website on port 8093 from ready parts, without HTML: the title `Guests`, a field `Name` and a button `Sign`. A click adds the name to a list that all visitors see below, one name in each line of text, and empties the field. An empty name is not added.
+--- env
+KIN_WEB=/ ; input Name=Ann ; click Sign ; click Sign ; input Name=Bo ; click Sign
+--- has
+Guests
+Ann
+Bo
+--- answer
+to visit()
+ name=""
+ while web.show()
+  web.title("Guests")
+  name=web.input("Name",name)
+  if web.button("Sign") and name!=""
+   shared.push("guests",name)
+   name=""
+  each g in shared.list("guests"):web.text(g)
+
+start:if not web.run(8093,visit):say "busy"
+
+=== window
+--- task
+Make an app in a window, 400 by 300, with the title `Counter`, a text that shows the count, and a button `More` that adds one. Pressing the key `m` also adds one. When the window is closed, print the count.
+--- env
+KIN_WINDOW=400x300 wait3 m wait2 m wait2 m wait2 close
+--- out
+3
+--- answer
+start
+ n=0
+ kui.window("Counter",400,300)
+ while kui.show()
+  kui.title("Counter")
+  kui.text("{n}")
+  if kui.button("More") or kui.key("m"):n+=1
+ say n
+
+=== parallel
+--- task
+Count the prime numbers below 200000 on all cores of the processor: split the numbers into parts, count each part at the same time, print the sum.
+--- out
+17984
+--- answer
+to primes(part:int)->int
+ n=0
+ each x in max(2,part*10000)..(part+1)*10000
+  ok=true
+  d=2
+  while d*d<=x
+   if x%d==0
+    ok=false
+    break
+   d+=1
+  if ok:n+=1
+ give n
+
+start
+ parts:[int]=[]
+ each i in 0..20:parts.push(i)
+ say parallel(primes,parts).sum
+
+=== background
+--- task
+Write slow(n), which waits 300 ms and gives n * n. Start slow(1), slow(2), slow(3) and slow(4) at the same time, print the sum of the results, then `fast` if all of it took less than 900 ms, else `slow`.
+--- out
+30
+fast
+--- answer
+to slow(n:int)->int
+ sleep(300)
+ give n*n
+
+start
+ t=clock()
+ jobs=[bg slow(1),bg slow(2),bg slow(3),bg slow(4)]
+ sum=0
+ each j in jobs:sum+=j.wait
+ say sum
+ say clock()-t<900.0?"fast":"slow"
+
+=== errors
+--- task
+Write a function that reads a settings file with one `name = value` in each line and gives the value of a name as a whole number, or an error with a reason. Print the results for `width`, `height` and `depth` from settings.txt: the number, or `error: ` and the reason, which is `no height` when the name is missing and `depth is not a number` when the value is not a whole number.
+--- file settings.txt
+width = 40
+depth = big
+--- out
+40
+error: no height
+error: depth is not a number
+--- answer
+to setting(name:text)->int?
+ each l in (read_file("settings.txt")??"").lines
+  p=l.split("=")
+  if p.len==2 and p[0].trim==name:give parse_int(p[1].trim)??error("{name} is not a number")
+ give error("no {name}")
+
+start
+ each n in ["width","height","depth"]
+  if let v=setting(n):say v
+  else:say "error: {error()}"
+
+=== dates
+--- task
+The arguments are two dates like 2026-03-01. Print the number of days from the first to the second, then the weekday of the second as a number, where Monday is 1.
+--- args
+2024-02-27 2024-03-01
+--- out
+3
+5
+--- answer
+start
+ a=time.read(args()[0],"YYYY-MM-DD")??0
+ b=time.read(args()[1],"YYYY-MM-DD")??0
+ say (b-a+43200)/86400
+ say time.part(b,"weekday")
+
+=== pattern
+--- task
+Read log.txt and print each e-mail address that is in it once, in lower case, sorted.
+--- file log.txt
+from Ann@Shop.com to bo@mail.org; copy ann@shop.com
+nothing here @ all
+cy.d@a-b.net!
+--- out
+ann@shop.com
+bo@mail.org
+cy.d@a-b.net
+--- answer
+start
+ found:{text}={}
+ each c in (read_file("log.txt")??"").lower.replace("\n"," ").replace(";"," ").replace("!"," ").split(" ")
+  at=c.find("@")??0
+  if at>0 and c[at..].contains("."):found.add(c)
+ names=found.list
+ names.sort()
+ each n in names:say n
+
+=== folders
+--- task
+Print the names of all files in the folder data and the folders inside it that end with .txt, with their size in bytes, like `notes.txt 12`, sorted by name. After them print `total ` and the sum.
+--- file data/notes.txt
+hello
+--- file data/deep/more.txt
+abc
+--- file data/skip.md
+xx
+--- out
+more.txt 3
+notes.txt 5
+total 8
+--- answer
+to name_of(x:(text,int))->text
+ n,s=x
+ give n
+
+to walk(folder:text,mut out:[(text,int)])
+ each n in list_dir(folder)??[]
+  if n.is_dir:walk(join_path(folder,n.name),mut out)
+  else if n.name.ends_with(".txt"):out.push((n.name,n.size))
+
+start
+ out:[(text,int)]=[]
+ walk("data",mut out)
+ out.sort(to(x) name_of(x))
+ sum=0
+ each n,s in out
+  say n,s
+  sum+=s
+ say "total {sum}"
+
+=== process
+--- task
+Run the command `cmd /c echo hello` and print what it says in capital letters, then run `cmd /c exit 3` and print its exit code.
+--- out
+HELLO
+3
+--- answer
+start
+ say process.run("cmd /c echo hello").trim.upper
+ process.run("cmd /c exit 3")
+ say process.code()
+
+=== options
+--- task
+Make a command-line program: the option --times N (1 when it is not given) and --loud, and then a name. Print `Hello NAME` N times, in capital letters with --loud.
+--- args
+--times 2 --loud Ann
+--- out
+HELLO ANN
+HELLO ANN
+--- answer
+start
+ times=1
+ loud=false
+ name=""
+ a=args()
+ i=0
+ while i<a.len
+  if a[i]=="--times"
+   times=parse_int(a[i+1])??1
+   i+=1
+  else if a[i]=="--loud":loud=true
+  else:name=a[i]
+  i+=1
+ repeat times:say loud?"Hello {name}".upper:"Hello {name}"
+
+=== sorting
+--- task
+Make a type Player with name, points and level. Put in Ann 50 3, Bo 70 2, Cy 50 5 and Di 70 2. Print the names in one line with a space between: most points first, then the higher level, then by name.
+--- out
+Bo Di Cy Ann
+--- answer
+thing Player(name:text,points:int,level:int)
+
+start
+ ps=[Player(name:"Ann",points:50,level:3),Player(name:"Bo",points:70,level:2),Player(name:"Cy",points:50,level:5),Player(name:"Di",points:70,level:2)]
+ ps.sort(it.name)
+ ps.sort(-it.level)
+ ps.sort(-it.points)
+ say ps.map(it.name).join(" ")
+
+=== stack
+--- task
+Write a stack for values of any type with push, pop (nothing when it is empty) and size. Use it for whole numbers: push 1, 2, 3, pop twice and print the two values in one line with a space between; and for texts: push "a", print the size, pop twice and print `empty` when the second pop has nothing.
+--- out
+3 2
+1
+empty
+--- answer
+thing Stack(items:[T])
+
+to push(mut s:Stack(T),x:T):s.items.push(x)
+
+to pop(mut s:Stack(T))->T?:give s.items.pop()
+
+to size(s:Stack(T))->int:give s.items.len
+
+start
+ a:Stack(int)=Stack(items:[])
+ each i in 1..=3:a.push(i)
+ say a.pop()??0,a.pop()??0
+ b:Stack(text)=Stack(items:[])
+ b.push("a")
+ say b.size
+ b.pop()
+ if b.pop()==none:say "empty"
+
+=== matrix
+--- task
+Multiply the matrices [[1,2],[3,4],[5,6]] and [[1,0,2],[0,1,3]] with your own function for any sizes and print the result: one row in a line, numbers with a space between.
+--- out
+1 2 8
+3 4 18
+5 6 28
+--- answer
+to times(a:[[int]],b:[[int]])->[[int]]
+ out:[[int]]=[]
+ each row in a
+  r:[int]=[]
+  each c in 0..b[0].len
+   s=0
+   each k in 0..b.len:s+=row[k]*b[k][c]
+   r.push(s)
+  out.push(r)
+ give out
+
+start:each r in times([[1,2],[3,4],[5,6]],[[1,0,2],[0,1,3]]):say r.map(text(it)).join(" ")
+
+=== tree
+--- task
+Make a binary search tree with your own type. Insert 5, 3, 8, 1, 4, 9 and 3 again (a value that is there is not added). Print the values from the smallest in one line with a space between, then the height of the tree (a single node has the height 1).
+--- out
+1 3 4 5 8 9
+3
+--- answer
+thing Node(v:int,left:int=-1,right:int=-1)
+
+to insert(mut t:[Node],v:int)
+ if t.empty
+  t.push(Node(v))
+  give
+ i=0
+ while t[i].v!=v
+  next=v<t[i].v?t[i].left:t[i].right
+  if next<0
+   if v<t[i].v:t[i].left=t.len
+   else:t[i].right=t.len
+   t.push(Node(v))
+   give
+  i=next
+
+to values(t:[Node],i:int)->[int]:give i<0?[]:values(t,t[i].left)+[t[i].v]+values(t,t[i].right)
+
+to height(t:[Node],i:int)->int:give i<0?0:1+max(height(t,t[i].left),height(t,t[i].right))
+
+start
+ t:[Node]=[]
+ each v in [5,3,8,1,4,9,3]:insert(mut t,v)
+ say values(t,0).map(text(it)).join(" ")
+ say height(t,0)
+
+=== bits
+--- task
+The argument is a whole number. Print it in binary, then in hexadecimal with small letters, both without a prefix, then the number of ones in its binary form.
+--- args
+2748
+--- out
+101010111100
+abc
+7
+--- answer
+to digits(value:int,base:int)->text
+ n=value
+ s=""
+ while n>0
+  k=n%base
+  s="0123456789abcdef"[k..k+1]+s
+  n/=base
+ give s==""?"0":s
+
+start
+ n=parse_int(args()[0])??0
+ b=digits(n,2)
+ say b
+ say digits(n,16)
+ say b.chars.count(it=="1")
+
+=== wrap
+--- task
+Read text.txt and print it with lines of at most 20 letters, broken only between words. All white space counts as one space.
+--- file text.txt
+The quick brown fox
+jumps   over the lazy dog and runs away.
+--- out
+The quick brown fox
+jumps over the lazy
+dog and runs away.
+--- answer
+start
+ line=""
+ each w in (read_file("text.txt")??"").replace("\r"," ").replace("\n"," ").split(" ")
+  if w=="":continue
+  if line!="" and line.len+1+w.len>20
+   say line
+   line=""
+  line+=line==""?w:" "+w
+ if line!="":say line
+
+=== roman
+--- task
+Print every argument as a Roman numeral, one in a line.
+--- args
+4 1994 3999
+--- out
+IV
+MCMXCIV
+MMMCMXCIX
+--- answer
+start
+ each a in args()
+  n=parse_int(a)??0
+  s=""
+  each v,r in {1000:"M",900:"CM",500:"D",400:"CD",100:"C",90:"XC",50:"L",40:"XL",10:"X",9:"IX",5:"V",4:"IV",1:"I"}
+   while n>=v
+    s+=r
+    n-=v
+  say s
+
+=== bank
+--- task
+Make a type Account with an owner and a balance in whole cents, and functions to put money in and to take it out; taking out more than there is changes nothing and gives false. Start with Ann and 1000 cents: put in 250, try to take 2000, take 300. Print `ok` or `refused` for each of the two tries to take money, then the balance like `9.50`.
+--- out
+refused
+ok
+9.50
+--- answer
+thing Account(owner:text,cents:int)
+
+to put(mut a:Account,n:int):a.cents+=n
+
+to take(mut a:Account,n:int)->flag
+ if n>a.cents:give false
+ a.cents-=n
+ give true
+
+start
+ a=Account(owner:"Ann",cents:1000)
+ a.put(250)
+ each n in [2000,300]:say a.take(n)?"ok":"refused"
+ say "{num(a.cents)/100.0:.2}"
+
+=== life
+--- task
+Conway's game of life on a field of 5 by 5 without wrapping around the edges. Start with a blinker: the cells (row 2, columns 1, 2, 3), counted from 0, are alive. Print the field after one step: # for alive, a dot for dead.
+--- out
+.....
+..#..
+..#..
+..#..
+.....
+--- answer
+start
+ alive={(2,1),(2,2),(2,3)}
+ each y in 0..5
+  line=""
+  each x in 0..5
+   n=0
+   each a in -1..=1
+    each b in -1..=1:if (a!=0 or b!=0) and alive.contains((y+a,x+b)):n+=1
+   line+=n==3 or n==2 and alive.contains((y,x))?"#":"."
+  say line
+
+=== modules
+--- task
+Make two files: shapes.kin with a function that gives the area of a rectangle, and main.kin that uses it to print the area of 6 by 7. In shapes.kin also write a test of the function that passes.
+--- out
+42
+--- answer
+# The answer is one file here; the exam checks only what main.kin prints.
+to area(w:int,h:int)->int:give w*h
+
+test "area":expect area(2,3)==6
+
+start:say area(6,7)
+
+=== picture
+--- task
+Draw a picture of 200 by 100 with a white background, a red circle in the middle with the radius 30 and the text `Stop` below it. Save it as stop.png and stop.svg, then print `saved` if both files are there.
+--- out
+saved
+--- answer
+start
+ draw.canvas(200,100,1)
+ draw.clear("white")
+ draw.circle(100,45,30,"red")
+ draw.text(84,80,"Stop",14,"black")
+ draw.save("stop.png")
+ draw.save("stop.svg")
+ say file_exists("stop.png") and file_exists("stop.svg")?"saved":"missing"

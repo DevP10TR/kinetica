@@ -160,3 +160,65 @@ to learn_text(g:Guide,asked:text)->text
   s+="\nMaybe also, with kin learn TOPIC:\n"
   each h in hits[full..full+3]:s+="  {topic_title(h.topic)}\n"
  give s
+
+# The chapters of the documentation: the lessons, then the short topics of `kin learn` as `ref/NAME`.
+to doc_chapters(book:text)->[Topic]
+ out:[Topic]=[]
+ each part in ("\n"+book.replace("\r","")).split("\n=== /")
+  end=part.find("\n")??0
+  if end>0:out.push(Topic(name:part[..end],body:part[end+1..].trim+"\n"))
+ give out
+
+# The parts of a chapter: what stands before the first `## `, then one for each. Lines of code do not count.
+to doc_parts(body:text)->[text]
+ out=[""]
+ code=false
+ each l in body.lines
+  if l.starts_with("```"):code=not code
+  if not code and l.starts_with("## "):out.push("")
+  out[out.len-1]+=l+"\n"
+ give out
+
+to doc_contents(chapters:[Topic])->text
+ s="All of a chapter: kin doc maps      One part of it: kin doc maps sets\nWhere a word stands: kin doc find WORD      Short: kin learn TOPIC\n"
+ each c in chapters
+  if c.name.starts_with("ref/"):continue
+  s+="\n{c.name}: {topic_title(c)}\n"
+  names=doc_parts(c.body)[1..].map(it.lines[0][3..])
+  if not names.empty:s+="  "+names.join(" | ")+"\n"
+ give s
+
+to doc_find(chapters:[Topic],word:text)->text
+ w=word.lower
+ s=""
+ n=0
+ each c in chapters
+  if c.name.starts_with("ref/"):continue
+  each part in doc_parts(c.body)
+   if not part.lower.contains(w):continue
+   head=part.lines[0]
+   while head.starts_with("#") or head.starts_with(" "):head=head[1..]
+   s+="{c.name}: {head}\n"
+   each l in part.lines:if n<40 and l.lower.contains(w)
+    s+="  {l.trim}\n"
+    n+=1
+ give s
+
+to doc_text(book:text,asked:[text])->text
+ all=doc_chapters(book)
+ if asked.empty:give doc_contents(all)
+ topic=asked[0].lower
+ more=asked[1..].join(" ").lower
+ if topic=="find"
+  if more=="":give "which word? for example: kin doc find sort\n"
+  found=doc_find(all,more)
+  give found==""?"`{more}` stands nowhere\n":found
+ s=""
+ each c in all:if c.name==topic or c.name==topic+"s"
+  if more=="":s+=c.body
+  else:each part in doc_parts(c.body)[1..]:if part.lines[0].lower.contains(more):s+=part
+ if s=="" and more==""
+  each c in all:if c.name=="ref/"+topic or c.name=="ref/"+topic.replace(".","_"):s+=c.body
+ if s!="":give s
+ found=doc_find(all,asked.join(" "))
+ give found==""?"no chapter is called `{asked.join(" ")}`\n"+doc_contents(all):"no chapter is called `{asked.join(" ")}`; it stands here:\n"+found
