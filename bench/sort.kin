@@ -1,0 +1,14 @@
+start
+    n = 2000000
+    xs: [int] = []
+    x = 1
+    each i in 0..n
+        x = x * 48271 % 2147483647
+        xs.push(x)
+    t = clock()
+    xs.sort()
+    ms = clock() - t
+    s = 0
+    each i in 0..n
+        s = (s * 31 + xs[i]) % 1000000007
+    say s, "{ms:.1}"

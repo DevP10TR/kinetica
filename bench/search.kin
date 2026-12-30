@@ -1,0 +1,9 @@
+start
+    parts: [text] = []
+    each i in 0..1000000
+        parts.push("12:00:{i % 60} INFO request {i} connection {i % 1000 == 7 ? "refused" : "accepted"}\n")
+    log = parts.join("")
+    t = clock()
+    n = log.count("refused")
+    ms = clock() - t
+    say n, "{ms:.2}"
