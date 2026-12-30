@@ -10,6 +10,7 @@ use names
 use code
 use uses
 use last
+use flat
 
 # Where a variable lives. A `mut` parameter has the address in a register.
 kind Loc(InReg(r:int),InSlot(i:int),AtReg(r:int))
@@ -52,6 +53,8 @@ thing Whole_
  bare:flag=false
  # The parameters that functions take over from their callers, as sets of their numbers.
  takes:{text:int}={}
+ # Things that lie side by side in lists, with their number of fields.
+ flat:{text:int}={}
 
 thing Low
  p:Whole_
@@ -89,6 +92,65 @@ to boxed(t:Ty)->flag
  match t
   Text,List,Thing,Kind,Map,Fn,Task:give false
   else:give true
+
+# The fields of a thing that has no object of its own in a list, or 0.
+to flat_in(l:Low,t:Ty)->int
+ match t
+  Thing(n):give l.p.flat.get(n)??0
+  else:give 0
+
+# The bytes of one element of a list.
+to stride(l:Low,t:Ty)->int
+ n=l.flat_in(t)
+ give n>0?8*n:size_of(t)
+
+# The address of an element. That of a flat one is where its object would begin, so that its fields
+# are found as in every thing.
+to spot_at(mut l:Low,data:int,i:int,ty:Ty)->int
+ a=l.elem_at(data,i,l.stride(ty))
+ if l.flat_in(ty)==0:give a
+ give l.bin("Sub",a,l.whole(8))
+
+to is_flat(l:Low,e:TE)->flag
+ match e.k
+  Index(b,i,id):give b.ty.is_list and l.flat_in(e.ty)>0
+  else:give false
+
+to copy_fields(mut l:Low,to_:int,from_:int,n:int)
+ v:[int]=[]
+ each i in 0..n:v.push(l.fetch_from("Field","i",from_,8+8*i))
+ each i in 0..n:l.emit(IStore("Field",to_,8+8*i,v[i]))
+
+# An object with what lies at this place in a list.
+to object_from(mut l:Low,a:int,n:int)->int
+ s=l.rt("new_struct",[l.whole(n)])
+ l.copy_fields(s,a,n)
+ give s
+
+# Puts the value of `e` into a list at address `a`, which `f` gives when the value is known.
+thing Laid(fields:[int],object:int)
+
+to row_value(mut l:Low,e:TE)->Laid
+ match e.k
+  KThing(v):give Laid(fields:l.own_all(v),object:-1)
+  else:give Laid(fields:[],object:l.own(e))
+
+to put_row(mut l:Low,a:int,r:Laid,ty:Ty)
+ if r.object<0
+  each i in 0..r.fields.len:l.emit(IStore("Field",a,8+8*i,r.fields[i]))
+  give
+ l.copy_fields(a,r.object,l.flat_in(ty))
+ l.release(r.object,ty)
+
+# The address of `xs[i]` in a flat list that may be changed.
+to row_place(mut l:Low,e:TE)->int
+ match e.k
+  Index(b,i,id)
+   if let p=l.pin_of(b):if p.only:give l.pinned_elem(p,e,i,id)
+   x=l.compute(i)
+   list=l.alone(l.place_of(b),b.ty)
+   give l.checked_elem(list,x.r,e.at,e.ty)
+  else:give 0
 
 to lower_all(mut p:Whole_,funs:[TFunc])
  marked=funs
@@ -414,6 +476,7 @@ to place_of(mut l:Low,e:TE)->Place
     q=l.kept_field(r,i)
     if q>=0:give PReg(q)
     give PMem("Field",r,8+8*i)
+   if l.is_flat(b):give PMem("Field",l.row_place(b),8+8*i)
    p=l.place_of(b)
    give PMem("Field",l.alone(p,b.ty),8+8*i)
   Index(b,i,id)
@@ -464,14 +527,12 @@ to pin_of(l:Low,b:TE)->Pin?
  give none
 
 to pinned_elem(mut l:Low,p:Pin,e:TE,i:TE,id:int)->int
- r=l.new_reg("i")
  x=0
  if l.safe.contains(id):x=l.unchecked(i)
  else
   x=l.compute(i).r
   l.bounds(x,p.len,e.at)
- l.emit(IElem(r,p.data,x,size_of(e.ty)))
- give r
+ give l.spot_at(p.data,x,e.ty)
 
 to plain_op(op:text)->text:give op=="+"?"Add":(op=="-"?"Sub":"Mul")
 
@@ -516,7 +577,7 @@ to bounds(mut l:Low,i:int,len:int,at:int)
 to checked_elem(mut l:Low,list:int,i:int,at:int,ty:Ty)->int
  n=l.head_of(list,8)
  l.bounds(i,n,at)
- give l.elem_at(l.head_of(list,24),i,size_of(ty))
+ give l.spot_at(l.head_of(list,24),i,ty)
 
 # Prepares the lists a loop uses but never resizes, replaces or shares: their length and
 # data address are read once, before the loop. Gives how many there were before.
@@ -775,6 +836,10 @@ to loop_lines(mut l:Low,b:[TS],out:int,next:int)
  l.loops.pop()
 
 to lower_set(mut l:Low,t:TE,op:text,e:TE)
+ if l.is_flat(t)
+  v=l.row_value(e)
+  l.put_row(l.row_place(t),v,t.ty)
+  give
  if op==""
   r=l.own(e)
   p=PReg(0)
@@ -805,7 +870,7 @@ to lower_set(mut l:Low,t:TE,op:text,e:TE)
   l.let_go(v,Text)
  else if t.ty.is_list
   list=l.alone(p,t.ty)
-  id=l.type_id(t.ty.inside)
+  id=l.type_id(l.flat_in(t.ty.inside)>0?Int:t.ty.inside)
   l.rt_do("list_extend",[list,v.r,id])
   l.let_go(v,t.ty)
  else
@@ -920,8 +985,9 @@ to objects(mut l:Low,v:[Cand])
   each h in have:if r<0 and h.list==c.list and h.shape==key:r=h.r
   if r<0
    i=l.unchecked(c.i)
-   a=l.elem_at(c.pin.data,i,8)
-   if c.pin.only:r=l.alone(PMem("Elem",a,0),c.e.ty)
+   a=l.spot_at(c.pin.data,i,c.e.ty)
+   if l.flat_in(c.e.ty)>0:r=a
+   else if c.pin.only:r=l.alone(PMem("Elem",a,0),c.e.ty)
    else:r=l.fetch_from("Elem","i",a,0)
    have.push(Found(list:c.list,shape:key,r:r))
   l.safe[c.id]=r
@@ -1116,9 +1182,21 @@ to lower_list(mut l:Low,id:int,e:TE,b:[TS])
  c=l.bin("SLt",i,n)
  l.branch(c,body,end)
  l.cur=body
- a=l.elem_at(l.head_of(list,24),i,size_of(ty))
- l.next_value(l.fetch_from(mem_of(ty),sort_of(ty),a,0),id,ty)
+ a=l.spot_at(l.head_of(list,24),i,ty)
+ rows=l.flat_in(ty)
+ usual=l.vars[id]
+ if rows==0:l.next_value(l.fetch_from(mem_of(ty),sort_of(ty),a,0),id,ty)
+ else if only_fields(id,b)
+  # The loop holds the list, so the element stays where it is and needs no object.
+  r=l.new_reg("i")
+  l.emit(IMov(r,a))
+  l.vars[id]=Spot(loc:InReg(r),ty:Int)
+ else
+  p=l.var_place(id)
+  l.release(l.fetch(p,ty),ty)
+  l.save_to(p,l.object_from(a,rows))
  l.loop_lines(b,end,next)
+ l.vars[id]=usual
  l.done(next)
  l.one_more(i)
  l.jump(head)

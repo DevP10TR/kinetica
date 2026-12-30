@@ -4,7 +4,8 @@
 # never freed. No value can hold itself, for assigning copies, so counting frees everything.
 #
 # text  count, length, bytes
-# list  count, length, room, address of its elements, bytes of one: 8, or 1 for flags
+# list  count, length, room, address of its elements, bytes of one: 8, 1 for flags, more for a thing that
+#       lies in the list itself, see compiler/flat.kin
 # thing count, fields       kind  count, number of the case, fields
 # T?    0, or the object itself, or a box: count, value
 # to    count, address of the code, type of what it has with it, then those values
@@ -214,7 +215,7 @@ to end_object(p_:uint,t_:int)
    4:free_object(p,words_of_text(mem.get(p,8)))
    5
     v=uint(mem.get(p,24))
-    if mem.get1(k,K_INSIDE)!=0
+    if mem.get1(k,K_INSIDE)!=0 and mem.get(p,32)==8
      z=v+uint(mem.get(p,8)*8)
      inside=mem.get(k,K_A)
      while v<z
@@ -295,7 +296,7 @@ to shallow_copy(p:uint,t_:int)->uint
     give copy_words(p,words_of_text(mem.get(p,8)))
    5
     n=mem.get(p,8)
-    if mem.get1(k,K_INSIDE)!=0
+    if mem.get1(k,K_INSIDE)!=0 and mem.get(p,32)==8
      v=uint(mem.get(p,24))
      z=v+uint(n*8)
      while v<z

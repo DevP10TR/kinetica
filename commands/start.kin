@@ -92,6 +92,7 @@ thing Ready
 
 to translate(p:Program,s:Sources,funs:[TFunc],debug:flag)->Ready
  w=Whole_(debug:debug)
+ if not debug:w.flat=flat_things(p.env.things,p.env.kinds,funs)
  lower_all(mut w,funs)
  lines_=type_lines(mut w.types,p.env.things,p.env.kinds).join("\n")
  give Ready(code:code_text(w),types:lines_,sources:s,tests:p.funs.filter(it.name.starts_with("test ")).map(it.name[5..]))

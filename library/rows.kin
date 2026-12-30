@@ -11,7 +11,7 @@ to set_element(p:uint,i:int,v:int)
  if mem.get(p,32)==1:mem.put1(uint(mem.get(p,24)+i),0,v)
  else:mem.put(uint(mem.get(p,24)+i*8),0,v)
 
-to words_for(n:int,size:int)->int:give size==1?(n+7)/8:n
+to words_for(n:int,size:int)->int:give size==8?n:(n*size+7)/8
 
 to free_elements(p:uint)
  n=mem.get(p,16)

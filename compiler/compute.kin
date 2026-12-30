@@ -275,14 +275,23 @@ to fn_value(mut l:Low,n:text,ty:Ty)->int
 
 # ---- lists ----
 
-# Adds a value that is owned to a list that nobody shares.
-to push_to(mut l:Low,list:int,v:int,elem:Ty)
+to room_for_one(mut l:Low,list:int)->int
  n=l.head_of(list,8)
  room=l.head_of(list,16)
  c=l.bin("Eq",n,room)
  z=l.when(c,true)
  l.rt_do("list_grow",[list])
  l.done(z)
+ give n
+
+to push_row(mut l:Low,list:int,v:Laid,elem:Ty)
+ n=l.room_for_one(list)
+ l.put_row(l.spot_at(l.head_of(list,24),n,elem),v,elem)
+ l.emit(IStore("Head",list,8,l.bin("Add",n,l.whole(1))))
+
+# Adds a value that is owned to a list that nobody shares.
+to push_to(mut l:Low,list:int,v:int,elem:Ty)
+ n=l.room_for_one(list)
  a=l.elem_at(l.head_of(list,24),n,size_of(elem))
  l.emit(IStore(mem_of(elem),a,0,v))
  one=l.whole(1)
@@ -357,6 +366,11 @@ to list_op(mut l:Low,n:text,v:[TE],e:TE)->int
   l.let_go(key,v[1].ty)
   give r
  elem=lt.inside
+ if n=="push" and l.flat_in(elem)>0
+  y=l.row_value(v[1])
+  list=l.alone(l.place_of(v[0]),lt)
+  l.push_row(list,y,elem)
+  give 0
  x=l.own_all(v[1..])
  list=l.alone(l.place_of(v[0]),lt)
  match n
@@ -380,7 +394,7 @@ to list_op(mut l:Low,n:text,v:[TE],e:TE)->int
    give e.ty==Num?l.un("BitsF",r):r
   "insert":l.rt_do("list_insert",[list,x[0],l.as_bits(x[1]),x[2]])
   "reverse":l.rt_do("list_reverse",[list])
-  else:l.rt_do(n=="sort"?"list_sort":"list_clear",[list,l.type_id(elem)])
+  else:l.rt_do(n=="sort"?"list_sort":"list_clear",[list,l.type_id(l.flat_in(elem)>0?Int:elem)])
  give 0
 
 # ---- values ----
@@ -391,6 +405,17 @@ to out_of(mut l:Low,r:int,base:Val,bt:Ty,ty:Ty)->Val
  l.retain(r,ty)
  l.release(base.r,bt)
  give val(r,ty.is_heap)
+
+# A field of `xs[n]` where the element has no object.
+to field_of_row(mut l:Low,e:TE,k:text,i:int)->int
+ match e.k
+  Index(b,n,id)
+   if let p=l.pin_of(b):give l.fetch_from("Field",k,l.pinned_elem(p,e,n,id),8+8*i)
+   v=l.compute_all([b,n])
+   r=l.fetch_from("Field",k,l.checked_elem(v[0].r,v[1].r,e.at,e.ty),8+8*i)
+   l.let_go(v[0],b.ty)
+   give r
+  else:give 0
 
 to compute(mut l:Low,e:TE)->Val
  heap=e.ty.is_heap
@@ -414,6 +439,12 @@ to compute(mut l:Low,e:TE)->Val
    v=l.own(x)
    give val(x.ty.boxed?l.box_it(v):v,true)
   KList(v)
+   if l.flat_in(e.ty.inside)>0
+    rows=l.rt("new_list",[l.whole(v.len),l.whole(l.stride(e.ty.inside))])
+    each x in v
+     y=l.row_value(x)
+     l.push_row(rows,y,e.ty.inside)
+    give val(rows,true)
    regs=l.own_all(v)
    n=l.whole(v.len)
    list=l.rt("new_list",[n,l.whole(size_of(e.ty.inside))])
@@ -534,9 +565,17 @@ to compute(mut l:Low,e:TE)->Val
     l.let_go(v[1],i.ty)
     give out
    m=mem_of(e.ty)
-   if let p=l.pin_of(b):give borrowed(l.fetch_from(m,k,l.pinned_elem(p,e,i,id),0))
+   rows=l.flat_in(e.ty)
+   if let p=l.pin_of(b)
+    a=l.pinned_elem(p,e,i,id)
+    if rows>0:give val(l.object_from(a,rows),true)
+    give borrowed(l.fetch_from(m,k,a,0))
    v=l.compute_all([b,i])
    a=l.checked_elem(v[0].r,v[1].r,e.at,e.ty)
+   if rows>0
+    o=l.object_from(a,rows)
+    l.let_go(v[0],b.ty)
+    give val(o,true)
    give l.out_of(l.fetch_from(m,k,a,0),v[0],b.ty,e.ty)
   Field(b,i)
    r=l.safe_address(b)
@@ -544,6 +583,7 @@ to compute(mut l:Low,e:TE)->Val
     q=l.kept_field(r,i)
     if q>=0:give borrowed(q)
     give borrowed(l.fetch_from("Field",k,r,8+8*i))
+   if l.is_flat(b):give borrowed(l.field_of_row(b,k,i))
    v=l.compute(b)
    give l.out_of(l.fetch_from("Field",k,v.r,8+8*i),v,b.ty,e.ty)
   ToStr(x,digits,quote)
@@ -618,7 +658,7 @@ to compute_two(mut l:Low,op:text,a:TE,b:TE,e:TE)->Val
  if e.ty==Text or e.ty.is_list
   r=0
   if e.ty==Text:r=l.rt("concat",[v[0].r,v[1].r])
-  else:r=l.rt("list_concat",[v[0].r,v[1].r,l.type_id(e.ty.inside)])
+  else:r=l.rt("list_concat",[v[0].r,v[1].r,l.type_id(l.flat_in(e.ty.inside)>0?Int:e.ty.inside)])
   l.let_all_go(v,[a,b])
   give val(r,true)
  give borrowed(l.math(op,v[0].r,v[1].r,e.ty,e.at,b))

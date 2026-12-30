@@ -1,0 +1,140 @@
+# Lists whose elements lie side by side: a thing of plain numbers and flags is no object of its own
+# there, only its fields, 8 bytes each. A type is laid out like this in the whole program or not at
+# all: one use of its lists that the code generator does not know keeps them as they were.
+use types
+use typed
+
+const MOST_FLAT=16
+
+thing Flats
+ things:{text:[Slot]}
+ kinds:{text:[Choice]}
+ # The things that may lie flat, with their number of fields.
+ fit:{text:int}={}
+ # For a type, the things that it holds lists of, however deep.
+ known:{text:[text]}={}
+
+to fits_a_word(t:Ty)->flag
+ match t
+  Int,Uint,Num,Flag:give true
+  else:give false
+
+# The thing whose lists `t` is, or "".
+to row_thing(t:Ty)->text
+ match t
+  List(of)
+   match of
+    Thing(n):give n
+    else:give ""
+  else:give ""
+
+to add_rows(d:Flats,t:Ty,mut seen:{text:flag},mut o:[text])
+ match t
+  List(of)
+   n=row_thing(t)
+   if n!="" and not o.contains(n):o.push(n)
+   add_rows(d,of,mut seen,mut o)
+  Opt(of):add_rows(d,of,mut seen,mut o)
+  Task(of):add_rows(d,of,mut seen,mut o)
+  Map(k,v):add_rows(d,v,mut seen,mut o)
+  Fn(v,g)
+   each x in v:add_rows(d,x,mut seen,mut o)
+   add_rows(d,g,mut seen,mut o)
+  Env(v):each x in v:add_rows(d,x,mut seen,mut o)
+  Thing(n)
+   if seen.contains(n):give
+   seen[n]=true
+   each s in d.things.get(n)??[]:add_rows(d,s.ty,mut seen,mut o)
+  Kind(n)
+   if seen.contains(n):give
+   seen[n]=true
+   each c in d.kinds.get(n)??[]:each s in c.slots:add_rows(d,s.ty,mut seen,mut o)
+  else:give
+
+# Something looks into values of this type, so all lists in it stay as they were.
+to keep_old(mut d:Flats,t:Ty)
+ if not t.is_heap:give
+ k=t.code_of
+ if not d.known.contains(k)
+  seen:{text:flag}={}
+  o:[text]=[]
+  add_rows(d,t,mut seen,mut o)
+  d.known[k]=o
+ each n in d.known[k]:d.fit.remove(n)
+
+to keep_all_old(mut d:Flats,e:TE)
+ d.keep_old(e.ty)
+ each x in e.parts:d.keep_old(x.ty)
+
+to look_at(mut d:Flats,e:TE)
+ match e.k
+  Rt,Parallel,Const,ToStr,Concat,Captured:d.keep_all_old(e)
+  Inline(n,v):if n!="list_len":d.keep_all_old(e)
+  Bin(op,a,b):if op!="+":d.keep_all_old(e)
+  Each(how,xs,i,x)
+   d.fit.remove(row_thing(xs.ty))
+   d.fit.remove(row_thing(e.ty))
+  KFill:d.fit.remove(row_thing(e.ty))
+  ListOp(n,v):if n!="push" and n!="clear":d.fit.remove(row_thing(v[0].ty))
+  MutArg(x)
+   # It would be the address of something that is no object.
+   match x.k
+    Index(b,i,id):d.fit.remove(row_thing(b.ty))
+    else:give
+  else:give
+
+to flat_things(things:{text:[Slot]},kinds:{text:[Choice]},funs:[TFunc])->{text:int}
+ d=Flats(things:things,kinds:kinds)
+ each n,v in things:if v.len>=2 and v.len<=MOST_FLAT and v.all(fits_a_word(it.ty)):d.fit[n]=v.len
+ each f in funs
+  if d.fit.len==0:break
+  all:[TE]=[]
+  flat_lines(f.body,mut all)
+  each e in all:d.look_at(e)
+ give d.fit
+
+# Whether a loop only reads fields of its variable `v`.
+to only_fields(v:int,b:[TS])->flag
+ all:[TE]=[]
+ flat_lines(b,mut all)
+ n=0
+ m=0
+ each e in all
+  if local_is(e,v):n+=1
+  match e.k
+   Field(x,i):if local_is(x,v):m+=1
+   else:continue
+ give n==m and not changes(v,b)
+
+to local_is(e:TE,v:int)->flag
+ match e.k
+  Local(i):give i==v
+  else:give false
+
+to starts_at(e:TE,v:int)->flag
+ match e.k
+  Local(i):give i==v
+  Field(x,i):give starts_at(x,v)
+  else:give false
+
+to changes(v:int,b:[TS])->flag
+ all:[TE]=[]
+ flat_lines(b,mut all)
+ each e in all
+  match e.k
+   MutArg(x):if starts_at(x,v):give true
+   else:continue
+ give sets(v,b)
+
+to sets(v:int,b:[TS])->flag
+ each s in b
+  match s
+   Set(t,op,e):if starts_at(t,v):give true
+   If(c,x,y):if sets(v,x) or sets(v,y):give true
+   IfLet(i,e,x,y):if sets(v,x) or sets(v,y):give true
+   While(c,x):if sets(v,x):give true
+   ForRange(i,a,z,all,x):if sets(v,x):give true
+   ForList(i,e,x):if sets(v,x):give true
+   ForMap(k,w,e,x):if sets(v,x):give true
+   else:continue
+ give false
