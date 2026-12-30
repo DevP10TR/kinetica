@@ -261,3 +261,33 @@ test "numbers that lie close together"
    each i in 1..xs.len:expect xs[i-1]<=xs[i]
    each x in xs:a-=x%1000003
    expect a==0
+
+thing ByInt(k:int,at:int)
+thing ByNum(k:num,at:int)
+thing ByUint(k:uint,at:int)
+
+test "sorting by a value keeps equal ones in their places"
+ r=7
+ each n in [2,30,699,700,3000]
+  each kind in 0..6
+   xs:[ByInt]=[]
+   ns:[ByNum]=[]
+   us:[ByUint]=[]
+   each i in 0..n
+    r=(r*48271+11)%2147483647
+    v=r
+    if kind==1:v=r%5-2
+    if kind==2:v=(r-1000000000)*4294967296+r%3
+    if kind==3:v=r%2==0?9223372036854775807-r%4:-9223372036854775807+r%4
+    if kind==4:v=(r%3)<<40|r%50
+    if kind==5:v=-i
+    xs.push(ByInt(k:v,at:i))
+    ns.push(ByNum(k:num(v)*0.01,at:i))
+    us.push(ByUint(k:uint(v&0x7fffffffffffffff)*2,at:i))
+   xs.sort(it.k)
+   ns.sort(it.k)
+   us.sort(it.k)
+   each i in 1..n
+    expect xs[i-1].k<xs[i].k or xs[i-1].k==xs[i].k and xs[i-1].at<xs[i].at
+    expect ns[i-1].k<ns[i].k or ns[i-1].k==ns[i].k and ns[i-1].at<ns[i].at
+    expect us[i-1].k<us[i].k or us[i-1].k==us[i].k and us[i-1].at<us[i].at

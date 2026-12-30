@@ -322,7 +322,7 @@ to lower_each(mut l:Low,what:text,xs:TE,id:int,x:TE)->int
  near=rows>0 and reads_fields(id,all_in(x))
  stride=l.whole(l.stride(made))
  # What `map` makes has as many elements.
- out=l.hold(l.rt("new_list",[keeps?o:l.head_of(list,8),stride]),List(made))
+ out=l.hold(l.rt(what=="filter"?"list_upto":"new_list",[what=="some"?o:l.head_of(list,8),stride]),List(made))
  i=l.new_reg("i")
  l.emit(IMov(i,o))
  head=l.open_block
@@ -374,6 +374,7 @@ to lower_each(mut l:Low,what:text,xs:TE,id:int,x:TE)->int
   l.release(out,List(made))
   l.emit(IMov(out,o))
   give 0
+ if what=="filter":l.rt_do("list_fit",[out])
  r=l.new_reg("i")
  l.emit(IMov(r,out))
  l.emit(IMov(out,o))

@@ -41,6 +41,16 @@ to rt_new_list(n:int,size:int)->uint
  if n>0:rt_list_room(p,n)
  give p
 
+# An empty list that gets at most `n` elements. Memory that is not used costs nothing when there is
+# much of it, and what is too much goes back in the end.
+const LARGE_LIST=262144
+to rt_list_upto(n:int,size:int)->uint:give rt_new_list(n<1<<40 and n*size>=LARGE_LIST?n:0,size)
+
+to rt_list_fit(p:uint)
+ n=mem.get(p,8)
+ most=mem.get(p,16)
+ if most*mem.get(p,32)>=LARGE_LIST and n<most/4*3:rt_list_room(p,max(n,1))
+
 # Makes room for `n` elements in all.
 to rt_list_room(p:uint,n:int)
  if n>1<<59:no_memory(0)

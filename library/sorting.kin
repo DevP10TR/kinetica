@@ -393,29 +393,114 @@ to rt_list_sort_by(p:uint,keys_:uint,t:int)
  n=mem.get(p,8)
  if n!=mem.get(keys_,8) or n<2:give
  k=mem.get(shape(t),0)
- flip=k==1?1<<63:0
  size=mem.get(p,32)
- a=mem.make(n*40)
+ # The numbers of the elements in their new order, in the lower half of 8 bytes each.
+ order=mem.make(n*16)
+ if k==4 or n<RADIX_FROM or not sort_marks(order,keys_,n,k):order_of_pairs(order,keys_,n,k)
+ if size>8:lay_anew(p,order,n,size)
+ else
+  old=order+uint(n*8)
+  each i in 0..n:mem.put(old+uint(i*8),0,element_value(p,i))
+  each i in 0..n:set_element(p,i,mem.get(old+uint(mem.get4(order+uint(i*8),0))*8,0))
+ mem.free(order)
+
+to order_of_pairs(order:uint,keys_:uint,n:int,k:int)
+ a=mem.make(n*32)
  q=a+uint(n*16)
- old=q+uint(n*16)
+ flip=k==1?1<<63:0
  each i in 0..n
   if k!=4:mem.put(a+uint(i*16),0,sort_key(element_value(keys_,i),k==2)^flip)
   mem.put(a+uint(i*16),8,i)
-  mem.put(old+uint(i*8),0,element_value(p,i))
  if k==4:sort_by_letters(a,q,n,uint(mem.get(keys_,24)),0)
  else:sort_pairs(a,q,n)
- if size>8:lay_anew(p,a,old,n,size)
- else:each i in 0..n:set_element(p,i,mem.get(old+uint(mem.get(a+uint(i*16),8)*8),0))
+ each i in 0..n:mem.put(order+uint(i*8),0,mem.get(a+uint(i*16),8))
  mem.free(a)
 
+# Sorts by the 32 highest bits that tell the keys apart, with the number of the element next to
+# them. Keys that have those in common come into order one by one; when too many have, it gives
+# up. `v` has room for twice as many.
+to sort_marks(v_:uint,keys_:uint,n:int,k:int)->flag
+ if n>>31!=0:give false
+ v=v_
+ q=v+uint(n*8)
+ all=mem.make(n*8)
+ flip=k==1?1<<63:0
+ low=9223372036854775807
+ high_=-9223372036854775808
+ each i in 0..n
+  x=sort_key(element_value(keys_,i),k==2)^flip
+  mem.put(all+uint(i*8),0,x)
+  low=min(low,x)
+  high_=max(high_,x)
+ far=uint(high_)-uint(low)
+ s:uint=0
+ while far>>s>>32!=0:s+=1
+ far>>=s
+ each i in 0..n:mem.put(v+uint(i*8),0,int((uint(mem.get(all+uint(i*8),0))-uint(low)>>s)<<32)|i)
+ counts=mem.make(256*8)
+ a=v
+ o=q
+ each b in 0..4
+  if far>>uint(b*8)==0:break
+  move_by_byte(a,o,n,uint(32+b*8),counts)
+  x=a
+  a=o
+  o=x
+ mem.free(counts)
+ if a!=v:copy_bytes(v,a,n*8)
+ fine=s==0 or finish_marks(v,n,all)
+ mem.free(all)
+ give fine
+
+to move_by_byte(a:uint,o:uint,n:int,s:uint,counts:uint)
+ mem.fill(counts,0,256*8)
+ z=a+uint(n*8)
+ p=a
+ while p<z
+  c=counts+(uint(mem.get(p,0))>>s&255)*8
+  mem.put(c,0,mem.get(c,0)+8)
+  p+=8
+ sum_=int(o)
+ each i in 0..256
+  k=mem.get(counts+uint(i*8),0)
+  mem.put(counts+uint(i*8),0,sum_)
+  sum_+=k
+ p=a
+ while p<z
+  x=mem.get(p,0)
+  c=counts+(uint(x)>>s&255)*8
+  to_=mem.get(c,0)
+  mem.put(uint(to_),0,x)
+  mem.put(c,0,to_+8)
+  p+=8
+
+# Puts neighbours with the same mark in the order of their whole keys.
+to finish_marks(v:uint,n:int,all:uint)->flag
+ moved=0
+ each i in 1..n
+  x=mem.get(v+uint(i*8),0)
+  if (x^mem.get(v+uint(i*8),-8))>>32!=0:continue
+  k=mem.get(all+uint(x&0xffffffff)*8,0)
+  j=i
+  while j>0
+   y=mem.get(v+uint(j*8),-8)
+   if (x^y)>>32!=0 or mem.get(all+uint(y&0xffffffff)*8,0)<=k:break
+   mem.put(v+uint(j*8),0,y)
+   j-=1
+   moved+=1
+  mem.put(v+uint(j*8),0,x)
+  if moved>4*n:give false
+ give true
+
 # Things that lie in the list itself go into new memory in their new order.
-to lay_anew(p:uint,order:uint,old:uint,n:int,size:int)
+to lay_anew(p:uint,order:uint,n:int,size:int)
  room=words_for(n,size)
  to_=take_words(room)
  z=uint(size)
  at=to_
+ all=uint(mem.get(p,24))
  each i in 0..n
-  from_=uint(mem.get(old+uint(mem.get(order+uint(i*16),8)*8),0)+8)
+  from_=all+uint(mem.get4(order+uint(i*8),0))*z
   j:uint=0
   while j<z
    mem.put(at+j,0,mem.get(from_+j,0))

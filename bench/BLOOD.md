@@ -1,21 +1,21 @@
 # Kinetica and Blood
 
-Kinetica (after 0.10.2, with the faster library) against Blood 0.0.28 for Windows (`--release`), on one core of one quiet computer, in turns, 30 December 2026. Milliseconds, best of 7; the medians were within 1 ms, except for `fib` in Blood (822). Less is better. Both check whole numbers for overflow and lists for their ends. All answers were the same.
+Kinetica (after 0.10.3, with faster loops, maps, sorting and JSON) against Blood 0.0.28 for Windows (`--release`), on one core of one computer, in turns for 50 seconds, 30 December 2026. Milliseconds, the best run of each. Less is better. Both check whole numbers for overflow and lists for their ends. All answers were the same.
 
-| task | Kinetica 0.10.2 with the new library | Blood | faster |
+| task | Kinetica after 0.10.3 | Blood | faster |
 |---|---:|---:|---|
-| fib | 278 | 813 | Kinetica 2.9x |
-| search: a word in 49 MB | 1.0 | 2.1 | Kinetica 2x |
-| text: short texts | 17 | 21.8 | Kinetica 1.3x |
-| matmul | 44 | 54.8 | Kinetica 1.2x |
-| sieve | 72 | 70.5 | same |
-| nested | 7 | 6.9 | same |
-| map: numbers | 60 | 46.6 | Blood 1.3x |
-| nbody | 188 | 125.8 | Blood 1.5x |
-| sort: 2 million numbers | 13.5 | 8.7 | Blood 1.6x |
-| json | 15 | 8.7 | Blood 1.7x |
-| particles | 29 | 13.8 | Blood 2.1x; the flat lists are not in this version |
-| words: counting in a map | 3 | 1.3 | Blood 2.3x |
+| fib | 266 | 804 | Kinetica 3x |
+| search: a word in 49 MB | 1.04 | 2.04 | Kinetica 2x |
+| text: short texts | 15.1 | 21.7 | Kinetica 1.4x |
+| sort: 2 million numbers | 7.3 | 9.2 | Kinetica 1.26x |
+| matmul | 43.1 | 54.0 | Kinetica 1.25x |
+| particles | 13.5 | 13.9 | Kinetica 1.03x |
+| map: numbers | 49.0 | 48.0 | Blood 1.02x |
+| nested | 6.9 | 6.75 | Blood 1.03x |
+| nbody | 127.7 | 124.4 | Blood 1.03x |
+| sieve | 70.6 | 68.5 | Blood 1.03x |
+| json | 9.0 | 8.6 | Blood 1.05x |
+| words: counting in a map | 1.49 | 1.31 | Blood 1.14x |
 
 `fib` wins because the compiler copies a recursive function into itself; it says little about other programs. `sort` uses `Vec.sort_u64`; the general `Vec.sort` of Blood needs about 480.
 
