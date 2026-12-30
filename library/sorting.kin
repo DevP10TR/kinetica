@@ -326,6 +326,7 @@ to rt_list_sort_by(p:uint,keys_:uint,t:int)
  if n!=mem.get(keys_,8) or n<2:give
  k=mem.get(shape(t),0)
  flip=k==1?1<<63:0
+ size=mem.get(p,32)
  a=mem.make(n*40)
  q=a+uint(n*16)
  old=q+uint(n*16)
@@ -335,5 +336,23 @@ to rt_list_sort_by(p:uint,keys_:uint,t:int)
   mem.put(old+uint(i*8),0,element_value(p,i))
  if k==4:sort_by_letters(a,q,n,uint(mem.get(keys_,24)),0)
  else:sort_pairs(a,q,n)
- each i in 0..n:set_element(p,i,mem.get(old+uint(mem.get(a+uint(i*16),8)*8),0))
+ if size>8:lay_anew(p,a,old,n,size)
+ else:each i in 0..n:set_element(p,i,mem.get(old+uint(mem.get(a+uint(i*16),8)*8),0))
  mem.free(a)
+
+# Things that lie in the list itself go into new memory in their new order.
+to lay_anew(p:uint,order:uint,old:uint,n:int,size:int)
+ room=words_for(n,size)
+ to_=take_words(room)
+ z=uint(size)
+ at=to_
+ each i in 0..n
+  from_=uint(mem.get(old+uint(mem.get(order+uint(i*16),8)*8),0)+8)
+  j:uint=0
+  while j<z
+   mem.put(at+j,0,mem.get(from_+j,0))
+   j+=8
+  at+=z
+ free_elements(p)
+ mem.put(p,16,n)
+ mem.put(p,24,int(to_))

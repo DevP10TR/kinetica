@@ -401,6 +401,7 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    r=w.fresh()
    size="i64"
    if v[4]=="1":size="i8"
+   else if v[4]!="8":size="[{v[4]} x i8]"
    w.line("{q} = inttoptr i64 {b} to ptr")
    w.line("{a} = getelementptr {size}, ptr {q}, i64 {x}")
    w.line("{r} = ptrtoint ptr {a} to i64")

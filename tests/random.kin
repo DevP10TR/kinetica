@@ -21,17 +21,25 @@ thing Gen
  free:{text:flag}={}
  gives:text=""
 
-const TYPES=["[int]","text","Box","[Box]","[[int]]","\{text:[int]\}","[int]?","[text]"]
-const SIMPLE={"[int]":"[4,2]","text":"\"e\"","Box":"Box(items:[7],name:\"n\")","[Box]":"[Box(items:[1],name:\"z\")]","[[int]]":"[[1],[2]]","\{text:[int]\}":"\{\"a\":[5]\}","[int]?":"some_([3])","[text]":"[\"q\"]"}
+const TYPES=["[int]","text","Box","[Box]","[[int]]","\{text:[int]\}","[int]?","[text]","Dot","[Dot]"]
+const SIMPLE={"[int]":"[4,2]","text":"\"e\"","Box":"Box(items:[7],name:\"n\")","[Box]":"[Box(items:[1],name:\"z\")]","[[int]]":"[[1],[2]]","\{text:[int]\}":"\{\"a\":[5]\}","[int]?":"some_([3])","[text]":"[\"q\"]","Dot":"Dot(x:1,y:2)","[Dot]":"[Dot(x:3,y:4)]"}
 
 const START=[
  "thing Box(items:[int],name:text)",
+ "# Such things lie side by side in their lists.",
+ "thing Dot(x:int,y:int)",
+ "",
+ "to moved(mut d:Dot,by:int)->int",
+ " d.x=(d.x+by)%1000",
+ " give d.x",
  "",
  "to tick()->int",
  " n=shared.add(\"tick\",1)",
  " # Some programs would never end.",
  " if n>20000:exit(77)",
  " give n",
+ "",
+ "to same_dot(d:Dot)->flag:give d==d and d.y<5",
  "",
  "to some_(x:[int])->[int]?:give x",
  "",
@@ -91,6 +99,15 @@ to value(mut g:Gen,t:text,have:{text:text},deep:int)->text
    give "Box(items:{a},name:{value(mut g,"text",have,d)})"
   "[Box]":give two_of(mut g,"Box",have,d)
   "[[int]]":give two_of(mut g,"[int]",have,d)
+  "Dot"
+   if n<2:give "Dot(x:{x},y:{n})"
+   give "({value(mut g,"[Dot]",have,d)}.{n==2?"first":"find(it.x>{x})"}??Dot(x:{x},y:0))"
+  "[Dot]"
+   if n==0:give "[Dot(x:{x},y:1);{n+2}]"
+   if n==1:give two_of(mut g,"Dot",have,d)
+   a=value(mut g,"[Dot]",have,d)
+   if n==2:give "{a}{one_of(mut g,[".filter(it.x%2==0)",".map(Dot(x:it.y,y:it.x))",".unique",".slice(0,2)",".filter(same_dot(it))"])}"
+   give "({a}+{value(mut g,"[Dot]",have,d)})"
   "[text]":give two_of(mut g,"text",have,d)
   "[int]?"
    if n==0:give "none_()"
@@ -145,6 +162,20 @@ to change(mut g:Gen,x:text,have:{text:text})->text
    if n==0:give "{x}.push({value(mut g,"Box",have,1)})"
    if n==1:give "if {x}.len>0:{x}[0].items.push({i})"
    give "if {x}.len>0:{x}[0]={value(mut g,"Box",have,1)}"
+  "Dot":give n==0?"{x}.x={i}":(n==1?"{x}.y=moved(mut {x},{i})":"{x}={value(mut g,"Dot",have,1)}")
+  "[Dot]"
+   k=roll(mut g.r,9)
+   d=value(mut g,"Dot",have,2)
+   match k
+    0:give "{x}.push({d})"
+    1:give "if {x}.len>0:{x}[0].x={i}"
+    2:give "if {x}.len>1:{x}[1]={x}[0]"
+    3:give "if {x}.len>0:{x}[0]={d}"
+    4:give "{x}.insert(0,{d})"
+    5:give "if {x}.len>1:{x}.remove(1)"
+    6:give "{x}.sort(it.x)"
+    7:give "if {x}.len>0:moved(mut {x}[0],{i})"
+    else:give one_of(mut g,["{x}.reverse()","{x}.pop()","{x}+={x}.slice(0,2)","each i_ in 0..{x}.len:{x}[i_].y+=1"])
   "[[int]]"
    if n==0:give "{x}.push({value(mut g,"[int]",have,1)})"
    give "if {x}.len>0:{x}[0].push({i})"
@@ -200,7 +231,7 @@ to block(mut g:Gen,mut have:{text:text},level:int,in_loop:flag,mut out:[text])
   else if k<92 and level<3
    n=fresh(mut g,"v")
    more_=have
-   match roll(mut g.r,6)
+   match roll(mut g.r,8)
     0:out.push("{p}each {n} in 0..{roll(mut g.r,4)}")
     1
      out.push("{p}each {n} in {value(mut g,"[[int]]",have,0)}")
@@ -215,6 +246,14 @@ to block(mut g:Gen,mut have:{text:text},level:int,in_loop:flag,mut out:[text])
      out.push("{p}each {n},{n}b in {value(mut g,"\{text:[int]\}",have,0)}")
      more_[n]="text"
      more_["{n}b"]="[int]"
+    5
+     out.push("{p}each {n} in {value(mut g,"[Dot]",have,0)}")
+     more_[n]="Dot"
+    6
+     out.push("{p}each {n}b in {value(mut g,"[Dot]",have,0)}")
+     out.push("{" ".repeat(level+1)}{n}={n}b.x+{n}b.y")
+     out.push("{" ".repeat(level+1)}say {n}")
+     continue
     else:out.push("{p}while tick()%4!=0")
    inner(mut g,more_,level,true,mut out)
   else if in_loop and k<96:out.push("{p}if {test_(mut g)}:{one_of(mut g,["break","continue"])}")

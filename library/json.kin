@@ -345,9 +345,8 @@ to add_value(mut b:Buffer,v:int,t:int)
   IS_LIST
    e=mem.get4(d,1)
    b.add_byte(91)
-   all=uint(mem.get(p,24))
-   small=mem.get(p,32)==1
    if kind_of(e)==IS_INT
+    all=uint(mem.get(p,24))
     at=b.n
     each i in 0..mem.get(p,8)
      if at+24>b.most
@@ -364,7 +363,7 @@ to add_value(mut b:Buffer,v:int,t:int)
    else
     each i in 0..mem.get(p,8)
      if i>0:b.add_byte(44)
-     b.add_value(small?mem.get1(all+uint(i),0):mem.get(all+uint(i)*8,0),e)
+     b.add_value(element_value(p,i),e)
    b.add_byte(93)
   IS_THING
    at=skip_name(d+1)

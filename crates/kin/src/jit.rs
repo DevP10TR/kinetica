@@ -323,8 +323,7 @@ impl Writer<'_, '_> {
             // The place of an element: where they begin, its number, the size of one.
             "elem" => {
                 let (p, i) = (self.get(n(2)?)?, self.get(n(3)?)?);
-                let by = self.b.ins().iconst(types::I64, if n(4)? == "1" { 0 } else { 3 });
-                let o = self.b.ins().ishl(i, by);
+                let o = self.b.ins().imul_imm_s(i, n(4)?.parse::<i64>().ok()?);
                 let r = self.b.ins().iadd(p, o);
                 self.set(n(1)?, r)?;
             }
