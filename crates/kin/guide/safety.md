@@ -19,5 +19,6 @@ start
 - A path from a visitor: never `read_file(web.query("f"))`; allow names from a list.
 - `process.run(words)` with text of others: do not; `&` in it starts another program.
 - `json.read` gives `none` for broken data: handle it, do not `!` it away.
+- Hidden letters, and names with letters that only look Latin, are the error E126, also in comments and packages.
 - Guarded always: places in lists (R03), numbers too large (R01), missing values (types), no shared variables between threads.
 - Not guarded: functions from a `.dll`, packages of others (they can do all that you can), endless loops.

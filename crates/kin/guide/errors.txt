@@ -23,6 +23,7 @@ E122 Named values use `:`, as in `Point(x: 1.0)`.
 E123 The words are `true`, `false` and `none`.
 E125 This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file.
 E124 The imported file does not exist. `use shapes` reads shapes.kin from the same directory.
+E126 The code has a letter that cannot be seen, changes the direction of text, or only looks like a Latin one. Such code can do something else than it shows: look at it again if it came from others. In a text write `\u{200b}`.
 E201 Types: int uint num flag text [T] {K: V} T? and your things.
 E202 The name is taken by a function, thing, constant or variable of this file. Functions may share a name when their first parameters have different types.
 E203 A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`.

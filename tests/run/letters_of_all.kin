@@ -1,0 +1,9 @@
+# Letters of any language are fine in names, texts and comments: żółć, а, ο, "👩‍👧".
+start
+    zażółć = 1
+    цена = 2
+    x_координата = 3
+    Δt = 4
+    σ2 = 5
+    say zażółć + цена, x_координата, Δt, σ2
+    say "сор ο 👩‍👧 می‌خواهم 12 kg", "\u{202e}".len

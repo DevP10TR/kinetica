@@ -1,4 +1,5 @@
-# Text to tokens: the first part of the compiler. The same tokens and errors as crates/kin/src/lexer.rs.
+# Text to tokens: the first part of the compiler.
+use hidden
 
 # A place in a file: the line in the upper half, the column in the lower one.
 to place(line:int,col:int)->int:give (line<<32)|col
@@ -83,6 +84,11 @@ to read_digits(s:text,base:int,mut big:flag)->uint?
 # Tokens of a piece of a program that starts at `at`. `inline` is code inside a text.
 to lex(src:text,at:int,inline:flag)->Lexer
  l=Lexer(c:src.replace("\r","").chars,line:line_of(at),col:col_of(at))
+ # The code inside a text was looked at with the whole.
+ odd=not inline and not all_plain(src)
+ if odd
+  l.bad=hidden_in(l.c,at)
+  if l.bad!=none:give l
  dents=[0]
  depth=0
  fresh=not inline
@@ -152,6 +158,7 @@ to lex(src:text,at:int,inline:flag)->Lexer
   if let t=l.out.last:if t.sort!=Line:l.add(Line,"",p)
   repeat dents.len-1:l.add(Out,"",p)
  l.add(Stop,"",p)
+ if odd:l.bad=twin_in(l.out)
  give l
 
 to at_start(l:Lexer)->flag
@@ -168,6 +175,12 @@ to sign(mut l:Lexer,mut depth:int)
  s=l.look(0)+l.look(1)+l.look(2)
  while s!="" and not SIGNS.contains(s):s=s[..s.len-1]
  if s==""
+  if let c=l.look(0).chars.first
+   # Spaces of another kind come with text from pages and documents.
+   n=ord(c)
+   if n==0xa0 or n>=0x2000 and n<=0x200a or n==0x202f or n==0x205f or n==0x3000
+    l.wrong_fix("E126",p,"this is not a plain space, but {code_of(n)}",p,p+1," ")
+    give
   l.wrong("E104",p,"unexpected character `{l.look(0)}`","")
   give
  repeat s.len:l.step()

@@ -4,7 +4,7 @@
 
 | Part | Files |
 |---|---|
-| words of the text | `tokens.kin` |
+| words of the text | `tokens.kin`, and `hidden.kin` for letters that hide something |
 | tree of the program | `tree.kin`, `parser.kin`, `old.kin` (words of the first version) |
 | types and errors | `types.kin`, `typed.kin`, `names.kin`, `scope.kin`, `collect.kin`, `lines.kin`, `values.kin`, `calls.kin`, `methods.kin`, `whole.kin` |
 | register code | `lift.kin`, `uses.kin`, `lower.kin`, `compute.kin`, `code.kin` |

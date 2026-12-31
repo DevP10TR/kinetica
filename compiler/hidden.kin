@@ -1,0 +1,125 @@
+# Letters that a reader does not see, or takes for others: E126. Code must do what it shows, also
+# to a model that reads it, so they do not pass, not even in a comment.
+use tokens
+
+# What is wrong with a letter by itself, or "".
+to hidden_kind(n:int)->text
+ if n<32 and n!=9 and n!=10 and n!=13 or n>=0x7f and n<0xa0:give "is a control character"
+ if n==0x61c or n==0x200e or n==0x200f or n>=0x202a and n<=0x202e or n>=0x2066 and n<=0x2069:give "changes the direction of text, so code looks different from what it does"
+ if n==0xad or n==0x115f or n==0x1160 or n==0x180e or n==0x200b or n>=0x2060 and n<=0x2065 or n>=0x206a and n<=0x206f or n==0x3164 or n==0xfeff or n==0xffa0 or n>=0xfff9 and n<=0xfffb:give "cannot be seen"
+ if n==0x2028 or n==0x2029:give "is a line end that Kinetica does not take for one"
+ # Letters for programs only, which can carry a message that nobody sees
+ if n>=0xe0000 and n<=0xe0fff:give "cannot be seen"
+ give ""
+
+# The Latin letters that others look like, one after another: first the others, then the Latin.
+const OTHERS="аесорхуіјѕһԁԛԝӏАВЕКМНОРСТХУІЈЅԌԚԜοναρΑΒΕΖΗΙΚΜΝΟΡΤΥΧ"
+const LATIN_="aecopxyijshdqwlABEKMHOPCTXYIJSGQWovapABEZHIKMNOPTYX"
+
+to twins()->{text:text}
+ o:{text:text}={}
+ a=OTHERS.chars
+ b=LATIN_.chars
+ each i in 0..a.len:o[a[i]]=b[i]
+ # Wide and mathematical letters look like plain ones too.
+ each i in 0..26
+  o[chr(0xff21+i)]=chr(65+i)
+  o[chr(0xff41+i)]=chr(97+i)
+  each k in 0..13
+   o[chr(0x1d400+52*k+i)]=chr(65+i)
+   o[chr(0x1d41a+52*k+i)]=chr(97+i)
+ give o
+
+to code_of(n:int)->text:give "U+{hex(n)}"
+
+to hex(n:int)->text
+ s=""
+ x=n
+ while x>0 or s.len<4
+  d=x&15
+  s=chr(d<10?48+d:55+d)+s
+  x=x>>4
+ give s
+
+# Whether every letter is one that code is written with, which is nearly always so.
+to all_plain(src:text)->flag
+ each b in src.bytes:if b>126 or b<32 and b!=10 and b!=13 and b!=9:give false
+ give true
+
+# The first letter that hides something.
+to hidden_in(c:[text],at:int)->Problem?
+ line=line_of(at)
+ col=col_of(at)
+ quoted=false
+ raw=false
+ note=false
+ before=0
+ i=0
+ while i<c.len
+  t=c[i]
+  n=ord(t)
+  kind_=n==0xfeff and i==0?"":hidden_kind(n)
+  # Between the parts of an emoji and in some scripts these two belong there.
+  if (n==0x200c or n==0x200d) and before<0x250:kind_="cannot be seen"
+  if kind_!=""
+   p=place(line,col)
+   s="\\u\{"+hex(n).lower+"\}"
+   hint="in a text write `{s}`"
+   if quoted and not raw:give Problem(code:"E126",at:p,msg:"the letter {code_of(n)} {kind_}",hint:hint,fix:[Edit(at:p,end:place(line,col+1),text:s)])
+   give Problem(code:"E126",at:p,msg:"the letter {code_of(n)} {kind_}",hint:hint,fix:[Edit(at:p,end:place(line,col+1),text:"")],label:"remove it")
+  if t=="\n"
+   line+=1
+   col=0
+   quoted=false
+   note=false
+  else if quoted and t=="\\" and i+1<c.len and c[i+1]!="\n" and hidden_kind(ord(c[i+1]))==""
+   i+=1
+   col+=1
+  else if t=="\"" and not note
+   if not quoted:raw=i>0 and c[i-1]=="r"
+   quoted=not quoted
+  else if t=="#" and not quoted:note=true
+  before=n
+  col+=1
+  i+=1
+ give none
+
+# Names of a program that look like Latin ones and are not. A word with both kinds of letters is
+# always wrong; one with foreign letters only when another name looks the same.
+to twin_in(out:[Token])->Problem?
+ known=twins()
+ names:{text}={}
+ odd:[Token]=[]
+ collect_names(out,mut names,mut odd)
+ each t in odd
+  plain=""
+  other=false
+  mixed=false
+  first=""
+  # `x_` before a word of another script is fine, both in one word are not.
+  each word in t.s.split("_")
+   latin=false
+   foreign=false
+   each c in word.chars
+    if let q=known.get(c)
+     plain+=q
+     foreign=true
+     if first=="":first=c
+    else
+     plain+=c
+     if is_letter(c) and c<="z":latin=true
+     else if c>"\u{7f}":other=true
+   plain+="_"
+   mixed=mixed or latin and foreign
+  plain=plain[..plain.len-1]
+  if first=="" or not mixed and (other or not names.contains(plain) and not KEYS.contains(plain)):continue
+  give Problem(code:"E126",at:t.at,msg:"the name `{t.s}` has the letter {code_of(ord(first))}, which only looks like `{known.get(first)??""}`",hint:"write it as `{plain}`",fix:[Edit(at:t.at,end:t.end,text:plain)])
+ give none
+
+to collect_names(out:[Token],mut names:{text},mut odd:[Token])
+ each t in out
+  if t.sort==Word
+   if all_plain(t.s):names.add(t.s)
+   else:odd.push(t)
+  else if t.sort==Quote
+   each p in t.parts:if p.code:collect_names(lex(p.s,p.at,true).out,mut names,mut odd)

@@ -1,0 +1,3 @@
+# expect: E126 FILE:3:8 the letter U+202E changes the direction of text, so code looks different from what it does
+start
+ say "a‮b"

@@ -58,6 +58,9 @@ start
 - Keys of maps fall on other places in every run, so that a visitor cannot easily choose keys that make a map slow.
 - `web.open` and `web.run` speak http. On the internet put a server with https before it, such as Caddy or nginx.
 
+## Code that hides something
+Letters can be invisible, turn the direction of a line around, or look like a Latin letter and be another one. Code with them can show one thing and do another, to people and to AI models alike. Kinetica does not take them, not even in comments: the error is `E126`, and `kin fix` removes them. Letters of every language stay fine in names and texts, and emoji too. When a text needs such a letter, write `\u{200b}`, so that everybody sees it.
+
 ## Packages and other programs
 - `packages.txt` keeps the exact version and the sum of all files. Changed files are not taken.
 - `kin add` says when the code of a package uses a `.dll`, other programs, the internet or deletes files. It is a hint, not a wall: a package can do all that you can.

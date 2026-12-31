@@ -1,0 +1,5 @@
+# expect: E126 FILE:4:2 the name `pаy` has the letter U+0430, which only looks like `a`
+start
+ pay=1
+ pаy=2
+ say pay
