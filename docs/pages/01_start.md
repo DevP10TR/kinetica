@@ -29,7 +29,7 @@ kin run hello.kin
 | `kin live hello.kin` | checks again every time you save |
 | `kin into shop` | puts Kinetica into the folder `shop`: `AGENTS.md` for AI models and the language itself in `.kin`. Without a name: into this folder |
 | `kin install` | the command `kin`, icons for `.kin` and `.kinx`, a double click and the terminal; `kin install off` undoes it |
-| `kin update` | the newest version from GitHub, checked by its sum; `kin update back` returns to the one before. An installed Kinetica looks once a day by itself when you open its shell, and the next window has the new version; `kin update off` stops that, `kin update on` begins it again |
+| `kin update` | the newest version from GitHub, taken only with the signature of the author; `kin update back` returns to the one before. An installed Kinetica looks once a day by itself when you open its shell, and the next window has the new version; `kin update off` stops that, `kin update on` begins it again |
 | `kin learn "a todo list"` | shows how to write what you describe |
 | `kin explain E204` | says more about one error |
 

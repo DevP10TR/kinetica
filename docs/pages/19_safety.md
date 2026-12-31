@@ -66,5 +66,5 @@ start
 
 ## Not promised
 - Nobody outside has examined Kinetica yet. Do not build a bank with it.
-- An update is compared with a sum that lies next to it. That finds broken files, not a stolen account. An installed Kinetica updates by itself; `kin update off` stops that. GitHub gets only the question for the list of releases, nothing about you.
+- An update must be signed by the author, with a key that is not on GitHub: without the signature nothing changes, also when somebody steals the account there. It cannot help when the key itself is stolen. An installed Kinetica updates by itself; `kin update off` stops that. GitHub gets only the question for the list of releases, nothing about you.
 - An endless loop is not stopped, and a program may use all the memory there is.

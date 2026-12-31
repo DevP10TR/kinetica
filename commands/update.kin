@@ -7,7 +7,10 @@
 # nothing but that somebody asked for the list of releases.
 use setup
 use session
+use signing
 
+# The public half of the author's key: only what is signed with the other half is taken.
+const RELEASE_KEY=""
 const DAY_SECONDS=86400
 const RELEASES="https://api.github.com/repos/DevP10TR/Kinetica/releases?per_page=20"
 const RELEASE_FILES="https://github.com/DevP10TR/Kinetica/releases/download"
@@ -132,11 +135,14 @@ to update_kinetica(words:[text],version:text)->text
 to new_program(version:text,not_this:text,tell:flag)->(text,text,text)
  list_url=RELEASES
  files=RELEASE_FILES
+ key=RELEASE_KEY
  # The tests have a server of their own, on this computer.
  if let u=env("KIN_UPDATE_TEST")
   if u.starts_with("http://127.0.0.1:")
    list_url=u+"/list"
    files=u
+   key=env("KIN_UPDATE_KEY")??""
+ if key=="":give "","","this Kinetica has no key to check updates with. Nothing was changed"
  list,bad=page_text(list_url)
  if bad!="":give "","",bad
  fresh=newest_version(list)
@@ -145,8 +151,11 @@ to new_program(version:text,not_this:text,tell:flag)->(text,text,text)
  if tell:say "Downloading Kinetica {fresh}..."
  sums,why=page_text("{files}/v{fresh}/SHA256SUMS.txt")
  if why!="":give "",fresh,why
+ signature,why=page_text("{files}/v{fresh}/SHA256SUMS.sig")
+ if why!="":give "",fresh,"Kinetica {fresh} is not signed yet. Nothing was changed"
+ if not is_signed(signed_text(fresh,sums),signature.trim,key):give "",fresh,"the signature of Kinetica {fresh} is wrong: it may not come from the author. Nothing was changed"
  should=""
- each l in sums.lines:if should=="" and l.ends_with("kin.exe") and l.split(" ")[0].len==64:should=l.split(" ")[0]
+ each l in sums.lines:if should=="" and l.ends_with("  kin.exe") and l.len==73:should=l[..64]
  if should=="":give "",fresh,"the release has no sum for kin.exe"
  part=join_path(parent_dir(program_path()),"kin-{GetCurrentProcessId()}.exe")
  delete_file(part)
