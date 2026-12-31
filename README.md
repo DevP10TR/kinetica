@@ -100,12 +100,11 @@ $ kin fix F1 shop.kin
 OK
 ```
 
-## New in 0.13.0
+## New in 0.14.0
 
-- **A mark for new versions:** the shell shows it next to its own version, and `kin update` installs it on a screen of its own.
-- **Programs without Windows:** `kin build --os` makes a file that a PC with UEFI starts by itself, with ports, memory, interrupts and tasks: `kin learn os`.
-- **Bytes and tasks:** lists with one byte for each element, `t.stop` ends a task, `t.wait(1000)` waits only so long.
-- **More to look at:** background tasks behind a button in the terminal and the editor, and a 3D scene in [examples/gem.kin](examples/gem.kin).
+- **3D on the graphics card:** programs with `world.` use Direct3D 11 by themselves, with smooth edges and softer shadows. The scene of [examples/gem.kin](examples/gem.kin) in Full HD takes about 6 ms for a picture instead of 125 ms. Without a card the processor draws as before.
+- **Pictures on solids:** a file goes wherever a color goes, as in `box 2 wood.png` or `floor 60 grass.png tile 3`. Clear parts are holes, and `.obj` models keep their own places.
+- **Fog:** `world.fog(40)` hides what is far away in the color of the sky.
 
 ## Speed
 
