@@ -61,9 +61,29 @@ start
 ## Code that hides something
 Letters can be invisible, turn the direction of a line around, or look like a Latin letter and be another one. Code with them can show one thing and do another, to people and to AI models alike. Kinetica does not take them, not even in comments: the error is `E126`, and `kin fix` removes them. Letters of every language stay fine in names and texts, and emoji too. When a text needs such a letter, write `\u{200b}`, so that everybody sees it.
 
+## Rights
+A program can normally do all that you can. When you did not write it, or a model wrote it, say what it may use:
+```
+kin run --only files,web app.kin
+```
+| Right | It allows |
+|---|---|
+| `files` | files in the folder where the program starts, and in the folders below |
+| `disk` | all files |
+| `web` | the internet, websites of its own, connections |
+| `programs` | other programs and commands |
+| `dll` | functions from `.dll` files, and memory without checks |
+| `env` | variables of the environment, and the clipboard |
+| `none` | nothing of these |
+
+A word that needs another right is the error `E127`, before the program starts. A path that leads out of the folder ends the program with `R17`. `kin check` and `kin build` take `--only` too; a built program keeps its limit on files.
+`programs` and `dll` are as strong as all rights together: a program that is started knows no limits, and neither does a `.dll`.
+
+Packages have rights as well. `kin add` finds out what the code of a package needs and asks you. Without a person there it adds nothing and says what to write, for example `kin add ann/maps --allow web`. `packages.txt` keeps the answer, and a new version that wants more asks again. Files of a package are not held in a folder: for that start the program with `--only`.
+
 ## Packages and other programs
 - `packages.txt` keeps the exact version and the sum of all files. Changed files are not taken.
-- `kin add` says when the code of a package uses a `.dll`, other programs, the internet or deletes files. It is a hint, not a wall: a package can do all that you can.
+- A package has only the rights that you gave it; see below.
 - `process.run` gives its text to Windows. Never put text of others into it.
 - Functions from a `.dll` work without the checks of the language.
 

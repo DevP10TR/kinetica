@@ -21,6 +21,8 @@ const HELP="""
           kin update               the newest release; `kin update back` returns to the one before.
                            The shell shows when there is one, until `kin update off`
           kin run FILE [ARGS]      run a program
+          kin run --only files,web FILE   it may use nothing else outside of itself: files (of this
+                                   folder), disk (all files), web, programs, dll, env, none
           kin debug FILE [LINE..]  stop before lines, look at variables, go on step by step
           kin build FILE [-o EXE]  make a fast, standalone .exe; with --os a program that starts
                                    without Windows: `kin learn os`
@@ -87,7 +89,10 @@ to kin_main(a:[text])->[text]
  rest=a.len>1?a[1..]:[]
  no_file="which file? for example: kin {w} main.kin"
  match w
-  "run":give run_program(language_names(),word_or_stop(rest,0,no_file),rest[1..])
+  "run"
+   env_=language_names()
+   rest=take_only(mut env_,rest,true)
+   give run_program(env_,word_or_stop(rest,0,no_file),rest[1..])
   "debug":give debug_program(language_names(),rest)
   "code":give editor_program(language_names(),rest)
   "doc-server":give doc_program(language_names(),rest.first??"0")
@@ -103,8 +108,10 @@ to run_kin_word(w:text,a:[text],version:text)->int
    if offer_install(version):only_error(install_kinetica(version,terminal_files()))
    give talk(language_names(),none,version)
   "check"
-   file=word_or_stop(a,0,no_file)
-   give a.contains("--editor")?editor_check(language_names(),file):check_word(language_names(),file)
+   env_=language_names()
+   b=take_only(mut env_,a,false)
+   file=word_or_stop(b,0,no_file)
+   give b.contains("--editor")?editor_check(env_,file):check_word(env_,file)
   "fix"
    what=word_or_stop(a,0,"write `kin fix F1` or `kin fix all`")
    # `kin fix FILE` means everything in that file.
@@ -114,7 +121,10 @@ to run_kin_word(w:text,a:[text],version:text)->int
    file=word_or_stop(files,0,no_file)
    give a.contains("--stream")?stream_file(language_names(),file):watch_file(language_names(),file,a.contains("--time"))
   "test":give test_word(language_names(),a.first??"",a[1..].join(" "))
-  "build":give build_word(language_names(),a)
+  "build"
+   env_=language_names()
+   b=take_only(mut env_,a,false)
+   give build_word(env_,b)
   "open":give open_program(a)
   "convert":give convert_word(a)
   "short":give form_word(language_names(),true,a)

@@ -54,7 +54,7 @@ Then write `use shapes`. The files lie in the folder `packages`, and `packages.t
 | `kin add` | brings back what is missing, always the same files as the first time, and tells what was changed |
 
 Give `packages.txt` to others together with your program; they write `kin add` and have the same as you. If somebody put other files into the same version, you get an error and not the files.
-A package is a program of another person. Read it before you run it.
+A package is a program of another person. It gets only the rights that you agreed to, such as `web` or `files`: see the chapter about safety.
 
 ## Functions of Windows and of other languages
 Windows and many programs keep their functions in `.dll` files. One line with `from` instead of a body makes such a function yours.

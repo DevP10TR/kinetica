@@ -4,6 +4,7 @@ use files
 use json
 use tables
 
+to sqlite3_limit(h:uint,what:int,most:int)->int from "winsqlite3.dll"
 to sqlite3_open(name:uint,p:uint)->int from "winsqlite3.dll"
 to sqlite3_close_v2(h:uint)->int from "winsqlite3.dll"
 to sqlite3_errmsg(h:uint)->uint from "winsqlite3.dll"
@@ -35,6 +36,9 @@ to blame_base(h:uint):why(c_text(sqlite3_errmsg(h)))
 
 to rt_db_open(name:text)->int?
  if not may_change(name) or has_zero(name):give none
+ guard_path(name)
+ # SQLite reads `file:...` as an address, which may name any place.
+ if shared_at(S_ONLY)!=0 and name.lower.starts_with("file:"):mem.fail("R17",0,"a program with `--only` opens databases by their path, not with `file:`")
  p=mem.make(8)
  mem.put(p,0,0)
  c=c_bytes(name)
@@ -46,6 +50,8 @@ to rt_db_open(name:text)->int?
   blame_base(h)
   sqlite3_close_v2(h)
   give none
+ # `attach` and `vacuum into` would open other files.
+ if shared_at(S_ONLY)!=0:sqlite3_limit(h,7,0)
  # Another program that writes is waited for, not an error at once.
  sqlite3_busy_timeout(h,5000)
  give table_add(S_BASES,h)

@@ -93,6 +93,7 @@ thing Ready
 
 to translate(p:Program,s:Sources,funs:[TFunc],debug:flag)->Ready
  w=Whole_(debug:debug)
+ if let l=p.env.limits.get(0):if not is_allowed("disk",l.only):w.files=is_allowed("files",l.only)?3:1
  if not debug:w.flat=flat_things(p.env,funs)
  lower_all(mut w,funs)
  lines_=type_lines(mut w.types,p.env).join("\n")
@@ -109,6 +110,18 @@ to engine_parts(r:Ready)->[text]:give [engine_part("code",[r.code]),engine_part(
 
 # What kin.exe does after us: it runs the program.
 to and_run(r:Ready,words:[text])->[text]:give engine_parts(r)+[engine_part("args",words)]
+
+# `--only files,web` in front of the file, or behind it for `check` and `build`: takes it out, and
+# gives the names of the language with this limit.
+to take_only(mut env_:Names,a:[text],first:flag)->[text]
+ i=a.index("--only")??-1
+ if i<0 or first and i>0:give a
+ if i+1>=a.len:stop_with("which rights? for example: --only files,web")
+ only=a[i+1].lower
+ bad=wrong_rights(only)
+ if bad!="":stop_with(bad)
+ env_.limits[0]=Limit(only:only)
+ give a[..i]+a[i+2..]
 
 to run_program(env_:Names,file:text,words:[text])->[text]
  give and_run(ready_program(env_,load_program(file),false),words)

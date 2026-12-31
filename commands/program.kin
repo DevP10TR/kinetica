@@ -1,7 +1,9 @@
 # Programs: all their files, their errors, and numbers for the fixes.
 use ../compiler/desk
 use ../compiler/builtins
+use ../compiler/rights
 use computer
+use places
 
 # Tells why it cannot go on, and ends.
 to stop_with(why:text)
@@ -178,11 +180,41 @@ to module_name(file:text)->text
  n=last_name(file)
  give n[..n.find_last(".")??n.len]
 
+# The limits of every file: those of `--only` (as file 0 in `env_`), and those of packages. A
+# program with fewer rights than a package gives it no more.
+to limits_of(env_:Names,s:Sources)->{int:Limit}
+ out:{int:Limit}={}
+ given:{text:text}={}
+ folder=no_end(folder_of(s.files[0].name))
+ ours=inside_files("module")
+ start_=full_path(join_path(folder,"packages")).lower+"\\"
+ each l in (read_file(join_path(folder,"packages.txt"))??"").lines
+  w=l.split("\t")
+  if w.len>4 and w[4]!="":given[w[0].lower]=w[4]
+ each i in 0..s.files.len
+  name=s.files[i].name
+  # A folder `kinetica` of the program is not the library.
+  if ours.any(name=="kinetica\\{it.name}.kin" and it.text==s.files[i].text):continue
+  if let l=env_.limits.get(0):out[i]=l
+  if given.empty:continue
+  whole=full_path(name)
+  if not whole.lower.starts_with(start_):continue
+  p=whole[start_.len..].split("\\")[0]
+  if let r=given.get(p.lower)
+   mine=out.get(i)
+   both=r
+   if let m=mine
+    v=r.split(",").filter(is_allowed(it,m.only) and it!="none")
+    both=v.empty?"none":v.join(",")
+   out[i]=Limit(only:both,package:p)
+ give out
+
 # A checked program; its errors stand in the order of the files.
 to checked(env_:Names,s:Sources)->Program
  env2=env_
  env2.links=s.links
  each i in 0..s.files.len:env2.module_names[i]=module_name(s.files[i].name)
+ env2.limits=limits_of(env_,s)
  p=check_all(env2,all_chunks(s))
  p.out=in_file_order(p.out)
  if not s.missing.empty

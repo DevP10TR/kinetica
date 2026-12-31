@@ -12,6 +12,9 @@ thing Builtin(name:text,takes:text,gives:text,symbol:text)
 
 thing Fixed(k:Ex,ty:Ty)
 
+# The rights of a file, `files,web` or `none`, and the package it belongs to.
+thing Limit(only:text,package:text="")
+
 # A variable of the shell.
 thing Shared(slot:int,ty:Ty)
 
@@ -45,6 +48,8 @@ thing Names
  links:{int:{text:int}}={}
  # What the files are called, by their numbers.
  module_names:{int:text}={}
+ # What files may reach, by their numbers (see `rights.kin`); the others may all.
+ limits:{int:Limit}={}
 
 # Things that exist in every program.
 const PRELUDE="thing DirEntry\n    name: text\n    is_dir: flag\n    size: int\nthing WebReply\n    status: int\n    text: text\nthing Solid\n    id: int\n"

@@ -517,7 +517,7 @@ csv: read_csv(text, ",") -> [[text]] write_csv(rows, ",") read_ini(text) -> {tex
 folders: all_files(folder) -> [text] files_ending(folder, ".kin") folder_size file_name file_kind zip_folder(folder, zip) unzip(zip, folder)
 matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [num]?
 big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
-Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It is a program of somebody else: read it before you run it.
+Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It has only the rights that a person agreed to: `kin learn safety`.
 
 # lists: [T]
 ```kin
@@ -755,7 +755,9 @@ start
 - `json.read` gives `none` for broken data: handle it, do not `!` it away.
 - Hidden letters, and names with letters that only look Latin, are the error E126, also in comments and packages.
 - Guarded always: places in lists (R03), numbers too large (R01), missing values (types), no shared variables between threads.
-- Not guarded: functions from a `.dll`, packages of others (they can do all that you can), endless loops.
+- Code you do not trust: `kin run --only files,web app.kin` (also `check`, `build`). Rights: `files` (in this folder), `disk` (all files), `web`, `programs`, `dll`, `env`, `none`. A word without its right is E127 before the start, a file outside R17.
+- A package gets only the rights in `packages.txt`. `kin add` asks a person when it wants some; never add `--allow` on your own.
+- `programs` and `dll` go around all others. Not guarded: endless loops, memory.
 
 # shell: programs in the ordinary terminal, line by line: colors, tables, questions, progress
 ```kin
@@ -1213,6 +1215,7 @@ Functions:
 | `E125` | This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file. |
 | `E124` | The imported file does not exist. `use shapes` reads shapes.kin from the same directory. |
 | `E126` | The code has a letter that cannot be seen, changes the direction of text, or only looks like a Latin one. Such code can do something else than it shows: look at it again if it came from others. In a text write `\u{200b}`. |
+| `E127` | The word needs a right that `kin run --only` or `packages.txt` does not give. If it should have it, a person adds it to the list; `kin learn safety`. |
 | `E201` | Types: int uint num flag text [T] {K: V} T? and your things. |
 | `E202` | The name is taken by a function, thing, constant or variable of this file. Functions may share a name when their first parameters have different types. |
 | `E203` | A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`. |
@@ -1271,4 +1274,5 @@ Functions:
 | `R15` | `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gives `none` then, and never stops the program. |
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |
 | `R16` | `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`. |
+| `R17` | `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`. |
 

@@ -5,6 +5,7 @@ use show
 use types
 use typed
 use names
+use rights
 use scope
 use lift
 use lines
@@ -445,6 +446,7 @@ to in_order(mut c:Check,n:text,sig:Sig,given:[Arg],at:int)->[Arg]?
 to call_fn(mut c:Check,n:text,real:text,of:Sig?,given:[Arg],e:Expr,ready:TE?)->TE
  at=e.at
  if let sig=of
+  if let d=folder_problem(c.env,n,at):c.out.push(d)
   v:[TE]=[]
   if let full=c.in_order(n,sig,given,at)
    if not c.pass(n,sig,full,at,ready,mut v):give bad(at)
@@ -453,6 +455,7 @@ to call_fn(mut c:Check,n:text,real:text,of:Sig?,given:[Arg],e:Expr,ready:TE?)->T
  expect=c.expect
  c.expect=none
  if let b=c.env.builtins.get(n)
+  if let d=right_problem(c.env,n,at):c.out.push(d)
   # `ask()` without a prompt.
   if n=="ask" and given.empty:give runtime(b.symbol,[te(KText(""),Text,at)],Text,at)
   a=given

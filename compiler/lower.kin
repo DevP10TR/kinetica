@@ -65,6 +65,8 @@ thing Whole_
  soles:{text:{int:flag}}={}
  # The functions that a task may run which somebody stops.
  stops:{text:flag}={}
+ # What files the program may reach: 0 all, or 1 none, 3 those of its folder.
+ files:int=0
 
 thing Low
  p:Whole_
@@ -266,6 +268,7 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
  if l.p.debug
   each i in 0..f.params:l.shown.push(i)
   l.rt_do("debug_enter",[l.text_reg(f.name=="main"?"start":shown_names(without_marks(f.name)))])
+ if l.p.files!=0 and f.name=="main":l.rt_do("only",[l.whole(l.p.files)])
  if l.stops and all.any(it.called==f.name):l.stop_here
  l.lower_lines(f.body)
  l.jump(1)

@@ -2,6 +2,7 @@
 # A package is a folder with NAME.kin (or main.kin) in `packages` next to the program;
 # `packages.txt` remembers where each came from, its exact version and the sum of its files.
 use places
+use ../compiler/rights
 
 thing Package
  name:text
@@ -9,6 +10,8 @@ thing Package
  commit:text=""
  # SHA-256 of all its files; empty in lists of older versions.
  sum:text=""
+ # What its code may reach, like `files,web` or `none`; empty in older lists: all.
+ rights:text=""
 
 thing Wanted
  source:text
@@ -16,17 +19,19 @@ thing Wanted
  sum:text=""
  # Somebody has written it; the others are what a package needs.
  asked:flag=false
+ # What it may use without a question; empty: whatever it needs.
+ allow:text=""
 
 to packages_in(folder:text)->[Package]
  out:[Package]=[]
  each l in (read_file(join_path(folder,"packages.txt"))??"").lines
   w=l.split("\t")
-  if w.len>1:out.push(Package(name:w[0],source:w[1],commit:w[2..3].join(""),sum:w[3..4].join("")))
+  if w.len>1:out.push(Package(name:w[0],source:w[1],commit:w[2..3].join(""),sum:w[3..4].join(""),rights:w[4..5].join("")))
  give out
 
 # Every function that can fail gives the reason, or "".
 to save_packages(v:[Package])->text
- if write_file("packages.txt",v.map("{it.name}\t{it.source}\t{it.commit}\t{it.sum}\n").join("")):give ""
+ if write_file("packages.txt",v.map("{it.name}\t{it.source}\t{it.commit}\t{it.sum}\t{it.rights}\n").join("")):give ""
  give "cannot write {error()}"
 
 to is_package_name(n:text)->flag:give n!="" and n.chars.all(it.is_letters or it.is_digits or it=="_")
@@ -142,6 +147,9 @@ to fill_package(name:text,want:Wanted,fresh:text,plain_copy:text)->(text,text,te
  sum=package_sum(ready)??""
  if sum=="":give "cannot read "+error(),"",""
  if want.sum!="" and want.sum!=sum:give "{name} is not what it was when it was added: {source} has other files now; `kin add {source}` takes them","",""
+ if want.allow!=""
+  rights=rights_of(ready)
+  if not agrees(name,rights,want.allow):give "{name} was not added: its code uses {rights.replace(",",", ")}. If a person agrees: kin add {source}{version==""?"":"@"+version} --allow {rights}","",""
  clear_package(name)
  if not rename_file(place,"packages\\"+name):give "cannot write "+error(),"",""
  give "",version,sum
@@ -189,23 +197,36 @@ to read_source(s:text)->Wanted
  if not from_internet(w.source) and not is_folder(w.source) and not w.source.contains("\\") and w.source.split("/").count(it!="")==2:w.source="https://github.com/"+w.source
  give w
 
-# What the code of a package reaches beyond its own work. Code of others can do all that you can.
-to reaches(name:text)->[text]
+# The rights that the code of a package needs, `files,web` or `none`.
+to rights_of(name:text)->text
  folder="packages\\"+name
  names:[text]=[]
- out:[text]=[]
+ all:{text}={}
  _=files_below(folder,"",mut names)
  each n in names
-  if n.lower.ends_with(".dll"):out.push(n)
-  if not n.ends_with(".kin") and not n.ends_with(".kinx"):continue
-  each l in (read_file(join_path(folder,n))??"").lines
-   if l.trim.starts_with("#"):continue
-   if l.starts_with("to ") and l.contains(" from \""):out.push(l.split(" from \"")[1].split("\"")[0].split(" ")[0])
-   each w in ["process.run","process.start","delete_file","web.get","web.ask","web.download","net.open"]:if l.contains(w):out.push(w.replace("(",""))
- give out.unique
+  if n.lower.ends_with(".dll"):all.add("dll")
+  if n.ends_with(".kin") or n.ends_with(".kinx"):rights_in(read_file(join_path(folder,n))??"",mut all)
+ v=RIGHTS.filter(all.contains(it))
+ give v.empty?"none":v.join(",")
 
-to add_packages(sources:[text])->text
- if sources.empty:give add_missing()
+# Whether somebody agrees that a package gets these rights: with `--allow`, or a person who is asked.
+to agrees(name:text,rights:text,allow:text)->flag
+ more=rights.split(",").filter(it!="none" and not is_allowed(it,allow))
+ if more.empty:give true
+ if not in_terminal():give false
+ a=ask "{name} wants to use {more.join(", ")}. Allow it? y/n "
+ give a.trim.lower is "y" or "yes"
+
+to add_packages(words:[text])->text
+ if words.empty:give add_missing()
+ sources=words
+ allow="none"
+ if let i=words.index("--allow")
+  if i+1>=words.len:give "which rights? for example: kin add NAME/PROJECT --allow files,web"
+  allow=words[i+1].lower
+  bad=wrong_rights(allow)
+  if bad!="":give bad
+  sources=words[..i]+words[i+2..]
  each s in sources:if s.starts_with("-"):give "{s} is not a source"
  v=packages_in(".")
  todo=sources.map(read_source(it))
@@ -218,15 +239,18 @@ to add_packages(sources:[text])->text
   was=v.find(it.name==name)
   # What a package needs is taken once.
   if w.asked or was==none
+   # What was allowed once stays allowed; a new version that wants more has to ask.
+   w.allow=allow
+   if let p=was:if p.rights!="":w.allow+=","+p.rights
    bad,commit,sum=take_package(name,w)
    if bad!="":give bad
    how="added"
    if let p=was:how=p.sum==sum?"is the same as before":"renewed"
+   rights=rights_of(name)
    say "{name} {how}; write `use {name}`"
-   far=reaches(name)
-   if not far.empty:say "  its code uses {far.join(", ")}: it can do all that you can, so add only what you trust"
+   if rights!="none":say "  it may use {rights.replace(",",", ")}"
    v=v.filter(it.name!=name)
-   v.push(Package(name,source:w.source,commit,sum))
+   v.push(Package(name,source:w.source,commit,sum,rights))
    # With the exact version, for what this one needs.
    each p in packages_in("packages\\"+name):if p.source.starts_with("https://"):todo.push(Wanted(source:p.source,commit:p.commit,sum:p.sum))
    bad=save_packages(v)

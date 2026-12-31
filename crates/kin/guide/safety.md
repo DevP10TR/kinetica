@@ -21,4 +21,6 @@ start
 - `json.read` gives `none` for broken data: handle it, do not `!` it away.
 - Hidden letters, and names with letters that only look Latin, are the error E126, also in comments and packages.
 - Guarded always: places in lists (R03), numbers too large (R01), missing values (types), no shared variables between threads.
-- Not guarded: functions from a `.dll`, packages of others (they can do all that you can), endless loops.
+- Code you do not trust: `kin run --only files,web app.kin` (also `check`, `build`). Rights: `files` (in this folder), `disk` (all files), `web`, `programs`, `dll`, `env`, `none`. A word without its right is E127 before the start, a file outside R17.
+- A package gets only the rights in `packages.txt`. `kin add` asks a person when it wants some; never add `--allow` on your own.
+- `programs` and `dll` go around all others. Not guarded: endless loops, memory.

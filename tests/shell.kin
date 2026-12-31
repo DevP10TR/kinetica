@@ -322,7 +322,10 @@ test "packages come and go"
  make_dir(join_path(d,"far"))
  put(d,"far/far.kin","# delete_file\nto GetTickCount64() -> uint from \"kernel32.dll\"\nto now() -> text\n    give process.run(\"dir\")\n")
  make_dir(join_path(d,"other"))
- expect lacks(all_of(run_in(join_path(d,"other"),["add","../far"])),["far added; write `use far`","uses kernel32.dll, process.run: it can"])==""
+ expect lacks(all_of(run_in(join_path(d,"other"),["add","../far"])),["far was not added","--allow programs,dll"])==""
+ other=join_path(d,"other")
+ expect not file_exists(join_path(other,"packages/far"))
+ expect lacks(all_of(run_in(other,["add","../far","--allow","programs,dll"])),["far added; write `use far`","may use programs, dll"])==""
  # A folder that is no package leaves nothing behind.
  make_dir(join_path(d,"empty"))
  expect run_in(app,["add","../empty"]).code!=0
@@ -550,3 +553,71 @@ test "editors can debug"
  expect lacks(answers[4],["\"name\":\"sum\",\"value\":\"2.5\""])==""
  expect lacks(answers[6],["bill 6.0","\"exitCode\":0"])==""
  gone(d)
+
+test "packages have only their rights"
+ d=scratch("package_rights")
+ app=join_path(d,"app")
+ make_dir(app)
+ make_dir(join_path(d,"look"))
+ put(d,"look/look.kin","to first_line()->text:give (read_file(\"a.txt\")??\"\").lines[0]\n")
+ put(app,"a.txt","one\ntwo")
+ put(app,"main.kin","use look\nstart\n say first_line()\n")
+ expect run_in(app,["add","../look"]).code!=0 and not file_exists(join_path(app,"packages/look"))
+ expect run_in(app,["add","../look","--allow","files"]).code==0
+ expect all_of(run_in(app,["run","main.kin"]))=="one\n"
+ # A program gives a package no more than it has itself.
+ expect refuses(run_in(app,["run","--only","web","main.kin"]),["E127","the package `look`"])==""
+ # A new version that wants more: the old one stays.
+ put(d,"look/look.kin","to first_line()->text:give web.get(\"http://127.0.0.1:1\")??\"\"\n")
+ expect refuses(run_in(app,["add","../look"]),["not added","web"])==""
+ expect all_of(run_in(app,["run","main.kin"]))=="one\n"
+ # Changed by hand, it has no more rights than before; also by a way around.
+ put(app,"packages/look/look.kin","to first_line()->text:give process.run(\"echo x\")\n")
+ expect refuses(run_in(app,["check","main.kin"]),["E127","`programs`"])==""
+ put(app,"packages/look/look.kin","use ../../../app/packages/look/more\nto first_line()->text:give deep()\n")
+ put(app,"packages/look/more.kin","to deep()->text:give process.run(\"echo x\")\n")
+ expect refuses(run_in(app,["check","main.kin"]),["E127"])==""
+ gone(d)
+
+test "a program with few rights stays inside"
+ d=scratch("rights")
+ app=join_path(d,"app")
+ make_dir(join_path(app,"sub"))
+ put(d,"secret.txt","secret")
+ put(app,"a.txt","mine")
+ expect run_only(app,"none","start\n say 1+1\n").out=="2\n"
+ expect run_only(app,"files","start\n write_file(\"sub/b.txt\",\"x\")\n say read_file(\"a.txt\")??\"-\",file_exists(\"sub/../sub/b.txt\"),list_dir(\".\")!=none\n").out=="mine true true\n"
+ expect run_only(app,"disk","start\n say read_file(\"../secret.txt\")??\"-\"\n").out=="secret\n"
+ # Before the start.
+ each c in ["read_file(\"a.txt\")","web.get(\"http://127.0.0.1:1\")","net.open(\"127.0.0.1\",1)","process.run(\"dir\")","bg.run(\"dir\")","dll.memory(8)","mem.get(0,0)","kin.host(\"inside\",\"hot\")","env(\"PATH\")","clipboard.get()","db.open(\"a.db\")"]:expect refuses(run_only(app,"none","start\n x={c}\n say 1\n"),["E127"])==""
+ expect refuses(run_only(app,"files,web","start\n $ dir\n"),["E127","`programs`"])==""
+ expect refuses(run_only(app,"files","to beep(a:int,b:int)->flag from \"kernel32.dll Beep\"\nstart\n say beep(1,1)\n"),["E127","`dll`"])==""
+ expect refuses(run_only(app,"files","use folders\nstart\n say unzip(\"a.zip\",\".\")\n"),["E127"])==""
+ expect refuses(run_only(app,"web","use folders\nstart\n say [\".\"].map(folder_size)\n"),["E127"])==""
+ # While it runs: every way out of the folder.
+ out=join_path(d,"secret.txt")
+ each p in ["../secret.txt","sub/../../secret.txt",out,"\\\\?\\"+out,"\\\\?\\"+app+"\\..\\secret.txt","//localhost/c$/x","\\\\.\\PhysicalDrive0"]
+  t=json.write(p).replace("\{","\\\{")
+  each c in ["read_file(p)","write_file(p,\"x\")","append_file(p,\"x\")","delete_file(p)","list_dir(p)","file_exists(p)","file_size(p)","copy_file(\"a.txt\",p)","copy_file(p,\"c.txt\")","rename_file(\"a.txt\",p)","make_dir(p+\"x\")","delete_folder(p)","hash.file(p,\"sha256\")","read_bytes(p)","db.open(p)","draw.picture(0.0,0.0,1.0,1.0,p)"]
+   # One path tries them all, the others the first.
+   if p!=out and c!="read_file(p)":continue
+   expect refuses(run_only(app,"files","start\n p={t}\n {c.starts_with("draw")?"":"x="}{c}\n say \"out\"\n"),["R17"])==""
+ expect read_file(out)=="secret" and read_file(join_path(app,"a.txt"))=="mine"
+ db_=run_only(app,"files","start\n i=db.open(\"a.db\")??0\n say db.run(i,\"create table t(a)\",[]),db.run(i,\"attach '../b.db' as b\",[]),db.run(i,\"vacuum into '../b.db'\",[])\n")
+ expect not file_exists(join_path(d,"b.db"))
+ expect db_.out.contains("false false")
+ expect refuses(run_only(app,"files","start\n i=db.open(\"file:../b.db\")\n"),["R17"])==""
+ # A folder with the name of the library is not the library.
+ make_dir(join_path(app,"kinetica"))
+ put(app,"kinetica/folders.kin","to deep()->text:give process.run(\"echo x\")\n")
+ expect refuses(run_only(app,"files","use kinetica/folders\nstart\n say deep()\n"),["E127"])==""
+ expect refuses(run_in(app,["run","--only","all","t.kin"]),["`all` is no right"])==""
+ # A built program keeps it.
+ put(app,"t.kin","start\n say read_file(\"../secret.txt\")??\"-\"\n")
+ expect run_in(app,["build","--only","files","t.kin"]).code==0
+ expect refuses(done(begin(app,join_path(app,"t.exe"),[],"",[])),["R17"])==""
+ gone(d)
+
+to run_only(app:text,rights:text,code:text)->Ran
+ put(app,"t.kin",code)
+ give run_in(app,["run","--only",rights,"t.kin"])

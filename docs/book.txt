@@ -1543,9 +1543,29 @@ start
 ## Code that hides something
 Letters can be invisible, turn the direction of a line around, or look like a Latin letter and be another one. Code with them can show one thing and do another, to people and to AI models alike. Kinetica does not take them, not even in comments: the error is `E126`, and `kin fix` removes them. Letters of every language stay fine in names and texts, and emoji too. When a text needs such a letter, write `\u{200b}`, so that everybody sees it.
 
+## Rights
+A program can normally do all that you can. When you did not write it, or a model wrote it, say what it may use:
+```
+kin run --only files,web app.kin
+```
+| Right | It allows |
+|---|---|
+| `files` | files in the folder where the program starts, and in the folders below |
+| `disk` | all files |
+| `web` | the internet, websites of its own, connections |
+| `programs` | other programs and commands |
+| `dll` | functions from `.dll` files, and memory without checks |
+| `env` | variables of the environment, and the clipboard |
+| `none` | nothing of these |
+
+A word that needs another right is the error `E127`, before the program starts. A path that leads out of the folder ends the program with `R17`. `kin check` and `kin build` take `--only` too; a built program keeps its limit on files.
+`programs` and `dll` are as strong as all rights together: a program that is started knows no limits, and neither does a `.dll`.
+
+Packages have rights as well. `kin add` finds out what the code of a package needs and asks you. Without a person there it adds nothing and says what to write, for example `kin add ann/maps --allow web`. `packages.txt` keeps the answer, and a new version that wants more asks again. Files of a package are not held in a folder: for that start the program with `--only`.
+
 ## Packages and other programs
 - `packages.txt` keeps the exact version and the sum of all files. Changed files are not taken.
-- `kin add` says when the code of a package uses a `.dll`, other programs, the internet or deletes files. It is a hint, not a wall: a package can do all that you can.
+- A package has only the rights that you gave it; see below.
 - `process.run` gives its text to Windows. Never put text of others into it.
 - Functions from a `.dll` work without the checks of the language.
 
@@ -1664,7 +1684,7 @@ Then write `use shapes`. The files lie in the folder `packages`, and `packages.t
 | `kin add` | brings back what is missing, always the same files as the first time, and tells what was changed |
 
 Give `packages.txt` to others together with your program; they write `kin add` and have the same as you. If somebody put other files into the same version, you get an error and not the files.
-A package is a program of another person. Read it before you run it.
+A package is a program of another person. It gets only the rights that you agreed to, such as `web` or `files`: see the chapter about safety.
 
 ## Functions of Windows and of other languages
 Windows and many programs keep their functions in `.dll` files. One line with `from` instead of a body makes such a function yours.
@@ -2412,7 +2432,7 @@ csv: read_csv(text, ",") -> [[text]] write_csv(rows, ",") read_ini(text) -> {tex
 folders: all_files(folder) -> [text] files_ending(folder, ".kin") folder_size file_name file_kind zip_folder(folder, zip) unzip(zip, folder)
 matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [num]?
 big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
-Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It is a program of somebody else: read it before you run it.
+Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It has only the rights that a person agreed to: `kin learn safety`.
 === /ref/lists
 # lists: [T]
 ```kin
@@ -2650,7 +2670,9 @@ start
 - `json.read` gives `none` for broken data: handle it, do not `!` it away.
 - Hidden letters, and names with letters that only look Latin, are the error E126, also in comments and packages.
 - Guarded always: places in lists (R03), numbers too large (R01), missing values (types), no shared variables between threads.
-- Not guarded: functions from a `.dll`, packages of others (they can do all that you can), endless loops.
+- Code you do not trust: `kin run --only files,web app.kin` (also `check`, `build`). Rights: `files` (in this folder), `disk` (all files), `web`, `programs`, `dll`, `env`, `none`. A word without its right is E127 before the start, a file outside R17.
+- A package gets only the rights in `packages.txt`. `kin add` asks a person when it wants some; never add `--allow` on your own.
+- `programs` and `dll` go around all others. Not guarded: endless loops, memory.
 === /ref/shell
 # shell: programs in the ordinary terminal, line by line: colors, tables, questions, progress
 ```kin
@@ -3108,6 +3130,7 @@ Functions:
 | `E125` | This word was replaced: the message says by what. The fix changes the whole function, `kin convert FILE` the whole file. |
 | `E124` | The imported file does not exist. `use shapes` reads shapes.kin from the same directory. |
 | `E126` | The code has a letter that cannot be seen, changes the direction of text, or only looks like a Latin one. Such code can do something else than it shows: look at it again if it came from others. In a text write `\u{200b}`. |
+| `E127` | The word needs a right that `kin run --only` or `packages.txt` does not give. If it should have it, a person adds it to the list; `kin learn safety`. |
 | `E201` | Types: int uint num flag text [T] {K: V} T? and your things. |
 | `E202` | The name is taken by a function, thing, constant or variable of this file. Functions may share a name when their first parameters have different types. |
 | `E203` | A thing cannot contain itself directly, a constant not at all. Use `T?` or `[T]`. |
@@ -3166,3 +3189,4 @@ Functions:
 | `R15` | `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gives `none` then, and never stops the program. |
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |
 | `R16` | `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`. |
+| `R17` | `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`. |

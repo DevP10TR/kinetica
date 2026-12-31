@@ -1,0 +1,71 @@
+# What a program may reach: `kin run --only files,web app.kin`, and the packages of others.
+# Without a limit it may do all that the person can who starts it.
+use tokens
+use typed
+use names
+
+# files: only in the folder where it starts, and below. disk: files everywhere. `dll` and
+# `programs` go around all others, for what they start knows no limits.
+const RIGHTS=["files","disk","web","programs","dll","env"]
+
+const NEEDS_FILES="read_file write_file append_file list_dir make_dir rename_file delete_file file_exists read_bytes write_bytes copy_file file_size file_time delete_folder db.open hash.file bg.find draw.picture draw.save kui.picture world.save world.load web.write web.send_file web.download shared.file all_files files_ending folder_size zip_folder unzip"
+const NEEDS_WEB="web.open web.open_all web.run web.run_all web.get web.download web.ask bg.ask net.open net.listen"
+const NEEDS_PROGRAMS="process.run process.start process.write bg.run kui.shell $ zip_folder unzip"
+# Of the module `folders`: these are functions in Kinetica, and their needs count where they are called.
+const OF_FOLDERS=["all_files","files_ending","folder_size","zip_folder","unzip"]
+const NEEDS_ENV="env set_env clipboard.get clipboard.set"
+
+# The rights that a word of the language needs, mostly none.
+to needs_of(n:text)->[text]
+ if n.starts_with("mem.") or n.starts_with("dll.") or n.starts_with("kin.") or n.starts_with("os."):give ["dll"]
+ o:[text]=[]
+ each one in [("files",NEEDS_FILES),("web",NEEDS_WEB),("programs",NEEDS_PROGRAMS),("env",NEEDS_ENV)]
+  right,words=one
+  if words.split(" ").contains(n):o.push(right)
+ give o
+
+to is_allowed(right:text,only:text)->flag
+ v=only.split(",")
+ give v.contains(right) or right=="files" and v.contains("disk")
+
+# What is wrong with a list like `files,web`, or "".
+to wrong_rights(only:text)->text
+ if only=="none":give ""
+ each r in only.split(","):if not RIGHTS.contains(r):give "`{r}` is no right; there are {RIGHTS.join(", ")}, and none"
+ give ""
+
+to shown_rights(only:text)->text:give only=="" or only=="none"?"nothing outside":only.replace(",",", ")
+
+# An error when the file with this word may not use it.
+to right_problem(env:Names,n:text,at:int)->Problem?
+ if env.limits.empty:give none
+ l=env.limits.get(at>>52)?
+ each r in needs_of(n)
+  if is_allowed(r,l.only):continue
+  who=l.package==""?"this program":"the package `{l.package}`"
+  more=(l.only=="none"?[]:l.only.split(","))+[r]
+  hint=l.package==""?"if it should, start it with `--only {more.join(",")}`":"if you trust it: `kin add` it again with `--allow {more.join(",")}`"
+  give Problem(code:"E127",at:at,msg:"`{n}` needs the right `{r}`, and {who} may use {shown_rights(l.only)}",hint:hint)
+ give none
+
+# The same for a function of the program, which may be one of the library.
+to folder_problem(env:Names,n:text,at:int)->Problem?
+ w=n.without_marks
+ if OF_FOLDERS.contains(w) and env.modules.contains("folders"):give right_problem(env,w,at)?
+ give none
+
+# The rights that the code of a file needs, by its words.
+to rights_in(src:text,mut o:{text})
+ words_need(lex(src,place(1,1),false).out,mut o)
+
+to words_need(v:[Token],mut o:{text})
+ each i in 0..v.len
+  t=v[i]
+  if t.sort==Sign and t.s=="$":o.add("programs")
+  else if t.sort==Quote
+   if i>0 and v[i-1].sort==Word and v[i-1].s=="from":o.add("dll")
+   each p in t.parts:if p.code:words_need(lex(p.s,p.at,true).out,mut o)
+  else if t.sort==Word
+   n=t.s
+   if i>1 and v[i-1].sort==Sign and v[i-1].s=="." and v[i-2].sort==Word:n=(v[i-2].s=="app"?"kui":v[i-2].s)+"."+n
+   each r in needs_of(n):o.add(r)

@@ -5,6 +5,7 @@ use show
 use types
 use typed
 use names
+use rights
 use scope
 use lift
 use lines
@@ -189,6 +190,7 @@ to name_value(mut c:Check,written:text,e:Expr,inner:Ty?,expect:Ty?)->TE
   give bad(at)
  is_mine=c.env.fns.contains(n)
  if is_mine and is_fn_place(inner)
+  if let d=folder_problem(c.env,n,at):c.out.push(d)
   sig=c.env.fns[n]
   ty=Fn(sig.params.map(it.ty),sig.gives)
   if c.env.any.contains(n)

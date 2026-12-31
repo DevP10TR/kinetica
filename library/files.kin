@@ -53,7 +53,34 @@ to done_or_why(name:text,ok:flag)->int
  give int(ok)
 
 # A path for Windows, which takes long ones only when they are whole and marked.
+# What `kin run --only` allows: 0 all files, 1 none, 3 those in the folder where the program began.
+const S_ONLY=4392
+const S_ONLY_FOLDER=4400
+
+to rt_only(how:int)
+ share(S_ONLY_FOLDER,int(mem.give(full_path(".").lower)))
+ share(S_ONLY,how)
+
+to full_path(t:text)->text
+ p=wide(t)
+ q=mem.make(65600)
+ n=GetFullPathNameW(p,32700,q,0)
+ full=from_wide(q,n)
+ mem.free(p)
+ mem.free(q)
+ give full
+
+# Stops the program at a file that it may not reach. Another computer is no folder of ours either.
+to guard_path(t:text)
+ how=shared_at(S_ONLY)
+ if how==0 or t=="":give
+ if how==1:mem.fail("R17",0,"this program may use no files, but wanted {t}")
+ here:text=mem.look(uint(shared_at(S_ONLY_FOLDER)))
+ folder=here.ends_with("\\")?here:here+"\\"
+ if not (full_path(t).lower+"\\").starts_with(folder):mem.fail("R17",0,"{t} is outside of the folder of this program, which may use only files in it")
+
 to wide_path(t:text)->uint
+ guard_path(t)
  p=wide(t)
  if t.starts_with("\\\\?\\") or size_of(t)<240 and front_size(t)==2:give p
  if GetFullPathNameW(p,0,0,0)<240:give p
@@ -315,6 +342,7 @@ to rt_make_dir(name:text)->int
 # Into the recycle bin, so that a mistake can be undone.
 to rt_delete_folder(name:text)->int
  if not may_change(name) or name=="":give 0
+ guard_path(name)
  w=wide(name)
  q=mem.make(65600)
  n=GetFullPathNameW(w,32700,q,0)

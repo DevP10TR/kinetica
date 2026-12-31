@@ -145,7 +145,7 @@ to file_picture(name:text)->uint
   GdiplusStartup(m,m+8,0)
   share(S_GDIPLUS,1)
   mem.put4(m,8,0)
- w=wide(name)
+ w=wide_path(name)
  bad=GdipCreateBitmapFromFile(w,m)&0xffffffff!=0
  mem.free(w)
  o:uint=0

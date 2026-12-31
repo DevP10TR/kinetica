@@ -4,6 +4,7 @@ use tree
 use types
 use typed
 use names
+use rights
 use scope
 use values
 use calls
@@ -34,6 +35,7 @@ to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?
 to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)->TE
  if m=="json" and (n=="write" or n=="read"):give c.json_value(n,given,at,expect)
  full="{m}.{n}"
+ if full=="dll.entry" or m=="mem":if let d=right_problem(c.env,full,at):c.out.push(d)
  if full=="dll.entry":give c.entry_address(given,at)
  if m=="mem" and given.len==1
   # Any value, as the address of its object, and back. `look` leaves its count alone.
@@ -43,6 +45,7 @@ to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)
    if let t=expect:if not t.has_bad and t!=Nothing:ty=t
    give te(Inline("="+n,[c.want(given[0].e,Uint)]),ty,at)
  if let b=c.env.builtins.get(full)
+  if let d=right_problem(c.env,full,at):c.out.push(d)
   if full=="kui.move" and given.len==3
    t=c.value(given[0].e)
    if t.ty!=Num
