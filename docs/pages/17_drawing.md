@@ -76,3 +76,14 @@ start
 - Try it without a window: `KIN_WINDOW="400x300 wait5 right wait5 look close" kin run main.kin`.
 
 Ready buttons, fields and lists: `kin learn kui`. 3D: `kin learn world`. The graphics card draws it when Windows has one with Direct3D 11, else the processor; the program stays the same. `KIN_CARD=off` turns the card off, for example to compare.
+
+Pictures go on solids wherever a color goes, and fog hides what is far away:
+```kin
+start
+    world.open("Yard")
+    world.fog(40)
+    world.add("floor 60 grass.png tile 3", 0, 0, 0)
+    world.add("box 2 wood.png", 0, 0, 0)
+    world.play()
+```
+`tile 3` repeats the picture every 3 units; without it there is one on each side. Clear parts of a .png are holes, good for fences and leaves.

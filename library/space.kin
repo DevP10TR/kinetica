@@ -9,6 +9,8 @@ use helpers
 use look
 use paths
 use shades
+use skins
+use solids
 
 const S_SPACE=680
 const S_SPACE_AT=688
@@ -56,11 +58,19 @@ const Z_CLOSED=936
 # The size of the picture, when the graphics card made it
 const Z_SEEN_W=944
 const Z_SEEN_H=952
-const Z_SIZE=960
+# How far one sees in fog, 0 without it; how large a picture is, 0 for one on each side
+const Z_FOG=960
+const Z_TILE=968
+# The picture of what is added now, whether it repeats, whether places in it are needed.
+const Z_NOW_PICTURE=976
+const Z_NOW_TILED=984
+const Z_PLACES=992
+const Z_SIZE=1000
 
 # A triangle, in 4 bytes each: 3 corners, 3 directions that stand on the surface there, the one of
-# the whole, the color, alpha and shine. Then in 8 bytes its name and whether it is closed.
-const TRI=120
+# the whole, the color, alpha and shine. Then in 8 bytes its name and whether it is closed. Then
+# the places of the corners in its picture, the picture or 0, and whether that one repeats.
+const TRI=160
 const TRI_N=36
 const TRI_FACE=72
 const TRI_COLOR=84
@@ -68,6 +78,9 @@ const TRI_ALPHA=96
 const TRI_SHINE=100
 const TRI_NAME=104
 const TRI_CLOSED=112
+const TRI_UV=120
+const TRI_PICTURE=144
+const TRI_TILED=152
 
 to new_space()->uint
  z=empty_memory(Z_SIZE)
@@ -106,6 +119,7 @@ to clear_space(z:uint)
  mem.put(z,Z_SHADOW,0)
  mem.put(z,Z_NAMED,0)
  mem.put(z,Z_AUTO,0)
+ each at in [Z_FOG,Z_TILE,Z_NOW_PICTURE,Z_NOW_TILED,Z_PLACES]:mem.put(z,at,0)
 
 # Directions that stand on a surface need another table when things grow in one way only.
 to stand_table(z:uint)
@@ -175,8 +189,8 @@ to put3s(p:uint,at:int,x:num,y:num,z:num)
  mem.put_num4(p,at+8,z)
 
 # A triangle in a shape: its corners and directions, in 4 bytes each, are turned and moved by the
-# table. Without directions it is flat.
-to push_triangle(z:uint,s:uint)
+# table. Without directions it is flat. `uv` has the places in the picture, 2 numbers for a corner.
+to push_triangle(z:uint,s:uint,uv:uint)
  n=mem.get(z,Z_TRIS+8)
  if n>=MOST_TRIANGLES:give
  make_room(z+Z_TRIS,1,TRI)
@@ -230,6 +244,10 @@ to push_triangle(z:uint,s:uint)
  mem.put_num4(o,TRI_SHINE,mem.num(z,Z_NOW_SHINE))
  mem.put(o,TRI_NAME,mem.get(z,Z_NOW_NAME))
  mem.put(o,TRI_CLOSED,mem.get(z,Z_CLOSED))
+ skin=mem.get(z,Z_PLACES)!=0
+ each i in 0..3:mem.put(o,TRI_UV+8*i,skin?mem.get(uv,8*i):0)
+ mem.put(o,TRI_PICTURE,mem.get(z,Z_NOW_PICTURE))
+ mem.put(o,TRI_TILED,mem.get(z,Z_NOW_TILED))
  mem.put(z,Z_TRIS+8,n+1)
 
 # The corner of a triangle that is made in `s`, and the direction there.
@@ -237,21 +255,22 @@ to corner(s:uint,i:int,x:num,y:num,z:num,nx:num,ny:num,nz:num)
  put3s(s,12*i,x,y,z)
  put3s(s,TRI_N+12*i,nx,ny,nz)
 
-to flat_side(z:uint,s:uint,nx:num,ny:num,nz:num)
+to flat_side(z:uint,s:uint,nx:num,ny:num,nz:num,w:num,h:num,d:num)
  each i in 0..3:put3s(s,TRI_N+12*i,nx,ny,nz)
- push_triangle(z,s)
+ side_places(z,s,nx,ny,nz,w,h,d)
+ push_triangle(z,s,s+72)
 
-# Four corners in `q`, 3 numbers each, as two triangles.
-to push_four(z:uint,s:uint,q:uint,nx:num,ny:num,nz:num)
+# Four corners in `q`, 3 numbers each, as two triangles of a body with this size.
+to push_four(z:uint,s:uint,q:uint,nx:num,ny:num,nz:num,w:num,h:num,d:num)
  each k in 0..2
   each i in 0..3
    p=q+uint(24*(i==0?0:i+k))
    put3s(s,12*i,mem.num(p,0),mem.num(p,8),mem.num(p,16))
-  flat_side(z,s,nx,ny,nz)
+  flat_side(z,s,nx,ny,nz,w,h,d)
 
 to add_box(z:uint,w:num,h:num,d:num)
  mem.put(z,Z_CLOSED,1)
- s=mem.make(72)
+ s=mem.make(96)
  q=mem.make(96)
  half=[w*0.5,h*0.5,d*0.5]
  # The side, and the two directions in it
@@ -268,26 +287,34 @@ to add_box(z:uint,w:num,h:num,d:num)
    c[u]=i is 1 or 2?half[u]:-half[u]
    c[v]=i>=2?half[v]:-half[v]
    put3(q,24*i,c[0],c[1],c[2])
-  push_four(z,s,q,n[0],n[1],n[2])
+  push_four(z,s,q,n[0],n[1],n[2],w,h,d)
  mem.free(s)
  mem.free(q)
 
 to add_ball(z:uint,r:num)
  mem.put(z,Z_CLOSED,1)
- s=mem.make(72)
+ s=mem.make(96)
+ round_=times_in(z,2.0*HALF_TURN*r)
+ high_=times_in(z,HALF_TURN*r)
  each i in 0..18
   a=HALF_TURN*(num(i)/18.0-0.5)
   b=HALF_TURN*(num(i+1)/18.0-0.5)
   each j in 0..32
    u=2.0*HALF_TURN*num(j)/32.0
    v=2.0*HALF_TURN*num(j+1)/32.0
+   l=around(j,32,0)
+   m=around(j,32,1)
+   c=num(18-i)/18.0
+   e=num(17-i)/18.0
    ball_corner(s,0,r,a,u)
    ball_corner(s,1,r,b,u)
    ball_corner(s,2,r,b,v)
-   push_triangle(z,s)
+   round_places(z,s,round_,high_,l,c,l,e,m,e)
+   push_triangle(z,s,s+72)
    ball_corner(s,1,r,b,v)
    ball_corner(s,2,r,a,v)
-   push_triangle(z,s)
+   round_places(z,s,round_,high_,l,c,m,e,m,c)
+   push_triangle(z,s,s+72)
  mem.free(s)
 
 to ball_corner(s:uint,i:int,r:num,lat:num,lon:num)
@@ -298,9 +325,13 @@ to ball_corner(s:uint,i:int,r:num,lat:num,lon:num)
 
 to add_tube(z:uint,r:num,h:num)
  mem.put(z,Z_CLOSED,1)
- s=mem.make(72)
+ s=mem.make(96)
  hi=h*0.5
+ round_=times_in(z,2.0*HALF_TURN*r)
+ high_=times_in(z,h)
  each j in 0..24
+  l=around(j,24,0)
+  m=around(j,24,1)
   u=2.0*HALF_TURN*num(j)/24.0
   v=2.0*HALF_TURN*num(j+1)/24.0
   ax=cos(u)
@@ -310,37 +341,47 @@ to add_tube(z:uint,r:num,h:num)
   corner(s,0,r*ax,-hi,r*az,ax,0.0,az)
   corner(s,1,r*ax,hi,r*az,ax,0.0,az)
   corner(s,2,r*bx,hi,r*bz,bx,0.0,bz)
-  push_triangle(z,s)
+  round_places(z,s,round_,high_,l,1.0,l,0.0,m,0.0)
+  push_triangle(z,s,s+72)
   corner(s,1,r*bx,hi,r*bz,bx,0.0,bz)
   corner(s,2,r*bx,-hi,r*bz,bx,0.0,bz)
-  push_triangle(z,s)
+  round_places(z,s,round_,high_,l,1.0,m,0.0,m,1.0)
+  push_triangle(z,s,s+72)
   corner(s,0,0.0,hi,0.0,0.0,1.0,0.0)
   corner(s,1,r*bx,hi,r*bz,0.0,1.0,0.0)
   corner(s,2,r*ax,hi,r*az,0.0,1.0,0.0)
-  push_triangle(z,s)
+  side_places(z,s,0.0,1.0,0.0,2.0*r,h,2.0*r)
+  push_triangle(z,s,s+72)
   corner(s,0,0.0,-hi,0.0,0.0,-1.0,0.0)
   corner(s,1,r*ax,-hi,r*az,0.0,-1.0,0.0)
   corner(s,2,r*bx,-hi,r*bz,0.0,-1.0,0.0)
-  push_triangle(z,s)
+  side_places(z,s,0.0,-1.0,0.0,2.0*r,h,2.0*r)
+  push_triangle(z,s,s+72)
  mem.free(s)
 
 to add_cone(z:uint,r:num,h:num)
  mem.put(z,Z_CLOSED,1)
- s=mem.make(72)
+ s=mem.make(96)
  y=-h*0.5
  l=sqrt(h*h+r*r)
+ round_=times_in(z,2.0*HALF_TURN*r)
+ high_=times_in(z,l)
  each j in 0..24
+  a=around(j,24,0)
+  b=around(j,24,1)
   u=2.0*HALF_TURN*num(j)/24.0
   v=2.0*HALF_TURN*num(j+1)/24.0
   m=(u+v)*0.5
   corner(s,0,r*cos(u),y,r*sin(u),cos(u)*h/l,r/l,sin(u)*h/l)
   corner(s,1,0.0,h*0.5,0.0,cos(m)*h/l,r/l,sin(m)*h/l)
   corner(s,2,r*cos(v),y,r*sin(v),cos(v)*h/l,r/l,sin(v)*h/l)
-  push_triangle(z,s)
+  round_places(z,s,round_,high_,a,1.0,(a+b)*0.5,0.0,b,1.0)
+  push_triangle(z,s,s+72)
   corner(s,0,0.0,y,0.0,0.0,-1.0,0.0)
   corner(s,1,r*cos(u),y,r*sin(u),0.0,-1.0,0.0)
   corner(s,2,r*cos(v),y,r*sin(v),0.0,-1.0,0.0)
-  push_triangle(z,s)
+  side_places(z,s,0.0,-1.0,0.0,2.0*r,h,2.0*r)
+  push_triangle(z,s,s+72)
  mem.free(s)
 
 to ring_corner(s:uint,i:int,r:num,thick_:num,u:num,v:num)
@@ -349,8 +390,12 @@ to ring_corner(s:uint,i:int,r:num,thick_:num,u:num,v:num)
 
 to add_ring(z:uint,r:num,thick_:num)
  mem.put(z,Z_CLOSED,1)
- s=mem.make(72)
+ s=mem.make(96)
+ round_=times_in(z,2.0*HALF_TURN*r)
+ high_=times_in(z,2.0*HALF_TURN*thick_)
  each i in 0..24
+  l=around(i,24,0)
+  m=around(i,24,1)
   u0=2.0*HALF_TURN*num(i)/24.0
   u1=2.0*HALF_TURN*num(i+1)/24.0
   each j in 0..10
@@ -359,16 +404,20 @@ to add_ring(z:uint,r:num,thick_:num)
    ring_corner(s,0,r,thick_,u0,v0)
    ring_corner(s,1,r,thick_,u0,v1)
    ring_corner(s,2,r,thick_,u1,v1)
-   push_triangle(z,s)
+   c=num(10-j)/10.0
+   e=num(9-j)/10.0
+   round_places(z,s,round_,high_,l,c,l,e,m,e)
+   push_triangle(z,s,s+72)
    ring_corner(s,1,r,thick_,u1,v1)
    ring_corner(s,2,r,thick_,u1,v0)
-   push_triangle(z,s)
+   round_places(z,s,round_,high_,l,c,m,e,m,c)
+   push_triangle(z,s,s+72)
  mem.free(s)
 
 # A floor of 8 x 8 fields in two colors
-to add_floor(z:uint,size:num,a:uint,b:uint)
+to add_floor(z:uint,size:num,a:uint,b:uint,picture:int,other:int)
  mem.put(z,Z_CLOSED,0)
- s=mem.make(72)
+ s=mem.make(96)
  q=mem.make(96)
  cell=size/8.0
  each i in 0..8
@@ -376,11 +425,12 @@ to add_floor(z:uint,size:num,a:uint,b:uint)
   each j in 0..8
    y=cell*num(j)-size*0.5
    copy_bytes(z+Z_COLOR,(i+j)%2==0?a:b,24)
+   mem.put(z,Z_NOW_PICTURE,(i+j)%2==0?picture:other)
    put3(q,0,x,0.0,y+cell)
    put3(q,24,x+cell,0.0,y+cell)
    put3(q,48,x+cell,0.0,y)
    put3(q,72,x,0.0,y)
-   push_four(z,s,q,0.0,1.0,0.0)
+   push_four(z,s,q,0.0,1.0,0.0,size,1.0,size)
  mem.free(s)
  mem.free(q)
 
@@ -402,6 +452,7 @@ to drop_worlds()
  unlock(S_SPACE)
  drop_rooms()
  drop_card()
+ drop_skins()
  if z!=0:drop_space(z)
  if p!=0
   v:Models=mem.take(p)
@@ -422,8 +473,17 @@ to theme_part(t:text)->text
  give t
 
 # What is added next: its color, and the name that `world.pick` finds.
-to begin_body(z:uint,color:text)
- color3(z,Z_COLOR,color)
+to body_space(color:text,pos:int)->uint
+ picture=world_picture(color,pos)
+ z=space()
+ begin_body(z,color,picture)
+ give z
+
+to begin_body(z:uint,color:text,picture:int)
+ look3(z,Z_COLOR,color)
+ mem.put(z,Z_NOW_PICTURE,picture)
+ mem.put(z,Z_PLACES,int(picture!=0))
+ mem.put(z,Z_NOW_TILED,int(mem.num(z,Z_TILE)>0.0))
  n=mem.get(z,Z_NAME)
  if mem.get(z,Z_NAMED)==0
   n=mem.get(z,Z_AUTO)
@@ -472,6 +532,12 @@ to rt_scene_zoom(deg:num):set_space(Z_FOV,deg,1.0,170.0)
 to rt_scene_glow(v:num):set_space(Z_GLOW,v,0.0,5.0)
 to rt_scene_shine(v:num):set_space(Z_SHINE,v,0.0,1.0)
 to rt_scene_see(v:num):set_space(Z_SEE,v,0.0,1.0)
+to rt_scene_tile(v:num):set_space(Z_TILE,v,0.0,1000000.0)
+
+# Things far away take the color of the sky; at this distance they are gone. 0 for clear air.
+to rt_scene_fog(far_:num)
+ fog_of_solids(far_)
+ set_space(Z_FOG,far_,0.0,1000000.0)
 
 to set_flag(at:int,on:int)
  mem.put(space(),at,int(on!=0))
@@ -506,78 +572,78 @@ to rt_scene_lamp(x:num,y:num,z:num,power:num,color:text)
  add_lamp(space(),fine_place(x),fine_place(y),fine_place(z),low(power,10.0),color)
  leave_space()
 
-to rt_scene_box(w:num,h:num,d:num,color:text)
+to rt_scene_box(w:num,h:num,d:num,color:text,pos:int)
  a=fine_size(w)
  b=fine_size(h)
  c=fine_size(d)
  if a<=0.0 or b<=0.0 or c<=0.0:give
- z=space()
- begin_body(z,color)
+ z=body_space(color,pos)
  add_box(z,a,b,c)
  leave_space()
 
-to rt_scene_ball(r:num,color:text)
+to rt_scene_ball(r:num,color:text,pos:int)
  a=fine_size(r)
  if a<=0.0:give
- z=space()
- begin_body(z,color)
+ z=body_space(color,pos)
  add_ball(z,a)
  leave_space()
 
-to rt_scene_tube(r:num,h:num,color:text)
+to rt_scene_tube(r:num,h:num,color:text,pos:int)
  a=fine_size(r)
  b=fine_size(h)
  if a<=0.0 or b<=0.0:give
- z=space()
- begin_body(z,color)
+ z=body_space(color,pos)
  add_tube(z,a,b)
  leave_space()
 
-to rt_scene_cone(r:num,h:num,color:text)
+to rt_scene_cone(r:num,h:num,color:text,pos:int)
  a=fine_size(r)
  b=fine_size(h)
  if a<=0.0 or b<=0.0:give
- z=space()
- begin_body(z,color)
+ z=body_space(color,pos)
  add_cone(z,a,b)
  leave_space()
 
-to rt_scene_ring(r:num,thick_:num,color:text)
+to rt_scene_ring(r:num,thick_:num,color:text,pos:int)
  a=fine_size(r)
  b=fine_size(thick_)
  if a<=0.0 or b<=0.0:give
- z=space()
- begin_body(z,color)
+ z=body_space(color,pos)
  add_ring(z,a,b)
  leave_space()
 
-to rt_scene_floor(size:num,c1:text,c2:text)
+to rt_scene_floor(size:num,c1:text,c2:text,pos:int)
  a=fine_size(size)
  if a<=0.0:give
- z=space()
- begin_body(z,c1)
+ other=world_picture(c2,pos)
+ z=body_space(c1,pos)
  p=mem.make(48)
- color3(p,0,c1)
- color3(p,24,c2)
- add_floor(z,a,p,p+24)
+ picture=mem.get(z,Z_NOW_PICTURE)
+ look3(p,0,c1)
+ # A picture alone covers the whole floor.
+ same=c2=="" and picture!=0
+ look3(p,24,same?c1:c2)
+ if same:other=picture
+ mem.put(z,Z_PLACES,int(picture!=0 or other!=0))
+ add_floor(z,a,p,p+24,picture,other)
  mem.free(p)
  leave_space()
 
-to rt_scene_triangle(x1:num,y1:num,z1:num,x2:num,y2:num,z2:num,x3:num,y3:num,z3:num,color:text)
+to rt_scene_triangle(x1:num,y1:num,z1:num,x2:num,y2:num,z2:num,x3:num,y3:num,z3:num,color:text,pos:int)
  if not is_real(x1+y1+z1+x2+y2+z2+x3+y3+z3):give
- s=empty_memory(72)
+ s=empty_memory(96)
  put3s(s,0,fine_place(x1),fine_place(y1),fine_place(z1))
  put3s(s,12,fine_place(x2),fine_place(y2),fine_place(z2))
  put3s(s,24,fine_place(x3),fine_place(y3),fine_place(z3))
- z=space()
- begin_body(z,color)
+ z=body_space(color,pos)
  mem.put(z,Z_CLOSED,0)
- push_triangle(z,s)
+ free_places(z,s)
+ push_triangle(z,s,s+72)
  leave_space()
  mem.free(s)
 
 # Corners (3 numbers each) and triangles (3 numbers of corners each) as triangles with soft
-# directions, 72 bytes each. Gives their address and changes `n` to how many there are.
+# directions, 96 bytes each with room for places in a picture. Gives their address and changes `n` to how many there are.
 to soft_triangles(points:uint,np:int,faces:uint,mut n:int)->uint
  stand=empty_memory(24*np)
  each i in 0..n
@@ -599,15 +665,15 @@ to soft_triangles(points:uint,np:int,faces:uint,mut n:int)->uint
   l=sqrt(mem.num(q,0)*mem.num(q,0)+mem.num(q,8)*mem.num(q,8)+mem.num(q,16)*mem.num(q,16))
   if l>0.000000000001:put3(q,0,mem.num(q,0)/l,mem.num(q,8)/l,mem.num(q,16)/l)
   else:put3(q,0,0.0,1.0,0.0)
- o=mem.make(72*n+8)
+ o=empty_memory(96*n+8)
  each i in 0..n
   each k in 0..3
    j=uint(24*mem.get(faces+uint(24*i),8*k))
-   corner(o+uint(72*i),k,mem.num(points+j,0),mem.num(points+j,8),mem.num(points+j,16),mem.num(stand+j,0),mem.num(stand+j,8),mem.num(stand+j,16))
+   corner(o+uint(96*i),k,mem.num(points+j,0),mem.num(points+j,8),mem.num(points+j,16),mem.num(stand+j,0),mem.num(stand+j,8),mem.num(stand+j,16))
  mem.free(stand)
  give o
 
-to rt_scene_mesh(points:[num],faces:[int],color:text)
+to rt_scene_mesh(points:[num],faces:[int],color:text,pos:int)
  np=points.len/3
  if np==0 or faces.len<3:give
  p=mem.make(24*np)
@@ -629,16 +695,17 @@ to rt_scene_mesh(points:[num],faces:[int],color:text)
   n+=1
  if n>0
   o=soft_triangles(p,np,f,mut n)
-  z=space()
-  begin_body(z,color)
+  z=body_space(color,pos)
   mem.put(z,Z_CLOSED,0)
-  each i in 0..n:push_triangle(z,o+uint(72*i))
+  each i in 0..n
+   free_places(z,o+uint(96*i))
+   push_triangle(z,o+uint(96*i),o+uint(96*i+72))
   leave_space()
   mem.free(o)
  mem.free(p)
  mem.free(f)
 
-to rt_scene_line(x1:num,y1:num,z1:num,x2:num,y2:num,z2:num,wide_:num,color:text)
+to rt_scene_line(x1:num,y1:num,z1:num,x2:num,y2:num,z2:num,wide_:num,color:text,pos:int)
  w=fine_size(wide_)
  if w<=0.0 or not is_real(x1+y1+z1+x2+y2+z2):give
  ax=fine_place(x1)
@@ -667,8 +734,7 @@ to rt_scene_line(x1:num,y1:num,z1:num,x2:num,y2:num,z2:num,wide_:num,color:text)
  put3(m,24,sy,dz*sx-dx*sz,dy)
  put3(m,48,sz,dx*sy-dy*sx,dz)
  put3(m,72,ax+dx*l*0.5,ay+dy*l*0.5,az+dz*l*0.5)
- z=space()
- begin_body(z,color)
+ z=body_space(color,pos)
  old=mem.make(96)
  copy_bytes(old,z+Z_M,96)
  then_table(z,m)
@@ -799,6 +865,8 @@ to seen_at(z:uint,px:num,py:num)->int
   wx=mem.num4(t,24)-ex-x0
   wy=mem.num4(t,28)-ey-y0
   wz=mem.num4(t,32)-ez-z0
+  # The back of a closed body is not drawn either.
+  if mem.get(t,TRI_CLOSED)!=0 and mem.num4(t,TRI_FACE)*(x0+(ux+wx)/3.0)+mem.num4(t,TRI_FACE+4)*(y0+(uy+wy)/3.0)+mem.num4(t,TRI_FACE+8)*(z0+(uz+wz)/3.0)>=0.0:continue
   cx=dy*wz-dz*wy
   cy=dz*wx-dx*wz
   cz=dx*wy-dy*wx
@@ -812,7 +880,7 @@ to seen_at(z:uint,px:num,py:num)->int
   r=-(dx*qx+dy*qy+dz*qz)/det
   if r<0.0 or s+r>1.0:continue
   far_=-(wx*qx+wy*qy+wz*qz)/det
-  if far_>=0.05 and far_<best
+  if far_>=0.05 and far_<best and not hole_between(t,s,r)
    best=far_
    id=mem.get(t,TRI_NAME)
  give id
@@ -888,13 +956,24 @@ to load_model(file:text)->int
 to read_model(p:uint,size:int,mut n:int)->uint
  points=empty_memory(24)
  faces=empty_memory(24)
+ # Places in a picture, 2 numbers each; and for each corner of a triangle which one, or -1
+ spots=empty_memory(24)
+ skins=empty_memory(24)
  at=0
  while at<size and mem.get(faces,8)<MOST_TRIANGLES
   z=at
   while z<size and mem.get1(p+uint(z),0)!=10:z+=1
   a=at
   b=at
-  if next_word(p,z,mut a,mut b) and b==a+1
+  if next_word(p,z,mut a,mut b) and b==a+2 and mem.get1(p+uint(a),0)==118 and mem.get1(p+uint(a),1)==116
+   make_room(spots,1,16)
+   q=uint(mem.get(spots,0))+uint(16*mem.get(spots,8))
+   each k in 0..2
+    x=0.0
+    if next_word(p,z,mut a,mut b) and word_number(p,a,b,mut x) and is_real(x):x=fine_place(x)
+    mem.put_num(q,8*k,k==0?x:1.0-x)
+   mem.put(spots,8,mem.get(spots,8)+1)
+  else if b==a+1
    c=mem.get1(p+uint(a),0)
    if c==118
     make_room(points,1,24)
@@ -910,6 +989,8 @@ to read_model(p:uint,size:int,mut n:int)->uint
     first_=-1
     last_=-1
     count=0
+    first_spot=-1
+    last_spot=-1
     begin=mem.get(faces,8)
     while next_word(p,z,mut a,mut b)
      e=a
@@ -921,19 +1002,45 @@ to read_model(p:uint,size:int,mut n:int)->uint
      if i<0 or i>=np
       mem.put(faces,8,begin)
       break
-     if count==0:first_=i
+     # The number after the first `/`
+     m=e+1
+     g=m
+     while g<b and mem.get1(p+uint(g),0)!=47:g+=1
+     spot=-1
+     x=0.0
+     if m<g and word_number(p,m,g,mut x) and x==floor(x):spot=x<0.0?mem.get(spots,8)+int(x):int(x)-1
+     if spot>=mem.get(spots,8):spot=-1
+     if count==0
+      first_=i
+      first_spot=spot
      else if count>1 and mem.get(faces,8)<MOST_TRIANGLES
       make_room(faces,1,24)
       q=uint(mem.get(faces,0))+uint(24*mem.get(faces,8))
       mem.put(q,0,first_)
       mem.put(q,8,last_)
       mem.put(q,16,i)
+      make_room(skins,1,24)
+      q=uint(mem.get(skins,0))+uint(24*mem.get(faces,8))
+      mem.put(q,0,first_spot)
+      mem.put(q,8,last_spot)
+      mem.put(q,16,spot)
+      mem.put(skins,8,mem.get(faces,8)+1)
       mem.put(faces,8,mem.get(faces,8)+1)
      last_=i
+     last_spot=spot
      count+=1
   at=z+1
  n=mem.get(faces,8)
  o=soft_triangles(uint(mem.get(points,0)),mem.get(points,8),uint(mem.get(faces,0)),mut n)
+ each i in 0..n
+  q=uint(mem.get(skins,0))+uint(24*i)
+  if min(mem.get(q,0),min(mem.get(q,8),mem.get(q,16)))<0:continue
+  each k in 0..3
+   g=uint(mem.get(spots,0))+uint(16*mem.get(q,8*k))
+   each j in 0..2:mem.put_num4(o+uint(96*i),72+8*k+4*j,mem.num(g,8*j))
+ each row in [spots,skins]
+  mem.free(uint(mem.get(row,0)))
+  mem.free(row)
  mem.free(uint(mem.get(points,0)))
  mem.free(uint(mem.get(faces,0)))
  mem.free(points)
@@ -950,13 +1057,20 @@ to rt_scene_load(file:text)->int
 to push_model(z:uint,id:int)
  v=take_models()
  mem.put(z,Z_CLOSED,0)
- if id<v.at.len:each i in 0..v.counts[id]:push_triangle(z,uint(v.at[id]+72*i))
+ s=mem.make(96)
+ if id<v.at.len
+  each i in 0..v.counts[id]
+   copy_bytes(s,uint(v.at[id]+96*i),96)
+   # A file without places in a picture gets them from the sides.
+   if mem.get(s,72)==0 and mem.get(s,80)==0 and mem.get(s,88)==0:free_places(z,s)
+   else:mem.put(z,Z_NOW_TILED,1)
+   push_triangle(z,s,s+72)
+ mem.free(s)
  share(S_MODELS,int(mem.give(v)))
 
-to rt_scene_model(id:int,color:text)
+to rt_scene_model(id:int,color:text,pos:int)
  if id<0:give
- z=space()
- begin_body(z,color)
+ z=body_space(color,pos)
  push_model(z,id)
  leave_space()
 

@@ -232,7 +232,7 @@ const NAMES_OURS=r"""
   Solid.follow|Solid,num||scene_solid_follow
   Solid.join|Solid||scene_solid_join
   Solid.size|num||scene_solid_size
-  Solid.color|text||scene_solid_color
+  Solid.color|text||scene_solid_color!
   Solid.remove|||scene_solid_remove
   Solid.over||flag|scene_solid_over
   Solid.clicked||flag|scene_solid_clicked
@@ -246,15 +246,15 @@ const NAMES_OURS=r"""
   world.light|num,num,num,num||scene_light
   world.glow|num||scene_glow
   world.lamp|num,num,num,num,text||scene_lamp
-  world.box|num,num,num,text||scene_box
-  world.ball|num,text||scene_ball
-  world.tube|num,num,text||scene_tube
-  world.cone|num,num,text||scene_cone
-  world.ring|num,num,text||scene_ring
-  world.floor|num,text,text||scene_floor
-  world.triangle|num,num,num,num,num,num,num,num,num,text||scene_triangle
-  world.mesh|[num],[int],text||scene_mesh
-  world.line|num,num,num,num,num,num,num,text||scene_line
+  world.box|num,num,num,text||scene_box!
+  world.ball|num,text||scene_ball!
+  world.tube|num,num,text||scene_tube!
+  world.cone|num,num,text||scene_cone!
+  world.ring|num,num,text||scene_ring!
+  world.floor|num,text,text||scene_floor!
+  world.triangle|num,num,num,num,num,num,num,num,num,text||scene_triangle!
+  world.mesh|[num],[int],text||scene_mesh!
+  world.line|num,num,num,num,num,num,num,text||scene_line!
   world.push|||scene_push
   world.pop|||scene_pop
   world.shift|num,num,num||scene_shift
@@ -265,13 +265,15 @@ const NAMES_OURS=r"""
   world.shine|num||scene_shine
   world.smooth|flag||scene_smooth
   world.see|num||scene_see
+  world.tile|num||scene_tile
+  world.fog|num||scene_fog
   world.shadow|flag||scene_shadow
   world.draw|||scene_draw
   world.pick|num,num|int|scene_pick
   world.name|int||scene_name
   world.save|text|flag|scene_save
   world.load|text|int|scene_load
-  world.model|int,text||scene_model
+  world.model|int,text||scene_model!
   bg.run|text|int|bg_run
   bg.ask|text,text,[text],text|int|bg_ask
   bg.find|text,text|int|bg_find

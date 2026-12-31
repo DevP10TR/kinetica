@@ -1,0 +1,224 @@
+# Pictures on the bodies of the 3D world: which one, and what place of it is at every corner.
+use base
+use objects
+use pictures
+use space
+
+const S_SKINS=4376
+const S_SKINS_AT=4384
+
+# The pictures by their names; each is read once and stays until the program ends.
+thing Skins(known:{text:int}={})
+
+# A file with a picture may stand wherever the world wants a color.
+to is_picture(t:text)->flag
+ if t.len<5:give false
+ e=t[t.len-5..].lower
+ give e.ends_with(".png") or e.ends_with(".jpg") or e==".jpeg" or e.ends_with(".bmp") or e.ends_with(".gif")
+
+# The picture for a color, 0 when it is only a color. One that cannot be read is an error.
+to world_picture(t_:text,pos:int)->int
+ t=theme_part(t_)
+ if not is_picture(t):give 0
+ lock(S_SKINS)
+ v=Skins()
+ old=uint(shared_at(S_SKINS_AT))
+ if old!=0:v=mem.take(old)
+ share(S_SKINS_AT,0)
+ p=v.known.get(t)??0
+ if p==0
+  p=int(picture_of(t))
+  if p!=0
+   find_holes(uint(p))
+   v.known[own(t)]=p
+ share(S_SKINS_AT,int(mem.give(v)))
+ unlock(S_SKINS)
+ if p==0:mem.fail("R09",pos,"cannot read the picture {t}")
+ give p
+
+# All of them, for the graphics card to let go what it has.
+to skins_now()->[int]
+ o:[int]=[]
+ lock(S_SKINS)
+ old=uint(shared_at(S_SKINS_AT))
+ if old!=0
+  v:Skins=mem.take(old)
+  each _,p in v.known:o.push(p)
+  share(S_SKINS_AT,int(mem.give(v)))
+ unlock(S_SKINS)
+ give o
+
+to drop_skins()
+ lock(S_SKINS)
+ old=uint(shared_at(S_SKINS_AT))
+ share(S_SKINS_AT,0)
+ unlock(S_SKINS)
+ if old==0:give
+ v:Skins=mem.take(old)
+ each _,p in v.known:let_picture(uint(p))
+
+# A color as three numbers; a picture keeps its own colors, so it is white.
+to look3(o:uint,at:int,t:text)
+ if is_picture(theme_part(t)):put3(o,at,1.0,1.0,1.0)
+ else:color3(o,at,t)
+
+# ---- places in a picture ----
+
+# From 0 to 1, from the left and from the top.
+to put_places(s:uint,a:num,b:num,c:num,d:num,e:num,f:num)
+ mem.put_num4(s,72,a)
+ mem.put_num4(s,76,b)
+ mem.put_num4(s,80,c)
+ mem.put_num4(s,84,d)
+ mem.put_num4(s,88,e)
+ mem.put_num4(s,92,f)
+
+# How many times a picture fits: once, or as `tile` says and then without a cut.
+to times_in(z:uint,long_:num)->num
+ k=mem.num(z,Z_TILE)
+ give k>0.0?high(round(long_/k),1.0):1.0
+
+# Around a body with `n` sides; the middle of the picture looks along z, where a camera stands.
+to around(j:int,n:int,next:int)->num:give num((j<n*3/4?n*3/4:n*7/4)-j-next)/num(n)
+
+to round_places(z:uint,s:uint,w:num,h:num,a:num,b:num,c:num,d:num,e:num,f:num)
+ if mem.get(z,Z_PLACES)!=0:put_places(s,a*w,b*h,c*w,d*h,e*w,f*h)
+
+# A flat side of a body around the middle, seen from outside with the picture upright. With the
+# size 0 the picture lies on the world, one unit large.
+to side_places(z:uint,s:uint,nx:num,ny:num,nz:num,w:num,h:num,d:num)
+ if mem.get(z,Z_PLACES)==0:give
+ k=mem.num(z,Z_TILE)
+ along=abs(nx)>abs(ny) and abs(nx)>abs(nz)
+ flat=not along and abs(ny)>abs(nz)
+ wide_=along?d:w
+ high_=flat?d:h
+ kx=k>0.0?k:(wide_>0.0?wide_:1.0)
+ ky=k>0.0?k:(high_>0.0?high_:1.0)
+ each i in 0..3
+  x=mem.num4(s,12*i)
+  y=mem.num4(s,12*i+4)
+  v=mem.num4(s,12*i+8)
+  a=x
+  b=y
+  if along:a=nx>0.0?-v:v
+  else if flat:b=ny>0.0?-v:v
+  else if nz<0.0:a=-x
+  mem.put_num4(s,72+8*i,(wide_*0.5+a)/kx)
+  mem.put_num4(s,76+8*i,(high_*0.5-b)/ky)
+
+# A triangle that is not of a known shape
+to free_places(z:uint,s:uint)
+ if mem.get(z,Z_PLACES)==0:give
+ mem.put(z,Z_NOW_TILED,1)
+ ax=mem.num4(s,12)-mem.num4(s,0)
+ ay=mem.num4(s,16)-mem.num4(s,4)
+ az=mem.num4(s,20)-mem.num4(s,8)
+ bx=mem.num4(s,24)-mem.num4(s,0)
+ by=mem.num4(s,28)-mem.num4(s,4)
+ bz=mem.num4(s,32)-mem.num4(s,8)
+ side_places(z,s,ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx,0.0,0.0,0.0)
+
+# ---- holes ----
+
+# Where a picture is more clear than not there is nothing: leaves, fences.
+to find_holes(p:uint)
+ n=picture_wide(p)*picture_high(p)
+ i=0
+ while i<n and mem.get1(p+uint(PICTURE_HEAD+4*i),3)>=128:i+=1
+ mem.put(p,PICTURE_HOLES,int(i<n))
+
+to within(v_:num,n:int,tiled:flag)->int
+ v=tiled?v_-floor(v_):held_in(v_,0.0,1.0)
+ give min(int(v*num(n)),n-1)
+
+to is_hole(p:uint,tiled:flag,u:num,v:num)->flag
+ if mem.get(p,PICTURE_HOLES)==0 or not is_real(u+v):give false
+ w=picture_wide(p)
+ give mem.get1(p+uint(PICTURE_HEAD+4*(within(v,picture_high(p),tiled)*w+within(u,w,tiled))),3)<128
+
+# The same for a triangle, `s` of the way to its second corner and `r` to its third
+to hole_between(t:uint,s:num,r:num)->flag
+ p=uint(mem.get(t,TRI_PICTURE))
+ if p==0:give false
+ f=1.0-s-r
+ u=mem.num4(t,TRI_UV)*f+mem.num4(t,TRI_UV+8)*s+mem.num4(t,TRI_UV+16)*r
+ v=mem.num4(t,TRI_UV+4)*f+mem.num4(t,TRI_UV+12)*s+mem.num4(t,TRI_UV+20)*r
+ give is_hole(p,mem.get(t,TRI_TILED)!=0,u,v)
+
+# ---- smaller versions, for the processor ----
+
+const SMALLER_MOST=15
+const SMALLER_PIXELS=368
+
+# A row of address, width and height for each half of the last one, then how many (at 360).
+to smaller(p:uint)->uint
+ if mem.get(p,PICTURE_SMALLER)!=0:give uint(mem.get(p,PICTURE_SMALLER))
+ w=picture_wide(p)
+ h=picture_high(p)
+ all=0
+ n=0
+ a=w
+ b=h
+ while n<SMALLER_MOST
+  if n>0:all+=a*b
+  n+=1
+  if a==1 and b==1:break
+  a=max(a/2,1)
+  b=max(b/2,1)
+ m=mem.make(SMALLER_PIXELS+4*all+8)
+ mem.put(m,360,n)
+ at=m+SMALLER_PIXELS
+ from_=p+PICTURE_HEAD
+ each i in 0..n
+  if i==0
+   mem.put(m,0,int(from_))
+   mem.put(m,8,w)
+   mem.put(m,16,h)
+   continue
+  a=max(w/2,1)
+  b=max(h/2,1)
+  each y in 0..b
+   each x in 0..a
+    each k in 0..4
+     c=0
+     each j in 0..4:c+=mem.get1(from_+uint(4*(min(2*y+j/2,h-1)*w+min(2*x+j%2,w-1))+k),0)
+     mem.put1(at+uint(4*(y*a+x)+k),0,(c+2)/4)
+  mem.put(m,24*i,int(at))
+  mem.put(m,24*i+8,a)
+  mem.put(m,24*i+16,b)
+  from_=at
+  at+=uint(4*a*b)
+  w=a
+  h=b
+ mem.put(p,PICTURE_SMALLER,int(m))
+ give m
+
+# The color at a place, red, green and blue at `o` in 8 bytes each, between four points.
+to skin_color(m:uint,level:int,tiled:flag,u:num,v:num,o:uint)
+ e=m+uint(24*level)
+ w=mem.get(e,8)
+ h=mem.get(e,16)
+ px=uint(mem.get(e,0))
+ a=(tiled?u-floor(u):held_in(u,0.0,1.0))*num(w)-0.5
+ b=(tiled?v-floor(v):held_in(v,0.0,1.0))*num(h)-0.5
+ x=int(floor(a))
+ y=int(floor(b))
+ kx=a-floor(a)
+ ky=b-floor(b)
+ x0=x<0?(tiled?w-1:0):x
+ y0=y<0?(tiled?h-1:0):y
+ x1=x+1<w?x+1:(tiled?0:w-1)
+ y1=y+1<h?y+1:(tiled?0:h-1)
+ p0=px+uint(4*(y0*w+x0))
+ p1=px+uint(4*(y0*w+x1))
+ p2=px+uint(4*(y1*w+x0))
+ p3=px+uint(4*(y1*w+x1))
+ k0=(1.0-kx)*(1.0-ky)
+ k1=kx*(1.0-ky)
+ k2=(1.0-kx)*ky
+ k3=kx*ky
+ # The pixels are multiplied by alpha.
+ c=num(mem.get1(p0,3))*k0+num(mem.get1(p1,3))*k1+num(mem.get1(p2,3))*k2+num(mem.get1(p3,3))*k3
+ c=c>0.0?1.0/c:0.0
+ each j in 0..3:mem.put_num(o,8*j,(num(mem.get1(p0,2-j))*k0+num(mem.get1(p1,2-j))*k1+num(mem.get1(p2,2-j))*k2+num(mem.get1(p3,2-j))*k3)*c)

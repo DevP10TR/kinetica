@@ -282,6 +282,8 @@ to end_of_program(counting:flag)
  rt_mem_restore()
  rt_mem_flush()
  if counting
+  # A task that is done gives back its result a moment after others can have it.
+  each _ in 0..30:if shared_at(S_ALIVE)>0:Sleep(10)
   n=shared_at(S_ALIVE)
   share(S_COUNTING,0)
   rt_mem_tell("live objects: {n}")

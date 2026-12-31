@@ -4,6 +4,7 @@ use base
 use canvas
 use look
 use paths
+use skins
 use space
 use tables
 use windows
@@ -41,7 +42,10 @@ const B_ALPHA=280
 # A color as three numbers, and the word that said it
 const B_COLOR=288
 const B_WORD=312
-const B_SIZE=320
+# Its picture or 0, and how large that one is
+const B_PICTURE=320
+const B_TILE=328
+const B_SIZE=336
 
 # The world of them: the row of solids, and the sky.
 const V_ROW=0
@@ -54,7 +58,8 @@ const V_WATCH=88
 const V_OVER=96
 const V_CLICKED=104
 const V_MOUSE=112
-const V_SIZE=128
+const V_FOG=128
+const V_SIZE=136
 
 const A_BOX=1
 const A_BALL=2
@@ -68,7 +73,7 @@ const A_MODEL=8
 const SHAPES_OF="box SIZE or box W H D, ball R, tube R H, cone R H, ring R THICK, floor SIZE, model FILE.obj, lamp STRENGTH"
 
 # The words of `world.add`, read; `wrong` tells what cannot be.
-thing Words(shape:int=0,sizes:[num]=[],file:text="",colors:[text]=[],shine:num=0.0,see:num=0.0,flat:flag=false,wrong:text="")
+thing Words(shape:int=0,sizes:[num]=[],file:text="",colors:[text]=[],shine:num=0.0,see:num=0.0,flat:flag=false,picture:text="",tile:num=0.0,wrong:text="")
 
 to read_words(t:text)->Words
  o=Words()
@@ -120,10 +125,17 @@ to read_words(t:text)->Words
     give o
    if k=="shine":o.shine=v
    else:o.see=v
+  else if k=="tile"
+   o.tile=i<w.len?parse_num(w[i])??0.0:0.0
+   i+=1
+   if not (o.tile>0.0 and o.tile<=1000000.0)
+    o.wrong="`tile` needs a size above 0 after it, like `tile 2`: how large the picture is"
+    give o
   else if k=="flat":o.flat=true
+  else if o.picture=="" and is_picture(k):o.picture=own(k)
   else if o.colors.len<2 and color_whole(theme_part(k))>=0:o.colors.push(own(k))
   else
-   o.wrong="`{k}` is not a word of a solid: after the shape come a color, shine N, see N, flat"
+   o.wrong="`{k}` is not a word of a solid: after the shape come a color, a picture like wood.png, tile N, shine N, see N, flat"
    give o
  give o
 
@@ -195,6 +207,11 @@ to make_body(b:uint,file:text,second_:uint)->flag
  copy3(z,Z_COLOR,b,B_COLOR)
  mem.put_num(z,Z_NOW_SHINE,mem.num(b,B_SHINE))
  mem.put_num(z,Z_NOW_ALPHA,mem.num(b,B_ALPHA))
+ # The picture may come later, so places in it are always there.
+ mem.put(z,Z_PLACES,1)
+ mem.put_num(z,Z_TILE,mem.num(b,B_TILE))
+ mem.put(z,Z_NOW_TILED,int(mem.num(b,B_TILE)>0.0))
+ mem.put(z,Z_NOW_PICTURE,mem.get(b,B_PICTURE))
  x=mem.num(b,B_SIZES)
  y=mem.num(b,B_SIZES+8)
  match mem.get(b,B_SHAPE)
@@ -203,7 +220,7 @@ to make_body(b:uint,file:text,second_:uint)->flag
   3:add_tube(z,x,y)
   4:add_cone(z,x,y)
   5:add_ring(z,x,y)
-  6:add_floor(z,x,b+B_COLOR,second_)
+  6:add_floor(z,x,b+B_COLOR,second_,mem.get(b,B_PICTURE),mem.get(b,B_PICTURE))
   8
    space()
    n=load_model(file)
@@ -242,22 +259,27 @@ to make_body(b:uint,file:text,second_:uint)->flag
 to second_color(b:uint,t:text)->uint
  o=mem.make(24)
  if t!="":color3(o,0,t)
+ else if mem.get(b,B_PICTURE)!=0:copy_bytes(o,b+B_COLOR,24)
  else:put3(o,0,mem.num(b,B_COLOR)*0.86,mem.num(b,B_COLOR+8)*0.86,mem.num(b,B_COLOR+16)*0.86)
  give o
 
 to rt_scene_add(look_:text,x:num,y:num,z:num,pos:int)->uint
  w=read_words(look_)
  if w.wrong!="":mem.fail("R09",pos,w.wrong)
+ picture=w.picture==""?0:world_picture(w.picture,pos)
  b=empty_memory(B_SIZE)
  mem.put(b,B_SHAPE,w.shape)
  each i in 0..w.sizes.len:mem.put_num(b,B_SIZES+8*i,w.sizes[i])
  if w.colors.len>0
   color3(b,B_COLOR,w.colors[0])
   set_word(b,B_WORD,w.colors[0])
+ else if picture!=0:put3(b,B_COLOR,1.0,1.0,1.0)
  else:put3(b,B_COLOR,w.shape==A_LAMP?1.0:0.8,w.shape==A_LAMP?1.0:0.8,w.shape==A_LAMP?1.0:0.8)
  mem.put_num(b,B_SHINE,w.shine)
  mem.put_num(b,B_ALPHA,1.0-w.see)
  mem.put(b,B_FLAT,int(w.flat))
+ mem.put(b,B_PICTURE,picture)
+ mem.put_num(b,B_TILE,w.tile)
  mem.put_num(b,B_GROW,1.0)
  mem.put(b,B_AFTER,-1)
  mem.put(b,B_JOIN,-1)
@@ -426,6 +448,12 @@ to rt_scene_sky(c:text)
  set_word(solids(),V_SKY,c)
  leave_solids()
 
+# The fog of `world.fog` for solids too, also for those that come later.
+to fog_of_solids(far_:num)
+ if not is_real(far_):give
+ mem.put_num(solids(),V_FOG,held_in(far_,0.0,1000000.0))
+ leave_solids()
+
 # The camera: degrees around, degrees above the ground, distance (0: so that everything fits).
 to rt_scene_view(around:num,above:num,far_:num)
  v=solids()
@@ -481,6 +509,8 @@ to rt_scene_show()->int
  mem.put_num(z,Z_FOV,50.0)
  mem.put_num(z,Z_GLOW,0.35)
  mem.put(z,Z_SHADOW,1)
+ mem.put(z,Z_FOG,mem.get(v,V_FOG))
+ mem.put(z,Z_PLACES,1)
  each i in 0..solid_count(v)
   s=solid_at(v,i)
   if mem.get(s,B_GONE)!=0:continue
@@ -501,7 +531,9 @@ to rt_scene_show()->int
    # Those of a floor have two colors.
    each j in 0..3:mem.put_num(z,Z_COLOR+8*j,mem.num4(p,TRI_COLOR+4*j))
    mem.put(z,Z_CLOSED,mem.get(p,TRI_CLOSED))
-   push_triangle(z,p)
+   mem.put(z,Z_NOW_PICTURE,mem.get(p,TRI_PICTURE))
+   mem.put(z,Z_NOW_TILED,mem.get(p,TRI_TILED))
+   push_triangle(z,p,p+TRI_UV)
    p+=uint(TRI)
  plain_table(z)
  mem.put(z,Z_SMOOTH,1)
@@ -616,19 +648,25 @@ to rt_scene_solid_size(p:uint,k:num)
  if b!=0:mem.put_num(b,B_GROW,fine_size(k))
  leave_solids()
 
-to rt_scene_solid_color(p:uint,c:text)
+to rt_scene_solid_color(p:uint,c:text,pos:int)
+ picture=world_picture(c,pos)
  v=uint(0)
  i=0
  b=solid_of(p,mut v,mut i)
  if b!=0 and word_at(b,B_WORD,"")!=c
   set_word(b,B_WORD,c)
-  color3(b,B_COLOR,c)
+  look3(b,B_COLOR,c)
+  # A color stays under the picture that is there; another picture takes its place.
+  if picture!=0:mem.put(b,B_PICTURE,picture)
   if mem.get(b,B_SHAPE)==A_FLOOR
    q=second_color(b,"")
    make_body(b,"",q)
    mem.free(q)
   else
-   each k in 0..mem.get(b,B_COUNT):put3s(uint(mem.get(b,B_TRIS)+k*TRI),TRI_COLOR,mem.num(b,B_COLOR),mem.num(b,B_COLOR+8),mem.num(b,B_COLOR+16))
+   each k in 0..mem.get(b,B_COUNT)
+    t=uint(mem.get(b,B_TRIS)+k*TRI)
+    put3s(t,TRI_COLOR,mem.num(b,B_COLOR),mem.num(b,B_COLOR+8),mem.num(b,B_COLOR+16))
+    mem.put(t,TRI_PICTURE,mem.get(b,B_PICTURE))
  leave_solids()
 
 to rt_scene_solid_remove(p:uint)

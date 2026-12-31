@@ -1122,10 +1122,11 @@ y goes up. A solid stands with its bottom at x, y, z, so y 0 is on the floor. Co
 
 world.add(look, x, y, z) gives a Solid. Looks: `box SIZE` `box W H D` `ball R` `tube R H` `cone R H` `ring R THICK` (lies flat) `floor SIZE` `model ship.obj` `lamp STRENGTH` (at most 8)
  then a color (a floor can have two), `shine 0.5`, `see 0.5` (glass), `flat` (edges)
+ or a picture: `box 2 wood.png` once on each side, `floor 60 grass.png tile 3` again every 3 units; .png .jpg .bmp .gif, clear parts are holes, a color before it tints it
 Moves: s.at(x,y,z) at once   s.go(x,y,z,ms)   s.spin(speed)   s.turn(x,y,z) degrees   s.jump(height,ms), 0 stops
  s.follow(other,speed) walks after it until they touch   s.join(other)   s.size(2)   s.color("red")   s.remove()
 Asks: s.x s.y s.z   s.moving   s.clicked   s.over (under the mouse)   s.hits(other)
-World: world.sky(color)   world.view(around,above,distance): degrees, distance 0 fits everything   world.watch(s): the camera goes after it
+World: world.sky(color)   world.view(around,above,distance): degrees, distance 0 fits everything   world.watch(s): the camera goes after it   world.fog(40): at this distance things are gone in the sky, 0 none
 Keys: `if draw.held("left"):car.at(car.x-0.1,0,car.z)`. In a function: `to win(s:Solid)`.
 Try without a window: `KIN_WINDOW="800x600 wait30 @400,300 save:a.png"`.
 Your own shapes, lights and camera in every frame: `kin learn world.frames`.
@@ -1135,6 +1136,7 @@ Your own shapes, lights and camera in every frame: `kin learn world.frames`.
 Most programs need `kin learn world`. Here call `world.start` every frame. It clears the picture and the list of bodies.
 Add bodies, then call `world.draw` to render them. You can call `draw.*` after that to draw 2D on top.
 The y axis goes up. Angles are in degrees. Colors work like in `draw`.
+A picture may stand for a color: `world.box(1,1,1,"wood.png")`, `world.floor(60,"grass.png","")`. A model needs `vt` for its own places.
 
 ```kin
 start
@@ -1171,11 +1173,13 @@ Functions:
 - `world.triangle(x1,y1,z1, x2,y2,z2, x3,y3,z3, color)` `world.mesh(points, faces, color)` `world.line(x1,y1,z1, x2,y2,z2, width, color)`
 - `world.push()` `world.pop()` `world.shift(x, y, z)` `world.turn_x(deg)` `world.turn_y(deg)` `world.turn_z(deg)` `world.scale(f)`
 - `world.shine(amount)` `world.smooth(on)` `world.see(amount)` transparency
+- `world.tile(size)` the next pictures repeat, each this large; 0 (default) puts one on each side
+- `world.fog(distance)` after `world.start`: far things take the color of the sky and are gone there
 - `world.shadow(on)` sun shadows
 - `world.draw()` render into the picture
 - `world.pick(mouse_x, mouse_y)` body number under the mouse, -1 if none
 - `world.name(n)` number for the next bodies, kept until changed
-- `world.save(path)` writes .obj and .mtl, true on success
+- `world.save(path)` writes .obj and .mtl without pictures, true on success
 - `world.load(path)` reads an .obj once, returns its number or -1
 - `world.model(id, color)` draws a loaded model
 

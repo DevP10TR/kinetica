@@ -5,7 +5,9 @@ use areas
 use base
 use canvas
 use objects
+use pictures
 use shades
+use skins
 use space
 use start
 
@@ -39,29 +41,35 @@ const C_DEPTH=168
 const C_DEPTH_VIEW=176
 const C_FLAT=184
 const C_BACK=192
-const C_OBJECTS=25
-const C_MOST=200
-const C_W=208
-const C_H=216
+# How pictures are read: those that repeat, and those that end at their edge
+const C_REPEAT=200
+const C_ONCE=208
+const C_OBJECTS=27
+const C_MOST=216
+const C_W=224
+const C_H=232
 # Room for what a call reads and writes, then the numbers of a frame.
-const C_ROOM=224
-const C_NUMBERS=544
+const C_ROOM=240
+const C_NUMBERS=560
 const C_SIZE=1024
 
-const N_BYTES=416
+const N_BYTES=432
 const CARD_MAP=2048
 
 const HLSL=r"""
-  struct T { float3 p[3]; float3 n[3]; float3 face; float3 color; float alpha; float shine; uint2 name; uint2 closed; };
+  struct T { float3 p[3]; float3 n[3]; float3 face; float3 color; float alpha; float shine; uint2 name; uint2 closed; float2 uv[3]; uint2 pic; uint2 tiled; };
   cbuffer F : register(b0) {
    float3 eye; float kx; float3 right; float first; float3 up; float ky; float3 fwd; float lamps;
    float3 sun; float power; float4 back; float glow; float bias; float shadow; float texel;
-   float4 ma; float4 mb; float4 mc; float4 lamp[16];
+   float4 ma; float4 mb; float4 mc; float4 lamp[16]; float4 fog;
   };
   StructuredBuffer<T> tris : register(t0);
   Texture2D<float> map : register(t1);
+  Texture2D<float4> skin : register(t2);
   SamplerComparisonState near4 : register(s0);
-  struct P { float4 at : SV_Position; centroid float3 w : W; centroid float3 n : N; nointerpolation float4 c : C; nointerpolation float s : S; };
+  SamplerState repeats : register(s1);
+  SamplerState once : register(s2);
+  struct P { float4 at : SV_Position; centroid float3 w : W; centroid float3 n : N; nointerpolation float4 c : C; nointerpolation float s : S; float2 uv : U; nointerpolation uint2 p : Q; };
   P vs(uint id : SV_VertexID) {
    id += (uint)first;
    T t = tris[id / 3]; uint k = id % 3; P o;
@@ -70,6 +78,7 @@ const HLSL=r"""
    o.at = float4(dot(v, right) * kx, dot(v, up) * ky, 0.05, dot(v, fwd));
    if (t.alpha <= 0.001 || (t.closed.x != 0 && dot(t.face, mid) >= 0)) o.at = float4(2, 2, 2, 1);
    o.w = t.p[k]; o.n = t.n[k]; o.c = float4(t.color, t.alpha); o.s = t.shine;
+   o.uv = t.uv[k]; o.p = uint2(t.pic.x | t.pic.y, t.tiled.x);
    return o;
   }
   float sparkle(float3 n, float3 l, float3 v, float shine) {
@@ -84,6 +93,14 @@ const HLSL=r"""
    return s / 9;
   }
   float4 ps(P i) : SV_Target {
+   float2 gx = ddx(i.uv), gy = ddy(i.uv);
+   float3 own = i.c.rgb;
+   [branch] if (i.p.x != 0) {
+    float4 q;
+    [branch] if (i.p.y != 0) q = skin.SampleGrad(repeats, i.uv, gx, gy); else q = skin.SampleGrad(once, i.uv, gx, gy);
+    if (q.a < 0.5) discard;
+    own *= q.rgb / q.a;
+   }
    float l = length(i.n);
    float3 n = l > 1e-18 ? i.n / l : float3(0, 1, 0);
    float3 v = eye - i.w;
@@ -107,7 +124,12 @@ const HLSL=r"""
     if (i.s > 0) bright += lamp[2 * j + 1].rgb * strength * sparkle(n, to, v, i.s);
    }
    float a = i.c.a;
-   return float4(min(i.c.rgb * a * lit + bright * a, a), a);
+   float3 all = min(own * a * lit + bright * a, a);
+   if (fog.x > 0) {
+    float3 far = (eye - i.w) / fog.x;
+    all = lerp(all, back.rgb * a, 1 - exp(-4 * dot(far, far)));
+   }
+   return float4(all, a);
   }
   float4 vs_all(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, first, 1); }
   float4 ps_all() : SV_Target { return back; }
@@ -146,6 +168,7 @@ to drop_card()
  c=uint(shared_at(S_CARD))
  share(S_CARD,0)
  if c<2:give
+ each p in skins_now():card_let_go(uint(p),PICTURE_ON_CARD)
  each i in 0..C_OBJECTS:card_let_go(c,8*(C_OBJECTS-1-i))
  mem.free(c)
 
@@ -201,6 +224,7 @@ to make_card()->uint
  one=0x3f800000
  if ok:ok=card_make(c,20,C_BLEND,all) and card_make(c,21,C_NEARER,[1,1,5]+rest) and card_make(c,21,C_ALWAYS,[1,1,8]+rest) and card_make(c,21,C_SUN_NEARER,[1,1,2]+rest)
  if ok:ok=card_make(c,22,C_RASTER,[3,1,0,0,0,0,1,0,1,0]) and card_make(c,23,C_SAMPLER,[0x94,4,4,4,0,1,4,one,one,one,one,0,0])
+ if ok:ok=card_make(c,23,C_REPEAT,[0x55,1,1,1,0,8,1,0,0,0,0,0,0x7f7fffff]) and card_make(c,23,C_ONCE,[0x55,3,3,3,0,8,1,0,0,0,0,0,0x7f7fffff])
  # The map of the sun: a picture of depths that shaders read.
  if ok:ok=card_picture(c,C_MAP,CARD_MAP,CARD_MAP,39,1,0,0x48,0)
  if ok:ok=went_well(card_call(uint(mem.get(c,C_DEVICE)),10,[mem.get(c,C_MAP),card_words(c,[40,3,0,0]),int(c)+C_MAP_DEPTH])) and went_well(card_call(uint(mem.get(c,C_DEVICE)),7,[mem.get(c,C_MAP),card_words(c,[41,4,0,1]),int(c)+C_MAP_VIEW]))
@@ -246,33 +270,88 @@ to card_fill(c:uint,at:int,from_:uint,n:int)->flag
 
 thing FarOne(far_:num,at:uint)
 
-# The solid triangles, then those one sees through from far to near: how many solid ones, or -1.
-to card_triangles(c:uint,z:uint)->int
+# Triangles next to each other with the same picture, or 0
+thing Run(picture:int,first:int,count:int)
+
+# The triangles for the card: solid ones by their pictures, then those one sees through from far to
+# near. Gives how many runs are solid, or -1.
+to card_triangles(c:uint,z:uint,mut runs:[Run])->int
  n=mem.get(z,Z_TRIS+8)
  tris=uint(mem.get(z,Z_TRIS))
  clear_:[FarOne]=[]
+ # How many solid ones each picture has
+ k=0
  each i in 0..n
   t=tris+uint(i*TRI)
-  if mem.num4(t,TRI_ALPHA)>=0.999:continue
-  x=(mem.num4(t,0)+mem.num4(t,12)+mem.num4(t,24))/3.0-mem.num(z,Z_EYE)
-  y=(mem.num4(t,4)+mem.num4(t,16)+mem.num4(t,28))/3.0-mem.num(z,Z_EYE+8)
-  w=(mem.num4(t,8)+mem.num4(t,20)+mem.num4(t,32))/3.0-mem.num(z,Z_EYE+16)
-  clear_.push(FarOne(far_:x*x+y*y+w*w,at:t))
- if clear_.empty:give card_fill(c,C_TRIS,tris,n*TRI)?n:-1
+  if mem.num4(t,TRI_ALPHA)<0.999
+   x=(mem.num4(t,0)+mem.num4(t,12)+mem.num4(t,24))/3.0-mem.num(z,Z_EYE)
+   y=(mem.num4(t,4)+mem.num4(t,16)+mem.num4(t,28))/3.0-mem.num(z,Z_EYE+8)
+   w=(mem.num4(t,8)+mem.num4(t,20)+mem.num4(t,32))/3.0-mem.num(z,Z_EYE+16)
+   clear_.push(FarOne(far_:x*x+y*y+w*w,at:t))
+   continue
+  p=mem.get(t,TRI_PICTURE)
+  if runs.empty or runs[k].picture!=p:k=run_of(mut runs,p)
+  runs[k].count+=1
+ solid=runs.len
+ if clear_.empty and solid==1:give card_fill(c,C_TRIS,tris,n*TRI)?solid:-1
  clear_.sort(0.0-it.far_)
  x=uint(mem.get(c,C_CONTEXT))
  if not went_well(card_call(x,14,[mem.get(c,C_TRIS),0,4,0,int(c)+C_ROOM])):give -1
  o=uint(mem.get(c,C_ROOM))
- each i in 0..n
-  t=tris+uint(i*TRI)
-  if mem.num4(t,TRI_ALPHA)<0.999:continue
-  mem.copy(o,t,TRI)
-  o+=uint(TRI)
+ at=0
+ next:[int]=[]
+ each one in runs
+  next.push(at)
+  at+=one.count
+ each i in 0..solid:runs[i].first=next[i]
+ k=0
+ if solid>0
+  each i in 0..n
+   t=tris+uint(i*TRI)
+   if mem.num4(t,TRI_ALPHA)<0.999:continue
+   p=mem.get(t,TRI_PICTURE)
+   if runs[k].picture!=p:k=run_of(mut runs,p)
+   mem.copy(o+uint(next[k]*TRI),t,TRI)
+   next[k]+=1
  each one in clear_
-  mem.copy(o,one.at,TRI)
-  o+=uint(TRI)
+  p=mem.get(one.at,TRI_PICTURE)
+  if runs.len==solid or runs[runs.len-1].picture!=p:runs.push(Run(picture:p,first:at,count:0))
+  runs[runs.len-1].count+=1
+  mem.copy(o+uint(at*TRI),one.at,TRI)
+  at+=1
  card_call(x,15,[mem.get(c,C_TRIS),0])
- give n-clear_.len
+ give solid
+
+to run_of(mut runs:[Run],p:int)->int
+ each i in 0..runs.len:if runs[i].picture==p:give i
+ runs.push(Run(picture:p,first:0,count:0))
+ give runs.len-1
+
+# The picture on the card with all its smaller versions; it stays with the picture.
+to card_skin(c:uint,p:uint)->flag
+ if mem.get(p,PICTURE_ON_CARD)!=0:give true
+ device=uint(mem.get(c,C_DEVICE))
+ x=uint(mem.get(c,C_CONTEXT))
+ w=picture_wide(p)
+ own_=empty_memory(8)
+ words=card_words(c,[w,picture_high(p),0,1,87,1,0,0,0x28,0,1])
+ ok=went_well(card_call(device,5,[words,0,int(own_)]))
+ if ok
+  card_call(x,48,[mem.get(own_,0),0,0,int(p)+PICTURE_HEAD,4*w,0])
+  ok=went_well(card_call(device,7,[mem.get(own_,0),0,int(p)+PICTURE_ON_CARD]))
+ if ok:card_call(x,54,[mem.get(p,PICTURE_ON_CARD)])
+ card_let_go(own_,0)
+ mem.free(own_)
+ give ok
+
+to draw_run(c:uint,r:Run)->flag
+ x=uint(mem.get(c,C_CONTEXT))
+ if r.picture!=0
+  if not card_skin(c,uint(r.picture)):give false
+  card_call(x,8,[2,1,r.picture+PICTURE_ON_CARD])
+ if not card_first(c,num(3*r.first)):give false
+ card_call(x,13,[3*r.count,0])
+ give true
 
 to put4s(p:uint,at:int,x:num,y:num,z:num,w:num)
  mem.put_num4(p,at,x)
@@ -363,7 +442,8 @@ to draw_on_card(z:uint,d:uint)->flag
 to card_picture_of(c:uint,z:uint,px:uint,w:int,h:int,n:int)->flag
  x=uint(mem.get(c,C_CONTEXT))
  p=c+uint(C_NUMBERS)
- solid=n==0?0:card_triangles(c,z)
+ runs:[Run]=[]
+ solid=n==0?0:card_triangles(c,z,mut runs)
  if solid<0:give false
  card_camera(p,z,w,h)
  put4s(p,64,mem.num(z,Z_SUN),mem.num(z,Z_SUN+8),mem.num(z,Z_SUN+16),mem.num(z,Z_SUN_POWER))
@@ -376,6 +456,7 @@ to card_picture_of(c:uint,z:uint,px:uint,w:int,h:int,n:int)->flag
   l=z+uint(Z_LAMP+56*i)
   put4s(p,160+32*i,mem.num(l,0),mem.num(l,8),mem.num(l,16),mem.num(l,48))
   put4s(p,176+32*i,mem.num(l,24),mem.num(l,32),mem.num(l,40),0.0)
+ put4s(p,416,mem.num(z,Z_FOG),0.0,0.0,0.0)
  one=c+uint(C_ROOM+64)
  # What every step uses
  card_call(x,24,[4])
@@ -384,6 +465,7 @@ to card_picture_of(c:uint,z:uint,px:uint,w:int,h:int,n:int)->flag
  card_call(x,16,[0,1,int(c)+C_FRAME])
  card_call(x,25,[0,1,int(c)+C_TRIS_VIEW])
  card_call(x,10,[0,1,int(c)+C_SAMPLER])
+ card_call(x,10,[1,2,int(c)+C_REPEAT])
  mem.put(one,0,0)
  card_call(x,8,[1,1,int(one)])
  if shadow
@@ -410,11 +492,9 @@ to card_picture_of(c:uint,z:uint,px:uint,w:int,h:int,n:int)->flag
  card_call(x,11,[mem.get(c,C_VS),0,0])
  card_call(x,9,[mem.get(c,C_PS),0,0])
  card_call(x,36,[mem.get(c,C_NEARER),0])
- if solid>0:card_call(x,13,[3*solid,0])
- if solid<n
-  if not card_first(c,num(3*solid)):give false
-  card_call(x,35,[mem.get(c,C_BLEND),0,0xffffffff])
-  card_call(x,13,[3*(n-solid),0])
+ each i in 0..runs.len
+  if i==solid:card_call(x,35,[mem.get(c,C_BLEND),0,0xffffffff])
+  if not draw_run(c,runs[i]):give false
  # Four points of every pixel become one, and the picture comes back.
  card_call(x,57,[mem.get(c,C_FLAT),0,mem.get(c,C_COLOR),0,87])
  card_call(x,47,[mem.get(c,C_BACK),mem.get(c,C_FLAT)])

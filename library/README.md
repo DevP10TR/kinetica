@@ -36,6 +36,7 @@ What a program needs while it runs, from its start to its end.
 | `desk.kin` | the parts of `kui` in a window of its own |
 | `space.kin`, `shades.kin`, `solids.kin` | the 3D world: bodies and meshes, light and shadows, things that move and hit each other |
 | `card.kin` | the 3D world on the graphics card, with Direct3D 11; `KIN_CARD=off` leaves it to the processor |
+| `skins.kin` | pictures on the bodies of the 3D world: which one, and the place of every corner in it |
 | `helpers.kin` | threads that wait to share a piece of work |
 | `tables.kin`, `work.kin` | what the parts of the terminal share: numbered things and threads |
 

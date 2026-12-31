@@ -7,6 +7,8 @@ use canvas
 use card
 use helpers
 use paths
+use pictures
+use skins
 use space
 
 # A picture that is being made
@@ -49,7 +51,14 @@ const P_FAR=248
 const P_OF=256
 # Whether the direction is the same everywhere
 const P_FLAT=264
-const P_ROW=272
+# The place in the picture divided by the depth, the picture and its smaller versions, or 0,
+# whether it repeats, whether it has holes
+const P_UV=272
+const P_PICTURE=320
+const P_SMALLER=328
+const P_TILED=336
+const P_HOLES=344
+const P_ROW=352
 
 # In the map: two shares and the depth, then the area
 const M_X0=72
@@ -280,8 +289,8 @@ to sun_at(f:uint,map_:uint,x:num,y:num,z:num)->num
 
 # ---- onto the screen ----
 
-# A corner while it is cut: seen from the camera, its place and its direction
-const CORNER=72
+# A corner while it is cut: seen from the camera, its place, its direction, its place in a picture
+const CORNER=88
 
 to to_screen(f:uint,z:uint)
  v=empty_memory(96)
@@ -324,6 +333,8 @@ to to_screen(f:uint,z:uint)
    p=cut+uint(j*CORNER)
    put3(p,24,mem.num4(t,12*j),mem.num4(t,12*j+4),mem.num4(t,12*j+8))
    put3(p,48,mem.num4(t,TRI_N+12*j),mem.num4(t,TRI_N+12*j+4),mem.num4(t,TRI_N+12*j+8))
+   mem.put_num(p,72,mem.num4(t,TRI_UV+8*j))
+   mem.put_num(p,80,mem.num4(t,TRI_UV+8*j+4))
    x=mem.num(p,24)-ex
    y=mem.num(p,32)-ey
    q=mem.num(p,40)-ez
@@ -353,7 +364,7 @@ to cut_near(s:uint,o:uint)->int
    n+=1
   if (za>=NEAREST)!=(zb>=NEAREST) and n<4
    t=(NEAREST-za)/(zb-za)
-   each j in 0..9:mem.put_num(o+uint(n*CORNER),8*j,mem.num(a,8*j)+(mem.num(b,8*j)-mem.num(a,8*j))*t)
+   each j in 0..11:mem.put_num(o+uint(n*CORNER),8*j,mem.num(a,8*j)+(mem.num(b,8*j)-mem.num(a,8*j))*t)
    n+=1
  give n
 
@@ -378,6 +389,14 @@ to put_on_screen(f:uint,t:uint,a:uint,b:uint,c:uint,mid:num,half:num,k:num,right
  put_plane(o,P_DEPTH,i0,i1,i2)
  each j in 0..6:put_plane(o,P_PLACE+24*j,mem.num(a,24+8*j)*i0,mem.num(b,24+8*j)*i1,mem.num(c,24+8*j)*i2)
  mem.put_num(o,P_FAR,far_)
+ skin=uint(mem.get(t,TRI_PICTURE))
+ mem.put(o,P_PICTURE,int(skin))
+ mem.put(o,P_HOLES,0)
+ if skin!=0
+  each j in 0..2:put_plane(o,P_UV+24*j,mem.num(a,72+8*j)*i0,mem.num(b,72+8*j)*i1,mem.num(c,72+8*j)*i2)
+  mem.put(o,P_SMALLER,int(smaller(skin)))
+  mem.put(o,P_TILED,mem.get(t,TRI_TILED))
+  mem.put(o,P_HOLES,mem.get(skin,PICTURE_HOLES))
  mem.put(o,P_OF,int(t))
  same=true
  each j in 0..3:if mem.get4(t,TRI_N+4*j)!=mem.get4(t,TRI_N+12+4*j) or mem.get4(t,TRI_N+4*j)!=mem.get4(t,TRI_N+24+4*j):same=false
@@ -445,6 +464,12 @@ to line_in(t:uint,py:num,mut a:int,mut b:int)
  a=int(ceil(l))
  b=int(floor(r))+1
 
+# Whether the picture of a triangle has a hole at a point; `v` is one through the depth there.
+to hole_at(t:uint,x:num,py:num,v:num)->flag
+ a=(mem.num(t,P_UV)*x+mem.num(t,P_UV+8)*py+mem.num(t,P_UV+16))/v
+ b=(mem.num(t,P_UV+24)*x+mem.num(t,P_UV+32)*py+mem.num(t,P_UV+40))/v
+ give is_hole(uint(mem.get(t,P_PICTURE)),mem.get(t,P_TILED)!=0,a,b)
+
 to draw_band(f:uint,at:int)
  w=mem.get(f,F_W)
  ss=mem.get(f,F_POINTS)
@@ -475,9 +500,10 @@ to draw_band(f:uint,at:int)
     if x<e
      c=mem.num(t,P_DEPTH+8)*py+mem.num(t,P_DEPTH+16)+0.5*za
      i=8*((y-first_)*sw+x)
+     holes=mem.get(t,P_HOLES)!=0
      while x<e
       v=num(x)*za+c
-      if v>mem.num(depth,i) and v>0.0000001
+      if v>mem.num(depth,i) and v>0.0000001 and not (holes and hole_at(t,num(x)+0.5,py,v))
        mem.put_num(depth,i,v)
        mem.put(who,i,int(t))
       i+=8
@@ -639,6 +665,25 @@ to shade_line(l:uint,t:uint,x0:int,x1:int,py:num,depth:uint,color:uint)
  dx=mem.num(t,P_N+8)*py+mem.num(t,P_N+16)+0.5*bx
  dy=mem.num(t,P_N+32)*py+mem.num(t,P_N+40)+0.5*by
  dz=mem.num(t,P_N+56)*py+mem.num(t,P_N+64)+0.5*bz
+ # The picture: its place as a x + c, and how fast that changes
+ skin=uint(mem.get(t,P_PICTURE))
+ tiled=mem.get(t,P_TILED)!=0
+ wide_=0.0
+ high_=0.0
+ ua=0.0
+ va=0.0
+ uc=0.0
+ vc=0.0
+ fog=mem.num(z,Z_FOG)
+ # Red, green and blue of the picture
+ dot=skin!=0?mem.make(24):0
+ if skin!=0
+  wide_=num(picture_wide(skin))
+  high_=num(picture_high(skin))
+  ua=mem.num(t,P_UV)
+  va=mem.num(t,P_UV+24)
+  uc=mem.num(t,P_UV+8)*py+mem.num(t,P_UV+16)+0.5*ua
+  vc=mem.num(t,P_UV+32)*py+mem.num(t,P_UV+40)+0.5*va
  each x in x0..x1
   u=num(x)
   inv=1.0/mem.num(depth,8*x)
@@ -658,6 +703,24 @@ to shade_line(l:uint,t:uint,x0:int,x1:int,py:num,depth:uint,color:uint)
     nx=0.0
     ny=1.0
     nz=0.0
+  if skin!=0
+   iu=(uc+u*ua)*inv
+   iv=(vc+u*va)*inv
+   # Pixels of the picture for one point, along and down
+   da=mem.num(t,P_DEPTH)
+   db=mem.num(t,P_DEPTH+8)
+   k0=(ua-iu*da)*inv*wide_
+   k1=(va-iv*da)*inv*high_
+   k2=(mem.num(t,P_UV+8)-iu*db)*inv*wide_
+   k3=(mem.num(t,P_UV+32)-iv*db)*inv*high_
+   k=(k0*k0+k1*k1)*(k2*k2+k3*k3)
+   m=uint(mem.get(t,P_SMALLER))
+   level=k>1.0 and is_real(k)?min(int(0.36067376*log(k)+0.5),mem.get(m,360)-1):0
+   if is_real(iu+iv)
+    skin_color(m,level,tiled,iu,iv,dot)
+    r=mem.num4(of,TRI_COLOR)*a*mem.num(dot,0)
+    g=mem.num4(of,TRI_COLOR+4)*a*mem.num(dot,8)
+    b=mem.num4(of,TRI_COLOR+8)*a*mem.num(dot,16)
   vx=ex-wx
   vy=ey-wy
   vz=ez-wz
@@ -711,7 +774,11 @@ to shade_line(l:uint,t:uint,x0:int,x1:int,py:num,depth:uint,color:uint)
    mem.put_num4(o,0,low(r*lr+hr*a,a))
    mem.put_num4(o,4,low(g*lg+hg*a,a))
    mem.put_num4(o,8,low(b*lb+hb*a,a))
+  if fog>0.0
+   k=1.0-exp(-4.0*(vx*vx+vy*vy+vz*vz)/(fog*fog))
+   each j in 0..3:mem.put_num4(o,4*j,mem.num4(o,4*j)*(1.0-k)+mem.num(z,Z_BACK+8*j)*a*k)
   mem.put_num4(o,12,a)
+ mem.free(dot)
 
 # The bright spot on something smooth
 to sparkle(nx:num,ny:num,nz:num,lx:num,ly:num,lz:num,vx:num,vy:num,vz:num,shine:num)->num
@@ -739,6 +806,7 @@ to clear_line(l:uint,t:uint,py:num,depth:uint,who:uint,color:uint)
   v=num(x)*za+c
   # A bit nearer, so that two triangles of one side do not both color their common edge.
   if v<=mem.num(depth,8*x)+0.00001 or v<=0.0000001:continue
+  if mem.get(t,P_HOLES)!=0 and hole_at(t,num(x)+0.5,py,v):continue
   mem.put_num(depth,8*x,v)
   mem.put(who,8*x,int(t))
   copy_bytes(old,color+uint(16*x),16)

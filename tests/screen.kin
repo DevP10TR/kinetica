@@ -496,3 +496,74 @@ test "the card draws what the processor draws"
  expect other<v.len/50
  expect signs>3000 and far_<signs/25
  gone(d)
+
+# Pictures on bodies, their holes and fog; card and processor alike.
+test "pictures lie on bodies and fog hides what is far"
+ d=scratch("skins")
+ put(d,"a.kin",r"""
+  start
+   # Left half red, right half blue; and one whose left half is clear.
+   draw.canvas(64,64,1)
+   draw.rect(0,0,32,64,"red")
+   draw.rect(32,0,32,64,"blue")
+   draw.save("two.png")
+   draw.canvas(64,64,1)
+   draw.rect(32,0,32,64,"#00ff00")
+   draw.save("half.png")
+   write_file("q.obj","v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nvt 1 0\nvt 0 0\nvt 0 1\nvt 1 1\nf 1/1 2/2 3/3 4/4\n")
+   draw.canvas(120,120,1)
+   scene()
+   world.box(2,2,2,"two.png")
+   show()
+   scene()
+   world.tile(1)
+   world.box(2,2,2,"two.png")
+   show()
+   # A file has places of its own: here the other way around.
+   scene()
+   world.model(world.load("q.obj"),"two.png")
+   show()
+   # Through the hole
+   scene()
+   world.name(1)
+   world.box(2,2,2,"half.png")
+   world.name(2)
+   world.shift(0,0,-2)
+   world.box(9,9,1,"red")
+   show()
+   say world.pick(50,60),world.pick(70,60)
+   scene()
+   world.fog(5)
+   world.box(2,2,2,"red")
+   show()
+
+  to scene()
+   world.start("white")
+   world.camera(0,0,5,0,0,0)
+   world.light(0,0,1,0)
+   world.glow(1)
+
+  to show()
+   world.draw()
+   row=draw.look(12).lines()[3]
+   say row
+  """)
+ a=done(begin(d,program_path(),["run","a.kin"],"",["KIN_CARD=on","KIN_LEAKS=1"]))
+ b=done(begin(d,program_path(),["run","a.kin"],"",["KIN_CARD=off","KIN_LEAKS=1"]))
+ expect a.out==b.out
+ expect "{a.err}{a.code}"=="live objects: 0\n0"
+ v=a.out.lines()
+ expect v[0].contains("rrbb") and v[2].contains("bbrr")
+ # Repeated: red and blue twice
+ b1=v[1].find("b")??99
+ r1=v[1].find_last("r")??0
+ expect b1<r1
+ expect v[3].contains("rgggr")
+ expect v[4]=="2 1" and v[5]=="wwwwwwwwwwww"
+ put(d,"b.kin","start\n world.add(\"box 2 none.png\",0,0,0)\n")
+ e=done(begin(d,program_path(),["run","b.kin"],"",[]))
+ expect e.code==1 and "{e.out}{e.err}".contains("R09 b.kin:2:2 cannot read the picture none.png")
+ put(d,"c.kin","start\n world.add(\"box 2 a.png tile\",0,0,0)\n")
+ e=done(begin(d,program_path(),["check","c.kin"],"",[]))
+ expect "{e.out}{e.err}".contains("E234 c.kin:2:12 `tile` needs a size above 0")
+ gone(d)

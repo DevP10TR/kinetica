@@ -7,8 +7,12 @@ const S_PICTURES=568
 const S_PICTURES_AT=576
 const S_GDIPLUS=584
 
-# A picture in memory: how many use it, its width and height, then the pixels.
-const PICTURE_HEAD=24
+# A picture in memory: how many use it, its width and height. For the 3D world its smaller
+# versions, whether it has holes, and what the graphics card has of it. Then the pixels.
+const PICTURE_HEAD=48
+const PICTURE_SMALLER=24
+const PICTURE_HOLES=32
+const PICTURE_ON_CARD=40
 
 thing Pictures(known:{text:int}={})
 
@@ -58,7 +62,9 @@ to picture_of(name:text)->uint
 to less_picture(p:uint)
  n=mem.get(p,0)-1
  mem.put(p,0,n)
- if n==0:mem.free(p)
+ if n==0
+  mem.free(uint(mem.get(p,PICTURE_SMALLER)))
+  mem.free(p)
 
 to let_picture(p:uint)
  lock(S_PICTURES)
