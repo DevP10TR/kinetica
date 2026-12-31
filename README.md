@@ -100,11 +100,12 @@ $ kin fix F1 shop.kin
 OK
 ```
 
-## New in 0.14.0
+## New in 0.15.0
 
-- **3D on the graphics card:** programs with `world.` use Direct3D 11 by themselves, with smooth edges and softer shadows. The scene of [examples/gem.kin](examples/gem.kin) in Full HD takes about 6 ms for a picture instead of 125 ms. Without a card the processor draws as before.
-- **Pictures on solids:** a file goes wherever a color goes, as in `box 2 wood.png` or `floor 60 grass.png tile 3`. Clear parts are holes, and `.obj` models keep their own places.
-- **Fog:** `world.fog(40)` hides what is far away in the color of the sky.
+- **Rights:** `kin run --only files,web app.kin` lets a program use only what you name. Packages get only what you agreed to when you added them.
+- **Better tests:** `test "sorted"(v:[int])` tries 100 random values and shows small ones that fail, `test.time` and `test.web` make up the time and the internet, and `kin test main.kin --lines` tells what no test runs.
+- **Warnings:** `kin check` tells about code that does nothing, and hidden letters in code are an error.
+- **Online:** `kin learn net` has a small game for several players.
 
 ## Speed
 
