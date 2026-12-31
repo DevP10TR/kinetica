@@ -1420,7 +1420,7 @@ start
 - `draw.key()` gives a key that was just pressed, `draw.held(key)` tells whether it is down.
 - Try it without a window: `KIN_WINDOW="400x300 wait5 right wait5 look close" kin run main.kin`.
 
-Ready buttons, fields and lists: `kin learn kui`. 3D: `kin learn world`.
+Ready buttons, fields and lists: `kin learn kui`. 3D: `kin learn world`. The graphics card draws it when Windows has one with Direct3D 11, else the processor; the program stays the same. `KIN_CARD=off` turns the card off, for example to compare.
 === /dll
 # Functions of Windows and other libraries
 A function from a `.dll` is written like your own, with `from` in the place of the body:

@@ -4,6 +4,7 @@
 use areas
 use base
 use canvas
+use card
 use helpers
 use paths
 use space
@@ -76,6 +77,12 @@ to unit3(p:uint)
 to draw_space(z:uint,d:uint)
  w=dots_wide(d)
  h=dots_high(d)
+ if draw_on_card(z,d)
+  # Who is seen where is found out when somebody asks.
+  mem.put(z,Z_PICK_W,0)
+  mem.put(z,Z_SEEN_W,w)
+  mem.put(z,Z_SEEN_H,h)
+  give
  if mem.get(z,Z_PICK_W)!=w or mem.get(z,Z_PICK_H)!=h
   mem.free(uint(mem.get(z,Z_PICK)))
   mem.put(z,Z_PICK,int(mem.make(8*w*h)))

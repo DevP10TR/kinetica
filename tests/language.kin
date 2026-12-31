@@ -2,6 +2,8 @@
 use help
 
 test "programs print what they should and free everything"
+ # The card colors edges a little differently; `tests/screen.kin` compares both.
+ set_env("KIN_CARD","off")
  jobs=files_in("tests/run",".kin").map(begin(root_dir(),program_path(),["run",it],"",USUAL))
  names=files_in("tests/run",".kin")
  expect jobs.len>0

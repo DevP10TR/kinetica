@@ -445,3 +445,54 @@ test "an app can ask before it closes"
    """+"\n",["KIN_SCREEN=20x4 wait1 ctrl+q wait2 ctrl+q wait2"])
  expect lacks(all_of(r),["asked 2"])==""
  gone(d)
+
+# The graphics card and the processor draw the same world. Without a card both are the processor.
+test "the card draws what the processor draws"
+ d=scratch("card")
+ put(d,"a.kin",r"""
+  start
+   draw.canvas(200,120,1)
+   out:[text]=[]
+   each k in 0..5
+    world.start("#102030")
+    world.camera(5,1+k,4-k,0,0.5,0)
+    world.shadow(k>1)
+    world.lamp(1,2,1,1,"#ff8040")
+    world.shine(0.6)
+    world.floor(8,"#406040","#304830")
+    world.ball(0.8,"#4080ff")
+    world.shift(1.6,0.5,0)
+    world.see(k==3?0.5:0.0)
+    world.box(1,1,1,"red")
+    world.draw()
+    each y in 0..12:each x in 0..20:out.push("{world.pick(5+10*x,5+10*y)}")
+    # The picture itself, as letters for its colors
+    out.push(draw.look(60).replace(" ","_").replace("\n"," "))
+   # Another size, then nothing at all.
+   draw.canvas(33,17,1)
+   world.start("white")
+   world.draw()
+   if not draw.save("a.png"):say error()
+   say out.join(" ")
+  """)
+ a=done(begin(d,program_path(),["run","a.kin"],"",["KIN_CARD=on","KIN_LEAKS=1"]))
+ b=done(begin(d,program_path(),["run","a.kin"],"",["KIN_CARD=off","KIN_LEAKS=1"]))
+ expect a.code==0 and b.code==0
+ v=a.out.trim.split(" ")
+ w=b.out.trim.split(" ")
+ expect v.len==w.len and v.len>=1200
+ other=0
+ signs=0
+ far_=0
+ each i in 0..w.len
+  if w[i].len<9
+   if v[i]!=w[i]:other+=1
+  else if v[i].len==w[i].len
+   x=w[i].chars
+   signs+=x.len
+   y=v[i].chars
+   each k in 0..x.len:if y[k]!=x[k]:far_+=1
+ # Only edges may belong to the neighbor.
+ expect other<v.len/50
+ expect signs>3000 and far_<signs/25
+ gone(d)

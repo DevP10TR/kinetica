@@ -3,6 +3,7 @@
 use areas
 use base
 use canvas
+use card
 use files
 use helpers
 use look
@@ -52,7 +53,10 @@ const Z_NOW_SHINE=912
 const Z_NOW_ALPHA=920
 const Z_NOW_NAME=928
 const Z_CLOSED=936
-const Z_SIZE=944
+# The size of the picture, when the graphics card made it
+const Z_SEEN_W=944
+const Z_SEEN_H=952
+const Z_SIZE=960
 
 # A triangle, in 4 bytes each: 3 corners, 3 directions that stand on the surface there, the one of
 # the whole, the color, alpha and shine. Then in 8 bytes its name and whether it is closed.
@@ -397,6 +401,7 @@ to drop_worlds()
  share(S_MODELS,0)
  unlock(S_SPACE)
  drop_rooms()
+ drop_card()
  if z!=0:drop_space(z)
  if p!=0
   v:Models=mem.take(p)
@@ -751,8 +756,66 @@ to rt_scene_pick(x:num,y:num)->int
  r=-1
  w=mem.get(z,Z_PICK_W)
  if a>=0.0 and b>=0.0 and a<num(w) and b<num(mem.get(z,Z_PICK_H)):r=mem.get(uint(mem.get(z,Z_PICK))+uint(8*(int(b)*w+int(a))),0)
+ else if w==0 and a>=0.0 and b>=0.0 and a<num(mem.get(z,Z_SEEN_W)) and b<num(mem.get(z,Z_SEEN_H)):r=seen_at(z,a+0.5,b+0.5)
  leave_space()
  give r
+
+# The name of the nearest triangle behind a pixel, or -1: a line from the eye through it.
+to seen_at(z:uint,px:num,py:num)->int
+ v=empty_memory(96)
+ fwd=v
+ right=v+24
+ up=v+48
+ put3(fwd,0,mem.num(z,Z_TARGET)-mem.num(z,Z_EYE),mem.num(z,Z_TARGET+8)-mem.num(z,Z_EYE+8),mem.num(z,Z_TARGET+16)-mem.num(z,Z_EYE+16))
+ if dot3(fwd,fwd)<0.000000000000000001:put3(fwd,0,0.0,0.0,-1.0)
+ unit3(fwd)
+ steep=abs(mem.num(fwd,8))>0.999
+ put3(v,72,0.0,steep?0.0:1.0,steep?1.0:0.0)
+ cross_to(right,0,fwd,v+72)
+ unit3(right)
+ cross_to(up,0,right,fwd)
+ half=num(mem.get(z,Z_SEEN_H))*0.5
+ k=high(tan(mem.num(z,Z_FOV)*HALF_TURN/360.0),0.0001)/half
+ a=(px-num(mem.get(z,Z_SEEN_W))*0.5)*k
+ b=(half-py)*k
+ dx=mem.num(fwd,0)+a*mem.num(right,0)+b*mem.num(up,0)
+ dy=mem.num(fwd,8)+a*mem.num(right,8)+b*mem.num(up,8)
+ dz=mem.num(fwd,16)+a*mem.num(right,16)+b*mem.num(up,16)
+ mem.free(v)
+ ex=mem.num(z,Z_EYE)
+ ey=mem.num(z,Z_EYE+8)
+ ez=mem.num(z,Z_EYE+16)
+ best=1e300
+ id=-1
+ each i in 0..mem.get(z,Z_TRIS+8)
+  t=uint(mem.get(z,Z_TRIS))+uint(i*TRI)
+  if mem.num4(t,TRI_ALPHA)<=0.001:continue
+  x0=mem.num4(t,0)-ex
+  y0=mem.num4(t,4)-ey
+  z0=mem.num4(t,8)-ez
+  ux=mem.num4(t,12)-ex-x0
+  uy=mem.num4(t,16)-ey-y0
+  uz=mem.num4(t,20)-ez-z0
+  wx=mem.num4(t,24)-ex-x0
+  wy=mem.num4(t,28)-ey-y0
+  wz=mem.num4(t,32)-ez-z0
+  cx=dy*wz-dz*wy
+  cy=dz*wx-dx*wz
+  cz=dx*wy-dy*wx
+  det=ux*cx+uy*cy+uz*cz
+  if abs(det)<0.000000000000001:continue
+  s=-(x0*cx+y0*cy+z0*cz)/det
+  if s<0.0 or s>1.0:continue
+  qx=y0*uz-z0*uy
+  qy=z0*ux-x0*uz
+  qz=x0*uy-y0*ux
+  r=-(dx*qx+dy*qy+dz*qz)/det
+  if r<0.0 or s+r>1.0:continue
+  far_=-(wx*qx+wy*qy+wz*qz)/det
+  if far_>=0.05 and far_<best
+   best=far_
+   id=mem.get(t,TRI_NAME)
+ give id
 
 # ---- files with models ----
 
