@@ -18,4 +18,4 @@ start
 ```
 A variable lives in its block: give it a value before `if` to use it after.
 Integers never wrap: overflow, division by zero and bad indexes stop the program with a position.
-`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int.
+`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int. So are `i16 u16 i32 u32`, and `f32` is read as a num: `kin learn files`.

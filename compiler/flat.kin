@@ -1,6 +1,9 @@
+# How things lie in memory. One of plain numbers and flags has its fields where C puts them: each
+# at a multiple of its own size. In every other thing a field takes 8 bytes.
+#
 # Lists whose elements lie side by side: a thing of plain numbers and flags is no object of its own
-# there, only its fields, 8 bytes each. A type is laid out like this in the whole program or not at
-# all: one use of its lists that the code generator does not know keeps them as they were.
+# there, only its fields. A type is laid out like this in the whole program or not at all: one use
+# of its lists that the code generator does not know keeps them as they were.
 use types
 use typed
 
@@ -15,8 +18,43 @@ thing Flats
 
 to fits_a_word(t:Ty)->flag
  match t
-  Int,Uint,Num,Flag,Byte:give true
+  Int,Uint,Num,Flag,Byte,Small:give true
   else:give false
+
+# Whether the fields of a thing lie as in C. The library decides it in the same way.
+to is_exact(v:[Slot])->flag:give v.len>0 and v.all(fits_a_word(it.ty))
+
+# The sort of memory that a number of this type is in, and its bytes.
+to mem_of(t:Ty)->text
+ match t
+  Flag,Byte:give "Byte"
+  Small(n):give n=="i16"?"S2":(n=="u16"?"U2":(n=="i32"?"S4":(n=="u32"?"U4":"F4")))
+  else:give "Elem"
+
+to size_of(t:Ty)->int
+ match t
+  Flag,Byte:give 1
+  Small(n):give n is "i16" or "u16"?2:4
+  else:give 8
+
+# A field: its memory, and its place behind the head of the object.
+thing Lies(mem:text,off:int)
+
+# `size` is that of all fields, as in an array of C.
+thing Layout(fields:[Lies],size:int)
+
+to layout_of(v:[Slot])->Layout
+ exact=is_exact(v)
+ o:[Lies]=[]
+ at=0
+ most=1
+ each s in v
+  n=exact?size_of(s.ty):8
+  most=max(most,n)
+  at=(at+n-1)/n*n
+  o.push(Lies(mem:n==8?"Field":mem_of(s.ty),off:8+at))
+  at+=n
+ give Layout(fields:o,size:(at+most-1)/most*most)
 
 # The thing whose lists `t` is, or "".
 to row_thing(t:Ty)->text
@@ -67,7 +105,7 @@ to keep_all_old(mut d:Flats,e:TE)
  d.keep_old(e.ty)
  each x in e.parts:d.keep_old(x.ty)
 
-const KNOWN=["list_len","list_first","list_last","list_unique","list_contains","list_index","list_slice","json_write","map_has","map_get"]
+const KNOWN=["list_len","list_first","list_last","list_unique","list_contains","list_index","list_slice","json_write","map_has","map_get","dll_lend","dll_back","bytes_of","bytes_read"]
 
 to may_fit(mut d:Flats,n:text,v:[Slot]):if v.len>=2 and v.len<=MOST_FLAT and v.all(fits_a_word(it.ty)):d.fit[n]=v.len
 

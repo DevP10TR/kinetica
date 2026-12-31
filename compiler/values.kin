@@ -56,7 +56,7 @@ to arith(mut c:Check,op:text,a:TE,b:TE,ea:Expr,eb:Expr)->Ty
  give Bad
 
 # A list that is added to one of bytes gets bytes, and the other way round.
-to fit_bytes(mut c:Check,t:TE,ty:Ty,e:Expr)->TE:give ty==List(Byte) and t.ty==List(Int) or ty==List(Int) and t.ty==List(Byte)?c.fit(t,ty,e):t
+to fit_bytes(mut c:Check,t:TE,ty:Ty,e:Expr)->TE:give other_size(ty,t.ty)?c.fit(t,ty,e):t
 
 # The same 64 bits as int.
 to as_int(n:uint)->int
@@ -75,15 +75,17 @@ to wide_place(t:Ty?)->Ty?
 # `byte(x)` as an element of a new list makes a list of bytes.
 to place_of_byte(c:Check,e:Expr)->Ty?
  match e.k
-  Call(n,v):if n=="byte" and not c.env.fns.contains(c.env.mine(n,e.at)) and not c.has_name(n):give Byte
+  Call(n,v)
+   if let t=plain_type(n):if t.is_little and not c.env.fns.contains(c.env.mine(n,e.at)) and not c.has_name(n):give t
+   give none
   else:give none
  give none
 
 # A byte is an int as soon as it is read, unless the place wants the byte.
 to value(mut c:Check,e:Expr,expect:Ty?=none)->TE
  t=c.any_value(e,expect)
- if t.ty==Byte
-  if let x=expect:if x==Byte or x==Opt(Byte):give t
+ if t.ty.is_little
+  if let x=expect:if x==t.ty or x==Opt(t.ty):give t
   give plain_byte(t)
  if let x=expect
   if x.is_bytes
@@ -104,9 +106,9 @@ to any_value(mut c:Check,e:Expr,expect:Ty?=none)->TE
    else:inner=inner
  match e.k
   IntLit(n)
-   if inner==Num:give te(KNum(num(n)),Num,at)
+   if inner==Num or inner==Small("f32"):give te(KNum(num(n)),Num,at)
    if inner==Uint:give te(KInt(as_int(n)),Uint,at)
-   if inner==Byte and n<=9223372036854775807:give c.to_byte(te(KInt(int(n)),Int,at))
+   if let t=inner:if t.is_little and n<=9223372036854775807:give c.to_little(te(KInt(int(n)),Int,at),t)
    if n>9223372036854775807:c.err("E214",at,"integer does not fit in int","use uint")
    give te(KInt(as_int(n)),Int,at)
   NumLit(x):give te(KNum(x),Num,at)
@@ -382,8 +384,10 @@ to bin_value(mut c:Check,op:text,a:Expr,b:Expr,at:int,inner:Ty?)->TE
  if l.ty==Bad or r.ty==Bad:give te(KFlag(false),Flag,at)
  eq=op=="==" or op=="!="
  # A list of bytes and one of ints are compared as ints.
- if l.ty==List(Byte):l=c.fit_bytes(l,r.ty,a)
- else if r.ty==List(Byte):r=c.fit_bytes(r,l.ty,b)
+ if other_size(l.ty,r.ty)
+  of=List(l.ty.inside.wide)
+  l=c.fit_bytes(l,of,a)
+  r=c.fit_bytes(r,of,b)
  # `x == 5` where x is optional.
  if eq and l.ty.is_opt and l.ty.inside==r.ty:r=c.fit(r,l.ty,b)
  else if eq and r.ty.is_opt and r.ty.inside==l.ty:l=c.fit(l,r.ty,a)

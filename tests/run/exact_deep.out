@@ -1,0 +1,14 @@
+0 [Point(x: 1, y: 2), Point(x: 3, y: 4)] true
+[1, 3] {"a":[{"x":1,"y":2},{"x":3,"y":4}]}
+12 [1, 0, 254, 255, 3, 0] [Odd(a: 1, b: -2, c: 3), Odd(a: 4, b: 5, c: 6)]
+true 6
+[Name(who: "a", size: 1.5, n: 4)] [{"who":"a","size":1.5,"n":4}]
+2.25 12.0 Box(w: 3, h: 4)
+[Point(x: 1, y: 2), Point(x: 4, y: 3)] 2
+true [1, 2, 3, 4]
+7 5000000
+[[1, 2], [3, 9]]
+Point(x: 0, y: 0)
+none JSON y: expected a whole number that fits in i32, got 3000000000
+[1, 2, 65535]
+[0.10000000149011612, 2.0] false false

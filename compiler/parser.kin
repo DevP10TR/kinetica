@@ -343,30 +343,70 @@ to from_dll(mut p:Parser,f:Function)->[Stmt]
  p.forward()
  p.line_end()
  v:[Expr]=[]
+ # What comes before the call and after it.
+ before:[Stmt]=[]
+ after:[Stmt]=[]
  each a in f.params
-  x=Expr(k:Name(name:a.name),at:at,end:end)
-  if a.changes
-   p.refuse("E110",a.at,"a function of a .dll cannot change a variable","give it memory: `kin learn dll`")
-   give []
+  x=named_here(a.name,at,end)
   kind_=plain_name(a.of)
-  if kind_=="int":v.push(x)
+  if a.changes and kind_=="text"
+   p.refuse("E110",a.at,"a function of a .dll cannot change a text","give it memory: `kin learn dll`")
+   give []
+  if kind_=="" or not C_TYPES.contains(kind_)
+   # A thing or a list: the address of what is in it.
+   lent=named_here("lent_{a.name}",at,end)
+   given=Arg(changes:a.changes,e:x)
+   before.push(Stmt(k:Set(target:lent,of:none,op:"",value:dll_with("lend",[given],a.at,end)),at:a.at))
+   after.push(Stmt(k:Do(e:dll_with("back",[given,Arg(e:lent)],at,end)),at:a.at))
+   v.push(lent)
+   continue
+  if a.changes
+   # A list with this one number, and the number out of it again.
+   cell=named_here("cell_{a.name}",at,end)
+   lent=named_here("lent_{a.name}",at,end)
+   of=kind_ is "int" or "flag"?"i32":kind_
+   first_=Expr(k:Index(e:cell,i:Expr(k:IntLit(n:0),at:at,end:end)),at:at,end:end)
+   now=kind_=="flag"?Expr(k:Call(name:"int",args:[Arg(e:x)]),at:at,end:end):x
+   before.push(Stmt(k:Set(target:cell,of:Many(of:Plain(name:of,at:a.at,end:a.at)),op:"",value:Expr(k:ListLit(items:[now]),at:at,end:end)),at:a.at))
+   before.push(Stmt(k:Set(target:lent,of:none,op:"",value:dll_with("lend",[Arg(changes:true,e:cell)],at,end)),at:a.at))
+   if kind_=="flag":first_=Expr(k:Bin(op:"!=",a:first_,b:Expr(k:IntLit(n:0),at:at,end:end)),at:at,end:end)
+   after.push(Stmt(k:Set(target:x,of:none,op:"",value:first_),at:a.at))
+   v.push(lent)
+   continue
+  if kind_ is "int" or "byte" or "i16" or "u16" or "i32" or "u32":v.push(x)
+  else if kind_=="f32":v.push(dll_call("single",[x],at,end))
   else if kind_=="uint":v.push(dll_call("whole",[x],at,end))
   else if kind_=="flag":v.push(Expr(k:Call(name:"int",args:[Arg(e:x)]),at:at,end:end))
   else if kind_=="num":v.push(dll_call("whole",[Expr(k:Call(name:"num_bits",args:[Arg(e:x)]),at:at,end:end)],at,end))
   else if kind_=="text":v.push(dll_call(own.ends_with("W")?"wide":"plain",[x],at,end))
-  else
-   p.refuse("E110",a.at,"a function of a .dll takes int, uint, num, flag and text","other things go through memory: `kin learn dll`")
-   give []
  what="call"
  if f.gives!=none
   gives=plain_name(f.gives)
-  if gives is not "int" or "uint" or "num" or "flag" or "text"
-   p.refuse("E110",here,"a function of a .dll gives int, uint, num, flag, text or nothing","")
+  if not C_TYPES.contains(gives)
+   p.refuse("E110",here,"a function of a .dll gives a number, flag, text or nothing","a thing comes back through a parameter: `mut p:Point`")
    give []
-  what="call_"+gives
+  what="call_"+C_TYPES[gives]
  e=dll_call(what,[plain_text(file,at,end),plain_text(own,at,end),Expr(k:ListLit(items:v),at:at,end:end)],at,end)
- if f.gives!=none:give [Stmt(k:Give(e:e),at:at)]
- give [Stmt(k:Do(e:e),at:at)]
+ if let how=C_ENDS.get(plain_name(f.gives))
+  if how[0]!="":e=Expr(k:Bin(op:how[0],a:e,b:whole_here(how[1],at,end)),at:at,end:end)
+  if how[2]!="":e=Expr(k:Bin(op:how[2],a:e,b:whole_here(how[1],at,end)),at:at,end:end)
+ if plain_name(f.gives)=="f32":e=dll_call("from_single",[e],at,end)
+ if f.gives==none:give before+[Stmt(k:Do(e:e),at:at)]+after
+ if before.empty:give [Stmt(k:Give(e:e),at:at)]
+ result=named_here("c_result",at,end)
+ give before+[Stmt(k:Set(target:result,of:none,op:"",value:e),at:at)]+after+[Stmt(k:Give(e:result),at:at)]
+
+# The types that C has too, with the call that gives one.
+const C_TYPES={"int":"int","uint":"uint","num":"num","flag":"flag","text":"text","byte":"int","i16":"int","u16":"int","i32":"int","u32":"int","f32":"num"}
+# What cuts a result to its bits.
+const C_ENDS={"byte":["&","255",""],"u16":["&","65535",""],"u32":["&","4294967295",""],"i16":["<<","48",">>"]}
+
+to named_here(n:text,at:int,end:int)->Expr:give Expr(k:Name(name:n),at:at,end:end)
+
+to whole_here(n:text,at:int,end:int)->Expr:give Expr(k:IntLit(n:uint(parse_int(n)??0)),at:at,end:end)
+
+to dll_with(what:text,given:[Arg],at:int,end:int)->Expr
+ give Expr(k:Method(e:named_here("dll",at,end),name:what,name_at:at,args:given),at:at,end:end)
 
 to plain_text(s:text,at:int,end:int)->Expr:give Expr(k:TextLit(parts:[Piece(s:s)]),at:at,end:end)
 

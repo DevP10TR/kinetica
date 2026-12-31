@@ -50,6 +50,7 @@ A value has a type. You rarely write types, because Kinetica sees them, but it h
 | `int` | a whole number | `42`, `-7` |
 | `uint` | a whole number that is never below zero | `count: uint = 0` |
 | `byte` | a whole number from 0 to 255, for long lists | `data: [byte] = []` |
+| `i16`, `u16`, `i32`, `u32`, `f32` | numbers that take 2 or 4 bytes, for long lists, files and other languages | `samples: [i16] = []` |
 | `num` | a number with a fraction | `3.14` |
 | `flag` | yes or no | `true`, `false` |
 | `text` | text | `"tea"` |
@@ -277,8 +278,40 @@ start
 ```
 - What you read from the list is an `int`, so you calculate as always, also below zero and above 255.
 - What you put in must fit. `pixels[0] = 256` is an error before the program runs (E214); a computed number that does not fit stops the program (R04). `x & 255` keeps the lowest bits.
-- `byte` also stands in things and functions: `thing Pixel(r: byte, g: byte, b: byte)`. Only lists get smaller by it.
+- `byte` also stands in things and functions: `thing Pixel(r: byte, g: byte, b: byte)`. Such a thing takes 3 bytes in a list.
 - A `[int]` becomes a `[byte]` where one is needed, and the other way round. Both copy the list, so give the variable its type at once: `data: [byte] = read_bytes(path) ?? []`.
+
+Other sizes work in the same way:
+
+| Type | Bytes | Numbers |
+|---|---|---|
+| `byte` | 1 | 0 to 255 |
+| `i16`, `u16` | 2 | -32768 to 32767, 0 to 65535 |
+| `i32`, `u32` | 4 | about -2 to 2 billion, 0 to about 4 billion |
+| `f32` | 4 | fractions with about 7 exact digits |
+| `int`, `uint`, `num` | 8 | |
+
+An `f32` is rounded when you store it: after `x: f32 = 0.1` you read 0.10000000149011612.
+
+## Things with an exact place in memory
+A thing that has only numbers and flags lies in memory as a `struct` in C does: every field at a multiple of its own size. So its bytes can go into a file and come back, and other languages understand them.
+```kin
+thing Header(id: u32, width: u16, height: u16, scale: f32)
+
+start
+    data = bytes.of(Header(id: 7, width: 640, height: 480, scale: 1.5))
+    say data.len, data[4..8]
+    h: Header = bytes.read(data) ?? error("too short")
+    say h
+    samples: [i16] = bytes.read([1, 0, 255, 255]) ?? []
+    say samples
+```
+```out
+12 [128, 2, 224, 1]
+Header(id: 7, width: 640, height: 480, scale: 1.5)
+[1, -1]
+```
+`bytes.of(x)` takes such a thing, or a list of them or of numbers. `bytes.read(data, at)` gives `none` when there are too few bytes; a list takes all that is left. The lowest byte of a number comes first.
 === /functions
 # Functions
 A function is a piece of a program with a name. You write it once and use it many times.
@@ -1530,14 +1563,39 @@ After the name of the file stands the name of the function; without it both are 
 | `int`, `DWORD`, `LONG`: 32 bits | `int` |
 | handles, pointers, `size_t`, 64 bits | `uint` |
 | `double` | `num` |
+| `float` | `f32` |
+| `short`, `WORD`, `unsigned int`, `char` | `i16`, `u16`, `u32`, `byte` |
 | `BOOL`, `bool` | `flag` |
+| `int*`, `DWORD*` that the function writes to | `mut n: int` |
+| a pointer to a struct | a thing with only numbers and flags |
+| a pointer to an array | a list of numbers or of such things: `[f32]` |
 | `wchar_t*`, when the name in the file ends with W | `text` |
 | `char*` in UTF-8 | `text` |
 
-`float` and structs that are passed by value are not possible. A text is only lent for the call.
+Structs that are passed by value are not possible. A text, a thing and a list are only lent for the call.
 
-## Memory and structs
-A struct is memory in which every number has its place:
+## Structs and arrays
+A thing that has only numbers and flags lies in memory as in C. With `mut` the function may write into it:
+```kin
+thing Rect(left: i32, top: i32, right: i32, bottom: i32)
+
+to SetRect(mut r: Rect, left: int, top: int, right: int, bottom: int) -> flag from "user32.dll"
+to UnionRect(mut all: Rect, a: Rect, b: Rect) -> flag from "user32.dll"
+
+start
+    a = Rect(left: 0, top: 0, right: 0, bottom: 0)
+    SetRect(mut a, 1, 2, 30, 40)
+    all = a
+    UnionRect(mut all, a, Rect(left: -5, top: 0, right: 10, bottom: 10))
+    say all
+```
+```out
+Rect(left: -5, top: 0, right: 30, bottom: 40)
+```
+In a field a pointer is a `uint`, `BOOL` is an `i32` and `bool` is a `flag`. A struct inside of a struct is written out, field by field. The function must not write more elements than the list has.
+
+## Memory
+What the library keeps after the call, or gives you as an address, is memory of its own:
 ```kin
 to GetLocalTime(into: uint) from "kernel32.dll"
 
@@ -1868,6 +1926,8 @@ Their order does not matter: a function may use one that stands below. A name ex
 | `int` | whole numbers from -9223372036854775808 to 9223372036854775807 |
 | `uint` | whole numbers from 0 to 18446744073709551615 |
 | `byte` | whole numbers from 0 to 255; one byte in a list. Every calculation with it is one with `int` |
+| `i16`, `u16`, `i32`, `u32` | whole numbers with 2 and 4 bytes, `u` without a sign; every calculation with them is one with `int` |
+| `f32` | fractions with 32 bits, about 7 exact digits; every calculation with it is one with `num` |
 | `num` | fractions with 64 bits (IEEE 754), about 15 exact digits |
 | `flag` | `true` and `false` |
 | `text` | letters of Unicode; it never changes, `+=` makes a new one |
@@ -1892,7 +1952,8 @@ Their order does not matter: a function may use one that stands below. A name ex
 - There are no global variables, only `const`.
 
 ## Numbers
-- A number that does not fit into a `byte` stops the program with R04; `n & 255` cuts it.
+- A number that does not fit into a `byte`, `i16`, `u16`, `i32` or `u32` stops the program with R04; `n & 255` cuts it. An `f32` is rounded to the nearest one.
+- The fields of a thing with only numbers and flags lie in memory as in a `struct` of C.
 - A result that does not fit into `int` or `uint` stops the program with R01. Numbers never wrap around.
 - `/` of whole numbers cuts off the fraction: `-7 / 2` is `-3`. `%` has the sign of the left number: `-7 % 2` is `-1`. A zero on the right stops the program with R02.
 - Fractions follow IEEE 754: `1.0 / 0.0` is infinite, and a `num` that is no number is not equal to itself.
@@ -2049,7 +2110,7 @@ start
 ```
 A variable lives in its block: give it a value before `if` to use it after.
 Integers never wrap: overflow, division by zero and bad indexes stop the program with a position.
-`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int.
+`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int. So are `i16 u16 i32 u32`, and `f32` is read as a num: `kin learn files`.
 === /ref/bg
 # bg: work while the screen goes on: commands, AI models, searching files
 Nothing here waits. `start` gives a number; ask for its new text once in every frame. Any number of them can run.
@@ -2197,20 +2258,22 @@ An error also tells the calls that led to it. A program that reads input itself 
 ```kin
 to message(window:uint,words:text,title:text,kind_:int)->int from "user32.dll MessageBoxW"
 to GetTickCount64()->uint from "kernel32.dll"
-to GetComputerNameW(into:uint,size:uint)->flag from "kernel32.dll"
+to GetComputerNameW(into:uint,mut size:int)->flag from "kernel32.dll"
+thing Point(x:i32,y:i32)
+to GetCursorPos(mut p:Point)->flag from "user32.dll"
 
 start
  say GetTickCount64()
+ p=Point(x:0,y:0)
+ GetCursorPos(mut p)
  name=dll.memory(64)
- size=dll.memory(4)
- dll.write(size,4,32)
- if GetComputerNameW(name,size):say dll.read_text(name,true)
+ size=32
+ if GetComputerNameW(name,mut size):say dll.read_text(name,true),size,p.x>=0
  else:say "error {dll.error()}"
  dll.free(name)
- dll.free(size)
 ```
-Types: int = int, DWORD, LONG (32 bits)   uint = handles, pointers, size_t, 64 bits   num = double   flag = BOOL, bool   text = `wchar_t*` when the function in the file ends with W, else `char*` in UTF-8; it is only lent for the call   no result: nothing after `)`.
-Not possible: float, structs by value. A struct or an array is memory: write its numbers at the right places.
+Types: int = int, DWORD, LONG (32 bits)   uint = handles, pointers, size_t, 64 bits   num = double   f32 = float   byte i16 u16 i32 u32   flag = BOOL, bool   text = `wchar_t*` when the function in the file ends with W, else `char*` in UTF-8; it is only lent for the call   no result: nothing after `)`.
+Pointer to a struct = a thing with only numbers and flags, which has the layout of C; an array = a list of those or of numbers (`[f32]`); `mut` when the function writes into it, also `mut n:int` for `int*`. Fields: pointer = uint, BOOL = i32, bool = flag. No structs by value, no text or struct inside one: write its fields out.
 dll.entry(f) -> uint: a place where the library can call your function f, which has only int, uint and num; a C int needs `n&0xffffffff`
 dll.memory(bytes) -> uint, full of zeros   dll.free(at)   dll.read(at, 1|2|4|8) -> int   dll.write(at, 1|2|4|8, value)   dll.read_text(at, wide) -> text   dll.error() -> int, GetLastError of the last call. The next field: `at + 8`.
 Files are looked for in Windows, then next to the program; also `"lib/x.dll f"`. Only 64-bit ones. Types are not checked against the library: a wrong one gives R14 or damages memory.
@@ -2342,6 +2405,18 @@ start
 ```
 `DirEntry` has `name: text`, `is_dir: flag`, `size: int`. Also `make_dir(p)`, `rename_file(from, to)`, `copy_file(from, to)` (never overwrite); all give `flag`. `file_size(p)`, `file_time(p) -> int?`. Any file as bytes 0..255: `read_bytes(p) -> [int]?`, `write_bytes(p, bytes) -> flag`; large ones as `data:[byte]=read_bytes(p)?`, eight times smaller. `error()` tells why something failed. `delete_file` also removes an empty directory.
 program_path() -> text   the file of this program   delete_folder(path) -> flag   with all in it, into the recycle bin   diff(old, new) -> [text]   lines of two texts with `  `, `- ` or `+ ` in front
+Files of numbers: a thing with only numbers and flags lies in memory as a struct in C does, and `[i16]`, `[f32]` as an array. Types: `byte i16 u16 i32 u32 f32`, int and num have 8 bytes.
+```kin
+thing Header(id:u32,width:u16,height:u16,scale:f32)
+
+start
+ data=bytes.of(Header(id:7,width:640,height:480,scale:1.5))+bytes.of([i16(-1),5])
+ if let h:Header=bytes.read(data):say h.width,data.len
+ h:Header=bytes.read(data)??error("too short")
+ rest:[i16]=bytes.read(data,12)??[]
+ say h,rest
+```
+bytes.of(thing or list) -> [byte]   bytes.read([byte], at=0) -> T?: `none` when there are too few bytes; a list takes all that is left
 === /ref/functions
 # functions: every built-in function
 say a, b, ...   ask(prompt) -> text   input() -> text: all lines that are left   exit(code)   args() -> [text]

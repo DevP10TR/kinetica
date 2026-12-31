@@ -143,7 +143,7 @@ test "every name can be looked up"
  names=g.names.keys+g.texts.keys+"push pop insert remove clear sort reverse join map filter sum min max any all find first last index unique".split(" ")
  bad:[text]=[]
  each n in names
-  if ["kui.move","kin.host","dll.plain","dll.whole"].contains(n) or n.starts_with("dll.call") or n.starts_with("mem."):continue
+  if ["kui.move","kin.host","dll.plain","dll.whole","dll.single","dll.from_single"].contains(n) or n.starts_with("dll.call") or n.starts_with("mem."):continue
   t=learn_text(g,n)
   short=n.split(".").last??n
   if not t.contains("more: ") and not g.topics.any(it.body.contains(short)) or t.len>=1500:bad.push(n)

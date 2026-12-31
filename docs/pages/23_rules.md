@@ -29,6 +29,8 @@ Their order does not matter: a function may use one that stands below. A name ex
 | `int` | whole numbers from -9223372036854775808 to 9223372036854775807 |
 | `uint` | whole numbers from 0 to 18446744073709551615 |
 | `byte` | whole numbers from 0 to 255; one byte in a list. Every calculation with it is one with `int` |
+| `i16`, `u16`, `i32`, `u32` | whole numbers with 2 and 4 bytes, `u` without a sign; every calculation with them is one with `int` |
+| `f32` | fractions with 32 bits, about 7 exact digits; every calculation with it is one with `num` |
 | `num` | fractions with 64 bits (IEEE 754), about 15 exact digits |
 | `flag` | `true` and `false` |
 | `text` | letters of Unicode; it never changes, `+=` makes a new one |
@@ -53,7 +55,8 @@ Their order does not matter: a function may use one that stands below. A name ex
 - There are no global variables, only `const`.
 
 ## Numbers
-- A number that does not fit into a `byte` stops the program with R04; `n & 255` cuts it.
+- A number that does not fit into a `byte`, `i16`, `u16`, `i32` or `u32` stops the program with R04; `n & 255` cuts it. An `f32` is rounded to the nearest one.
+- The fields of a thing with only numbers and flags lie in memory as in a `struct` of C.
 - A result that does not fit into `int` or `uint` stops the program with R01. Numbers never wrap around.
 - `/` of whole numbers cuts off the fraction: `-7 / 2` is `-3`. `%` has the sign of the left number: `-7 % 2` is `-1`. A zero on the right stops the program with R02.
 - Fractions follow IEEE 754: `1.0 / 0.0` is infinite, and a `num` that is no number is not equal to itself.

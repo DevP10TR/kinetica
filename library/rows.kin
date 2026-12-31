@@ -5,18 +5,25 @@ use maps
 use objects
 use sorting
 
-to element(p:uint,i:int)->uint:give uint(mem.get(p,24)+i*mem.get(p,32))
+to element(p:uint,i:int)->uint:give uint(mem.get(p,24)+i*size_in(mem.get(p,32)))
 # A thing that lies in the list itself is told by the address where its object would begin. Nobody
 # may hold it: `kept_element` makes an object of it.
 to element_value(p:uint,i:int)->int
  size=mem.get(p,32)
  if size==8:give mem.get(uint(mem.get(p,24)+i*8),0)
  if size==1:give mem.get1(uint(mem.get(p,24)+i),0)
- give mem.get(p,24)+i*size-8
+ if how_in(size)!=HOW_ROW:give load_as(element(p,i),how_in(size))
+ give int(element(p,i))-8
+
+# An object of its own with the `size` bytes of fields behind `p`.
+to row_object(p:uint,size:int)->uint
+ o=new_object((size+7)/8+1)
+ copy_bytes(o+8,p+8,size)
+ give o
 
 to kept_element(p:uint,i:int,t:int)->int
  v=element_value(p,i)
- if mem.get(p,32)>8:give int(copy_words(uint(v),mem.get(p,32)/8+1))
+ if how_in(mem.get(p,32))==HOW_ROW:give int(row_object(uint(v),size_in(mem.get(p,32))))
  if is_counted(t):keep_one(v)
  give v
 
@@ -24,9 +31,10 @@ to set_element(p:uint,i:int,v:int)
  size=mem.get(p,32)
  if size==8:mem.put(uint(mem.get(p,24)+i*8),0,v)
  else if size==1:mem.put1(uint(mem.get(p,24)+i),0,v)
- else:copy_bytes(element(p,i),uint(v+8),size)
+ else if how_in(size)!=HOW_ROW:store_as(element(p,i),how_in(size),v)
+ else:copy_bytes(element(p,i),uint(v+8),size_in(size))
 
-to words_for(n:int,size:int)->int:give size==8?n:(n*size+7)/8
+to words_for(n:int,size:int)->int:give size==8?n:(n*size_in(size)+7)/8
 
 to free_elements(p:uint)
  n=mem.get(p,16)
@@ -44,12 +52,12 @@ to rt_new_list(n:int,size:int)->uint
 # An empty list that gets at most `n` elements. Memory that is not used costs nothing when there is
 # much of it, and what is too much goes back in the end.
 const LARGE_LIST=262144
-to rt_list_upto(n:int,size:int)->uint:give rt_new_list(n<1<<40 and n*size>=LARGE_LIST?n:0,size)
+to rt_list_upto(n:int,size:int)->uint:give rt_new_list(n<1<<40 and n*size_in(size)>=LARGE_LIST?n:0,size)
 
 to rt_list_fit(p:uint)
  n=mem.get(p,8)
  most=mem.get(p,16)
- if most*mem.get(p,32)>=LARGE_LIST and n<most/4*3:rt_list_room(p,max(n,1))
+ if most*size_in(mem.get(p,32))>=LARGE_LIST and n<most/4*3:rt_list_room(p,max(n,1))
 
 # Makes room for `n` elements in all.
 to rt_list_room(p:uint,n:int)
@@ -74,7 +82,7 @@ to rt_list_grow(p:uint):rt_list_room(p,max(mem.get(p,16)*2,4))
 
 to list_from(from_:uint,n:int,size:int)->uint
  p=rt_new_list(n,size)
- if n>0:copy_bytes(uint(mem.get(p,24)),from_,n*size)
+ if n>0:copy_bytes(uint(mem.get(p,24)),from_,n*size_in(size))
  mem.put(p,8,n)
  give p
 
@@ -100,7 +108,7 @@ to rt_list_fill(v:int,n:int,counted:int,size:int,pos:int)->uint
   mem.put(p,24,int(at))
   if v==0 and words>SMALL:give p
   if size==1:mem.fill(at,v,n)
-  else if size>8:each i in 0..n:set_element(p,i,v)
+  else if size!=8:each i in 0..n:set_element(p,i,v)
   else
    z=at+uint(n*8)
    while at<z
@@ -117,6 +125,10 @@ to rt_panic(what:int,pos:int)
   2:mem.fail("R02",pos,"division by zero")
   7:mem.fail("R04",pos,"the number does not fit in a byte, which is 0 to 255")
   4:mem.fail("R04",pos,"the number does not fit in the new type")
+  22:mem.fail("R04",pos,"the number does not fit in i16, which is -32768 to 32767")
+  23:mem.fail("R04",pos,"the number does not fit in u16, which is 0 to 65535")
+  24:mem.fail("R04",pos,"the number does not fit in i32, which is -2147483648 to 2147483647")
+  25:mem.fail("R04",pos,"the number does not fit in u32, which is 0 to 4294967295")
   6:mem.fail("R12",pos,"a shift is 0 to 63 bits")
   else:mem.fail("R05",pos,"recursion is too deep")
 
@@ -124,7 +136,7 @@ to rt_list_insert(p:uint,i:int,v:int,pos:int)
  n=mem.get(p,8)
  if i<0 or i>n:rt_panic_index(i,n,pos)
  if n==mem.get(p,16):rt_list_grow(p)
- if i<n:mem.move(element(p,i+1),element(p,i),(n-i)*mem.get(p,32))
+ if i<n:mem.move(element(p,i+1),element(p,i),(n-i)*size_in(mem.get(p,32)))
  set_element(p,i,v)
  mem.put(p,8,n+1)
 
@@ -132,7 +144,7 @@ to rt_list_remove(p:uint,i:int,pos:int)->int
  n=mem.get(p,8)
  if i<0 or i>=n:rt_panic_index(i,n,pos)
  v=element_value(p,i)
- if i+1<n:mem.move(element(p,i),element(p,i+1),(n-i-1)*mem.get(p,32))
+ if i+1<n:mem.move(element(p,i),element(p,i+1),(n-i-1)*size_in(mem.get(p,32)))
  mem.put(p,8,n-1)
  give v
 
@@ -148,7 +160,7 @@ to rt_list_clear(p:uint,t:int)
 to rt_list_reverse(p:uint)
  a=0
  b=mem.get(p,8)-1
- if mem.get(p,32)==1
+ if mem.get(p,32)!=8 and how_in(mem.get(p,32))!=HOW_ROW
   while a<b
    x=element_value(p,a)
    set_element(p,a,element_value(p,b))
@@ -157,17 +169,16 @@ to rt_list_reverse(p:uint)
    b-=1
   give
  at=uint(mem.get(p,24))
- size=mem.get(p,32)
- if size>8
+ if mem.get(p,32)!=8
+  size=size_in(mem.get(p,32))
+  old=mem.make(size)
   while a<b
-   j=0
-   while j<size
-    x=mem.get(at+uint(a*size+j),0)
-    mem.put(at+uint(a*size+j),0,mem.get(at+uint(b*size+j),0))
-    mem.put(at+uint(b*size+j),0,x)
-    j+=8
+   copy_bytes(old,element(p,a),size)
+   copy_bytes(element(p,a),element(p,b),size)
+   copy_bytes(element(p,b),old,size)
    a+=1
    b-=1
+  mem.free(old)
   give
  while a<b
   x=mem.get(at+uint(a*8),0)
@@ -183,6 +194,7 @@ to rt_list_sum(p:uint,unsigned:int,pos:int)->int
   all=0
   each i in 0..n:all+=mem.get1(v+uint(i),0)
   give all
+ if mem.get(p,32)!=8:give sum_less(v,n,how_in(mem.get(p,32)))
  a=0
  b=0
  c=0
@@ -212,6 +224,16 @@ to rt_list_sum(p:uint,unsigned:int,pos:int)->int
  if n<1<<20 and uint(large)>>43==0:give a+b+c+d
  give careful_sum(p,unsigned!=0,pos)
 
+# Numbers of 2 and 4 bytes: there is no memory for so many that the sum gets too large.
+to sum_less(v:uint,n:int,how:int)->int
+ all=0
+ match how
+  HOW_I16:each i in 0..n:all+=load_as(v+uint(i*2),HOW_I16)
+  HOW_U16:each i in 0..n:all+=load_as(v+uint(i*2),HOW_U16)
+  HOW_I32:each i in 0..n:all+=load_as(v+uint(i*4),HOW_I32)
+  else:each i in 0..n:all+=load_as(v+uint(i*4),HOW_U32)
+ give all
+
 to careful_sum(p:uint,unsigned:flag,pos:int)->int
  sum_=0
  each i in 0..mem.get(p,8)
@@ -225,6 +247,9 @@ to rt_list_sum_f(p:uint)->num
  v=uint(mem.get(p,24))
  z=v+uint(mem.get(p,8)*8)
  s=0.0
+ if mem.get(p,32)!=8
+  each i in 0..mem.get(p,8):s+=mem.num4(v+uint(i*4),0)
+  give s
  while v<z
   s+=mem.num(v,0)
   v+=8
@@ -249,6 +274,12 @@ to rt_list_top(p:uint,t:int,most:int)->uint
  if mem.get(p,32)==1:each i in 0..n
   x=element_value(p,i)
   best=i==0?x:(most!=0?max(best,x):min(best,x))
+ else if mem.get(p,32)!=8
+  nums=k==2
+  each i in 0..n
+   x=sort_key(element_value(p,i),nums)
+   best=i==0?x:(most!=0?max(best,x):min(best,x))
+  best=sort_key(best,nums)
  else
   v=uint(mem.get(p,24))
   z=v+uint(n*8)
@@ -292,7 +323,7 @@ to element_place(p:uint,v:int,t:int)->int
  if mem.get(p,32)==1
   each j in 0..n:if element_value(p,j)==v:give j
   give -1
- if mem.get(p,32)>8
+ if mem.get(p,32)!=8
   each j in 0..n:if rt_eq(element_value(p,j),v,t)!=0:give j
   give -1
  at=uint(mem.get(p,24))
@@ -398,14 +429,14 @@ to rt_list_extend(p:uint,q:uint,t:int)
  m=mem.get(q,8)
  if m==0:give
  if n+m>mem.get(p,16):rt_list_room(p,max(n+m,mem.get(p,16)*2))
- copy_bytes(element(p,n),uint(mem.get(q,24)),m*mem.get(p,32))
+ copy_bytes(element(p,n),uint(mem.get(q,24)),m*size_in(mem.get(p,32)))
  mem.put(p,8,n+m)
  if is_counted(t):keep_elements(p,n)
 
 to rt_list_concat(p:uint,q:uint,t:int)->uint
  n=mem.get(p,8)
  o=rt_new_list(n+mem.get(q,8),mem.get(p,32))
- if n>0:copy_bytes(uint(mem.get(o,24)),uint(mem.get(p,24)),n*mem.get(p,32))
+ if n>0:copy_bytes(uint(mem.get(o,24)),uint(mem.get(p,24)),n*size_in(mem.get(p,32)))
  mem.put(o,8,n)
  if is_counted(t):keep_elements(o,0)
  rt_list_extend(o,q,t)
@@ -433,3 +464,124 @@ to rt_list_join(p:uint,by:uint)->uint
    copy_bytes(at,by+16,k)
    at+=uint(k)
  give o
+
+# The same numbers with other room for each: `[int]` as `[i16]` and back.
+to rt_list_as(p:uint,code:int,pos:int)->uint
+ n=mem.get(p,8)
+ o=rt_new_list(n,code)
+ how=how_in(code)
+ from_=how_in(mem.get(p,32))
+ a=uint(mem.get(p,24))
+ b=uint(mem.get(o,24))
+ small=uint(size_in(mem.get(p,32)))
+ size=uint(size_in(code))
+ if from_==how:copy_bytes(b,a,n*int(size))
+ else:each i in 0..n
+  v=load_as(a+uint(i)*small,from_)
+  if not fits_how(v,how):rt_panic(how==HOW_BYTE?7:20+how,pos)
+  store_as(b+uint(i)*size,how,v)
+ mem.put(o,8,n)
+ give o
+
+# An object with one word for each field as one whose fields lie as in C.
+to tightened(o:uint,t:int)->uint
+ if not is_exact(t):give o
+ q=new_object(mem.get(shape(t),K_WORDS))
+ tighten(q+8,o+8,t)
+ d=uint(mem.get(shape(t),K_PLACE))+1
+ skip_letters(mut d)
+ free_object(o,1+mem.get4(d,0))
+ give q
+
+# ---- memory as it is ----
+
+# The bytes that one value with this type takes, side by side with others.
+to bytes_each(t:int)->int:give is_plain(t)?mem.get(shape(t),K_A):size_of_how(how_of(t))
+
+# Puts a value at `q` as C has it. What lies between the fields becomes 0.
+to lay_down(q:uint,v:int,t:int)
+ if not is_plain(t)
+  store_as(q,how_of(t),v)
+  give
+ mem.fill(q,0,mem.get(shape(t),K_A))
+ w=mem.make(mem.get(shape(t),K_WORDS)*64)
+ loosen(w,uint(v)+8,t)
+ tighten(q,w,t)
+ mem.free(w)
+
+# The fields at `q` as an object. A flag is every number that is not 0.
+to pick_up(q:uint,t:int)->uint
+ k=shape(t)
+ o=new_object(mem.get(k,K_WORDS))
+ read_fields(o+8,q,t)
+ give o
+
+to read_fields(to_:uint,from_:uint,t:int)
+ copy_bytes(to_,from_,mem.get(shape(t),K_A))
+ d=uint(mem.get(shape(t),K_PLACE))+1
+ skip_letters(mut d)
+ o=0
+ repeat next4(mut d)
+  skip_letters(mut d)
+  f=next4(mut d)
+  at=to_+uint(next_place(mut o,f,true))
+  if mem.get(shape(f),0)==IS_FLAG:mem.put1(at,0,int(mem.get1(at,0)!=0))
+
+# `bytes.of(x)`: a thing of plain numbers, or a list of such things or of numbers.
+to rt_bytes_of(p:uint,t:int)->uint
+ k=shape(t)
+ if mem.get(k,0)!=IS_LIST
+  size=bytes_each(t)
+  o=rt_new_list(size,1)
+  lay_down(uint(mem.get(o,24)),int(p),t)
+  mem.put(o,8,size)
+  give o
+ e=mem.get(k,K_A)
+ n=mem.get(p,8)
+ size=bytes_each(e)
+ o=rt_new_list(n*size,1)
+ q=uint(mem.get(o,24))
+ if is_plain(e):each i in 0..n:lay_down(q+uint(i*size),element_value(p,i),e)
+ else if n>0:copy_bytes(q,uint(mem.get(p,24)),n*size)
+ mem.put(o,8,n*size)
+ give o
+
+# `bytes.read(v, at)`: such a value again, or 0 when there are not enough bytes. A list takes all
+# elements that are whole.
+to rt_bytes_read(l:uint,at:int,t:int,code:int)->uint
+ n=mem.get(l,8)
+ if at<0 or at>n:give 0
+ p=uint(mem.get(l,24)+at)
+ k=shape(t)
+ if mem.get(k,0)!=IS_LIST:give at+bytes_each(t)>n?0:pick_up(p,t)
+ e=mem.get(k,K_A)
+ size=bytes_each(e)
+ m=(n-at)/size
+ o=rt_new_list(m,code)
+ q=uint(mem.get(o,24))
+ if not is_plain(e)
+  if m>0:copy_bytes(q,p,m*size)
+  if mem.get(shape(e),0)==IS_FLAG:each i in 0..m:mem.put1(q+uint(i),0,int(mem.get1(q+uint(i),0)!=0))
+ else if code==8:each i in 0..m:mem.put(q+uint(i*8),0,int(pick_up(p+uint(i*size),e)))
+ else:each i in 0..m:read_fields(q+uint(i*size),p+uint(i*size),e)
+ mem.put(o,8,m)
+ give o
+
+# A list whose things are objects of their own, side by side for a function in C.
+to rt_dll_rows(p:uint,t:int)->uint
+ n=mem.get(p,8)
+ size=bytes_each(t)
+ q=mem.make(n*size+8)
+ each i in 0..n:lay_down(q+uint(i*size),element_value(p,i),t)
+ give q
+
+# What the function wrote there goes back into the list.
+to rt_dll_rows_back(p:uint,t:int,q:uint)
+ size=bytes_each(t)
+ each i in 0..mem.get(p,8)
+  old=element_value(p,i)
+  mem.put(element(p,i),0,int(pick_up(q+uint(i*size),t)))
+  rt_release(uint(old),t)
+ mem.free(q)
+
+to rt_dll_free_rows(q:uint):mem.free(q)

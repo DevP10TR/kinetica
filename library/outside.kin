@@ -50,6 +50,21 @@ to rt_dll_plain(t:text)->int
 
 to rt_dll_whole(n:int)->int:give n
 
+# A `float` of C stands in the lower half of its register.
+to rt_dll_single(x:num)->int
+ p=mem.make(8)
+ mem.put_num4(p,0,x)
+ n=mem.get4(p,0)
+ mem.free(p)
+ give n
+
+to rt_dll_from_single(x:num)->num
+ p=mem.make(8)
+ mem.put_num(p,0,x)
+ r=mem.num4(p,0)
+ mem.free(p)
+ give r
+
 # A mistake inside of the library, such as a wrong address, ends the program with its place.
 to outside_broke(p:uint)->int
  code=mem.get4(uint(mem.get(p,0)),0)

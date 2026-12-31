@@ -497,7 +497,7 @@ to pass(mut c:Check,n:text,sig:Sig,given:[Arg],at:int,before:TE?,mut v:[TE])->fl
    if let r=t.root_of
     if roots.contains(r.k):c.err("E304",a.e.at,"the same variable is changed twice in one call")
     roots.push(r.k)
-   if t.ty!=p.ty and not t.ty.has_bad and not p.ty.has_bad:c.err("E204",a.e.at,"expected {p.ty.show}, got {t.ty.show}")
+   if t.ty!=p.ty and not t.ty.has_bad and not p.ty.has_bad:c.err("E204",a.e.at,"expected {p.ty.show}, got {t.ty.show}",p.ty.is_little and t.ty==p.ty.wide?"say the type where it starts: `x: {p.ty.show} = ...`":"")
    v.push(te(MutArg(t),t.ty,t.at))
    continue
   if a.changes:c.err("E213",a.e.at,"`{n}` does not change `{p.name}`","remove `mut`")
@@ -536,7 +536,7 @@ to special(mut c:Check,n:text,given:[Arg],e:Expr,wanted:Ty?)->TE
   "text"
    if not c.right_count(n,given,1,at):give bad(at)
    give to_text(c.value(given[0].e),-1)
-  "int","uint","num","byte"
+  "int","uint","num","byte","i16","u16","i32","u32","f32"
    if not c.right_count(n,given,1,at):give bad(at)
    give c.convert(n,c.value(given[0].e),at)
   "len"
@@ -576,7 +576,7 @@ to convert(mut c:Check,n:text,t:TE,at:int)->TE
  to_type=plain_type(n)??Int
  if t.ty==Bad:give te(KInt(0),to_type,at)
  if t.ty==to_type:give t
- if to_type==Byte and (t.ty.is_num or t.ty==Flag):give c.to_byte(c.convert("int",t,at))
+ if to_type.is_little and (t.ty.is_num or t.ty==Flag):give c.to_little(c.convert(to_type.wide.show,t,at),to_type)
  if t.ty.is_num
   how="sign"
   if to_type==Num:how=t.ty==Int?"i2f":"u2f"

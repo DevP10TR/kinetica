@@ -1,0 +1,40 @@
+# Structs, arrays and single numbers that functions of Windows fill.
+thing Point(x:i32,y:i32)
+thing Rect(left:i32,top:i32,right:i32,bottom:i32)
+thing Clock_(year:u16,month:u16,weekday:u16,day:u16,hour:u16,minute:u16,second:u16,ms:u16)
+to SetRect(mut r:Rect,a:int,b:int,c:int,d:int)->flag from "user32.dll"
+to UnionRect(mut o:Rect,a:Rect,b:Rect)->flag from "user32.dll"
+to GetSystemTime(mut t:Clock_) from "kernel32.dll"
+to GetComputerNameA(mut name:[byte],mut size:u32)->flag from "kernel32.dll"
+to OffsetRect(mut r:Rect,x:int,y:int)->flag from "user32.dll"
+to powf(a:f32,b:f32)->f32 from "ucrtbase.dll"
+to MapWindowPoints(a:uint,b:uint,mut p:[Point],n:u32)->int from "user32.dll"
+to QueryPerformanceFrequency(mut n:int)->flag from "kernel32.dll"
+to qsort(mut v:[i32],n:uint,size:uint,by:uint) from "ucrtbase.dll"
+to frexp(x:num,mut e:int)->num from "ucrtbase.dll"
+to by_less(a:uint,b:uint)->int:give (dll.read(a,4)<<32>>32)-(dll.read(b,4)<<32>>32)
+
+start
+ r=Rect(left: 0,top: 0,right: 0,bottom: 0)
+ say SetRect(mut r,1,2,30,40),r
+ o=Rect(left: 0,top: 0,right: 0,bottom: 0)
+ UnionRect(mut o,r,Rect(left: -5,top: 0,right: 10,bottom: 10))
+ say o
+ t=Clock_(year: 0,month: 0,weekday: 0,day: 0,hour: 0,minute: 0,second: 0,ms: 0)
+ GetSystemTime(mut t)
+ say t.year>2024,t.month<13
+ n=[byte(0);64]
+ size:u32=64
+ say GetComputerNameA(mut n,mut size),size>0,n[0]>0
+ say powf(2,0.5)
+ ps=[Point(x: 1,y: 2),Point(x: 3,y: 4)]
+ MapWindowPoints(0,0,mut ps,2)
+ say ps
+ v:[i32]=[5,-1,3]
+ qsort(mut v,3,4,dll.entry(by_less))
+ say v
+ e=0
+ say frexp(8.0,mut e),e
+ copy=r
+ OffsetRect(mut r,1,1)
+ say copy,r

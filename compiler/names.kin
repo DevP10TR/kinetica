@@ -55,20 +55,20 @@ thing Names
 const PRELUDE="thing DirEntry\n    name: text\n    is_dir: flag\n    size: int\nthing WebReply\n    status: int\n    text: text\nthing Solid\n    id: int\n"
 
 # Names that stand before a dot: `draw.line`.
-const MODULES={"shell":true,"kui":true,"web":true,"draw":true,"world":true,"json":true,"time":true,"shared":true,"process":true,"clipboard":true,"bg":true,"cli":true,"db":true,"hash":true,"net":true,"kin":true,"dll":true,"os":true,"mem":true,"test":true}
+const MODULES={"shell":true,"kui":true,"web":true,"draw":true,"world":true,"json":true,"time":true,"shared":true,"process":true,"clipboard":true,"bg":true,"cli":true,"db":true,"hash":true,"net":true,"kin":true,"dll":true,"os":true,"mem":true,"test":true,"bytes":true}
 const MAP_METHODS=["len","get","contains","remove","keys","values","clear"]
 const LIST_METHODS=["len","push","pop","insert","remove","clear","sort","reverse","contains","slice","join","map","filter","sum","min","max","any","all","count","find","first","last","index","unique"]
 const SET_METHODS=["len","add","remove","contains","list","clear"]
 const TASK_METHODS=["done","wait","stop"]
 # Those that take a function.
 const EACH=["map","filter","sort","any","all","count","find"]
-const SPECIAL=["say","text","int","uint","num","flag","abs","min","max","sqrt","floor","pow","len","parallel","byte"]
+const SPECIAL=["say","text","int","uint","num","flag","abs","min","max","sqrt","floor","pow","len","parallel","byte","i16","u16","i32","u32","f32"]
 # Built-in functions whose names a program may use for something else.
 const SOFT={"sin":true,"cos":true,"tan":true,"atan2":true,"exp":true,"log":true,"round":true,"ceil":true,"chr":true,"ord":true,"error":true,"icon":true,"env":true,"set_env":true,"diff":true,"delete_folder":true,"input":true}
 # Words that start something, so nothing of a program can be called like this.
 const OURS=["to","give","each","repeat","text","int","uint","num","flag"]
 # What other languages call our types.
-const ALIAS={"integer":"int","i32":"int","Int":"int","i16":"int","i8":"int","isize":"int","unsigned":"uint","u32":"uint","u8":"byte","u16":"uint","usize":"uint","float":"num","number":"num","f32":"num","double":"num","Float":"num","string":"text","String":"text","boolean":"flag","Bool":"flag"}
+const ALIAS={"integer":"int","Int":"int","i8":"int","isize":"int","unsigned":"uint","u8":"byte","usize":"uint","float":"num","number":"num","double":"num","Float":"num","string":"text","String":"text","boolean":"flag","Bool":"flag"}
 const KEYS_ARE="a key is a text, an int, uint or flag, a thing, a kind, a list, or several like (int, int)"
 
 to known(env:Names,n:text)->flag
@@ -194,7 +194,7 @@ to resolve(env:Names,t:Type,mut out:[Problem])->Ty
    give Map(key,env.resolve(v,mut out))
   Plain(written,at,end)
    n=env.resolve_name(written,at)
-   if let x=plain_type(written):if x!=Byte or not (env.things.contains(n) or env.kinds.contains(n)):give x
+   if let x=plain_type(written):if not x.is_little or not (env.things.contains(n) or env.kinds.contains(n)):give x
    if let ls=env.letters_in_things.get(n)
     out.push(Problem(code:"E239",at:at,msg:"`{written}` needs its types",hint:"for example `{written}({ls.map(to(x) "int").join(", ")})`"))
     give Bad

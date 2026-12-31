@@ -34,6 +34,8 @@ to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?
 
 to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)->TE
  if m=="json" and (n=="write" or n=="read"):give c.json_value(n,given,at,expect)
+ if m=="bytes":give c.bytes_value(n,n_at,given,at,expect)
+ if m=="dll" and (n=="lend" or n=="back"):give c.for_c(n,given,at)
  full="{m}.{n}"
  if full=="dll.entry" or m=="mem":if let d=right_problem(c.env,full,at):c.out.push(d)
  if full=="dll.entry":give c.entry_address(given,at)
@@ -159,6 +161,49 @@ to json_value(mut c:Check,n:text,given:[Arg],at:int,expect:Ty?)->TE
  if let t=expect:if not t.has_bad and t!=Nothing:give te(Inline("json_read",[a]),t.is_opt?t:Opt(t),at)
  c.err("E209",at,"into what is this read?","say the type: `x: Config? = json.read(text)`; for one value: `json.get(text, \"user.name\")`")
  give bad(at)
+
+# Whether C has the same for values of this type: things of plain numbers and flags, and lists of
+# those or of numbers.
+to is_of_c(env:Names,t:Ty)->flag
+ match t
+  Thing(n):give is_exact(env.known_fields(n))
+  List(of):give fits_a_word(of) or not of.is_list and env.is_of_c(of)
+  else:give false
+
+# `bytes.of(x)` and `h:Header=bytes.read(v, at)?`.
+to bytes_value(mut c:Check,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)->TE
+ lies="numbers and flags lie in memory as in C; texts, lists and options inside do not"
+ if n=="of" and given.len==1
+  t=c.any_value(given[0].e)
+  if t.ty.has_bad:give bad(at)
+  if not c.env.is_of_c(t.ty)
+   c.err("E204",given[0].e.at,"`bytes.of` takes a thing of plain numbers or a list, got {t.ty.show}",lies)
+   give bad(at)
+  give te(Inline("bytes_of",[t]),List(Byte),at)
+ if n=="read" and (given.len==1 or given.len==2)
+  v=[c.want(given[0].e,List(Byte)),given.len==2?c.want(given[1].e,Int):te(KInt(0),Int,at)]
+  if let t=expect:if not t.has_bad and t!=Nothing
+   of=t.is_opt?t.inside:t
+   if c.env.is_of_c(of):give te(Inline("bytes_read",v),Opt(of),at)
+   c.err("E204",at,"`bytes.read` gives a thing of plain numbers or a list, not {of.show}",lies)
+   give bad(at)
+  c.err("E209",at,"into what is this read?","say the type: `h: Header = bytes.read(data)?`")
+  give bad(at)
+ if n is "of" or "read":c.err("E212",at,n=="of"?"`bytes.of` takes 1 arguments, got {given.len}":"`bytes.read` takes 2 arguments, got {given.len}","bytes.read(data, at)")
+ else:c.err("E219",n_at,"unknown bytes function `{n}`","`bytes.of(x)` and `x: T = bytes.read(data, at)?`")
+ give bad(at)
+
+# What the parser writes for a function from a .dll that takes a thing or a list.
+to for_c(mut c:Check,n:text,given:[Arg],at:int)->TE
+ if given.len==0:give bad(at)
+ t=c.any_value(given[0].e)
+ if t.ty.has_bad:give bad(at)
+ if not c.env.is_of_c(t.ty)
+  if n=="lend":c.err("E110",at,"a function of a .dll cannot take {t.ty.show}","numbers, flag, text, things of plain numbers, and lists of those: `kin learn dll`")
+  give bad(at)
+ x=given[0].changes?te(MutArg(t),t.ty,t.at):t
+ if n=="lend":give te(Inline("dll_lend",[x]),Int,at)
+ give te(Inline("dll_back",[x,c.want(given[1].e,Int)]),Nothing,at)
 
 to field_is_fn(fs:[Slot],n:text)->flag:give fs.any(it.name==n and it.ty.is_fn)
 

@@ -366,6 +366,8 @@ const NAMES_OURS=r"""
   dll.wide|text|int|dll_wide
   dll.plain|text|int|dll_plain
   dll.whole|uint|int|dll_whole
+  dll.single|num|int|dll_single
+  dll.from_single|num|num|dll_from_single
   dll.call_int|text,text,[int]|int|dll_int!
   dll.call_uint|text,text,[int]|uint|dll_uint!
   dll.call_flag|text,text,[int]|flag|dll_flag!

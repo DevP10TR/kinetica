@@ -1,0 +1,54 @@
+# The same inside of other values, in functions and in JSON.
+thing Point(x:i32,y:i32)
+thing Odd(a:byte,b:i16,c:byte)
+thing Name(who:text,size:f32,n:i16)
+kind Shape
+ Circle(r:f32)
+ Box(w:i16,h:u32)
+to MapWindowPoints(a:uint,b:uint,mut p:[Point],n:u32)->int from "user32.dll"
+to PtInRect(r:[i32],p:uint)->flag from "user32.dll"
+to CopyRect(mut to_:[i32],from_:[i32])->flag from "user32.dll"
+to area(s:Shape)->num
+ match s
+  Circle(r):give r*r
+  Box(w,h):give num(w*h)
+to total(xs:[T])->int:give xs.len
+to bump(mut n:i32):n+=1
+to bump_all(mut p:Point)
+ bump(mut p.x)
+ p.y-=1
+
+start
+ ps=[Point(x:1,y:2),Point(x:3,y:4)]
+ keep=ps
+ m={"a":ps}
+ say MapWindowPoints(0,0,mut ps,2),ps,keep==ps
+ # The library looks into this list, so its things are objects of their own.
+ say parallel(to(p) p.x,ps),json.write(m)
+ o=[Odd(a:1,b:-2,c:3),Odd(a:4,b:5,c:6)]
+ say bytes.of(o).len,bytes.of(o[0]),o
+ r:[Odd]=bytes.read(bytes.of(o))?? []
+ say r==o,r[1].c
+ n=[Name(who:"a",size:0.5,n:3)]
+ n[0].size*=3
+ n[0].n+=1
+ say n,json.write(n)
+ say area(Circle(r:1.5)),area(Box(w:3,h:4)),Box(w:3,h:4)
+ bump_all(mut ps[1])
+ say ps,total([i16(3),i16(4)])
+ v:[i32]=[0,0,0,0]
+ say CopyRect(mut v,[1,2,3,4]),v
+ x:i16=5
+ f=to(a:int) a+x
+ say f(2),x*1000000
+ g=[[i16(1),2],[i16(3)]]
+ g[1].push(9)
+ say g
+ few:Point=bytes.read([1,2,3])??Point(x:0,y:0)
+ say few
+ bad:Point?=json.read("\{\"x\":1,\"y\":3000000000\}")
+ say bad,error()
+ w:[u16]=json.read("[1,2,65535]")??[]
+ say w
+ q:[f32]=json.read("[0.1,2]")??[]
+ say q,q.contains(0.5),[1.0,2.0]==q

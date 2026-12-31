@@ -1,4 +1,4 @@
-topic basics 982
+topic basics 1055
 topic os 2586
 topic habits 1982
 topic optional 1370
@@ -9,7 +9,7 @@ topic commands 1174
 topic things 966
 topic kinds 951
 topic text 1351
-topic files 1221
+topic files 1845
 topic data 1748
 topic library 2321
 topic db 1896
@@ -26,7 +26,7 @@ topic kui 2493
 topic world 2289
 topic world.frames 2556
 topic process 1181
-topic dll 1661
+topic dll 2004
 topic bg 1446
 topic editor 2950
 topic style 2418
@@ -55,14 +55,14 @@ terminal grid.kin 10388
 terminal icons.kin 1679
 terminal keys.kin 1201
 terminal look.kin 6402
-agents agents 1893
+agents agents 1895
 errors errors 7677
 fixes fixes 2859
 session session 2576
-hot hot 81587
+hot hot 78422
 editor editor 50946
 site site 13346
-book book 156788
+book book 160756
 icon icon 14257
 version version 6
 
@@ -86,7 +86,7 @@ start
 ```
 A variable lives in its block: give it a value before `if` to use it after.
 Integers never wrap: overflow, division by zero and bad indexes stop the program with a position.
-`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int.
+`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int. So are `i16 u16 i32 u32`, and `f32` is read as a num: `kin learn files`.
 # os: programs without Windows, systems, drivers: `kin build --os`
 keys: os system operating kernel boot uefi bare metal driver interrupt port hardware paging memory address msr cr3 idt gdt scheduler framebuffer efi systemowy jądro sterownik przerwanie przerwania sprzęt system operacyjny
 `kin build main.kin --os` makes `main.efi`, which a computer with UEFI starts by itself, and `main.img`, a disk with it for a stick or a virtual machine. The whole language works there: texts, lists, maps, things, `json`, `bg`, `sleep`, `clock`, `ask`. Files, windows, websites, other programs, `sin` and `pow` need Windows and say so. In `kin run` every `os.` stops with R16.
@@ -355,7 +355,7 @@ start
 ```
 A part is `s[2..5]`, `s[2..]` or `s[..5]`, the same as `s.slice(2, 5)`; ends that are too far are cut to the text.
 # files: files, directories, arguments
-keys: file files saved directory directories folder path read write save load args cli tool plik pliki katalog folder zapisz odczyt manager menedżer
+keys: file files saved directory directories folder path read write save load args cli tool plik pliki katalog folder zapisz odczyt manager menedżer binary struct layout bytes wav header binarny
 ```kin
 start
  path=join_path(current_dir(),"notes.txt")
@@ -372,6 +372,17 @@ start
 ```
 `DirEntry` has `name: text`, `is_dir: flag`, `size: int`. Also `make_dir(p)`, `rename_file(from, to)`, `copy_file(from, to)` (never overwrite); all give `flag`. `file_size(p)`, `file_time(p) -> int?`. Any file as bytes 0..255: `read_bytes(p) -> [int]?`, `write_bytes(p, bytes) -> flag`; large ones as `data:[byte]=read_bytes(p)?`, eight times smaller. `error()` tells why something failed. `delete_file` also removes an empty directory.
 program_path() -> text   the file of this program   delete_folder(path) -> flag   with all in it, into the recycle bin   diff(old, new) -> [text]   lines of two texts with `  `, `- ` or `+ ` in front
+Files of numbers: a thing with only numbers and flags lies in memory as a struct in C does, and `[i16]`, `[f32]` as an array. Types: `byte i16 u16 i32 u32 f32`, int and num have 8 bytes.
+```kin
+thing Header(id:u32,width:u16,height:u16,scale:f32)
+
+start
+ data=bytes.of(Header(id:7,width:640,height:480,scale:1.5))+bytes.of([i16(-1),5])
+ h:Header=bytes.read(data)??error("too short")
+ rest:[i16]=bytes.read(data,12)??[]
+ say h,rest,data.len
+```
+bytes.of(thing or list) -> [byte]   bytes.read([byte], at=0) -> T?: `none` when there are too few bytes; a list takes all that is left
 # data: JSON, dates and time
 keys: json parse serialize api data date dates time day month year calendar timestamp weekday deadline now today error reason dane data daty czas kalendarz dzień miesiąc rok termin zegar godzina
 ```kin
@@ -832,20 +843,22 @@ keys: dll c library ffi native winapi windows api function call user32 kernel32 
 ```kin
 to message(window:uint,words:text,title:text,kind_:int)->int from "user32.dll MessageBoxW"
 to GetTickCount64()->uint from "kernel32.dll"
-to GetComputerNameW(into:uint,size:uint)->flag from "kernel32.dll"
+to GetComputerNameW(into:uint,mut size:int)->flag from "kernel32.dll"
+thing Point(x:i32,y:i32)
+to GetCursorPos(mut p:Point)->flag from "user32.dll"
 
 start
  say GetTickCount64()
+ p=Point(x:0,y:0)
+ GetCursorPos(mut p)
  name=dll.memory(64)
- size=dll.memory(4)
- dll.write(size,4,32)
- if GetComputerNameW(name,size):say dll.read_text(name,true)
+ size=32
+ if GetComputerNameW(name,mut size):say dll.read_text(name,true),size,p.x>=0
  else:say "error {dll.error()}"
  dll.free(name)
- dll.free(size)
 ```
-Types: int = int, DWORD, LONG (32 bits)   uint = handles, pointers, size_t, 64 bits   num = double   flag = BOOL, bool   text = `wchar_t*` when the function in the file ends with W, else `char*` in UTF-8; it is only lent for the call   no result: nothing after `)`.
-Not possible: float, structs by value. A struct or an array is memory: write its numbers at the right places.
+Types: int = int, DWORD, LONG (32 bits)   uint = handles, pointers, size_t, 64 bits   num = double   f32 = float   byte i16 u16 i32 u32   flag = BOOL, bool   text = `wchar_t*` when the function in the file ends with W, else `char*` in UTF-8; it is only lent for the call   no result: nothing after `)`.
+Pointer to a struct = a thing with only numbers and flags, which has the layout of C; an array = a list of those or of numbers (`[f32]`); `mut` when the function writes into it, also `mut n:int` for `int*`. Fields: pointer = uint, BOOL = i32, bool = flag. No structs by value, no text or struct inside one: write its fields out.
 dll.entry(f) -> uint: a place where the library can call your function f, which has only int, uint and num; a C int needs `n&0xffffffff`
 dll.memory(bytes) -> uint, full of zeros   dll.free(at)   dll.read(at, 1|2|4|8) -> int   dll.write(at, 1|2|4|8, value)   dll.read_text(at, wide) -> text   dll.error() -> int, GetLastError of the last call. The next field: `at + 8`.
 Files are looked for in Windows, then next to the program; also `"lib/x.dll f"`. Only 64-bit ones. Types are not checked against the library: a wrong one gives R14 or damages memory.
@@ -3294,8 +3307,8 @@ start
 - Write short: 1 space per level, none round signs, one-line bodies `if x<0:give 0`; a block below has no `:`.
 - `c ? a : b`, `s[2..5]`, `xs.len`, `xs.empty`, `k is "a" or "b"`, `xs.filter(it>2)`, `Point(x,y)` from variables.
 - No `let`, classes, exceptions or null. `x.f(a)` calls your `f(x, a)`.
-- Types: `int uint num flag text byte [T] {K: V} T?`. `none`: empty `T?`.
-- Map: `m[k]` is the value, which must be there; `m.get(k)` is `T?`. Counting: `m[k]=(m.get(k)??0)+1`.
+- Types: `int uint num flag text byte i32 f32 [T] {K: V} T?`. `none`: empty `T?`.
+- Map: `m[k]` is the value, it must exist; `m.get(k)` is `T?`. Counting: `m[k]=(m.get(k)??0)+1`.
 - Optional: `if let x=maybe`, `maybe??0`, only for a `T?`. `f()?` ends with `none`, `f()??error("why")` with a reason: `error()`.
 - Letter: `cs=s.chars`, then `cs[i]`. `const` holds any value.
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.
@@ -3662,15 +3675,15 @@ bin AShr 5 0 4
 int 6 8
 bin Mul 7 5 6
 bin Add 8 3 7
-int 9 4503741361291318
+int 9 4503814375735350
 int 10 0
 bin Add 11 2 8
 load Raw 12 11 0
-int 13 4503741361291292
+int 13 4503814375735324
 int 14 0
 int 15 1048575
 bin And 16 0 15
-int 17 4503741361291346
+int 17 4503814375735378
 int 18 0
 int 19 64
 bin Mul 20 16 19
@@ -3698,6 +3711,222 @@ mov 1 5
 jmp 1
 block
 jmp 1
+fun i 0 *how_in
+regs iiiiiiiii
+params 0
+slots
+block
+int 8 0
+mov 1 8
+jmp 2
+block
+ret 1
+block
+int 3 1
+bin Eq 4 0 3
+br 4 3 4 0
+block
+int 5 1
+mov 2 5
+jmp 5
+block
+int 6 32
+bin AShr 7 0 6
+mov 2 7
+jmp 5
+block
+mov 1 2
+jmp 1
+block
+jmp 1
+fun i 0 *size_in
+regs iiiii
+params 0
+slots
+block
+int 4 0
+mov 1 4
+jmp 2
+block
+ret 1
+block
+int 2 4294967295
+bin And 3 0 2
+mov 1 3
+jmp 1
+block
+jmp 1
+fun i 0 *load_as
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiifiiiiii
+params 0 1
+slots
+block
+int 34 0
+mov 2 34
+int 35 0
+mov 3 35
+jmp 2
+block
+ret 3
+block
+mov 2 1
+int 4 1
+bin Eq 5 2 4
+br 5 3 4 0
+block
+load Raw1 6 0 0
+mov 3 6
+jmp 1
+block
+int 7 2
+bin Eq 8 2 7
+br 8 7 8 0
+block
+jmp 1
+block
+jmp 5
+block
+load Raw2 9 0 0
+int 10 32768
+bin Xor 11 9 10
+int 12 32768
+bin Sub 13 11 12
+mov 3 13
+jmp 1
+block
+int 14 3
+bin Eq 15 2 14
+br 15 11 12 0
+block
+jmp 5
+block
+jmp 9
+block
+load Raw2 16 0 0
+mov 3 16
+jmp 1
+block
+int 17 4
+bin Eq 18 2 17
+br 18 15 16 0
+block
+jmp 9
+block
+jmp 13
+block
+load Raw4 19 0 0
+int 20 2147483648
+bin Xor 21 19 20
+int 22 2147483648
+bin Sub 23 21 22
+mov 3 23
+jmp 1
+block
+int 24 5
+bin Eq 25 2 24
+br 25 19 20 0
+block
+jmp 13
+block
+jmp 17
+block
+load Raw4 26 0 0
+mov 3 26
+jmp 1
+block
+int 27 6
+bin Eq 28 2 27
+br 28 23 24 0
+block
+jmp 17
+block
+jmp 21
+block
+load RawF 29 0 0
+rt 30 29 : num_bits
+int 31 4503994764361744
+int 32 0
+mov 3 30
+jmp 1
+block
+load Raw 33 0 0
+mov 3 33
+jmp 1
+block
+jmp 21
+block
+jmp 25
+block
+jmp 25
+fun - 0 *store_as
+regs iiiiiiiiiiiiiiiiiiiifi
+params 0 1 2
+slots
+block
+int 21 0
+mov 3 21
+jmp 2
+block
+ret -
+block
+mov 3 1
+int 4 1
+bin Eq 5 3 4
+br 5 3 4 0
+block
+store Raw1 0 0 2
+jmp 5
+block
+int 7 2
+bin Eq 8 3 7
+mov 6 8
+br 8 7 6 0
+block
+jmp 1
+block
+int 9 3
+bin Eq 10 3 9
+mov 6 10
+jmp 7
+block
+br 6 8 9 0
+block
+store Raw2 0 0 2
+jmp 10
+block
+int 12 4
+bin Eq 13 3 12
+mov 11 13
+br 13 12 11 0
+block
+jmp 5
+block
+int 14 5
+bin Eq 15 3 14
+mov 11 15
+jmp 12
+block
+br 11 13 14 0
+block
+store Raw4 0 0 2
+jmp 15
+block
+int 16 6
+bin Eq 17 3 16
+br 17 16 17 0
+block
+jmp 10
+block
+int 18 4504029124100133
+int 19 0
+rt 20 2 : bits_num
+store RawF 0 0 20
+jmp 18
+block
+store Raw 0 0 2
+jmp 18
+block
+jmp 15
 fun i 0 *is_boxed
 regs iiiiiiiiiiiiiiiiii
 params 0
@@ -3757,7 +3986,7 @@ ret 1
 block
 call 2 0 : *shape
 load Raw 3 2 48
-int 4 4504218102661154
+int 4 4504780743376930
 int 5 0
 mov 1 3
 jmp 1
@@ -3804,12 +4033,12 @@ int 7 1024
 bin Add 8 6 7
 int 9 8
 bin Mul 10 0 9
-int 11 9008285881466905
+int 11 9008290176434201
 int 12 0
 bin Add 13 8 10
 mov 1 13
 load Raw 14 1 0
-int 15 9008290176434181
+int 15 9008294471401477
 int 16 0
 mov 2 14
 int 17 0
@@ -3872,50 +4101,6 @@ call 3 4 : *new_object
 mov 1 3
 store Raw 1 8 0
 mov 2 1
-jmp 1
-block
-jmp 1
-fun i 0 *copy_words
-regs iiiiiiiiiiiiiiiiiiiiii
-params 0 1
-slots
-block
-int 18 0
-mov 2 18
-int 19 0
-mov 3 19
-int 20 0
-mov 4 20
-int 21 0
-mov 5 21
-jmp 2
-block
-ret 5
-block
-call 6 1 : *new_object
-mov 2 6
-int 7 8
-mov 3 7
-int 8 8
-bin Mul 9 1 8
-int 10 9009028910809092
-int 11 0
-mov 4 9
-jmp 3
-block
-bin ULt 12 3 4
-br 12 4 5 0
-block
-bin Add 13 2 3
-bin Add 14 0 3
-load Raw 15 14 0
-store Raw 13 0 15
-int 16 8
-bin Add 17 3 16
-mov 3 17
-jmp 3
-block
-mov 5 2
 jmp 1
 block
 jmp 1
@@ -5265,7 +5450,7 @@ rt 14 4 11 : new_list
 mov 5 14
 store Raw 5 8 4
 load Raw 15 5 24
-int 16 13512972135563270
+int 16 13513006495301638
 int 17 0
 mov 6 15
 int 18 0
@@ -5443,35 +5628,36 @@ jmp 1
 block
 jmp 1
 fun i 0 *element
-regs iiiiiiiiii
+regs iiiiiiiiiii
 params 0 1
 slots
 block
-int 9 0
-mov 2 9
+int 10 0
+mov 2 10
 jmp 2
 block
 ret 2
 block
 load Raw 3 0 24
-load Raw 4 0 32
-bin Mul 5 1 4
-bin Add 6 3 5
-int 7 18014432869220389
-int 8 0
-mov 2 6
+load Raw 5 0 32
+call 4 5 : *size_in
+bin Mul 6 1 4
+bin Add 7 3 6
+int 8 18014432869220389
+int 9 0
+mov 2 7
 jmp 1
 block
 jmp 1
 fun i 0 *element_value
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1
 slots
 block
-int 26 0
-mov 2 26
-int 27 0
-mov 3 27
+int 32 0
+mov 2 32
+int 33 0
+mov 3 33
 jmp 2
 block
 ret 3
@@ -5510,73 +5696,39 @@ jmp 1
 block
 jmp 9
 block
-load Raw 21 0 24
-bin Mul 22 1 2
-bin Add 23 21 22
-int 24 8
-bin Sub 25 23 24
-mov 3 25
-jmp 1
+call 21 2 : *how_in
+int 22 7
+bin Ne 23 21 22
+br 23 11 12 0
 block
 jmp 9
 block
-jmp 1
-fun i 0 *kept_element
-regs iiiiiiiiiiiiiiiiiiiiii
-params 0 1 2
-slots
-block
-int 20 0
-mov 3 20
-int 21 0
-mov 4 21
-jmp 2
-block
-ret 4
-block
-call 5 0 1 : *element_value
-mov 3 5
-load Raw 6 0 32
-int 7 8
-bin SLt 8 7 6
-br 8 3 4 0
-block
-int 10 18014480113860649
-int 11 0
-load Raw 12 0 32
-int 13 8
-bin SDiv 14 12 13
-int 15 1
-bin Add 16 14 15
-call 9 3 16 : *copy_words
-int 17 18014480113860634
-int 18 0
-mov 4 9
+call 25 0 1 : *element
+call 26 2 : *how_in
+call 24 25 26 : *load_as
+mov 3 24
 jmp 1
 block
-jmp 5
+jmp 13
 block
-call 19 2 : *is_counted
-br 19 7 8 0
-block
-jmp 5
-block
-call - 3 : *keep_one
-jmp 9
-block
-jmp 9
-block
-mov 4 3
+call 27 0 1 : *element
+int 28 18014467228958727
+int 29 0
+int 30 8
+bin Sub 31 27 30
+mov 3 31
 jmp 1
+block
+jmp 13
 block
 jmp 1
 fun - 0 *set_element
-regs iiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1 2
 slots
 block
-int 24 0
-mov 3 24
+int 30 0
+mov 3 30
 jmp 2
 block
 ret -
@@ -5591,7 +5743,7 @@ load Raw 7 0 24
 int 8 8
 bin Mul 9 1 8
 bin Add 10 7 9
-int 11 18014505883664405
+int 11 18014535948435477
 int 12 0
 store Raw 10 0 2
 jmp 5
@@ -5604,20 +5756,33 @@ jmp 1
 block
 load Raw 15 0 24
 bin Add 16 15 1
-int 17 18014510178631707
+int 17 18014540243402779
 int 18 0
 store Raw1 16 0 2
 jmp 8
 block
-call 19 0 1 : *element
-int 20 8
-bin Add 21 2 20
-int 22 18014514473599007
-int 23 0
-call - 19 21 3 : *copy_bytes
-jmp 8
+call 19 3 : *how_in
+int 20 7
+bin Ne 21 19 20
+br 21 9 10 0
 block
 jmp 5
+block
+call 22 0 1 : *element
+call 23 3 : *how_in
+call - 22 23 2 : *store_as
+jmp 11
+block
+call 24 0 1 : *element
+int 25 8
+bin Add 26 2 25
+int 27 18014548833337375
+int 28 0
+call 29 3 : *size_in
+call - 24 26 29 : *copy_bytes
+jmp 11
+block
+jmp 8
 fun i 0 *rt_new_list
 regs iiiiiiiiiiiii
 params 0 1
@@ -5655,12 +5820,12 @@ jmp 1
 block
 jmp 1
 fun i 0 *rt_list_upto
-regs iiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiii
 params 0 1
 slots
 block
-int 14 0
-mov 2 14
+int 15 0
+mov 2 15
 jmp 2
 block
 ret 2
@@ -5672,10 +5837,11 @@ bin SLt 9 0 8
 mov 5 9
 br 9 3 4 0
 block
-bin Mul 10 0 1
-int 11 262144
-bin SLe 12 11 10
-mov 5 12
+call 10 1 : *size_in
+bin Mul 11 0 10
+int 12 262144
+bin SLe 13 12 11
+mov 5 13
 jmp 4
 block
 br 5 5 6 0
@@ -5683,8 +5849,8 @@ block
 mov 4 0
 jmp 7
 block
-int 13 0
-mov 4 13
+int 14 0
+mov 4 14
 jmp 7
 block
 rt 3 4 1 : new_list
@@ -5693,14 +5859,14 @@ jmp 1
 block
 jmp 1
 fun - 0 *rt_list_fit
-regs iiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiii
 params 0
 slots
 block
-int 18 0
-mov 1 18
 int 19 0
-mov 2 19
+mov 1 19
+int 20 0
+mov 2 20
 jmp 2
 block
 ret -
@@ -5709,46 +5875,47 @@ load Raw 3 0 8
 mov 1 3
 load Raw 4 0 16
 mov 2 4
-load Raw 6 0 32
-bin Mul 7 2 6
-int 8 262144
-bin SLe 9 8 7
-mov 5 9
-br 9 3 4 0
+load Raw 7 0 32
+call 6 7 : *size_in
+bin Mul 8 2 6
+int 9 262144
+bin SLe 10 9 8
+mov 5 10
+br 10 3 4 0
 block
-int 10 4
-bin SDiv 11 2 10
-int 12 3
-bin Mul 13 11 12
-bin SLt 14 1 13
-mov 5 14
+int 11 4
+bin SDiv 12 2 11
+int 13 3
+bin Mul 14 12 13
+bin SLt 15 1 14
+mov 5 15
 jmp 4
 block
 br 5 5 6 0
 block
-int 15 1
-mov 16 1
-bin SLt 17 1 15
-br 17 8 9 0
+int 16 1
+mov 17 1
+bin SLt 18 1 16
+br 18 8 9 0
 block
 jmp 7
 block
 jmp 1
 block
-mov 16 15
+mov 17 16
 jmp 9
 block
-rt - 0 16 : list_room
+rt - 0 17 : list_room
 jmp 7
 fun i 0 *list_from
-regs iiiiiiiiiiiiii
+regs iiiiiiiiiiiiiii
 params 0 1 2
 slots
 block
-int 12 0
-mov 3 12
 int 13 0
-mov 4 13
+mov 3 13
+int 14 0
+mov 4 14
 jmp 2
 block
 ret 4
@@ -5760,10 +5927,11 @@ bin SLt 7 6 1
 br 7 3 4 0
 block
 load Raw 8 3 24
-int 9 18014729221963796
+int 9 18014763581702164
 int 10 0
-bin Mul 11 1 2
-call - 8 0 11 : *copy_bytes
+call 11 2 : *size_in
+bin Mul 12 1 11
+call - 8 0 12 : *copy_bytes
 jmp 5
 block
 jmp 5
@@ -5774,12 +5942,12 @@ jmp 1
 block
 jmp 1
 fun - 0 *rt_list_insert
-regs iiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiii
 params 0 1 2 3
 slots
 block
-int 22 0
-mov 4 22
+int 23 0
+mov 4 23
 jmp 2
 block
 ret -
@@ -5819,29 +5987,30 @@ bin Add 15 1 14
 call 13 0 15 : *element
 call 16 0 1 : *element
 bin Sub 17 4 1
-load Raw 18 0 32
-bin Mul 19 17 18
-rt - 13 16 19 : mem_move
+load Raw 19 0 32
+call 18 19 : *size_in
+bin Mul 20 17 18
+rt - 13 16 20 : mem_move
 jmp 13
 block
 jmp 13
 block
 call - 0 1 2 : *set_element
-int 20 1
-bin Add 21 4 20
-store Raw 0 8 21
+int 21 1
+bin Add 22 4 21
+store Raw 0 8 22
 jmp 1
 fun i 0 *rt_list_remove
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1 2
 slots
 block
-int 26 0
-mov 3 26
 int 27 0
-mov 4 27
+mov 3 27
 int 28 0
-mov 5 28
+mov 4 28
+int 29 0
+mov 5 29
 jmp 2
 block
 ret 5
@@ -5878,16 +6047,17 @@ call 16 0 18 : *element
 bin Sub 19 3 1
 int 20 1
 bin Sub 21 19 20
-load Raw 22 0 32
-bin Mul 23 21 22
-rt - 15 16 23 : mem_move
+load Raw 23 0 32
+call 22 23 : *size_in
+bin Mul 24 21 22
+rt - 15 16 24 : mem_move
 jmp 10
 block
 jmp 10
 block
-int 24 1
-bin Sub 25 3 24
-store Raw 0 8 25
+int 25 1
+bin Sub 26 3 25
+store Raw 0 8 26
 mov 5 4
 jmp 1
 block
@@ -5918,13 +6088,13 @@ block
 br 4 5 6 0
 block
 load Raw 9 0 24
-int 10 18015004099870725
+int 10 18015055639478277
 int 11 0
 mov 2 9
 load Raw 12 0 8
 int 13 8
 bin Mul 14 12 13
-int 15 18015008394838023
+int 15 18015059934445575
 int 16 0
 bin Add 17 2 14
 mov 3 17
@@ -5940,7 +6110,7 @@ bin ULt 18 2 3
 br 18 9 10 0
 block
 load Raw 19 2 0
-int 20 18015016984772623
+int 20 18015068524380175
 int 21 0
 rt - 19 1 : release
 int 22 8
@@ -5949,551 +6119,89 @@ mov 2 23
 jmp 8
 block
 jmp 7
-fun - 0 *rt_list_reverse
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
-params 0
-slots
-block
-int 87 0
-mov 1 87
-int 88 0
-mov 2 88
-int 89 0
-mov 3 89
-int 90 0
-mov 4 90
-int 91 0
-mov 5 91
-int 92 0
-mov 6 92
-int 93 0
-mov 7 93
-int 94 0
-mov 8 94
-jmp 2
-block
-ret -
-block
-int 9 0
-mov 1 9
-load Raw 10 0 8
-int 11 1
-bin Sub 12 10 11
-mov 2 12
-load Raw 13 0 32
-int 14 1
-bin Eq 15 13 14
-br 15 3 4 0
-block
-jmp 6
-block
-jmp 5
-block
-load Raw 23 0 24
-int 24 18015081409282053
-int 25 0
-mov 4 23
-load Raw 26 0 32
-mov 5 26
-int 27 8
-bin SLt 28 27 5
-br 28 10 11 0
-block
-bin SLt 16 1 2
-br 16 7 8 0
-block
-call 17 0 1 : *element_value
-mov 3 17
-call 18 0 2 : *element_value
-call - 0 1 18 : *set_element
-call - 0 2 3 : *set_element
-int 19 1
-bin Add 20 1 19
-mov 1 20
-int 21 1
-bin Sub 22 2 21
-mov 2 22
-jmp 6
-block
-jmp 1
-block
-jmp 5
-block
-jmp 13
-block
-jmp 12
-block
-jmp 20
-block
-bin SLt 29 1 2
-br 29 14 15 0
-block
-int 30 0
-mov 6 30
-jmp 16
-block
-jmp 1
-block
-bin SLt 31 6 5
-br 31 17 18 0
-block
-bin Mul 32 1 5
-bin Add 33 32 6
-int 34 18015107179085842
-int 35 0
-bin Add 36 4 33
-load Raw 37 36 0
-mov 7 37
-bin Mul 38 1 5
-bin Add 39 38 6
-int 40 18015111474053136
-int 41 0
-bin Add 42 4 39
-bin Mul 43 2 5
-bin Add 44 43 6
-int 45 18015111474053164
-int 46 0
-bin Add 47 4 44
-load Raw 48 47 0
-store Raw 42 0 48
-bin Mul 49 2 5
-bin Add 50 49 6
-int 51 18015115769020432
-int 52 0
-bin Add 53 4 50
-store Raw 53 0 7
-int 54 8
-bin Add 55 6 54
-mov 6 55
-jmp 16
-block
-int 56 1
-bin Add 57 1 56
-mov 1 57
-int 58 1
-bin Sub 59 2 58
-mov 2 59
-jmp 13
-block
-jmp 12
-block
-bin SLt 60 1 2
-br 60 21 22 0
-block
-int 61 8
-bin Mul 62 1 61
-int 63 18015141538824208
-int 64 0
-bin Add 65 4 62
-load Raw 66 65 0
-mov 8 66
-int 67 8
-bin Mul 68 1 67
-int 69 18015145833791502
-int 70 0
-bin Add 71 4 68
-int 72 8
-bin Mul 73 2 72
-int 74 18015145833791525
-int 75 0
-bin Add 76 4 73
-load Raw 77 76 0
-store Raw 71 0 77
-int 78 8
-bin Mul 79 2 78
-int 80 18015150128758798
-int 81 0
-bin Add 82 4 79
-store Raw 82 0 8
-int 83 1
-bin Add 84 1 83
-mov 1 84
-int 85 1
-bin Sub 86 2 85
-mov 2 86
-jmp 20
-block
-jmp 1
-fun i 0 *rt_list_sum
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
-params 0 1 2
-slots
-block
-int 104 0
-mov 3 104
-int 105 0
-mov 4 105
-int 106 0
-mov 5 106
-int 107 0
-mov 6 107
-int 108 0
-mov 7 108
-int 109 0
-mov 8 109
-int 110 0
-mov 9 110
-int 111 0
-mov 10 111
-int 112 0
-mov 11 112
-int 113 0
-mov 12 113
-int 114 0
-mov 13 114
-int 115 0
-mov 14 115
-int 116 0
-mov 15 116
-int 117 0
-mov 16 117
-int 118 0
-mov 17 118
-int 119 0
-mov 18 119
-int 120 0
-mov 19 120
-int 121 0
-mov 20 121
-jmp 2
-block
-ret 20
-block
-load Raw 21 0 24
-int 22 18015171603595268
-int 23 0
-mov 3 21
-load Raw 24 0 8
-mov 4 24
-load Raw 25 0 32
-int 26 1
-bin Eq 27 25 26
-br 27 3 4 0
-block
-int 28 0
-mov 5 28
-int 29 0
-mov 30 29
-mov 31 4
-jmp 6
-block
-jmp 5
-block
-int 40 0
-mov 7 40
-int 41 0
-mov 8 41
-int 42 0
-mov 9 42
-int 43 0
-mov 10 43
-int 44 1
-int 45 42
-bin Shl 46 44 45
-mov 11 46
-int 47 0
-mov 12 47
-int 48 0
-mov 13 48
-jmp 11
-block
-bin SLt 32 30 31
-br 32 7 9 0
-block
-mov 6 30
-int 33 18015188783464482
-int 34 0
-bin Add 35 3 6
-load Raw1 36 35 0
-bin Add 37 5 36
-mov 5 37
-jmp 8
-block
-int 38 1
-bin Add 39 30 38
-mov 30 39
-jmp 6
-block
-mov 20 5
-jmp 1
-block
-jmp 5
-block
-int 49 4
-bin Add 50 13 49
-bin SLe 51 50 4
-br 51 12 13 0
-block
-int 52 8
-bin Mul 53 13 52
-int 54 18015236028104712
-int 55 0
-bin Add 56 3 53
-mov 14 56
-load Raw 57 14 0
-mov 15 57
-load Raw 58 14 8
-mov 16 58
-load Raw 59 14 16
-mov 17 59
-load Raw 60 14 24
-mov 18 60
-bin Add 61 7 15
-mov 7 61
-bin Add 62 8 16
-mov 8 62
-bin Add 63 9 17
-mov 9 63
-bin Add 64 10 18
-mov 10 64
-bin Add 65 15 11
-bin Add 66 16 11
-bin Or 67 65 66
-bin Add 68 17 11
-bin Or 69 67 68
-bin Add 70 18 11
-bin Or 71 69 70
-bin Or 72 12 71
-mov 12 72
-int 73 4
-bin Add 74 13 73
-mov 13 74
-jmp 11
-block
-jmp 14
-block
-bin SLt 75 13 4
-br 75 15 16 0
-block
-int 76 8
-bin Mul 77 13 76
-int 78 18015287567712271
-int 79 0
-bin Add 80 3 77
-load Raw 81 80 0
-mov 19 81
-bin Add 82 7 19
-mov 7 82
-bin Add 83 19 11
-bin Or 84 12 83
-mov 12 84
-int 85 1
-bin Add 86 13 85
-mov 13 86
-jmp 14
-block
-int 88 1
-int 89 20
-bin Shl 90 88 89
-bin SLt 91 4 90
-mov 87 91
-br 91 17 18 0
-block
-int 92 18015309042548753
-int 93 0
-int 94 43
-bin LShr 95 12 94
-int 96 0
-bin Eq 97 95 96
-mov 87 97
-jmp 18
-block
-br 87 19 20 0
-block
-bin Add 98 7 8
-bin Add 99 98 9
-bin Add 100 99 10
-mov 20 100
-jmp 1
-block
-jmp 21
-block
-int 102 0
-bin Ne 103 1 102
-call 101 0 103 2 : *careful_sum
-mov 20 101
-jmp 1
-block
-jmp 21
-block
-jmp 1
-fun i 0 *careful_sum
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
-params 0 1 2
-slots
-block
-int 30 0
-mov 3 30
-int 31 0
-mov 4 31
-int 32 0
-mov 5 32
-int 33 0
-mov 6 33
-int 34 0
-mov 7 34
-jmp 2
-block
-ret 7
-block
-int 8 0
-mov 3 8
-int 9 0
-mov 10 9
-load Raw 11 0 8
-mov 12 11
-jmp 3
-block
-bin SLt 13 10 12
-br 13 4 6 0
-block
-mov 4 10
-call 14 0 4 : *element_value
-mov 5 14
-bin Add 15 3 5
-mov 6 15
-br 1 7 8 0
-block
-int 28 1
-bin Add 29 10 28
-mov 10 29
-jmp 3
-block
-mov 7 3
-jmp 1
-block
-int 17 18015343402287119
-int 18 0
-int 19 18015343402287127
-int 20 0
-bin ULt 21 6 5
-mov 16 21
-jmp 9
-block
-bin Xor 22 6 3
-bin Xor 23 6 5
-bin And 24 22 23
-int 25 0
-bin SLt 26 24 25
-mov 16 26
-jmp 9
-block
-br 16 10 11 0
-block
-int 27 1
-rt - 27 2 : panic
-jmp 12
-block
-jmp 12
-block
-mov 3 6
-jmp 5
-block
-jmp 1
 fun f 0 *rt_list_sum_f
-regs iiiffiiiiiiiiififfiiiiff
+regs iiififiiiiiiiiifiiiiiiiiiiiiiffiiiffiiiifif
 params 0
 slots
 block
-int 20 0
-mov 1 20
-int 21 0
-mov 2 21
-float 22 0
-mov 3 22
-float 23 0
-mov 4 23
-jmp 2
-block
-ret 4
-block
-load Raw 5 0 24
-int 6 18015364877123588
-int 7 0
-mov 1 5
-load Raw 8 0 8
-int 9 8
-bin Mul 10 8 9
-int 11 18015369172090886
-int 12 0
-bin Add 13 1 10
-mov 2 13
-float 14 0
-mov 3 14
-jmp 3
-block
-bin ULt 15 1 2
-br 15 4 5 0
-block
-load Raw 16 1 0
-bin FAdd 17 3 16
-mov 3 17
-int 18 8
-bin Add 19 1 18
-mov 1 19
-jmp 3
-block
-mov 4 3
-jmp 1
-block
-jmp 1
-fun i 0 *rt_list_end
-regs iiiiiiiiiiiiiiiiiiiiiiiii
-params 0 1 2
-slots
-block
-int 22 0
-mov 3 22
-int 23 0
-mov 4 23
-int 24 0
-mov 5 24
+int 38 0
+mov 1 38
+int 39 0
+mov 2 39
+float 40 0
+mov 3 40
+int 41 0
+mov 4 41
+float 42 0
+mov 5 42
 jmp 2
 block
 ret 5
 block
-load Raw 6 0 8
-mov 3 6
-int 7 0
-bin Eq 8 3 7
-br 8 3 4 0
+load Raw 6 0 24
+int 7 18015459366404100
+int 8 0
+mov 1 6
+load Raw 9 0 8
+int 10 8
+bin Mul 11 9 10
+int 12 18015463661371398
+int 13 0
+bin Add 14 1 11
+mov 2 14
+float 15 0
+mov 3 15
+load Raw 16 0 32
+int 17 8
+bin Ne 18 16 17
+br 18 3 4 0
 block
-int 9 0
-mov 5 9
+int 19 0
+mov 20 19
+load Raw 21 0 8
+mov 22 21
+jmp 6
+block
+jmp 5
+block
+jmp 11
+block
+bin SLt 23 20 22
+br 23 7 9 0
+block
+mov 4 20
+int 24 4
+bin Mul 25 4 24
+int 26 18015476546273323
+int 27 0
+bin Add 28 1 25
+load RawF 29 28 0
+bin FAdd 30 3 29
+mov 3 30
+jmp 8
+block
+int 31 1
+bin Add 32 20 31
+mov 20 32
+jmp 6
+block
+mov 5 3
 jmp 1
 block
 jmp 5
 block
-int 12 0
-bin Ne 13 2 12
-br 13 7 8 0
+bin ULt 33 1 2
+br 33 12 13 0
 block
-jmp 5
+load Raw 34 1 0
+bin FAdd 35 3 34
+mov 3 35
+int 36 8
+bin Add 37 1 36
+mov 1 37
+jmp 11
 block
-int 14 1
-bin Sub 15 3 14
-mov 11 15
-jmp 9
-block
-int 16 0
-mov 11 16
-jmp 9
-block
-call 10 0 11 1 : *kept_element
-mov 4 10
-call 18 1 : *is_boxed
-br 18 10 11 0
-block
-call 19 4 : *boxed_value
-mov 17 19
-jmp 12
-block
-int 20 18015845913460770
-int 21 0
-mov 17 4
-jmp 12
-block
-mov 5 17
+mov 5 3
 jmp 1
 block
 jmp 1
@@ -6523,7 +6231,7 @@ load Raw 7 0 24
 int 8 8
 bin Mul 9 1 8
 bin Add 10 7 9
-int 11 18016039186989060
+int 11 18016172330975236
 int 12 0
 mov 2 10
 load Raw 13 0 24
@@ -6531,7 +6239,7 @@ load Raw 14 0 8
 int 15 8
 bin Mul 16 14 15
 bin Add 17 13 16
-int 18 18016043481956356
+int 18 18016176625942532
 int 19 0
 mov 3 17
 jmp 7
@@ -6618,14 +6326,14 @@ jmp 1
 block
 jmp 1
 fun - 0 *rt_list_extend
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1 2
 slots
 block
-int 26 0
-mov 3 26
 int 27 0
-mov 4 27
+mov 3 27
+int 28 0
+mov 4 28
 jmp 2
 block
 ret -
@@ -6661,15 +6369,16 @@ jmp 9
 block
 call 18 0 3 : *element
 load Raw 19 1 24
-int 20 18016120791367706
+int 20 18016253935353882
 int 21 0
-load Raw 22 0 32
-bin Mul 23 4 22
-call - 18 19 23 : *copy_bytes
-bin Add 24 3 4
-store Raw 0 8 24
-call 25 2 : *is_counted
-br 25 12 13 0
+load Raw 23 0 32
+call 22 23 : *size_in
+bin Mul 24 4 22
+call - 18 19 24 : *copy_bytes
+bin Add 25 3 4
+store Raw 0 8 25
+call 26 2 : *is_counted
+br 26 12 13 0
 block
 mov 16 15
 jmp 11
@@ -6684,16 +6393,16 @@ jmp 14
 block
 jmp 1
 fun i 0 *rt_list_concat
-regs iiiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1 2
 slots
 block
-int 23 0
-mov 3 23
 int 24 0
-mov 4 24
+mov 3 24
 int 25 0
-mov 5 25
+mov 4 25
+int 26 0
+mov 5 26
 jmp 2
 block
 ret 5
@@ -6710,24 +6419,25 @@ bin SLt 12 11 3
 br 12 3 4 0
 block
 load Raw 13 4 24
-int 14 18016150856138772
+int 14 18016284000124948
 int 15 0
 load Raw 16 0 24
-int 17 18016150856138792
+int 17 18016284000124968
 int 18 0
-load Raw 19 0 32
-bin Mul 20 3 19
-call - 13 16 20 : *copy_bytes
+load Raw 20 0 32
+call 19 20 : *size_in
+bin Mul 21 3 19
+call - 13 16 21 : *copy_bytes
 jmp 5
 block
 jmp 5
 block
 store Raw 4 8 3
-call 21 2 : *is_counted
-br 21 6 7 0
+call 22 2 : *is_counted
+br 22 6 7 0
 block
-int 22 0
-call - 4 22 : *keep_elements
+int 23 0
+call - 4 23 : *keep_elements
 jmp 8
 block
 jmp 8
@@ -6783,12 +6493,12 @@ block
 bin Mul 19 17 3
 mov 4 19
 load Raw 20 0 24
-int 21 18016193805811716
+int 21 18016326949797892
 int 22 0
 mov 5 20
 int 23 8
 bin Mul 24 2 23
-int 25 18016198100779014
+int 25 18016331244765190
 int 26 0
 bin Add 27 5 24
 mov 6 27
@@ -6798,7 +6508,7 @@ bin ULt 28 5 6
 br 28 6 7 0
 block
 load Raw 29 5 0
-int 30 18016206690713616
+int 30 18016339834699792
 int 31 0
 load Raw 32 29 8
 bin Add 33 4 32
@@ -6814,7 +6524,7 @@ int 37 16
 bin Add 38 7 37
 mov 8 38
 load Raw 39 0 24
-int 40 18016223870582788
+int 40 18016357014568964
 int 41 0
 mov 5 39
 jmp 8
@@ -6823,7 +6533,7 @@ bin ULt 42 5 6
 br 42 9 10 0
 block
 load Raw 43 5 0
-int 44 18016232460517381
+int 44 18016365604503557
 int 45 0
 mov 9 43
 load Raw 46 9 8
@@ -6831,7 +6541,7 @@ mov 10 46
 int 47 16
 bin Add 48 9 47
 call - 8 48 10 : *copy_bytes
-int 49 18016245345419271
+int 49 18016378489405447
 int 50 0
 bin Add 51 8 10
 mov 8 51
@@ -6855,7 +6565,7 @@ block
 int 58 16
 bin Add 59 1 58
 call - 8 59 3 : *copy_bytes
-int 60 18016262525288456
+int 60 18016395669274632
 int 61 0
 bin Add 62 8 3
 mov 8 62
@@ -6865,6 +6575,17 @@ jmp 15
 block
 jmp 8
 block
+jmp 1
+fun - 0 *rt_dll_free_rows
+regs i
+params 0
+slots
+block
+jmp 2
+block
+ret -
+block
+rt - 0 : mem_free
 jmp 1
 fun i 0 *compare_texts
 regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiii
@@ -8842,6 +8563,58 @@ mov 1 0
 jmp 1
 block
 jmp 1
+fun i 0 *rt_dll_single
+regs fiiiiiiiii
+params 0
+slots
+block
+int 7 0
+mov 1 7
+int 8 0
+mov 2 8
+int 9 0
+mov 3 9
+jmp 2
+block
+ret 3
+block
+int 4 8
+rt 5 4 : mem_make
+mov 1 5
+store RawF 1 0 0
+load Raw4 6 1 0
+mov 2 6
+rt - 1 : mem_free
+mov 3 2
+jmp 1
+block
+jmp 1
+fun f 0 *rt_dll_from_single
+regs fiffiififf
+params 0
+slots
+block
+int 7 0
+mov 1 7
+float 8 0
+mov 2 8
+float 9 0
+mov 3 9
+jmp 2
+block
+ret 3
+block
+int 4 8
+rt 5 4 : mem_make
+mov 1 5
+store Raw 1 0 0
+load RawF 6 1 0
+mov 2 6
+rt - 1 : mem_free
+mov 3 2
+jmp 1
+block
+jmp 1
 fun i 0 *rt_dll_error
 regs iiii
 params
@@ -10613,7 +10386,7 @@ br 3 3 4 0
 block
 int 5 4456
 call 4 5 : *shared_at
-int 6 153123383763009597
+int 6 153123396647911485
 int 7 0
 bin Add 8 4 0
 int 9 1
@@ -13066,6 +12839,7 @@ A value has a type. You rarely write types, because Kinetica sees them, but it h
 | `int` | a whole number | `42`, `-7` |
 | `uint` | a whole number that is never below zero | `count: uint = 0` |
 | `byte` | a whole number from 0 to 255, for long lists | `data: [byte] = []` |
+| `i16`, `u16`, `i32`, `u32`, `f32` | numbers that take 2 or 4 bytes, for long lists, files and other languages | `samples: [i16] = []` |
 | `num` | a number with a fraction | `3.14` |
 | `flag` | yes or no | `true`, `false` |
 | `text` | text | `"tea"` |
@@ -13293,8 +13067,40 @@ start
 ```
 - What you read from the list is an `int`, so you calculate as always, also below zero and above 255.
 - What you put in must fit. `pixels[0] = 256` is an error before the program runs (E214); a computed number that does not fit stops the program (R04). `x & 255` keeps the lowest bits.
-- `byte` also stands in things and functions: `thing Pixel(r: byte, g: byte, b: byte)`. Only lists get smaller by it.
+- `byte` also stands in things and functions: `thing Pixel(r: byte, g: byte, b: byte)`. Such a thing takes 3 bytes in a list.
 - A `[int]` becomes a `[byte]` where one is needed, and the other way round. Both copy the list, so give the variable its type at once: `data: [byte] = read_bytes(path) ?? []`.
+
+Other sizes work in the same way:
+
+| Type | Bytes | Numbers |
+|---|---|---|
+| `byte` | 1 | 0 to 255 |
+| `i16`, `u16` | 2 | -32768 to 32767, 0 to 65535 |
+| `i32`, `u32` | 4 | about -2 to 2 billion, 0 to about 4 billion |
+| `f32` | 4 | fractions with about 7 exact digits |
+| `int`, `uint`, `num` | 8 | |
+
+An `f32` is rounded when you store it: after `x: f32 = 0.1` you read 0.10000000149011612.
+
+## Things with an exact place in memory
+A thing that has only numbers and flags lies in memory as a `struct` in C does: every field at a multiple of its own size. So its bytes can go into a file and come back, and other languages understand them.
+```kin
+thing Header(id: u32, width: u16, height: u16, scale: f32)
+
+start
+    data = bytes.of(Header(id: 7, width: 640, height: 480, scale: 1.5))
+    say data.len, data[4..8]
+    h: Header = bytes.read(data) ?? error("too short")
+    say h
+    samples: [i16] = bytes.read([1, 0, 255, 255]) ?? []
+    say samples
+```
+```out
+12 [128, 2, 224, 1]
+Header(id: 7, width: 640, height: 480, scale: 1.5)
+[1, -1]
+```
+`bytes.of(x)` takes such a thing, or a list of them or of numbers. `bytes.read(data, at)` gives `none` when there are too few bytes; a list takes all that is left. The lowest byte of a number comes first.
 === /functions
 # Functions
 A function is a piece of a program with a name. You write it once and use it many times.
@@ -14546,14 +14352,39 @@ After the name of the file stands the name of the function; without it both are 
 | `int`, `DWORD`, `LONG`: 32 bits | `int` |
 | handles, pointers, `size_t`, 64 bits | `uint` |
 | `double` | `num` |
+| `float` | `f32` |
+| `short`, `WORD`, `unsigned int`, `char` | `i16`, `u16`, `u32`, `byte` |
 | `BOOL`, `bool` | `flag` |
+| `int*`, `DWORD*` that the function writes to | `mut n: int` |
+| a pointer to a struct | a thing with only numbers and flags |
+| a pointer to an array | a list of numbers or of such things: `[f32]` |
 | `wchar_t*`, when the name in the file ends with W | `text` |
 | `char*` in UTF-8 | `text` |
 
-`float` and structs that are passed by value are not possible. A text is only lent for the call.
+Structs that are passed by value are not possible. A text, a thing and a list are only lent for the call.
 
-## Memory and structs
-A struct is memory in which every number has its place:
+## Structs and arrays
+A thing that has only numbers and flags lies in memory as in C. With `mut` the function may write into it:
+```kin
+thing Rect(left: i32, top: i32, right: i32, bottom: i32)
+
+to SetRect(mut r: Rect, left: int, top: int, right: int, bottom: int) -> flag from "user32.dll"
+to UnionRect(mut all: Rect, a: Rect, b: Rect) -> flag from "user32.dll"
+
+start
+    a = Rect(left: 0, top: 0, right: 0, bottom: 0)
+    SetRect(mut a, 1, 2, 30, 40)
+    all = a
+    UnionRect(mut all, a, Rect(left: -5, top: 0, right: 10, bottom: 10))
+    say all
+```
+```out
+Rect(left: -5, top: 0, right: 30, bottom: 40)
+```
+In a field a pointer is a `uint`, `BOOL` is an `i32` and `bool` is a `flag`. A struct inside of a struct is written out, field by field. The function must not write more elements than the list has.
+
+## Memory
+What the library keeps after the call, or gives you as an address, is memory of its own:
 ```kin
 to GetLocalTime(into: uint) from "kernel32.dll"
 
@@ -14884,6 +14715,8 @@ Their order does not matter: a function may use one that stands below. A name ex
 | `int` | whole numbers from -9223372036854775808 to 9223372036854775807 |
 | `uint` | whole numbers from 0 to 18446744073709551615 |
 | `byte` | whole numbers from 0 to 255; one byte in a list. Every calculation with it is one with `int` |
+| `i16`, `u16`, `i32`, `u32` | whole numbers with 2 and 4 bytes, `u` without a sign; every calculation with them is one with `int` |
+| `f32` | fractions with 32 bits, about 7 exact digits; every calculation with it is one with `num` |
 | `num` | fractions with 64 bits (IEEE 754), about 15 exact digits |
 | `flag` | `true` and `false` |
 | `text` | letters of Unicode; it never changes, `+=` makes a new one |
@@ -14908,7 +14741,8 @@ Their order does not matter: a function may use one that stands below. A name ex
 - There are no global variables, only `const`.
 
 ## Numbers
-- A number that does not fit into a `byte` stops the program with R04; `n & 255` cuts it.
+- A number that does not fit into a `byte`, `i16`, `u16`, `i32` or `u32` stops the program with R04; `n & 255` cuts it. An `f32` is rounded to the nearest one.
+- The fields of a thing with only numbers and flags lie in memory as in a `struct` of C.
 - A result that does not fit into `int` or `uint` stops the program with R01. Numbers never wrap around.
 - `/` of whole numbers cuts off the fraction: `-7 / 2` is `-3`. `%` has the sign of the left number: `-7 % 2` is `-1`. A zero on the right stops the program with R02.
 - Fractions follow IEEE 754: `1.0 / 0.0` is infinite, and a `num` that is no number is not equal to itself.
@@ -15065,7 +14899,7 @@ start
 ```
 A variable lives in its block: give it a value before `if` to use it after.
 Integers never wrap: overflow, division by zero and bad indexes stop the program with a position.
-`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int.
+`/` on integers drops the fraction. Mixed types need `num(n)`, `int(x)`, `uint(n)`, `text(x)`; plain numbers adapt. `byte` is 0..255 for lists and fields: `data:[byte]=[]`; what you read from it is an int. So are `i16 u16 i32 u32`, and `f32` is read as a num: `kin learn files`.
 === /ref/bg
 # bg: work while the screen goes on: commands, AI models, searching files
 Nothing here waits. `start` gives a number; ask for its new text once in every frame. Any number of them can run.
@@ -15213,20 +15047,22 @@ An error also tells the calls that led to it. A program that reads input itself 
 ```kin
 to message(window:uint,words:text,title:text,kind_:int)->int from "user32.dll MessageBoxW"
 to GetTickCount64()->uint from "kernel32.dll"
-to GetComputerNameW(into:uint,size:uint)->flag from "kernel32.dll"
+to GetComputerNameW(into:uint,mut size:int)->flag from "kernel32.dll"
+thing Point(x:i32,y:i32)
+to GetCursorPos(mut p:Point)->flag from "user32.dll"
 
 start
  say GetTickCount64()
+ p=Point(x:0,y:0)
+ GetCursorPos(mut p)
  name=dll.memory(64)
- size=dll.memory(4)
- dll.write(size,4,32)
- if GetComputerNameW(name,size):say dll.read_text(name,true)
+ size=32
+ if GetComputerNameW(name,mut size):say dll.read_text(name,true),size,p.x>=0
  else:say "error {dll.error()}"
  dll.free(name)
- dll.free(size)
 ```
-Types: int = int, DWORD, LONG (32 bits)   uint = handles, pointers, size_t, 64 bits   num = double   flag = BOOL, bool   text = `wchar_t*` when the function in the file ends with W, else `char*` in UTF-8; it is only lent for the call   no result: nothing after `)`.
-Not possible: float, structs by value. A struct or an array is memory: write its numbers at the right places.
+Types: int = int, DWORD, LONG (32 bits)   uint = handles, pointers, size_t, 64 bits   num = double   f32 = float   byte i16 u16 i32 u32   flag = BOOL, bool   text = `wchar_t*` when the function in the file ends with W, else `char*` in UTF-8; it is only lent for the call   no result: nothing after `)`.
+Pointer to a struct = a thing with only numbers and flags, which has the layout of C; an array = a list of those or of numbers (`[f32]`); `mut` when the function writes into it, also `mut n:int` for `int*`. Fields: pointer = uint, BOOL = i32, bool = flag. No structs by value, no text or struct inside one: write its fields out.
 dll.entry(f) -> uint: a place where the library can call your function f, which has only int, uint and num; a C int needs `n&0xffffffff`
 dll.memory(bytes) -> uint, full of zeros   dll.free(at)   dll.read(at, 1|2|4|8) -> int   dll.write(at, 1|2|4|8, value)   dll.read_text(at, wide) -> text   dll.error() -> int, GetLastError of the last call. The next field: `at + 8`.
 Files are looked for in Windows, then next to the program; also `"lib/x.dll f"`. Only 64-bit ones. Types are not checked against the library: a wrong one gives R14 or damages memory.
@@ -15358,6 +15194,18 @@ start
 ```
 `DirEntry` has `name: text`, `is_dir: flag`, `size: int`. Also `make_dir(p)`, `rename_file(from, to)`, `copy_file(from, to)` (never overwrite); all give `flag`. `file_size(p)`, `file_time(p) -> int?`. Any file as bytes 0..255: `read_bytes(p) -> [int]?`, `write_bytes(p, bytes) -> flag`; large ones as `data:[byte]=read_bytes(p)?`, eight times smaller. `error()` tells why something failed. `delete_file` also removes an empty directory.
 program_path() -> text   the file of this program   delete_folder(path) -> flag   with all in it, into the recycle bin   diff(old, new) -> [text]   lines of two texts with `  `, `- ` or `+ ` in front
+Files of numbers: a thing with only numbers and flags lies in memory as a struct in C does, and `[i16]`, `[f32]` as an array. Types: `byte i16 u16 i32 u32 f32`, int and num have 8 bytes.
+```kin
+thing Header(id:u32,width:u16,height:u16,scale:f32)
+
+start
+ data=bytes.of(Header(id:7,width:640,height:480,scale:1.5))+bytes.of([i16(-1),5])
+ if let h:Header=bytes.read(data):say h.width,data.len
+ h:Header=bytes.read(data)??error("too short")
+ rest:[i16]=bytes.read(data,12)??[]
+ say h,rest
+```
+bytes.of(thing or list) -> [byte]   bytes.read([byte], at=0) -> T?: `none` when there are too few bytes; a list takes all that is left
 === /ref/functions
 # functions: every built-in function
 say a, b, ...   ask(prompt) -> text   input() -> text: all lines that are left   exit(code)   args() -> [text]

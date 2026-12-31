@@ -14,6 +14,7 @@ use base
 use crew
 use kinds
 use maps
+use rows
 
 to HeapAlloc(h:uint,how:uint,n:uint)->uint from "kernel32.dll"
 to HeapFree(h:uint,how:uint,p:uint)->int from "kernel32.dll"
@@ -489,6 +490,7 @@ to rt_eq(a:int,b:int,t:int)->int
   7
    d=uint(mem.get(k,K_PLACE))+1
    skip_letters(mut d)
+   if mem.get1(k,K_EXACT)!=0:give same_plain(p+8,q+8,mut d)
    give same_fields(p+8,q+8,mut d,true)
   8:give same_map(p,q,mem.get(k,K_REFS),mem.get(k,K_B))
   9
@@ -530,6 +532,17 @@ to same_fields(p_:uint,q_:uint,mut d:uint,named_:flag)->int
   q+=8
  give 1
 
+# The same for fields that lie as in C.
+to same_plain(p:uint,q:uint,mut d:uint)->int
+ o=0
+ repeat next4(mut d)
+  skip_letters(mut d)
+  t=next4(mut d)
+  at=uint(next_place(mut o,t,true))
+  how=how_of(t)
+  if rt_eq(load_as(p+at,how),load_as(q+at,how),t)==0:give 0
+ give 1
+
 # Whether the same stands at two places.
 to same_at(p:uint,q:uint,t:int)->flag
  k=mem.get(shape(t),0)
@@ -539,9 +552,15 @@ to same_at(p:uint,q:uint,t:int)->flag
  if k<=IS_FLAG or k==IS_BYTE:give a==b
  give rt_eq(a,b,t)!=0
 
-to same_elements(p:uint,q:uint,n:int,size:int,t:int)->int
- if size==1:give int(mem.compare(p,q,n)==0)
- if size>8
+to same_elements(p:uint,q:uint,n:int,code:int,t:int)->int
+ if code==1:give int(mem.compare(p,q,n)==0)
+ if code!=8
+  size=size_in(code)
+  how=how_in(code)
+  if how!=HOW_ROW
+   if how!=HOW_F32:give int(mem.compare(p,q,n*size)==0)
+   each j in 0..n:if mem.num4(p+uint(j*4),0)!=mem.num4(q+uint(j*4),0):give 0
+   give 1
   each j in 0..n:if rt_eq(int(p)+j*size-8,int(q)+j*size-8,t)==0:give 0
   give 1
  k=mem.get(shape(t),0)

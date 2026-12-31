@@ -10,6 +10,8 @@ kind Ty
  Flag
  # 0 to 255. Only fields, lists and places with this type hold one; a value that is read is an int.
  Byte
+ # i16, u16, i32, u32 and f32: the same with 2 or 4 bytes.
+ Small(name:text)
  Text
  List(of:Ty)
  Opt(of:Ty)
@@ -31,7 +33,20 @@ kind Ty
 to wide(t:Ty)->Ty
  match t
   Byte:give Int
+  Small(n):give n=="f32"?Num:Int
   else:give t
+
+# A type that only takes less room; what is read from it is an int or a num.
+to is_little(t:Ty)->flag
+ match t
+  Byte,Small:give true
+  else:give false
+
+# The smallest and the largest number of such a type.
+const BOUNDS={"byte":[0,255],"i16":[-32768,32767],"u16":[0,65535],"i32":[-2147483648,2147483647],"u32":[0,4294967295]}
+
+# Lists that differ only in the room that a number takes.
+to other_size(a:Ty,b:Ty)->flag:give a!=b and a.is_list and b.is_list and (a.inside.is_little or b.inside.is_little) and a.inside.wide==b.inside.wide
 
 # `[byte]` or `[byte]?`
 to is_bytes(t:Ty)->flag
@@ -43,11 +58,12 @@ to is_bytes(t:Ty)->flag
 to is_int(t:Ty)->flag
  match t
   Int,Uint,Byte:give true
+  Small(n):give n!="f32"
   else:give false
 
 to is_num(t:Ty)->flag
  match t
-  Int,Uint,Num,Byte:give true
+  Int,Uint,Num,Byte,Small:give true
   else:give false
 
 # Values that live on the heap and are counted.
@@ -180,6 +196,7 @@ to show(t:Ty)->text
   Num:give "num"
   Flag:give "flag"
   Byte:give "byte"
+  Small(name):give name
   Text:give "text"
   List(of):give "[{of.show}]"
   Opt(of):give "{of.show}?"
@@ -207,6 +224,7 @@ to code_of(t:Ty)->text
   Num:give "n"
   Flag:give "f"
   Byte:give "b"
+  Small(name):give name=="i16"?"h":(name=="u16"?"H":(name=="i32"?"w":(name=="u32"?"W":"g")))
   Text:give "t"
   List(of):give "L"+of.code_of
   Opt(of):give "O"+of.code_of
@@ -233,6 +251,11 @@ to read_from(cs:[text],mut i:int)->Ty
   "n":give Num
   "f":give Flag
   "b":give Byte
+  "h":give Small("i16")
+  "H":give Small("u16")
+  "w":give Small("i32")
+  "W":give Small("u32")
+  "g":give Small("f32")
   "t":give Text
   "0":give Nothing
   "x":give Bad
@@ -260,7 +283,7 @@ to read_from(cs:[text],mut i:int)->Ty
    if c=="E":give Env(v)
    give Fn(v,read_from(cs,mut i))
 
-const PLAIN_TYPES={"int":true,"uint":true,"num":true,"flag":true,"text":true,"byte":true}
+const PLAIN_TYPES={"int":true,"uint":true,"num":true,"flag":true,"text":true,"byte":true,"i16":true,"u16":true,"i32":true,"u32":true,"f32":true}
 
 to plain_type(n:text)->Ty?
  match n
@@ -269,12 +292,13 @@ to plain_type(n:text)->Ty?
   "num":give Num
   "flag":give Flag
   "byte":give Byte
+  "i16","u16","i32","u32","f32":give Small(n)
   "text":give Text
   else:give none
 
 to key_ok(t:Ty)->flag
  match t
-  Text,Int,Uint,Flag,Byte,Any,Bad,Thing,Kind:give true
+  Text,Int,Uint,Flag,Byte,Small,Any,Bad,Thing,Kind:give true
   List(of):give of==Num or of.key_ok
   Opt(of):give of==Num or of.key_ok
   else:give false
@@ -342,6 +366,7 @@ to type_lines(mut ts:Types,env:Names)->[text]
    Num:w=["2"]
    Flag:w=["3"]
    Byte:w=["14"]
+   Small(name):w=[name=="i16"?"15":(name=="u16"?"16":(name=="i32"?"17":(name=="u32"?"18":"19")))]
    Text:w=["4"]
    List(of):w=["5",text(ts.id_of(of))]
    Opt(of):w=["6",text(ts.id_of(of))]

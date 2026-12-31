@@ -476,7 +476,7 @@ to assign(mut c:Check,target:Expr,of:Type?,op:text,e:Expr,mut v:[TS])
   v.push(Set(t,"",c.want(e,t.ty)))
   give
  r=c.fit_bytes(c.value(e,t.ty.wide),t.ty,e)
- c.arith(op,t.ty==Byte?plain_byte(t):t,r,target,e)
+ c.arith(op,t.ty.is_little?plain_byte(t):t,r,target,e)
  v.push(Set(t,op,r))
 
 to set_new(mut c:Check,n:text,t:TE,of:Ty,found:TE?,top:flag,at:int,mut v:[TS])

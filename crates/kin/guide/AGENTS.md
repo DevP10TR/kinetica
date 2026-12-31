@@ -19,8 +19,8 @@ start
 - Write short: 1 space per level, none round signs, one-line bodies `if x<0:give 0`; a block below has no `:`.
 - `c ? a : b`, `s[2..5]`, `xs.len`, `xs.empty`, `k is "a" or "b"`, `xs.filter(it>2)`, `Point(x,y)` from variables.
 - No `let`, classes, exceptions or null. `x.f(a)` calls your `f(x, a)`.
-- Types: `int uint num flag text byte [T] {K: V} T?`. `none`: empty `T?`.
-- Map: `m[k]` is the value, which must be there; `m.get(k)` is `T?`. Counting: `m[k]=(m.get(k)??0)+1`.
+- Types: `int uint num flag text byte i32 f32 [T] {K: V} T?`. `none`: empty `T?`.
+- Map: `m[k]` is the value, it must exist; `m.get(k)` is `T?`. Counting: `m[k]=(m.get(k)??0)+1`.
 - Optional: `if let x=maybe`, `maybe??0`, only for a `T?`. `f()?` ends with `none`, `f()??error("why")` with a reason: `error()`.
 - Letter: `cs=s.chars`, then `cs[i]`. `const` holds any value.
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.

@@ -344,7 +344,7 @@ to hash_any(v:int,t:int)->uint
    each i in 0..n
     if size==1:h=mixed(h^uint(mem.get1(all,i)))
     else if size==8:h=mixed(h^hash_at(all+uint(i*8),of))
-    else:h=mixed(h^hash_any(int(all)+i*size-8,of))
+    else:h=mixed(h^hash_any(element_value(p,i),of))
    give h
   6
    if v==0:give mixed(1)
@@ -352,6 +352,14 @@ to hash_any(v:int,t:int)->uint
   7
    d=uint(mem.get(k,K_PLACE))+1
    skip_letters(mut d)
+   if mem.get1(k,K_EXACT)!=0
+    h=mixed(7)
+    o=0
+    repeat next4(mut d)
+     skip_letters(mut d)
+     f=next4(mut d)
+     h=mixed(h^hash_any(next_field(p+8,mut o,f,true),f))
+    give h
    give hash_fields(p+8,mut d,7)
   8:give mixed(uint(mem.get(p,LEN)))
   9

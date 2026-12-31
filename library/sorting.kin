@@ -34,6 +34,14 @@ to rt_list_sort(p:uint,t:int)
    v+=uint(k)
   mem.free(many)
   give
+ if mem.get(p,32)!=8
+  # Numbers with less room are sorted as words.
+  w=mem.make(n*8)
+  each i in 0..n:mem.put(w+uint(i*8),0,sort_key(element_value(p,i),k==2))
+  sort_whole(w,n)
+  each i in 0..n:set_element(p,i,sort_key(mem.get(w+uint(i*8),0),k==2))
+  mem.free(w)
+  give
  if k==4
   sort_text_list(v,n)
   give
@@ -402,7 +410,7 @@ to rt_list_sort_by(p:uint,keys_:uint,t:int)
  # The numbers of the elements in their new order, in the lower half of 8 bytes each.
  order=mem.make(n*16)
  if k==4 or n<RADIX_FROM or not sort_marks(order,keys_,n,k):order_of_pairs(order,keys_,n,k)
- if size>8:lay_anew(p,order,n,size)
+ if how_in(size)==HOW_ROW:lay_anew(p,order,n,size)
  else
   old=order+uint(n*8)
   each i in 0..n:mem.put(old+uint(i*8),0,element_value(p,i))
@@ -501,15 +509,12 @@ to finish_marks(v:uint,n:int,all:uint)->flag
 to lay_anew(p:uint,order:uint,n:int,size:int)
  room=words_for(n,size)
  to_=take_words(room)
- z=uint(size)
+ z=uint(size_in(size))
  at=to_
  all=uint(mem.get(p,24))
  each i in 0..n
   from_=all+uint(mem.get4(order+uint(i*8),0))*z
-  j:uint=0
-  while j<z
-   mem.put(at+j,0,mem.get(from_+j,0))
-   j+=8
+  copy_bytes(at,from_,int(z))
   at+=z
  free_elements(p)
  mem.put(p,16,n)

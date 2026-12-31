@@ -23,7 +23,8 @@ const IS_BYTE=14
 
 to is_small(k:int)->flag:give k==IS_FLAG or k==IS_BYTE
 
-to kind_of(t:int)->int:give mem.get1(mem.kind(t),0)
+# Numbers of 2 and 4 bytes are IS_INT and IS_NUM here; `how_of` tells them apart.
+to kind_of(t:int)->int:give mem.get(shape(t),0)
 to type_in(t:int)->int:give mem.get4(mem.kind(t),1)
 
 # Whether `T?` is a box around its value.
@@ -340,7 +341,7 @@ to add_number(mut b:Buffer,v:int)
 to add_value(mut b:Buffer,v:int,t:int)
  d=mem.kind(t)
  p=uint(v)
- match mem.get1(d,0)
+ match kind_of(t)
   IS_INT,IS_BYTE:b.add_number(v)
   IS_UINT:b.put_text("{uint(v)}")
   IS_NUM
@@ -354,7 +355,7 @@ to add_value(mut b:Buffer,v:int,t:int)
   IS_LIST
    e=mem.get4(d,1)
    b.add_byte(91)
-   if kind_of(e)==IS_INT
+   if kind_of(e)==IS_INT and mem.get(p,32)==8
     all=uint(mem.get(p,24))
     at=b.n
     from_=at
@@ -384,13 +385,21 @@ to add_value(mut b:Buffer,v:int,t:int)
    if is_several(d)
     # `(1, "a")` is [1,"a"].
     q=at+4
+    exact=is_exact(t)
+    o=0
     b.add_byte(91)
     each i in 0..n
      if i>0:b.add_byte(44)
      q=skip_name(q)
-     b.add_value(mem.get(p+uint(i*8),8),mem.get4(q,0))
+     b.add_value(next_field(p+8,mut o,mem.get4(q,0),exact),mem.get4(q,0))
      q+=4
     b.add_byte(93)
+   else if is_exact(t)
+    # Its fields one after the other in words, as `add_fields` reads them.
+    w=mem.make(n*8)
+    loosen(w,p+8,t)
+    b.add_fields(at+4,n,w)
+    mem.free(w)
    else:b.add_fields(at+4,n,p+8)
   # A plain case is its name, others are {"Sent": {"day": "Monday"}}.
   IS_KIND
@@ -616,7 +625,7 @@ to inside(mut j:Json,ok:flag,name:text,top:flag)->flag
 to check_row(mut j:Json,i:int,t:int,top:flag)->flag
  d=mem.kind(t)
  k=j.row_kind(i)
- kind_=mem.get1(d,0)
+ kind_=kind_of(t)
  if i<0
   if kind_==IS_OPT:give true
   if kind_==IS_THING:give j.check_fields(-1,skip_name(d+1),top)
@@ -626,8 +635,9 @@ to check_row(mut j:Json,i:int,t:int,top:flag)->flag
   IS_INT,IS_UINT
    if k==J_NUM
     ok=false
-    j.whole_number(i,kind_==IS_INT,mut ok)
-    if ok:give true
+    n=j.whole_number(i,kind_==IS_INT,mut ok)
+    if ok and fits_how(n,how_of(t)):give true
+   if how_of(t)>1:give j.no_match(i,"a whole number that fits in {NAMES_OF_HOW[how_of(t)]}")
    give j.no_match(i,"a whole number")
   IS_BYTE
    if k==J_NUM
@@ -750,7 +760,7 @@ to key_of(j:Json,i:int,t:int,mut ok:flag)->int
 
 to make_row(j:Json,i:int,t:int)->int
  d=mem.kind(t)
- kind_=mem.get1(d,0)
+ kind_=kind_of(t)
  match kind_
   IS_OPT
    if j.row_kind(i)==J_NULL:give 0
@@ -765,20 +775,20 @@ to make_row(j:Json,i:int,t:int)->int
    a=mem.get(j.row(i),8)
    # Larger than any number.
    big=mem.get1(j.src+uint(a),0)==45?-1e308*10.0:1e308*10.0
-   give int(num_bits(parse_num(piece(j.src+uint(a),mem.get(j.row(i),16)-a))??big))
+   give rounded(int(num_bits(parse_num(piece(j.src+uint(a),mem.get(j.row(i),16)-a))??big)),how_of(t))
   IS_FLAG:give int(j.row_kind(i)==J_TRUE)
   IS_TEXT:give int(mem.give(i<0?"":j.row_text(i)))
   IS_LIST
    n=j.row_size(i)
    e=mem.get4(d,1)
-   small=is_small(kind_of(e))
-   l=mem.list(n,small?1:8)
+   size=code_of_how(how_of(e))
+   l=mem.list(n,size)
    all=uint(mem.get(l,24))
    at=i+1
    each k in 0..n
     v=j.make_row(at,e)
-    if small:mem.put1(all+uint(k),0,v)
-    else:mem.put(all+uint(k)*8,0,v)
+    if size==8:mem.put(all+uint(k)*8,0,v)
+    else:set_element(l,k,v)
     at=j.row_end(at)
    mem.put(l,8,n)
    give int(l)
@@ -794,8 +804,8 @@ to make_row(j:Json,i:int,t:int)->int
      mem.put(o,8+f*8,j.make_row(r,mem.get4(at,0)))
      at+=4
      r=j.row_end(r)
-    give int(o)
-   give int(j.make_fields(i,skip_name(d+1),0,0))
+    give int(tightened(o,t))
+   give int(tightened(j.make_fields(i,skip_name(d+1),0,0),t))
   IS_MAP
    m=rt_map_new()
    k=mem.get4(d,1)

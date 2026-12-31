@@ -136,7 +136,7 @@ to enter_lines(mut sh:Shell,src:text)->flag
  env_=sh.env
  env_.own=e.own
  collect(mut env_,e.defs.map(it.item))
- w=Whole_(globals:int(sh.slots))
+ w=Whole_(globals:int(sh.slots),env:env_)
  w.types.first=sh.old.len
  each t in sh.types:w.types.id_of(t)
  lower_all(mut w,e.funs)

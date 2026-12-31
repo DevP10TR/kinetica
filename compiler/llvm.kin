@@ -132,9 +132,9 @@ to write_llvm(c:Code)->text
   o.push("declare \{i64, i1\} @llvm.{op}.with.overflow.i64(i64, i64)\n")
  o.push("declare double @llvm.sqrt.f64(double)\ndeclare double @llvm.floor.f64(double)\ndeclare double @llvm.fabs.f64(double)\ndeclare double @llvm.round.f64(double)\ndeclare double @llvm.ceil.f64(double)\ndeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\ndeclare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\ndeclare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\ndeclare i32 @memcmp(ptr, ptr, i64)\n")
  o.push("!0 = !\{!\"kinetica\"\}\n")
- each n,name in {1:"head",2:"elem",3:"field",4:"var",5:"byte"}
+ each n,name in {1:"head",2:"elem",3:"field",4:"var",5:"byte",6:"small",7:"single"}
   o.push("!{n} = !\{!\"{name}\", !0, i64 0\}\n")
- each n in 1..=5:o.push("!1{n} = !\{!{n}, !{n}, i64 0\}\n")
+ each n in 1..=7:o.push("!1{n} = !\{!{n}, !{n}, i64 0\}\n")
  o.push("!21 = !\{\}\n")
  o.push("!20 = !\{!\"branch_weights\", i32 1, i32 100000\}\n")
  give o.join("")
@@ -617,7 +617,9 @@ to write_exports(c:Code,mut o:[text])
 const BINARY={"Add":"add i64","Sub":"sub i64","Mul":"mul i64","SDiv":"sdiv i64","UDiv":"udiv i64","SRem":"srem i64","URem":"urem i64","And":"and i64","Or":"or i64","Xor":"xor i64","Shl":"shl i64","AShr":"ashr i64","LShr":"lshr i64","FAdd":"fadd double","FSub":"fsub double","FMul":"fmul double","FDiv":"fdiv double"}
 const COMPARE={"Eq":"icmp eq i64","Ne":"icmp ne i64","SLt":"icmp slt i64","SLe":"icmp sle i64","ULt":"icmp ult i64","ULe":"icmp ule i64","FEq":"fcmp oeq double","FNe":"fcmp une double","FLt":"fcmp olt double","FLe":"fcmp ole double"}
 const SINGLE={"Sqrt":"call double @llvm.sqrt.f64(double #)","Floor":"call double @llvm.floor.f64(double #)","FAbs":"call double @llvm.fabs.f64(double #)","FNeg":"fneg double #","I2F":"sitofp i64 # to double","U2F":"uitofp i64 # to double","F2I":"fptosi double # to i64","F2U":"fptoui double # to i64","FBits":"bitcast double # to i64","BitsF":"bitcast i64 # to double"}
-const TAGS={"Head":"!11","Elem":"!12","Field":"!13","Var":"!14","Byte":"!15"}
+const TAGS={"Head":"!11","Elem":"!12","Field":"!13","Var":"!14","Byte":"!15","S2":"!16","U2":"!16","S4":"!16","U4":"!16","F4":"!17"}
+# Numbers with less room, at a multiple of their size: how many bytes, and how they get wider.
+const LESS={"S2":["i16","2","sext"],"U2":["i16","2","zext"],"S4":["i32","4","sext"],"U4":["i32","4","zext"],"F4":["float","4","fpext"]}
 
 # Memory that can be the same as any other, and stand at any address.
 const RAW={"Raw":"","Raw1":"i8","Raw2":"i16","Raw4":"i32","RawF":"float"}
@@ -823,7 +825,12 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
   "un"
    a=w.load(v[3])
    r=w.fresh()
-   w.line("{r} = {SINGLE[v[1]].replace("#", a)}")
+   if v[1]=="F32"
+    w.line("{r} = fptrunc double {a} to float")
+    a=r
+    r=w.fresh()
+    w.line("{r} = fpext float {a} to double")
+   else:w.line("{r} = {SINGLE[v[1]].replace("#", a)}")
    w.store(v[2],r)
   "load"
    q=w.load_place(v[3])
@@ -831,6 +838,11 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    r=w.fresh()
    w.line("{a} = getelementptr i8, ptr {q}, i64 {v[4]}")
    if let t=RAW.get(v[1]):w.load_raw(t,v[2],a,r)
+   else if let t=LESS.get(v[1])
+    z=w.fresh()
+    w.line("{r} = load {t[0]}, ptr {a}, align {t[1]}, !tbaa {TAGS[v[1]]}")
+    w.line("{z} = {t[2]} {t[0]} {r} to {w.reg(v[2])}")
+    w.store(v[2],z)
    else if v[1]=="Byte"
     z=w.fresh()
     w.line("{r} = load i8, ptr {a}, !tbaa {TAGS[v[1]]}")
@@ -848,6 +860,10 @@ to instruction(mut w:Writer,l:text,c:Code,gives:text,level:int)->flag
    a=w.fresh()
    w.line("{a} = getelementptr i8, ptr {q}, i64 {v[3]}")
    if let t=RAW.get(v[1]):w.store_raw(t,v[4],x,a)
+   else if let t=LESS.get(v[1])
+    z=w.fresh()
+    w.line("{z} = {t[0]=="float"?"fptrunc":"trunc"} {w.reg(v[4])} {x} to {t[0]}")
+    w.line("store {t[0]} {z}, ptr {a}, align {t[1]}, !tbaa {TAGS[v[1]]}")
    else if v[1]=="Byte"
     z=w.fresh()
     w.line("{z} = trunc i64 {x} to i8")

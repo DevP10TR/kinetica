@@ -18,14 +18,39 @@ After the name of the file stands the name of the function; without it both are 
 | `int`, `DWORD`, `LONG`: 32 bits | `int` |
 | handles, pointers, `size_t`, 64 bits | `uint` |
 | `double` | `num` |
+| `float` | `f32` |
+| `short`, `WORD`, `unsigned int`, `char` | `i16`, `u16`, `u32`, `byte` |
 | `BOOL`, `bool` | `flag` |
+| `int*`, `DWORD*` that the function writes to | `mut n: int` |
+| a pointer to a struct | a thing with only numbers and flags |
+| a pointer to an array | a list of numbers or of such things: `[f32]` |
 | `wchar_t*`, when the name in the file ends with W | `text` |
 | `char*` in UTF-8 | `text` |
 
-`float` and structs that are passed by value are not possible. A text is only lent for the call.
+Structs that are passed by value are not possible. A text, a thing and a list are only lent for the call.
 
-## Memory and structs
-A struct is memory in which every number has its place:
+## Structs and arrays
+A thing that has only numbers and flags lies in memory as in C. With `mut` the function may write into it:
+```kin
+thing Rect(left: i32, top: i32, right: i32, bottom: i32)
+
+to SetRect(mut r: Rect, left: int, top: int, right: int, bottom: int) -> flag from "user32.dll"
+to UnionRect(mut all: Rect, a: Rect, b: Rect) -> flag from "user32.dll"
+
+start
+    a = Rect(left: 0, top: 0, right: 0, bottom: 0)
+    SetRect(mut a, 1, 2, 30, 40)
+    all = a
+    UnionRect(mut all, a, Rect(left: -5, top: 0, right: 10, bottom: 10))
+    say all
+```
+```out
+Rect(left: -5, top: 0, right: 30, bottom: 40)
+```
+In a field a pointer is a `uint`, `BOOL` is an `i32` and `bool` is a `flag`. A struct inside of a struct is written out, field by field. The function must not write more elements than the list has.
+
+## Memory
+What the library keeps after the call, or gives you as an address, is memory of its own:
 ```kin
 to GetLocalTime(into: uint) from "kernel32.dll"
 

@@ -651,13 +651,15 @@ to put_words_at(mut b:Buffer,mut d:uint)
  b.add_bytes(d,n)
  d+=uint(n)
 
-to show_fields(mut b:Buffer,p:uint,mut d:uint)
+to show_fields(mut b:Buffer,p:uint,mut d:uint,exact:flag)
  n=next4(mut d)
+ o=0
  each i in 0..n
   if i>0:b.put_text(", ")
   put_words_at(mut b,mut d)
   b.put_text(": ")
-  show_value(mut b,mem.get(p+uint(i*8),0),next4(mut d),true)
+  t=next4(mut d)
+  show_value(mut b,next_field(p,mut o,t,exact),t,true)
 
 to show_value(mut b:Buffer,v:int,t:int,quote:flag)
  k=shape(t)
@@ -692,16 +694,18 @@ to show_value(mut b:Buffer,v:int,t:int,quote:flag)
    if mem.get4(d,0)>0 and mem.get1(d,4)==40
     skip_letters(mut d)
     n=next4(mut d)
+    o=0
     b.add_byte(40)
     each i in 0..n
      if i>0:b.put_text(", ")
      skip_letters(mut d)
-     show_value(mut b,mem.get(p+uint(i*8),8),next4(mut d),true)
+     f=next4(mut d)
+     show_value(mut b,next_field(p+8,mut o,f,is_exact(t)),f,true)
     b.add_byte(41)
    else
     put_words_at(mut b,mut d)
     b.add_byte(40)
-    show_fields(mut b,p+8,mut d)
+    show_fields(mut b,p+8,mut d,is_exact(t))
     b.add_byte(41)
   8
    b.add_byte(123)
@@ -729,7 +733,7 @@ to show_value(mut b:Buffer,v:int,t:int,quote:flag)
    put_words_at(mut b,mut d)
    if mem.get4(d,0)>0
     b.add_byte(40)
-    show_fields(mut b,p+16,mut d)
+    show_fields(mut b,p+16,mut d,false)
     b.add_byte(41)
   12:b.put_text(rt_task_done(p)!=0?"bg done":"bg")
   else:b.put_text("to")

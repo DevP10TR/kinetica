@@ -152,6 +152,7 @@ to zero_of(t:Ty)->text
  match t
   Int,Uint,Byte:give "0"
   Num:give "0.0"
+  Small(n):give n=="f32"?"0.0":"0"
   Text:give "\"\""
   Flag:give "false"
   List:give "[]"
@@ -183,23 +184,32 @@ to mismatch(got:Ty,ty:Ty,e:Expr)->Problem
  if got.is_int and ty==Flag:give d.put_after(e," != 0")
  give d
 
-# A byte as an int: the same 64 bits.
-to plain_byte(t:TE)->TE:give te(Inline("b2i",[t]),Int,t.at)
+# A byte as an int, an f32 as a num: the same 64 bits.
+to plain_byte(t:TE)->TE:give te(Inline("b2i",[t]),t.ty.wide,t.at)
 
-# An int for a place that holds a byte; the program stops when it does not fit.
-to to_byte(mut c:Check,t:TE)->TE
+# A number for a place that has less room; the program stops when it does not fit. An f32 is
+# rounded.
+to to_little(mut c:Check,t:TE,ty:Ty)->TE
+ of=ty.show
+ match t.k
+  Inline(n,v):if n=="b2i" and v[0].ty==ty:give v[0]
+  else:_=0
+ if ty.wide==Num:give te(Inline("f32",[t]),ty,t.at)
+ low=BOUNDS[of][0]
+ high_=BOUNDS[of][1]
  match t.k
   KInt(n)
-   if n<0 or n>255:c.err("E214",t.at,"{n} does not fit in byte","a byte is 0 to 255")
-   give te(KInt(n&255),Byte,t.at)
-  Inline(n,v):if n=="b2i" and v[0].ty==Byte:give v[0]
+   if n<low or n>high_
+    c.err("E214",t.at,"{n} does not fit in {of}",of=="byte"?"a byte is 0 to 255":"{of} is {low} to {high_}")
+    give te(KInt(0),ty,t.at)
+   give te(KInt(n),ty,t.at)
   Bin(op,a,b)
    if op=="&"
     match b.k
-     KInt(n):if n>=0 and n<256:give te(Inline("b2i",[t]),Byte,t.at)
+     KInt(n):if n>=0 and n<=high_:give te(Inline("b2i",[t]),ty,t.at)
      else:_=0
   else:_=0
- give te(Inline("byte",[t]),Byte,t.at)
+ give te(Inline("byte",[t]),ty,t.at)
 
 # The list with elements of the other size, or the one that it was made from.
 to other_list(t:TE,how:text,back:text,ty:Ty)->TE
@@ -213,10 +223,11 @@ to fit(mut c:Check,t:TE,ty:Ty,e:Expr)->TE
  # Bytes and whole numbers, alone and in lists, turn into each other.
  of=ty.is_opt?ty.inside:ty
  x=t
- if of==Byte and t.ty==Int:x=c.to_byte(t)
- else if of==Int and t.ty==Byte:x=plain_byte(t)
+ if of.is_little and t.ty==of.wide:x=c.to_little(t,of)
+ else if t.ty.is_little and of==t.ty.wide:x=plain_byte(t)
  else if of==List(Byte) and t.ty==List(Int):x=other_list(t,"bytes_small","bytes_wide",of)
  else if of==List(Int) and t.ty==List(Byte):x=other_list(t,"bytes_wide","bytes_small",of)
+ else if other_size(of,t.ty):x=te(Inline("list_as",[t]),of,t.at)
  if x.ty!=t.ty:give ty.is_opt?te(KSome(x),ty,t.at):x
  if ty.is_opt and t.ty==ty.inside:give te(KSome(t),ty,t.at)
  c.out.push(mismatch(t.ty,ty,e))

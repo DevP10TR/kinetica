@@ -327,9 +327,9 @@ to in_parallel(f:uint,args_:uint,count_:int,ret:int)->uint
   free_elements(o)
   free_object(o,5)
   give 0
- if not is_small(mem.get(shape(ret),0)):give o
- q=rt_new_list(n,1)
- each i in 0..n:mem.put1(uint(mem.get(q,24)+i),0,mem.get(out+uint(i*8),0))
+ if how_of(ret)==0:give o
+ q=rt_new_list(n,code_of_how(how_of(ret)))
+ each i in 0..n:set_element(q,i,mem.get(out+uint(i*8),0))
  mem.put(q,8,n)
  free_elements(o)
  free_object(o,5)

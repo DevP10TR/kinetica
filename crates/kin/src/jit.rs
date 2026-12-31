@@ -279,6 +279,10 @@ impl Writer<'_, '_> {
                     "F2U" => i.fcvt_to_uint_sat(types::I64, x),
                     "FBits" => i.bitcast(types::I64, MemFlagsData::new(), x),
                     "BitsF" => i.bitcast(types::F64, MemFlagsData::new(), x),
+                    "F32" => {
+                        let y = i.fdemote(types::F32, x);
+                        self.b.ins().fpromote(types::F64, y)
+                    }
                     _ => return None,
                 };
                 self.set(n(2)?, r)?;
@@ -293,8 +297,11 @@ impl Writer<'_, '_> {
                 let r = match n(1)? {
                     "Byte" | "Raw1" => i.uload8(types::I64, good, p, off),
                     "Raw2" => i.uload16(types::I64, any, p, off),
-                    "Raw4" => i.uload32(any, p, off),
-                    "RawF" => {
+                    "Raw4" | "U4" => i.uload32(any, p, off),
+                    "S2" => i.sload16(types::I64, good, p, off),
+                    "U2" => i.uload16(types::I64, good, p, off),
+                    "S4" => i.sload32(good, p, off),
+                    "RawF" | "F4" => {
                         let x = i.load(types::F32, any, p, off);
                         self.b.ins().fpromote(types::F64, x)
                     }
@@ -310,9 +317,9 @@ impl Writer<'_, '_> {
                 let i = self.b.ins();
                 match n(1)? {
                     "Byte" | "Raw1" => i.istore8(good, x, p, off),
-                    "Raw2" => i.istore16(any, x, p, off),
-                    "Raw4" => i.istore32(any, x, p, off),
-                    "RawF" => {
+                    "Raw2" | "S2" | "U2" => i.istore16(any, x, p, off),
+                    "Raw4" | "S4" | "U4" => i.istore32(any, x, p, off),
+                    "RawF" | "F4" => {
                         let x = i.fdemote(types::F32, x);
                         self.b.ins().store(any, x, p, off)
                     }

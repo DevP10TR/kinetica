@@ -34,7 +34,7 @@ thing Pin(v:int,len:int,data:int,only:flag)
 # a value `x`, or `fixed`. `object`: the element is a thing whose address can be kept.
 thing Cand(e:TE,id:int,i:TE,list:int,pin:Pin,how:text,x:TE,object:flag)
 
-thing Kept(r:int,i:int,q:int)
+thing Kept(r:int,i:int,q:int,at:Lies)
 
 # A row of a list of lists: `grid[i]`, where `i` has this shape, stays the same while a loop runs.
 thing Row(v:int,shape:text,pin:Pin)
@@ -61,6 +61,9 @@ thing Whole_
  takes:{text:int}={}
  # Things that lie side by side in lists, with their number of fields.
  flat:{text:int}={}
+ # Where the fields of things lie, as far as somebody asked, and what the program has.
+ layouts:{text:Layout}={}
+ env:Names=Names()
  # List variables that alone hold their list, by function.
  soles:{text:{int:flag}}={}
  # The functions that a task may run which somebody stops.
@@ -105,15 +108,23 @@ thing Low
  stops:flag=false
  stop:int=-1
 
-to sort_of(t:Ty)->text:give t==Num?"f":"i"
+to sort_of(t:Ty)->text:give t.wide==Num?"f":"i"
 
-# Memory class and size of the elements of a list.
-to mem_of(t:Ty)->text:give size_of(t)==1?"Byte":"Elem"
+to layout(mut l:Low,n:text)->Layout
+ if let x=l.p.layouts.get(n):give x
+ x=layout_of(l.p.env.known_fields(n))
+ l.p.layouts[n]=x
+ give x
 
-to size_of(t:Ty)->int
+# Field `i` of a value of this type: its memory and place.
+to lies(mut l:Low,t:Ty,i:int)->Lies
  match t
-  Flag,Byte:give 1
-  else:give 8
+  Thing(n):give l.layout(n).fields[i]
+  else:give Lies(mem:"Field",off:8+8*i)
+
+to field_from(mut l:Low,k:text,a:int,t:Ty,i:int)->int
+ f=l.lies(t,i)
+ give l.fetch_from(f.mem,k,a,f.off)
 
 # Whether an optional of this type needs a box: a number has no spare value for `none`.
 to boxed(t:Ty)->flag
@@ -128,9 +139,20 @@ to flat_in(l:Low,t:Ty)->int
   else:give 0
 
 # The bytes of one element of a list.
-to stride(l:Low,t:Ty)->int
- n=l.flat_in(t)
- give n>0?8*n:size_of(t)
+to stride(mut l:Low,t:Ty)->int
+ if l.flat_in(t)>0
+  match t
+   Thing(n):give l.layout(n).size
+   else:give 8
+ give size_of(t)
+
+# The same for the library, which also has to know what is in them.
+const SORTS={"S2":2,"U2":3,"S4":4,"U4":5,"F4":6}
+to element_code(mut l:Low,t:Ty)->int
+ n=l.stride(t)
+ if l.flat_in(t)>0:give 7<<32|n
+ if let k=SORTS.get(mem_of(t)):give k<<32|n
+ give n
 
 # The address of an element. That of a flat one is where its object would begin, so that its fields
 # are found as in every thing.
@@ -144,15 +166,33 @@ to is_flat(l:Low,e:TE)->flag
   Index(b,i,id):give b.ty.is_list and l.flat_in(e.ty)>0
   else:give false
 
-to copy_fields(mut l:Low,to_:int,from_:int,n:int)
+# The fields of the thing at `a`, each in a register.
+to fields_at(mut l:Low,a:int,t:Ty)->[int]
  v:[int]=[]
- each i in 0..n:v.push(l.fetch_from("Field","i",from_,8+8*i))
- each i in 0..n:l.emit(IStore("Field",to_,8+8*i,v[i]))
+ each i in 0..l.flat_in(t)
+  f=l.lies(t,i)
+  v.push(l.fetch_from(f.mem,f.mem=="F4"?"f":"i",a,f.off))
+ give v
+
+to put_fields(mut l:Low,a:int,t:Ty,v:[int])
+ each i in 0..v.len
+  f=l.lies(t,i)
+  l.emit(IStore(f.mem,a,f.off,v[i]))
+
+to copy_fields(mut l:Low,to_:int,from_:int,t:Ty):l.put_fields(to_,t,l.fields_at(from_,t))
+
+# A new object for a thing of this type.
+to new_thing(mut l:Low,t:Ty)->int
+ n=0
+ match t
+  Thing(name):n=l.layout(name).size
+  else:n=0
+ give l.rt("new_struct",[l.whole((n+7)/8)])
 
 # An object with what lies at this place in a list.
-to object_from(mut l:Low,a:int,n:int)->int
- s=l.rt("new_struct",[l.whole(n)])
- l.copy_fields(s,a,n)
+to object_from(mut l:Low,a:int,t:Ty)->int
+ s=l.new_thing(t)
+ l.copy_fields(s,a,t)
  give s
 
 # Puts the value of `e` into a list at address `a`, which `f` gives when the value is known.
@@ -163,23 +203,19 @@ to row_value(mut l:Low,e:TE)->Laid
   KThing(v):give Laid(fields:l.own_all(v),object:-1)
   Index(b,i,id)
    if not l.is_flat(e):give Laid(fields:[],object:l.own(e))
-   v:[int]=[]
-   if let p=l.pin_of(b)
-    a=l.pinned_elem(p,e,i,id)
-    each j in 0..l.flat_in(e.ty):v.push(l.fetch_from("Field","i",a,8+8*j))
-    give Laid(fields:v,object:-1)
+   if let p=l.pin_of(b):give Laid(fields:l.fields_at(l.pinned_elem(p,e,i,id),e.ty),object:-1)
    h=l.compute_all([b,i])
    a=l.checked_elem(h[0].r,h[1].r,e.at,e.ty)
-   each j in 0..l.flat_in(e.ty):v.push(l.fetch_from("Field","i",a,8+8*j))
+   v=l.fields_at(a,e.ty)
    l.let_go(h[0],b.ty)
    give Laid(fields:v,object:-1)
   else:give Laid(fields:[],object:l.own(e))
 
 to put_row(mut l:Low,a:int,r:Laid,ty:Ty)
  if r.object<0
-  each i in 0..r.fields.len:l.emit(IStore("Field",a,8+8*i,r.fields[i]))
+  l.put_fields(a,ty,r.fields)
   give
- l.copy_fields(a,r.object,l.flat_in(ty))
+ l.copy_fields(a,r.object,ty)
  l.release(r.object,ty)
 
 # The address of `xs[i]` in a flat list that may be changed.
@@ -554,6 +590,14 @@ to kept_field(l:Low,r:int,i:int)->int
  each k in l.kept:if k.r==r and k.i==i:give k.q
  give -1
 
+# `n` for a place of this type: the program stops when it does not fit, an f32 is rounded.
+to fits_in(mut l:Low,n:int,t:Ty,at:int)->int
+ if t.wide==Num:give l.un("F32",n)
+ v=BOUNDS[t.show]
+ x=v[0]==0?n:l.bin("Sub",n,l.whole(v[0]))
+ l.stop_if(l.bin("ULt",l.whole(v[1]-v[0]),x),t==Byte?7:20+(SORTS.get(mem_of(t))??0),at)
+ give n
+
 # Something that can be assigned; objects on the way are unshared.
 to place_of(mut l:Low,e:TE)->Place
  match e.k
@@ -566,10 +610,12 @@ to place_of(mut l:Low,e:TE)->Place
    if r>=0
     q=l.kept_field(r,i)
     if q>=0:give PReg(q)
-    give PMem("Field",r,8+8*i)
-   if l.is_flat(b):give PMem("Field",l.row_place(b),8+8*i)
+    f=l.lies(b.ty,i)
+    give PMem(f.mem,r,f.off)
+   f=l.lies(b.ty,i)
+   if l.is_flat(b):give PMem(f.mem,l.row_place(b),f.off)
    p=l.place_of(b)
-   give PMem("Field",l.alone(p,b.ty),8+8*i)
+   give PMem(f.mem,l.alone(p,b.ty),f.off)
   Index(b,i,id)
    if b.ty.is_map:give l.map_place(b,i,e.at,false)
    m=mem_of(e.ty)
@@ -1205,7 +1251,7 @@ to lower_set(mut l:Low,t:TE,op:text,e:TE)
   l.let_go(v,t.ty)
  else
   n=l.math(op,old,v.r,t.ty.wide,e.at,e)
-  if t.ty==Byte:l.stop_if(l.bin("ULt",l.whole(255),n),7,e.at)
+  if t.ty.is_little:n=l.fits_in(n,t.ty,e.at)
   l.save_to(p,n)
 
 to lower_range(mut l:Low,id:int,from:TE,till:TE,all:flag,b:[TS])
@@ -1265,7 +1311,7 @@ to lower_range(mut l:Low,id:int,from:TE,till:TE,all:flag,b:[TS])
  l.objects(cand.filter(it.object and it.how=="fixed"))
  changed=l.keep(from,b,cand)
  l.range_loop(id,i,end,signed,all,b,cand.filter(it.object and it.how!="fixed"))
- each k in changed:l.emit(IStore("Field",k.r,8+8*k.i,k.q))
+ each k in changed:l.emit(IStore(k.at.mem,k.r,k.at.off,k.q))
  l.kept=[]
  each c in cand:l.safe.remove(c.id)
  l.rows=[]
@@ -1386,10 +1432,10 @@ to keep(mut l:Low,from:TE,b:[TS],cand:[Cand])->[Kept]
  each n in 0..used.len
   i=numbers_[n]
   k=sort_of(used[n].ty)
-  x=l.fetch_from("Field",k,r,8+8*i)
+  x=l.field_from(k,r,c.e.ty,i)
   q=l.new_reg(k)
   l.emit(IMov(q,x))
-  l.kept.push(Kept(r:r,i:i,q:q))
+  l.kept.push(Kept(r:r,i:i,q:q,at:l.lies(c.e.ty,i)))
   set=false
   each s in b
    match s
@@ -1398,7 +1444,7 @@ to keep(mut l:Low,from:TE,b:[TS],cand:[Cand])->[Kept]
       Field(o,m):if m==i and l.safe_address(o)==r:set=true
       else:continue
     else:continue
-  if set:out.push(Kept(r:r,i:i,q:q))
+  if set:out.push(Kept(r:r,i:i,q:q,at:l.lies(c.e.ty,i)))
  give out
 
 # A register that is released when the function ends, whatever happens.
@@ -1454,7 +1500,7 @@ to lower_texts(mut l:Low,id:int,n:text,args_:[TE],b:[TS])
 to next_object(mut l:Low,a:int,id:int,ty:Ty)
  p=l.var_place(id)
  l.release(l.fetch(p,ty),ty)
- l.save_to(p,l.object_from(a,l.flat_in(ty)))
+ l.save_to(p,l.object_from(a,ty))
 
 # Puts the next element into the variable of a loop.
 to next_value(mut l:Low,x:int,id:int,ty:Ty)

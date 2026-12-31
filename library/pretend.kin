@@ -128,13 +128,16 @@ to add_letters(mut b:Buffer,size:int)
 
 to add_any(mut b:Buffer,t:int,size:int,deep:int)
  d=mem.kind(t)
- kind_=mem.get1(d,0)
+ kind_=kind_of(t)
  less=deep>4?0:size/2
  match kind_
   IS_OPT
    if size==0 or chance(4)==0:b.put_text("null")
    else:add_any(mut b,mem.get4(d,1),size,deep+1)
-  IS_INT:b.put_text("{any_whole(size)}")
+  IS_INT
+   n=any_whole(size)
+   while not fits_how(n,how_of(t)):n=abs(n/256)
+   b.put_text("{n}")
   IS_UINT:b.put_text("{abs(any_whole(size))}")
   IS_BYTE:b.put_text("{chance(min(256,size*6+1))}")
   IS_NUM

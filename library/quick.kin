@@ -125,12 +125,15 @@ to quick_value(mut q:Quick,t:int)->int
  kind_=mem.get(k,0)
  c=next_letter(mut q)
  match kind_
-  IS_INT,IS_UINT:give c==45 or c>=48 and c<=57?quick_int(mut q,kind_==IS_INT):give_up(mut q)
+  IS_INT,IS_UINT
+   if c!=45 and (c<48 or c>57):give give_up(mut q)
+   v=quick_int(mut q,kind_==IS_INT)
+   give fits_how(v,mem.get1(k,K_HOW))?v:give_up(mut q)
   IS_BYTE
    if c<48 or c>57:give give_up(mut q)
    v=quick_int(mut q,true)
    give v>255?give_up(mut q):v
-  IS_NUM:give c==45 or c>=48 and c<=57?quick_num(mut q):give_up(mut q)
+  IS_NUM:give c==45 or c>=48 and c<=57?rounded(quick_num(mut q),mem.get1(k,K_HOW)):give_up(mut q)
   IS_TEXT
    if c!=34:give give_up(mut q)
    q.p+=1
@@ -153,6 +156,7 @@ to quick_value(mut q:Quick,t:int)->int
    q.deep+=1
    v=kind_==IS_LIST?quick_list(mut q,k):(kind_==IS_THING?quick_thing(mut q,k):quick_map(mut q,k))
    q.deep-=1
+   if kind_==IS_THING:v=tightened(v,t)
    if q.ok:give int(v)
    mem.release(v,t)
    give 0
@@ -168,13 +172,14 @@ to goes_on(mut q:Quick,end:int)->flag
 
 to quick_list(mut q:Quick,k:uint)->uint
  e=mem.get(k,K_A)
- small=is_small(mem.get(shape(e),0))
+ code=code_of_how(how_of(e))
+ small=code!=8
  if next_letter(mut q)==93
   q.p+=1
-  give rt_new_list(0,small?1:8)
- l=rt_new_list(small?0:4,small?1:8)
+  give rt_new_list(0,code)
+ l=rt_new_list(small?0:4,code)
  start_=q.p
- if mem.get(shape(e),0)==IS_INT
+ if not small and mem.get(shape(e),0)==IS_INT
   # Plain numbers with nothing between them; for anything else the usual way goes on.
   p=q.p
   while p+20<q.z
@@ -199,7 +204,7 @@ to quick_list(mut q:Quick,k:uint)->uint
   if small
    n=mem.get(l,8)
    if n==mem.get(l,16):rt_list_grow(l)
-   mem.put1(uint(mem.get(l,24)+n),0,v)
+   set_element(l,n,v)
    mem.put(l,8,n+1)
   else:add_element(l,v)
   if not goes_on(mut q,93):give l
@@ -230,7 +235,10 @@ to quick_field(q:Quick,at:uint,to_:uint)->uint
  if z+24>q.z:give 0
  if mem.get1(p,0)!=34 or mem.get2(z,1)!=0x3a22 or not equal_bytes(at+4,p+1,k):give 0
  p=z+3
- kind_=mem.get(shape(mem.get4(skip_name(at),0)),0)
+ of=shape(mem.get4(skip_name(at),0))
+ # What has less room is looked at by the usual way.
+ if mem.get1(of,K_HOW)>1:give 0
+ kind_=mem.get(of,0)
  c=mem.get1(p,0)
  if kind_==IS_INT
   v=0

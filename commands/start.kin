@@ -95,7 +95,7 @@ thing Ready
  covered:[int]=[]
 
 to translate(p:Program,s:Sources,funs:[TFunc],debug:flag,cover:flag=false)->Ready
- w=Whole_(debug:debug,cover:cover)
+ w=Whole_(debug:debug,cover:cover,env:p.env)
  if let l=p.env.limits.get(0):if not is_allowed("disk",l.only):w.files=is_allowed("files",l.only)?3:1
  if not debug:w.flat=flat_things(p.env,funs)
  lower_all(mut w,funs)
@@ -246,7 +246,7 @@ to make_library(env_:Names,s:Sources,out:text)
  p=checked(env_,s)
  if not p.out.empty:stop_with(shown_problem(p.out[0],names_of(s),0))
  own=2*OWN
- w=Whole_(first_const:own,bare:true)
+ w=Whole_(first_const:own,bare:true,env:p.env)
  w.types.first=own
  lower_all(mut w,p.funs)
  exports:[text]=[]
@@ -440,7 +440,7 @@ to make_seed(env_:Names,s:Sources,out:text)
  p=checked(env_,s)
  if not p.out.empty:stop_with(shown_problem(p.out[0],names_of(s),0))
  own=OWN
- w=Whole_(first_const:own)
+ w=Whole_(first_const:own,env:p.env)
  w.types.first=own
  lower_all(mut w,p.funs.filter(not it.name.starts_with("test ")))
  types=type_lines(mut w.types,p.env).join("\n")

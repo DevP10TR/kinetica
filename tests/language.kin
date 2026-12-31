@@ -544,7 +544,7 @@ test "functions of a dll work"
   Case(error_:"R14 b.kin:1:",code:"to strlen(s:uint)->uint from \"msvcrt.dll\"\nstart\n say strlen(1000)\n"),
   Case(error_:"R14 b.kin:1:21 kernel32.dll has no function nope",code:"to nope(s:int)->int from \"kernel32.dll\"\nstart\n say nope(1)\n"),
   Case(error_:"R14 b.kin:1:21 not",code:"to nope(s:int)->int from \"not here.dll\"\nstart\n say nope(1)\n"),
-  Case(error_:"E110 b.kin:1:9",code:"to nope(s:[int])->int from \"a.dll\"\nstart:say 1\n"),
+  Case(error_:"E110 b.kin:1:9",code:"to nope(s:[text])->int from \"a.dll\"\nstart:say 1\n"),
   Case(error_:"R14 b.kin:3:",code:"start\n m=dll.memory(8)\n say dll.read(m+8,1)\n")
  ])==[]
  gone(d)
@@ -556,6 +556,10 @@ test "the rules hold"
  expect not_refused("run",[
   Case(error_:"R01",code:"start\n n=9223372036854775807\n say n+1\n"),
   Case(error_:"R01",code:"start\n u:uint=0\n say u-1\n"),
+  Case(error_:"R04",code:"start\n v:[i16]=[1]\n v[0]+=40000\n"),
+  Case(error_:"R04",code:"start\n n=-1\n x:u32=n\n say x\n"),
+  Case(error_:"E214",code:"start\n x:i32=3000000000\n say x\n"),
+  Case(error_:"E204",code:"thing P(a:text)\nstart\n say bytes.of(P(a:\"x\"))\n"),
   Case(error_:"R02",code:"start\n n=0\n say 1/n\n"),
   Case(error_:"R03",code:"start\n xs=[1]\n say xs[-1]\n"),
   Case(error_:"R04",code:"start\n x=1e300\n say int(x)\n"),

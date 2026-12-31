@@ -1,0 +1,59 @@
+# Numbers with 2 and 4 bytes, and things that lie in memory as in C.
+thing Wav(id:u32,kind_:u16,channels:u16,rate:u32,on:flag,level:f32,gain:num)
+thing Point(x:i32,y:i32)
+thing Dot(r:byte,g:byte,b:byte)
+
+to half(mut n:i16):n=n/2
+to turn(mut f:flag):f=not f
+to twice(x:f32)->f32:give x*2
+
+start
+ w=Wav(id:4000000000,kind_:65535,channels:2,rate:44100,on:true,level:0.1,gain:0.1)
+ say w
+ say w.level,w.gain,w.id+1
+ b=bytes.of(w)
+ say b.len,b
+ v:Wav=bytes.read(b)??w
+ say v==w,json.write(v)
+ r:Wav?=json.read(json.write(v))
+ say r==w
+ s:[i16]=[1,-2,300]
+ say s,s.sum(),s.max(),s.min(),bytes.of(s)
+ s.push(-32768)
+ half(mut s[2])
+ s.sort()
+ say s,s.contains(150),s.index(-2),s.len
+ s.reverse()
+ s.insert(1,7)
+ say s,s.remove(0),s.pop(),s[0..2],s.map(it*2)
+ f:[f32]=[0.5,0.1,3]
+ f[0]+=0.25
+ say f,f.sum(),f.max(),twice(0.1)
+ f.sort()
+ say f,f.first,f.pop()
+ u:[u32]=[1,4294967295]
+ z:[int]=u
+ say z,u==z,z+u,u+z
+ ps=[Point(x: 1,y: 2),Point(x: -3,y: 4)]
+ ps.push(Point(x: 5,y: 6))
+ ps[1].x+=10
+ turn(mut w.on)
+ say ps,w.on,bytes.of(ps).len,ps.map(it.x).sum()
+ ps.sort(-it.x)
+ ps.reverse()
+ say ps
+ q:[Point]=bytes.read(bytes.of(ps),8)??[]
+ say q
+ d=[Dot(r: 1,g: 2,b: 3);4]
+ d[2].g=200
+ say d,bytes.of(d).len,d.unique(),d.contains(Dot(r: 1,g: 200,b: 3))
+ m:{text:u16}={"a":5}
+ m["a"]+=1
+ say m
+ o:i32?=none
+ o=5
+ say o??0,(true,3)
+ k:[i32]=[0;5]
+ each i in 0..5:k[i]=i*i
+ say k,{Point(x: 1,y: 2):"x"}
+ say i16(70.5),u32(5),f32(0.1)

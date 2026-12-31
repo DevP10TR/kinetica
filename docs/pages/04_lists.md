@@ -127,5 +127,37 @@ start
 ```
 - What you read from the list is an `int`, so you calculate as always, also below zero and above 255.
 - What you put in must fit. `pixels[0] = 256` is an error before the program runs (E214); a computed number that does not fit stops the program (R04). `x & 255` keeps the lowest bits.
-- `byte` also stands in things and functions: `thing Pixel(r: byte, g: byte, b: byte)`. Only lists get smaller by it.
+- `byte` also stands in things and functions: `thing Pixel(r: byte, g: byte, b: byte)`. Such a thing takes 3 bytes in a list.
 - A `[int]` becomes a `[byte]` where one is needed, and the other way round. Both copy the list, so give the variable its type at once: `data: [byte] = read_bytes(path) ?? []`.
+
+Other sizes work in the same way:
+
+| Type | Bytes | Numbers |
+|---|---|---|
+| `byte` | 1 | 0 to 255 |
+| `i16`, `u16` | 2 | -32768 to 32767, 0 to 65535 |
+| `i32`, `u32` | 4 | about -2 to 2 billion, 0 to about 4 billion |
+| `f32` | 4 | fractions with about 7 exact digits |
+| `int`, `uint`, `num` | 8 | |
+
+An `f32` is rounded when you store it: after `x: f32 = 0.1` you read 0.10000000149011612.
+
+## Things with an exact place in memory
+A thing that has only numbers and flags lies in memory as a `struct` in C does: every field at a multiple of its own size. So its bytes can go into a file and come back, and other languages understand them.
+```kin
+thing Header(id: u32, width: u16, height: u16, scale: f32)
+
+start
+    data = bytes.of(Header(id: 7, width: 640, height: 480, scale: 1.5))
+    say data.len, data[4..8]
+    h: Header = bytes.read(data) ?? error("too short")
+    say h
+    samples: [i16] = bytes.read([1, 0, 255, 255]) ?? []
+    say samples
+```
+```out
+12 [128, 2, 224, 1]
+Header(id: 7, width: 640, height: 480, scale: 1.5)
+[1, -1]
+```
+`bytes.of(x)` takes such a thing, or a list of them or of numbers. `bytes.read(data, at)` gives `none` when there are too few bytes; a list takes all that is left. The lowest byte of a number comes first.

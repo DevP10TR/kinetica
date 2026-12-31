@@ -23,6 +23,23 @@ const K_PLACE=48
 const K_COUNTED=56
 const K_INSIDE=57
 const K_BOX=58
+# How a number of this type stands in a list and in a thing of plain numbers: 0 in 8 bytes, or one
+# of the HOW_ below. Whether it is such a thing, whose fields lie as in C; K_A has its bytes then.
+const K_HOW=59
+const K_EXACT=60
+
+const HOW_BYTE=1
+const HOW_I16=2
+const HOW_U16=3
+const HOW_I32=4
+const HOW_U32=5
+const HOW_F32=6
+# Things that lie in the list itself.
+const HOW_ROW=7
+const NAMES_OF_HOW=["int","byte","i16","u16","i32","u32","f32"]
+# i16, u16, i32, u32 and f32, as the compiler tells them.
+const IS_I16=15
+const IS_F32=19
 
 const IS_FUN=10
 const IS_CAUGHT=11
@@ -43,6 +60,97 @@ to skip_letters(mut p:uint)
  n=next4(mut p)
  p+=uint(n)
 
+to how_of(t:int)->int:give mem.get1(shape(t),K_HOW)
+to is_exact(t:int)->flag:give mem.get1(shape(t),K_EXACT)!=0
+# A thing of plain numbers and flags, whatever room they take.
+to is_plain(t:int)->flag:give mem.get(shape(t),0)==7 and mem.get(shape(t),K_A)>0
+
+to size_of_how(how:int)->int
+ match how
+  HOW_BYTE:give 1
+  HOW_I16,HOW_U16:give 2
+  HOW_I32,HOW_U32,HOW_F32:give 4
+  else:give 8
+
+# What a list says about its elements: 8, 1, or how they are in the upper half and their size in
+# the lower one.
+to code_of_how(how:int)->int
+ if how==0:give 8
+ give how==HOW_BYTE?1:how<<32|size_of_how(how)
+
+to how_in(code:int)->int:give code==1?HOW_BYTE:code>>32
+to size_in(code:int)->int:give code&0xffffffff
+
+# A number at `p`, as the 64 bits that a program has for it.
+to load_as(p:uint,how:int)->int
+ match how
+  HOW_BYTE:give mem.get1(p,0)
+  HOW_I16:give (mem.get2(p,0)^0x8000)-0x8000
+  HOW_U16:give mem.get2(p,0)
+  HOW_I32:give (mem.get4(p,0)^0x80000000)-0x80000000
+  HOW_U32:give mem.get4(p,0)
+  HOW_F32:give int(num_bits(mem.num4(p,0)))
+  else:give mem.get(p,0)
+
+to store_as(p:uint,how:int,v:int)
+ match how
+  HOW_BYTE:mem.put1(p,0,v)
+  HOW_I16,HOW_U16:mem.put2(p,0,v)
+  HOW_I32,HOW_U32:mem.put4(p,0,v)
+  HOW_F32:mem.put_num4(p,0,bits_num(uint(v)))
+  else:mem.put(p,0,v)
+
+to fits_how(v:int,how:int)->flag
+ match how
+  HOW_BYTE:give v>=0 and v<256
+  HOW_I16:give v>=-32768 and v<32768
+  HOW_U16:give v>=0 and v<65536
+  HOW_I32:give v>=-2147483648 and v<2147483648
+  HOW_U32:give v>=0 and v<4294967296
+  else:give true
+
+# The bits of a num as an f32 keeps it.
+to rounded(v:int,how:int)->int
+ if how!=HOW_F32:give v
+ p=mem.make(8)
+ store_as(p,how,v)
+ r=load_as(p,how)
+ mem.free(p)
+ give r
+
+# Where the next field with this type is; `o` goes on to the one after it.
+to next_place(mut o:int,t:int,exact:flag)->int
+ size=exact?size_of_how(how_of(t)):8
+ at=(o+size-1)&(0-size)
+ o=at+size
+ give at
+
+# The value of the next field.
+to next_field(p:uint,mut o:int,t:int,exact:flag)->int
+ at=next_place(mut o,t,exact)
+ give exact?load_as(p+uint(at),how_of(t)):mem.get(p+uint(at),0)
+
+# The fields of a thing with plain numbers at `p` as words at `w`, and the other way round.
+to loosen(w:uint,p:uint,t:int)
+ d=uint(mem.get(shape(t),K_PLACE))+1
+ skip_letters(mut d)
+ n=next4(mut d)
+ o=0
+ each i in 0..n
+  skip_letters(mut d)
+  mem.put(w+uint(i*8),0,next_field(p,mut o,next4(mut d),true))
+
+to tighten(p:uint,w:uint,t:int)
+ d=uint(mem.get(shape(t),K_PLACE))+1
+ skip_letters(mut d)
+ n=next4(mut d)
+ o=0
+ each i in 0..n
+  skip_letters(mut d)
+  f=next4(mut d)
+  v=mem.get(w+uint(i*8),0)
+  store_as(p+uint(next_place(mut o,f,true)),how_of(f),v)
+
 # Reads the description of all types at `p`, which stays there.
 to rt_types_read(p_:uint,which:int)
  p=p_
@@ -53,8 +161,10 @@ to rt_types_read(p_:uint,which:int)
   mem.put(k,K_PLACE,int(p))
   what=mem.get1(p,0)
   p+=1
-  mem.put(k,0,what)
-  mem.put1(k,K_COUNTED,int(what>IS_FLAG and what!=IS_NOTHING and what!=IS_BYTE))
+  less=what>=IS_I16 and what<=IS_F32
+  mem.put(k,0,less?(what==IS_F32?IS_NUM:IS_INT):what)
+  mem.put1(k,K_HOW,less?what-IS_I16+HOW_I16:int(is_small(what)))
+  mem.put1(k,K_COUNTED,int(what>IS_FLAG and what!=IS_NOTHING and what!=IS_BYTE and not less))
   match what
    5,6:mem.put(k,K_A,next4(mut p))
    7
@@ -114,7 +224,28 @@ to read_refs(k:uint,mut o:uint)
    skip_letters(mut p)
    c=next4(mut p)
    mem.put(k,K_REFS,int(o))
+   from_=p
    mem.put(k,K_N,counted_fields(mut p,c,true,8,mut o))
+   # Only numbers and flags: they lie as in C.
+   p=from_
+   size=0
+   most=1
+   exact=c>0
+   narrow=false
+   each _ in 0..c
+    skip_letters(mut p)
+    t=next4(mut p)
+    f=mem.get(shape(t),0)
+    exact=exact and (f<=IS_FLAG or f==IS_BYTE)
+    narrow=narrow or how_of(t)!=0
+    next_place(mut size,t,true)
+    most=max(most,size_of_how(how_of(t)))
+   if exact
+    size=(size+most-1)&(0-most)
+    # When every field takes 8 bytes it is as in all other things.
+    mem.put1(k,K_EXACT,int(narrow))
+    mem.put(k,K_A,size)
+    mem.put(k,K_WORDS,1+(size+7)/8)
   8
    a=mem.get(k,K_A)
    b=mem.get(k,K_B)

@@ -128,6 +128,9 @@ to call_named(mut l:Low,n:text,v:[TE],ret:int)
  # Things in flat lists get an object for the call, which is copied back.
  back:[[int]]=[]
  of:[Ty]=[]
+ less:[Place]=[]
+ less_at:[int]=[]
+ less_of:[Ty]=[]
  each a in v
   match a.k
    MutArg(x)
@@ -135,13 +138,23 @@ to call_named(mut l:Low,n:text,v:[TE],ret:int)
      row=l.row_place(x)
      at_=l.new_reg("i")
      l.emit(ISlot(at_,l.new_slot(1)))
-     l.emit(IStore("Var",at_,0,l.object_from(row,l.flat_in(x.ty))))
+     l.emit(IStore("Var",at_,0,l.object_from(row,x.ty)))
      regs.push(at_)
      back.push([row,at_])
      of.push(x.ty)
      continue
     match l.place_of(x)
      PMem(m,b,o)
+      # A place with less room than a variable.
+      if m=="Byte" or SORTS.contains(m)
+       at_=l.new_reg("i")
+       l.emit(ISlot(at_,l.new_slot(1)))
+       l.emit(IStore("Var",at_,0,l.fetch_from(m,sort_of(x.ty),b,o)))
+       regs.push(at_)
+       less.push(PMem(m,b,o))
+       less_at.push(at_)
+       less_of.push(x.ty)
+       continue
       if o==0:regs.push(b)
       else:regs.push(l.bin("Add",b,l.whole(o)))
      PReg(r):regs.push(r)
@@ -150,6 +163,7 @@ to call_named(mut l:Low,n:text,v:[TE],ret:int)
     k+=1
  l.emit(ICall(ret,n,regs))
  each i in 0..back.len:l.put_row(back[i][0],Laid(fields:[],object:l.fetch_from("Var","i",back[i][1],0)),of[i])
+ each i in 0..less.len:l.save_to(less[i],l.fetch_from("Var",sort_of(less_of[i]),less_at[i],0))
  each i in gone:have[i].own=false
  l.let_all_go(have,plain_)
 
@@ -171,7 +185,7 @@ to add_fun(mut l:Low,f:Body_)
  l.p.funs.push(f)
 
 # How a sort is written in the names of helper functions.
-to sort_name(t:Ty)->text:give t==Nothing?"None":(t==Num?"Some(F)":"Some(I)")
+to sort_name(t:Ty)->text:give t==Nothing?"None":(t.wide==Num?"Some(F)":"Some(I)")
 
 # Calls `n` for each element of the first argument, on all processor cores.
 to run_parallel(mut l:Low,n:text,v:[TE],ty:Ty)->int
@@ -202,7 +216,7 @@ to for_parallel(outer:text,n:text,v:[TE],elem:Ty,ret:Ty)->Body_
  regs=["i","i","i"]
  code:[Ins]=[]
  args_=[1]
- if elem==Num
+ if elem.wide==Num
   args_=[3]
   regs.push("f")
   code.push(IUn("BitsF",3,1))
@@ -321,7 +335,7 @@ to lower_each(mut l:Low,what:text,xs:TE,id:int,x:TE)->int
  rows=l.flat_in(ty)
  usual=l.vars[id]
  near=rows>0 and reads_fields(id,all_in(x))
- stride=l.whole(l.stride(made))
+ stride=l.whole(l.element_code(made))
  # What `map` makes has as many elements.
  out=l.hold(l.rt(what=="filter"?"list_upto":"new_list",[what=="some"?o:l.head_of(list,8),stride]),List(made))
  i=l.new_reg("i")
@@ -343,7 +357,7 @@ to lower_each(mut l:Low,what:text,xs:TE,id:int,x:TE)->int
   z=l.when(c.r,false)
   if rows>0
    n=l.room_for_one(out)
-   l.copy_fields(l.spot_at(l.head_of(out,24),n,ty),a,rows)
+   l.copy_fields(l.spot_at(l.head_of(out,24),n,ty),a,ty)
    l.emit(IStore("Head",out,8,l.bin("Add",n,l.whole(1))))
   else
    y=l.fetch(l.var_place(id),ty)
@@ -423,19 +437,19 @@ to list_op(mut l:Low,n:text,v:[TE],e:TE)->int
    l.emit(IStore("Head",list,8,k))
    a=l.spot_at(l.head_of(list,24),k,elem)
    y=-1
-   if l.flat_in(elem)>0:y=l.object_from(a,l.flat_in(elem))
-   else:y=l.fetch_from(mem_of(elem),"i",a,0)
+   if l.flat_in(elem)>0:y=l.object_from(a,elem)
+   else:y=l.as_bits(l.fetch_from(mem_of(elem),sort_of(elem),a,0))
    if elem.boxed:y=l.box_it(y)
    l.emit(IMov(out,y))
    l.done(z)
    give out
   "remove"
    if l.flat_in(elem)>0
-    y=l.object_from(l.checked_elem(list,x[0],e.at,elem),l.flat_in(elem))
+    y=l.object_from(l.checked_elem(list,x[0],e.at,elem),elem)
     l.rt_do("list_remove",[list,x[0],x[1]])
     give y
    r=l.rt("list_remove",[list,x[0],x[1]])
-   give e.ty==Num?l.un("BitsF",r):r
+   give sort_of(e.ty)=="f"?l.un("BitsF",r):r
   "insert"
    l.rt_do("list_insert",[list,x[0],l.as_bits(x[1]),x[2]])
    # The list has a copy.
@@ -457,9 +471,9 @@ to out_of(mut l:Low,r:int,base:Val,bt:Ty,ty:Ty)->Val
 to field_of_row(mut l:Low,e:TE,k:text,i:int)->int
  match e.k
   Index(b,n,id)
-   if let p=l.pin_of(b):give l.fetch_from("Field",k,l.pinned_elem(p,e,n,id),8+8*i)
+   if let p=l.pin_of(b):give l.field_from(k,l.pinned_elem(p,e,n,id),e.ty,i)
    v=l.compute_all([b,n])
-   r=l.fetch_from("Field",k,l.checked_elem(v[0].r,v[1].r,e.at,e.ty),8+8*i)
+   r=l.field_from(k,l.checked_elem(v[0].r,v[1].r,e.at,e.ty),e.ty,i)
    l.let_go(v[0],b.ty)
    give r
   else:give 0
@@ -492,7 +506,7 @@ to compute(mut l:Low,e:TE)->Val
    give val(x.ty.boxed?l.box_it(v):v,true)
   KList(v)
    if l.flat_in(e.ty.inside)>0
-    rows=l.rt("new_list",[l.whole(v.len),l.whole(l.stride(e.ty.inside))])
+    rows=l.rt("new_list",[l.whole(v.len),l.whole(l.element_code(e.ty.inside))])
     each j in 0..v.len
      y=l.row_value(v[j])
      l.put_row(l.bin("Add",l.head_of(rows,24),l.whole(l.stride(e.ty.inside)*j-8)),y,e.ty.inside)
@@ -500,7 +514,7 @@ to compute(mut l:Low,e:TE)->Val
     give val(rows,true)
    regs=l.own_all(v)
    n=l.whole(v.len)
-   list=l.rt("new_list",[n,l.whole(size_of(e.ty.inside))])
+   list=l.rt("new_list",[n,l.whole(l.element_code(e.ty.inside))])
    if v.len>0
     d=l.head_of(list,24)
     ty=v[0].ty
@@ -512,14 +526,14 @@ to compute(mut l:Low,e:TE)->Val
    b=l.as_bits(v[0].r)
    h=l.whole(int(x.ty.is_heap and l.flat_in(x.ty)==0))
    p=l.whole(e.at)
-   size=l.whole(l.stride(x.ty))
+   size=l.whole(l.element_code(x.ty))
    r=l.rt("list_fill",[b,v[1].r,h,size,p])
    l.let_go(v[0],x.ty)
    give val(r,true)
   KThing(v)
    regs=l.own_all(v)
-   s=l.rt("new_struct",[l.whole(v.len)])
-   each i in 0..regs.len:l.emit(IStore("Field",s,8+8*i,regs[i]))
+   s=l.new_thing(e.ty)
+   l.put_fields(s,e.ty,regs)
    give val(s,true)
   KCase(tag,v,size)
    regs=l.own_all(v)
@@ -621,12 +635,12 @@ to compute(mut l:Low,e:TE)->Val
    rows=l.flat_in(e.ty)
    if let p=l.pin_of(b)
     a=l.pinned_elem(p,e,i,id)
-    if rows>0:give val(l.object_from(a,rows),true)
+    if rows>0:give val(l.object_from(a,e.ty),true)
     give borrowed(l.fetch_from(m,k,a,0))
    v=l.compute_all([b,i])
    a=l.checked_elem(v[0].r,v[1].r,e.at,e.ty)
    if rows>0
-    o=l.object_from(a,rows)
+    o=l.object_from(a,e.ty)
     l.let_go(v[0],b.ty)
     give val(o,true)
    give l.out_of(l.fetch_from(m,k,a,0),v[0],b.ty,e.ty)
@@ -635,10 +649,10 @@ to compute(mut l:Low,e:TE)->Val
    if r>=0
     q=l.kept_field(r,i)
     if q>=0:give borrowed(q)
-    give borrowed(l.fetch_from("Field",k,r,8+8*i))
+    give borrowed(l.field_from(k,r,b.ty,i))
    if l.is_flat(b):give borrowed(l.field_of_row(b,k,i))
    v=l.compute(b)
-   give l.out_of(l.fetch_from("Field",k,v.r,8+8*i),v,b.ty,e.ty)
+   give l.out_of(l.field_from(k,v.r,b.ty,i),v,b.ty,e.ty)
   ToStr(x,digits,quote)
    v=l.compute(x)
    r=0
@@ -869,6 +883,32 @@ to for_others(outer:text,n:text,ps:[Ty],ret:Ty)->Body_
   regs.push(sort_of(ret))
  give Body_(name:outer,params:params,gives:ret==Nothing?"-":sort_of(ret),regs:regs,blocks:[[ICall(r,n,params),IRet(r)]],outside:true)
 
+# Whether the library has to lay the elements of this list side by side for others.
+to is_apart(l:Low,t:Ty)->flag
+ match t
+  List(of):give of.is_heap and l.flat_in(of)==0
+  else:give false
+
+# `dll.lend(x)`: the address of the fields or the elements, for a function in C.
+to lent_to_c(mut l:Low,v:[TE],e:TE)->int
+ x=v[0]
+ r=0
+ match x.k
+  MutArg(y):r=l.alone(l.place_of(y),y.ty)
+  else:r=l.compute(x).r
+ if not x.ty.is_list:give l.bin("Add",r,l.whole(8))
+ if l.is_apart(x.ty):give l.rt("dll_rows",[r,l.type_id(x.ty.inside)])
+ give l.head_of(r,24)
+
+# `dll.back(x, address)` after the call.
+to back_from_c(mut l:Low,v:[TE],e:TE)
+ x=v[0]
+ if not l.is_apart(x.ty):give
+ at=l.compute(v[1]).r
+ match x.k
+  MutArg(y):l.rt_do("dll_rows_back",[l.alone(l.place_of(y),y.ty),l.type_id(x.ty.inside),at])
+  else:l.rt_do("dll_free_rows",[at])
+
 # What the code generator writes itself, and functions of the runtime that need a type.
 to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
  if n==LAST:give l.compute(args_[0])
@@ -881,6 +921,10 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
   if e.ty==Num:r=l.un("BitsF",r)
   give val(r,e.ty.is_heap)
  if n=="test_any":give val(l.rt(n,[l.type_id(e.ty.inside)]),true)
+ if n=="dll_lend":give borrowed(l.lent_to_c(args_,e))
+ if n=="dll_back"
+  l.back_from_c(args_,e)
+  give borrowed(0)
  if n=="list_len":if let p=l.pin_of(args_[0]):give borrowed(p.len)
  v=l.compute_all(args_)
  x=v[0].r
@@ -892,7 +936,12 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
   "i2f":r=l.un("I2F",x)
   "u2f":r=l.un("U2F",x)
   "b2i":r=x
-  "byte":l.stop_if(l.bin("ULt",l.whole(255),x),7,at)
+  "byte","f32":r=l.fits_in(x,e.ty,at)
+  "list_as":r=l.rt(n,[x,l.whole(l.element_code(e.ty.inside)),l.whole(at)])
+  "bytes_of":r=l.rt(n,[x,l.type_id(args_[0].ty)])
+  "bytes_read"
+   of=e.ty.inside
+   r=l.rt(n,[x,v[1].r,l.type_id(of),l.whole(of.is_list?l.element_code(of.inside):0)])
   "f2i","f2u"
    i=n=="f2i"
    if l.p.bare:give borrowed(l.un(i?"F2I":"F2U",x))
