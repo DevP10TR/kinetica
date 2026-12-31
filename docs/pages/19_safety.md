@@ -66,5 +66,5 @@ start
 
 ## Not promised
 - Nobody outside has examined Kinetica yet. Do not build a bank with it.
-- An update must be signed by the author, with a key that is not on GitHub: without the signature nothing changes, also when somebody steals the account there. It cannot help when the key itself is stolen. An installed Kinetica updates by itself; `kin update off` stops that. GitHub gets only the question for the list of releases, nothing about you.
+- `kin update` compares the SHA-256 of the new program with the one that GitHub shows. That finds damaged files; it does not help when somebody steals the account of the author there. So nothing is installed by itself: you decide when. The shell asks GitHub at most once an hour which version is the newest, and tells nothing about you; `kin update off` ends that.
 - An endless loop is not stopped, and a program may use all the memory there is.

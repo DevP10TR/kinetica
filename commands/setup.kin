@@ -225,7 +225,7 @@ to install_kinetica(version:text,files:{text:text})->text
  if not p.test:tell_windows()
  say "Installed Kinetica {version}\nAdded kin, Kinetica Terminal and file icons"
  if not linked:say "The Start menu could not be changed; open {terminal}"
- say "New versions come by themselves; kin update off stops that\nUndo: kin install off"
+ say "Undo: kin install off"
  give ""
 
 to remove_kinetica(version:text)->text
@@ -244,7 +244,7 @@ to remove_kinetica(version:text)->text
    if left.len!=parts.len
     bad=set_registry(p.base+"Environment","Path",left.join(";"),v.expand)
     if bad!="":give bad
-  each f in ["terminal.exe","terminal.old","kin-next.exe","update.txt","kin.old","kin.before","kin.exe"]:delete_file(join_path(p.dir,f))
+  each f in ["terminal.exe","terminal.old","kin.old","kin.before","kin.exe"]:delete_file(join_path(p.dir,f))
   delete_file(p.dir)
  if not p.test:tell_windows()
  say "Removed Kinetica {version}"

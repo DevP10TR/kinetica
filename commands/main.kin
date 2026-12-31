@@ -18,9 +18,8 @@ const HELP="""
                                    language itself in `.kin`; without a name into this folder
           kin install              the command `kin`, icons, a double click and the terminal for
                                    this user of Windows; `kin install off` takes it back
-          kin update               the newest release; `kin update back` returns to the one before;
-                                   an installed Kinetica looks once a day by itself, until
-                                   `kin update off`
+          kin update               the newest release; `kin update back` returns to the one before.
+                           The shell shows when there is one, until `kin update off`
           kin run FILE [ARGS]      run a program
           kin debug FILE [LINE..]  stop before lines, look at variables, go on step by step
           kin build FILE [-o EXE]  make a fast, standalone .exe; with --os a program that starts
@@ -102,9 +101,6 @@ to run_kin_word(w:text,a:[text],version:text)->int
  match w
   ""
    if offer_install(version):only_error(install_kinetica(version,terminal_files()))
-   if is_console(-10) and is_console(-11)
-    told=update_at_start(version)
-    if told!="":say told
    give talk(language_names(),none,version)
   "check"
    file=word_or_stop(a,0,no_file)

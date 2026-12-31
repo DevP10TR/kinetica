@@ -9,7 +9,7 @@
 | types and errors | `types.kin`, `typed.kin`, `names.kin`, `scope.kin`, `collect.kin`, `lines.kin`, `values.kin`, `calls.kin`, `methods.kin`, `whole.kin` |
 | register code | `lift.kin`, `uses.kin`, `lower.kin`, `compute.kin`, `code.kin` |
 | code for LLVM | `llvm.kin` |
-| the shell | `shell.kin` |
+| the shell | `session_code.kin` |
 | `short`, `nice`, `read`, `edit`, `convert` | `form.kin` |
 | questions and answers | `desk.kin`: `kin.exe` sends a program as text and gets errors or code back |
 

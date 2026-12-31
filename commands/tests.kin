@@ -21,9 +21,16 @@ test "the output of a job becomes short"
  expect plain_lines("a\r\n\e[31mred\e[0m\r\n 1%\r 50%\r100%\n\n\n\nx\nx\nx\nx\n\n")==["a","red","100%","","x  (x4)"]
 
 test "versions"
- list="[\{\"tag_name\":\"v0.9.0\"\},\{\"tag_name\": \"v0.10.1\"\},\{\"tag_name\":\"nightly\"\},\{\"tag_name\":\"v0.10.0\"\}]"
- expect newest_version(list)=="0.10.1"
- expect newest_version("[]")==""
+ sum="sha256:"+"a".repeat(64)
+ file=[ReleaseFile(name:"kin.exe",size:5,digest:sum)]
+ list=["v0.9.0","v0.10.1","nightly","v0.10.0"].map(Release(tag_name:it,draft:false,assets:file))
+ expect newest_release(json.write(list)).version=="0.10.1"
+ # Without its program, or without the sum of it, a release is not there yet.
+ list.push(Release(tag_name:"v0.11.0",draft:false,assets:[]))
+ list.push(Release(tag_name:"v0.12.0",draft:false,assets:[ReleaseFile(name:"kin.exe",size:5,digest:none)]))
+ expect newest_release(json.write(list)).version=="0.10.1"
+ expect newest_release("[]").version=="" and newest_release("no list").version==""
+ expect update_mark("")=="" and update_mark("0.14.0").contains("0.14.0")
 
 test "names of packages"
  expect package_name("https://github.com/a/kin_shapes.git")=="shapes"

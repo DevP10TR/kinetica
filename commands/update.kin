@@ -1,19 +1,22 @@
 # `kin update`: the newest release from GitHub in the place of this program. `kin update back`
 # returns to the one before.
 #
-# An installed Kinetica also looks once a day by itself, when a person opens the shell. A process
-# without a window downloads and checks the new program; the next shell that opens puts it in its
-# place, so nothing changes under work that goes on. `kin update off` ends that. GitHub learns
-# nothing but that somebody asked for the list of releases.
+# Nothing changes by itself. When a person opens the shell, a process without a window asks GitHub,
+# at most once an hour, which release is the newest; a mark next to the version then tells about it.
+# `kin update off` ends that. GitHub learns nothing but that somebody asked for the list.
 use setup
 use session
-use signing
 
-# The public half of the author's key: only what is signed with the other half is taken.
-const RELEASE_KEY=""
-const DAY_SECONDS=86400
+const HOUR_SECONDS=3600
 const RELEASES="https://api.github.com/repos/DevP10TR/Kinetica/releases?per_page=20"
 const RELEASE_FILES="https://github.com/DevP10TR/Kinetica/releases/download"
+
+# What GitHub tells about a release; it computes the sums of the files itself.
+thing ReleaseFile(name:text,size:int,digest:text?)
+thing Release(tag_name:text,draft:flag,assets:[ReleaseFile])
+
+# The program of a release: its version or "", its bytes, its SHA-256.
+thing Fresh(version:text="",size:int=0,sum:text="")
 
 # 0.10.2 is newer than 0.9.0. Names of other forms are no versions: -1.
 to version_number(v:text)->int
@@ -23,16 +26,16 @@ to version_number(v:text)->int
  each n in p:out=out*1000000+(parse_int(n)??0)
  give out
 
-# The newest version among the names `"tag_name":"v0.2.0"` of the list, or "".
-to newest_version(list:text)->text
- best=""
- each part in list.split("\"tag_name\"")[1..]
-  s=part.trim_start
-  if s.starts_with(":")
-   s=s[1..].trim_start
-   if s.starts_with("\"v")
-    v=s[2..].split("\"")[0]
-    if version_number(v)>=0 and (best=="" or version_number(v)>version_number(best)):best=v
+# The newest release that has its program already.
+to newest_release(list:text)->Fresh
+ best=Fresh()
+ all:[Release]?=json.read(list)
+ each r in all??[]
+  v=r.tag_name.starts_with("v")?r.tag_name[1..]:""
+  if r.draft or version_number(v)<=version_number(best.version):continue
+  each f in r.assets
+   sum=f.digest??""
+   if f.name=="kin.exe" and sum.starts_with("sha256:") and sum.len==71:best=Fresh(version:v,size:f.size,sum:sum[7..].lower)
  give best
 
 # A text from the internet, or why not.
@@ -48,53 +51,54 @@ to version_of(exe:text)->text
  out=process.run("\"{exe}\" version").trim
  give process.code()==0 and out.starts_with("kin ")?out[4..]:""
 
-# Three lines next to the program: "off" or "", when it last looked, a version that was sent back.
-to update_notes(dir:text)->[text]
- v=(read_file(join_path(dir,"update.txt"))??"").lines
+# Where releases are: the list and the files. The tests have a server of their own on this computer.
+to release_places()->(text,text)
+ if let u=env("KIN_UPDATE_TEST"):if u.starts_with("http://127.0.0.1:"):give u+"/list",u
+ give RELEASES,RELEASE_FILES
+
+to find_release()->(Fresh,text)
+ place,_=release_places()
+ list,bad=page_text(place)
+ if bad!="":give Fresh(),bad
+ f=newest_release(list)
+ give f,f.version==""?"there is no release yet":""
+
+# ---- the mark next to the version ----
+
+# Three lines for all copies of this user: "off" or "", when it last looked, the newest version.
+to notes_path()->text:give join_path(join_path(env("KIN_INSTALL_TEST")??env("USERPROFILE")??".",".kinetica"),"update.txt")
+
+to update_notes()->[text]
+ v=(read_file(notes_path())??"").lines
  while v.len<3:v.push("")
  give v
 
-to note_update(dir:text,i:int,t:text)->text
- v=update_notes(dir)
+to note_update(i:int,t:text)->text
+ v=update_notes()
  v[i]=t
- give write_new(join_path(dir,"update.txt"),v.join("\n")+"\n")
+ make_dir(parent_dir(notes_path()))
+ give write_new(notes_path(),v.join("\n")+"\n")
 
-# The folder of the installed Kinetica if this is its program. Copies in projects and elsewhere
-# keep their version.
-to updates_here()->text?
- p=setup_place()
- if (p.test or is_installed()) and same_place(parent_dir(program_path()),p.dir):give p.dir
- give none
+# The version that is newer than this one, as far as the last look knows, or "".
+to newer_version(version:text)->text
+ v=update_notes()
+ give v[0]!="off" and version_number(v[2])>version_number(version)?v[2]:""
 
-# What a person sees when the shell opens: a new version that is in its place now, or "".
-to update_at_start(version:text)->text
- dir=updates_here()??""
- if dir=="":give ""
- notes=update_notes(dir)
- if notes[0]=="off":give ""
- next=join_path(dir,"kin-next.exe")
- if is_there(next)
-  # Only one of two shells that open now gets the file.
-  part=join_path(dir,"kin-{GetCurrentProcessId()}.exe")
-  delete_file(part)
-  if not rename_file(next,part):give ""
-  fresh=version_of(part)
-  bad="old"
-  if version_number(fresh)>version_number(version) and fresh!=notes[2]:bad=put_in_place(part,program_path())
-  delete_file(part)
-  if bad!="":give ""
-  in_background("update renew")
-  give "Kinetica {fresh} is here; the next window uses it. Undo: kin update back"
- if windows_now()-(parse_int(notes[1])??0)<DAY_SECONDS*SECOND:give ""
- # Before it looks: without internet it waits for a day too.
- if note_update(dir,1,text(windows_now()))=="":in_background("update look")
- give ""
+to update_mark(fresh:text)->text:give fresh==""?"":"  \e[1;97;44m \u{2191} {fresh} \e[0m \e[2mkin update\e[0m"
+
+# Before it looks the time is written down: without internet it waits for an hour too.
+to look_for_update()
+ v=update_notes()
+ if v[0]=="off" or windows_now()-(parse_int(v[1])??0)<HOUR_SECONDS*SECOND:give
+ if note_update(1,text(windows_now()))=="":in_background("update look")
 
 to in_background(words:text)
  log=empty_input()
  h=start_self(words,log)
  CloseHandle(log)
  if h!=0:CloseHandle(h)
+
+# ---- putting it in its place ----
 
 # The present program stays as `kin.before`.
 to put_in_place(part:text,exe:text)->text
@@ -104,79 +108,130 @@ to put_in_place(part:text,exe:text)->text
 
 to update_kinetica(words:[text],version:text)->text
  if words.empty:give update_now(version)
- dir=parent_dir(program_path())
  match words.join(" ")
   "back":give update_back(version)
   "off"
-   delete_file(join_path(dir,"kin-next.exe"))
-   bad=note_update(dir,0,"off")
-   if bad=="":say "Kinetica does not update by itself any more; `kin update` still works"
+   bad=note_update(0,"off")
+   if bad=="":say "Kinetica does not look for new versions any more; `kin update` still works"
    give bad
   "on"
-   bad=note_update(dir,0,"")
-   if bad=="":say "Kinetica looks for a new version once a day"
+   bad=note_update(0,"")
+   if bad=="":say "Kinetica looks for new versions and shows them next to its own"
    give bad
-  # What `update_at_start` runs without a window.
+  # What `look_for_update` runs without a window.
   "look"
-   place=updates_here()??""
-   if place=="":give ""
-   part,fresh,bad=new_program(version,update_notes(place)[2],false)
-   if bad=="" and part!="" and not rename_file(part,join_path(place,"kin-next.exe")):delete_file(part)
-   give fresh==""?"":bad
-  "renew":give renew_installed(program_path())
-  "start"
-   told=update_at_start(version)
-   if told!="":say told
-   give ""
+   f,bad=find_release()
+   give bad==""?note_update(2,f.version):bad
   else:give "kin update   or   kin update back, off, on"
 
-# The newest program, downloaded and checked: its file or "" when there is none, its version, and
-# why not. `not_this`: a version that a person sent back.
-to new_program(version:text,not_this:text,tell:flag)->(text,text,text)
- list_url=RELEASES
- files=RELEASE_FILES
- key=RELEASE_KEY
- # The tests have a server of their own, on this computer.
- if let u=env("KIN_UPDATE_TEST")
-  if u.starts_with("http://127.0.0.1:")
-   list_url=u+"/list"
-   files=u
-   key=env("KIN_UPDATE_KEY")??""
- if key=="":give "","","this Kinetica has no key to check updates with. Nothing was changed"
- list,bad=page_text(list_url)
- if bad!="":give "","",bad
- fresh=newest_version(list)
- if fresh=="":give "","","there is no release yet"
- if version_number(fresh)<=version_number(version) or fresh==not_this:give "",fresh,""
- if tell:say "Downloading Kinetica {fresh}..."
- sums,why=page_text("{files}/v{fresh}/SHA256SUMS.txt")
- if why!="":give "",fresh,why
- signature,why=page_text("{files}/v{fresh}/SHA256SUMS.sig")
- if why!="":give "",fresh,"Kinetica {fresh} is not signed yet. Nothing was changed"
- if not is_signed(signed_text(fresh,sums),signature.trim,key):give "",fresh,"the signature of Kinetica {fresh} is wrong: it may not come from the author. Nothing was changed"
- should=""
- each l in sums.lines:if should=="" and l.ends_with("  kin.exe") and l.len==73:should=l[..64]
- if should=="":give "",fresh,"the release has no sum for kin.exe"
- part=join_path(parent_dir(program_path()),"kin-{GetCurrentProcessId()}.exe")
+# Downloads the program of a release to `part`: why not, or "".
+to get_release(f:Fresh,part:text)->text
+ _,place=release_places()
  delete_file(part)
- bad=fetch_file("{files}/v{fresh}/kin.exe",part)
- if bad=="" and (hash.file(part,"sha256")??"")!=should.lower:bad="the file is damaged: its SHA-256 is not the one of the release. Nothing was changed"
- if bad=="" and version_of(part)!=fresh:bad="the new program does not start here. Nothing was changed"
- if bad!="":delete_file(part)
- give bad==""?part:"",fresh,bad
+ give fetch_file("{place}/v{f.version}/kin.exe",part)
+
+to check_release(f:Fresh,part:text)->text
+ if (hash.file(part,"sha256")??"")!=f.sum:give "the file is damaged: its SHA-256 is not the one of the release. Nothing was changed"
+ if version_of(part)!=f.version:give "the new program does not start here. Nothing was changed"
+ give ""
+
+to install_release(part:text,exe:text)->text
+ bad=put_in_place(part,exe)
+ give bad==""?renew_installed(exe):bad
 
 to update_now(version:text)->text
- part,fresh,why=new_program(version,"",true)
- if why!="":give why
- if part==""
-  say "Kinetica {version} is the newest"
-  give ""
  exe=program_path()
- bad=put_in_place(part,exe)
+ part=join_path(parent_dir(exe),"kin-new.exe")
+ seen=env("KIN_SCREEN")!=none or is_console(-10) and is_console(-11)
+ f,bad=seen?update_on_screen(version,exe,part):update_plainly(version,exe,part)
  delete_file(part)
- if bad=="":bad=renew_installed(exe)
- if bad=="":say "Updated Kinetica {version} to {fresh}\nUndo: kin update back"
- give bad
+ if bad!="":give bad
+ note_update(2,f.version)
+ if version_number(f.version)<=version_number(version):say "Kinetica {version} is the newest"
+ else:say "Updated Kinetica {version} to {f.version}\nUndo: kin update back"
+ give ""
+
+to update_plainly(version:text,exe:text,part:text)->(Fresh,text)
+ f,bad=find_release()
+ if bad!="" or version_number(f.version)<=version_number(version):give f,bad
+ say "Downloading Kinetica {f.version}..."
+ bad=get_release(f,part)
+ if bad=="":bad=check_release(f,part)
+ if bad=="":bad=install_release(part,exe)
+ give f,bad
+
+# ---- the same on the whole screen: the logo, and under it how far it is ----
+
+thing UpdateView(from_:text,to_:text="",note:text="",part:num=0.0,shown:num=0.0)
+
+# One turn of the wave of the logo; `ahead` 90 turns sine into cosine.
+to logo_wave(ahead:num,width:num,color:text)
+ each i in 0..=72
+  turn=num(i)/72.0
+  x=3.9+16.2*turn
+  y=12.0-5.6*sin((turn*360.0+ahead)*3.14159265/180.0)
+  if i==0:draw.start(x,y)
+  else:draw.to(x,y)
+ draw.stroke(width,color)
+
+to in_middle(y:int,t:text,style:text):shell.put((shell.width()-t.len)/2,y,t,style)
+
+to update_frame(mut v:UpdateView)
+ w=shell.width()
+ h=shell.height()
+ # A cell is twice as high as it is wide.
+ size=max(4,min(14,min(h-9,w/2-2)))
+ top=max(0,(h-size-8)/2)
+ shell.paint((w-size*2)/2,top,size*2,size)
+ y=top+size+1
+ in_middle(y,"K i n e t i c a","bold")
+ in_middle(y+1,v.to_==""?v.from_:"{v.from_}  \u{2192}  {v.to_}","bright_blue")
+ wide=min(46,w-4)
+ v.shown+=(v.part-v.shown)*0.18
+ if v.part-v.shown<0.004:v.shown=v.part
+ shell.bar((w-wide)/2,y+3,wide,v.shown)
+ in_middle(y+5,v.note,"dim")
+ shell.show()
+
+to update_on_screen(version:text,exe:text,part:text)->(Fresh,text)
+ shell.grid("Kinetica update")
+ draw.canvas(24,24,16)
+ draw.round(0,0,24,24,6.75,"#18181b")
+ logo_wave(90.0,1.9,"#3b82f6")
+ logo_wave(0.0,2.9,"#18181b") # sine passes in front of cosine
+ logo_wave(0.0,1.9,"white")
+ v=UpdateView(from_:version,note:"Looking for a new version")
+ looking=bg find_release()
+ while not looking.done:update_frame(mut v)
+ f,bad=looking.wait
+ newer=bad=="" and version_number(f.version)>version_number(version)
+ if newer
+  v.to_=f.version
+  getting=bg get_release(f,part)
+  while not getting.done
+   n=file_size(part+".part")??0
+   v.part=0.9*num(min(n,f.size))/num(max(f.size,1))
+   v.note="Downloading  {n/1000000} of {f.size/1000000} MB"
+   update_frame(mut v)
+  bad=getting.wait
+ if newer and bad==""
+  v.part=0.95
+  v.note="Checking the new program"
+  checking=bg check_release(f,part)
+  while not checking.done:update_frame(mut v)
+  bad=checking.wait
+ if newer and bad==""
+  v.note="Installing"
+  installing=bg install_release(part,exe)
+  while not installing.done:update_frame(mut v)
+  bad=installing.wait
+ if bad==""
+  v.part=1.0
+  v.note=newer?"Ready. The next window uses it. Press any key":"This is the newest version. Press any key"
+  update_frame(mut v)
+  while shell.next_key()=="":update_frame(mut v)
+ shell.close()
+ give f,bad
 
 to update_back(version:text)->text
  exe=program_path()
@@ -190,9 +245,6 @@ to update_back(version:text)->text
   rename_file(part,old)
   give bad
  delete_file(part)
- delete_file(join_path(parent_dir(exe),"kin-next.exe"))
- # Tomorrow it would come again by itself.
- if updates_here()!=none:note_update(parent_dir(exe),2,version)
  bad=renew_installed(exe)
  if bad=="":say "Kinetica {v} is back"
  give bad

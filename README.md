@@ -67,7 +67,7 @@ kin.exe install                    the command `kin` everywhere, icons and the t
 kin                      open the shell; it also runs every program and command
 kin into [FOLDER]        put the language into a project: AGENTS.md and `.kin` with kin.exe
 kin install              the command `kin`, icons, a double click, the terminal (`install off` undoes it)
-kin update               the newest release (`update back` undoes it); once installed, it looks once a day (`update off`)
+kin update               the newest release (`update back` undoes it; `update off` hides the mark in the shell)
 kin run FILE             run at once
 kin build FILE           make a fast standalone .exe (`--os`: a program that starts without Windows)
 kin check FILE           OK, or up to three exact errors
@@ -102,7 +102,7 @@ OK
 
 ## New in 0.13.0
 
-- **Updates by themselves, and only from the author:** an installed Kinetica looks once a day and takes only releases with the right signature. `kin update off` stops it.
+- **A mark for new versions:** the shell shows it next to its own version, and `kin update` installs it on a screen of its own.
 - **Programs without Windows:** `kin build --os` makes a file that a PC with UEFI starts by itself, with ports, memory, interrupts and tasks: `kin learn os`.
 - **Bytes and tasks:** lists with one byte for each element, `t.stop` ends a task, `t.wait(1000)` waits only so long.
 - **More to look at:** background tasks behind a button in the terminal and the editor, and a 3D scene in [examples/gem.kin](examples/gem.kin).

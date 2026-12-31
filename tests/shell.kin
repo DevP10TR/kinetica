@@ -410,95 +410,57 @@ test "an update is checked and can be undone"
  expect run_in(d,["build","new.kin"]).code==0
  good=process.run("certutil -hashfile \"{d}\\new.exe\" SHA256").lines[1].trim
  port=free_port()
- zeros="0".repeat(64)
- put(d,"bad.txt","{zeros}  kin.exe\n")
- put(d,"good.txt","{zeros}  x.zip\n{good}  kin.exe\n")
- # A key of the test signs them; `late` is good but signed for another version, `none` not at all.
- tool=join_path(current_dir(),"docs/release/sign.kin")
- keys=["KIN_KEY_TEST="+d]
- expect make_dir(join_path(d,"stick"))
- made=done(begin(d,program_path(),["run",tool,"new","stick"],"",keys))
- expect made.code==0
- key=made.out.trim.lines.last??""
- expect key.len==128
- # A key is never written over, and the stick gives it back.
- expect done(begin(d,program_path(),["run",tool,"new","."],"",keys)).code==1
- expect delete_file(join_path(d,".kinetica/release.key"))
- expect lacks(all_of(done(begin(d,program_path(),["run",tool,"back","stick"],"",keys))),[key])==""
- each of,v in {"bad":"9.9.9","good":"9.9.9","late":"9.9.8"}
-  if of=="late":put(d,"late.txt",read_file(join_path(d,"good.txt"))??"")
-  expect done(begin(d,program_path(),["run",tool,"sums",of+".txt",v],"",keys)).code==0
-  expect rename_file(join_path(d,"SHA256SUMS.sig"),join_path(d,of+".sig"))
- put(d,"none.txt",read_file(join_path(d,"good.txt"))??"")
+ # `early` is a release whose program is not there yet.
  put(d,"server.kin",r"""
+  thing F(name:text,size:int,digest:text)
+  thing R(tag_name:text,draft:flag,assets:[F])
   start
    if not web.open(PORT):exit(1)
    while web.next()
     p=web.path()
     of=p.split("/")[1]
-    if p.ends_with("/v9.9.9/SHA256SUMS.sig") and of!="none":web.send_file(of+".sig")
-    else if p.ends_with("/v9.9.9/SHA256SUMS.txt"):web.send_file(of+".txt")
-    else if of!="old" and p.ends_with("/list"):web.send_json("[\{\"tag_name\":\"v0.0.9\"\},\{\"tag_name\":\"v9.9.9\"\}]")
-    else if p=="/old/list":web.send_json("[\{\"tag_name\":\"v0.0.9\"\}]")
+    sum="sha256:"+(of=="bad"?"0".repeat(64):"GOOD")
+    v=[R(tag_name:"v0.0.9",draft:false,assets:[F(name:"kin.exe",size:9,digest:sum)])]
+    if of!="old":v.push(R(tag_name:"v9.9.9",draft:false,assets:[F(name:of=="early"?"x.zip":"kin.exe",size:3000000,digest:sum)]))
+    v.push(R(tag_name:"v9.9.10",draft:true,assets:[F(name:"kin.exe",size:9,digest:sum)]))
+    if p.ends_with("/list"):web.send_json(json.write(v))
     else if p.ends_with("/v9.9.9/kin.exe"):web.send_file("new.exe")
     else
      web.status(404)
      web.send_text("")
-  """.replace("PORT","{port}"))
+  """.replace("PORT","{port}").replace("GOOD",good))
  server=begin(d,program_path(),["run","server.kin"],"",["KIN_WEB="])
  socket_close(connected(port))
  from_="KIN_UPDATE_TEST=http://127.0.0.1:{port}/"
- trust="KIN_UPDATE_KEY="+key
- other="KIN_UPDATE_KEY="+key[64..]+key[..64]
+ mine="KIN_INSTALL_TEST="+d
  exe=join_path(d,"kin.exe")
  expect copy_file(program_path(),exe)
  own=all_of(done(begin(d,exe,["version"],"",[])))
- expect lacks(all_of(done(begin(d,exe,["update"],"",[from_+"old",trust]))),["is the newest"])==""
- expect refuses(done(begin(d,exe,["update"],"",[from_+"bad",trust])),["damaged"])==""
- expect refuses(done(begin(d,exe,["update"],"",[from_+"none",trust])),["not signed"])==""
- expect refuses(done(begin(d,exe,["update"],"",[from_+"late",trust])),["signature","wrong"])==""
- expect refuses(done(begin(d,exe,["update"],"",[from_+"good",other])),["signature","wrong"])==""
- expect refuses(done(begin(d,exe,["update"],"",[from_+"good","KIN_UPDATE_KEY="])),["no key"])==""
+ each of in ["old","early"]:expect lacks(all_of(done(begin(d,exe,["update"],"",[mine,from_+of]))),["is the newest"])==""
+ expect refuses(done(begin(d,exe,["update"],"",[mine,from_+"bad"])),["damaged"])==""
  expect all_of(done(begin(d,exe,["version"],"",[])))==own
- r=done(begin(d,exe,["update"],"",[from_+"good",trust]))
+ r=done(begin(d,exe,["update"],"",[mine,from_+"good"]))
  expect "{r.code}"=="0"
  expect lacks(all_of(r),["to 9.9.9"])==""
  expect all_of(done(begin(d,exe,["version"],"",[]))).trim=="kin 9.9.9"
  # The copy from before takes its place again.
  expect rename_file(join_path(d,"kin.before"),join_path(d,"again.exe"))
  expect rename_file(exe,join_path(d,"again.before"))
- r=done(begin(d,join_path(d,"again.exe"),["update","back"],"",[from_]))
+ r=done(begin(d,join_path(d,"again.exe"),["update","back"],"",[mine]))
  expect "{r.code}"=="0"
  expect lacks(all_of(r),["9.9.9 is back"])==""
- # The installed one looks by itself: the first shell downloads, the next one has it.
- with=["KIN_INSTALL_TEST="+d,from_+"good",trust]
- home=join_path(d,"Kinetica")
- expect make_dir(home)
- mine=join_path(home,"kin.exe")
- expect copy_file(program_path(),mine)
- next=join_path(home,"kin-next.exe")
- # Not when it is off, and never for a copy in another folder.
- expect done(begin(d,mine,["update","off"],"",with)).code==0
- expect all_of(done(begin(d,mine,["update","start"],"",with))).trim==""
- expect copy_file(program_path(),join_path(d,"copy.exe"))
- expect all_of(done(begin(d,join_path(d,"copy.exe"),["update","start"],"",with))).trim==""
- expect (read_file(join_path(home,"update.txt"))??"").lines[1]==""
- expect done(begin(d,mine,["update","on"],"",with)).code==0
- # A damaged file is not kept.
- done(begin(d,mine,["update","look"],"",["KIN_INSTALL_TEST="+d,from_+"bad",trust]))
- expect not file_exists(next)
- expect all_of(done(begin(d,mine,["update","start"],"",with))).trim==""
- t=clock()
- while not file_exists(next) and clock()-t<60000:sleep(20)
- expect all_of(done(begin(d,mine,["version"],"",[])))==own
- expect lacks(all_of(done(begin(d,mine,["update","start"],"",with))),["9.9.9 is here"])==""
- expect all_of(done(begin(d,mine,["version"],"",[]))).trim=="kin 9.9.9"
- expect file_exists(join_path(home,"kin.before")) and not file_exists(next)
- # A version that was sent back does not come again.
- write_file(join_path(home,"update.txt"),"\n\n9.9.9\n")
- expect delete_file(mine) and copy_file(program_path(),mine)
- done(begin(d,mine,["update","look"],"",with))
- expect not file_exists(next)
+ # On a whole screen: the same work under the logo.
+ expect copy_file(program_path(),exe)
+ r=done(begin(d,exe,["update"],"",[mine,from_+"good","KIN_SCREEN=80x24 wait900 print enter wait900 enter"]))
+ expect lacks(all_of(r),["K i n e t i c a","9.9.9","Undo: kin update back"])==""
+ expect all_of(done(begin(d,exe,["version"],"",[]))).trim=="kin 9.9.9"
+ # The look that the shell begins only writes down what is there.
+ notes=join_path(d,".kinetica\\update.txt")
+ delete_file(notes)
+ expect copy_file(program_path(),join_path(d,"look.exe"))
+ expect done(begin(d,join_path(d,"look.exe"),["update","look"],"",[mine,from_+"good"])).code==0
+ expect (read_file(notes)??"").lines==["","","9.9.9"]
+ expect all_of(done(begin(d,join_path(d,"look.exe"),["version"],"",[])))==own
  stopped(server)
  gone(d)
 

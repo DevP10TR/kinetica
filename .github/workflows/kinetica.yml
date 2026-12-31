@@ -30,7 +30,6 @@ jobs:
         run: |
           v=$(grep -m1 '^version' crates/kin/Cargo.toml | cut -d'"' -f2)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "the tag is $GITHUB_REF_NAME, Cargo.toml says $v"; exit 1; }
-          grep -qE '^const RELEASE_KEY="[0-9a-f]{128}"$' commands/update.kin || { echo "commands/update.kin has no RELEASE_KEY, so nobody could update later"; exit 1; }
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: llvm
         with:

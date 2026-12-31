@@ -4,6 +4,7 @@ use typing
 use session
 use computer
 use jobs
+use update
 
 const SHELL_SLOTS=65536
 const BLOCK_WORDS=["to","thing","kind","each","repeat","fn","struct","enum","match","if","while","for"]
@@ -54,6 +55,8 @@ thing Shell
  # The files whose names can be used, after the shell itself.
  files:[text]=["shell"]
  version:text=""
+ # The newer version that the person has seen a mark of.
+ fresh:text=""
 
 to say_problems(d:[Problem],files:[text])
  each x in d[..3]
@@ -313,8 +316,15 @@ to talk(env_:Names,script:[text]?,version:text)->int
  set_variable("KIN_OWN","")
  sh=Shell(env:env_,slots:dll.memory(SHELL_SLOTS*8),script:script,own:own,version:version)
  sh.person=script==none and is_console(-10) and is_console(-11)
- if sh.person:say "\e]0;Kinetica\u{7}\e[1;94m~\e[0m Kinetica {version}"
+ if sh.person
+  sh.fresh=newer_version(version)
+  say "\e]0;Kinetica\u{7}\e[1;94m~\e[0m Kinetica {version}{update_mark(sh.fresh)}"
+  look_for_update()
  while true
+  # The look at GitHub has ended meanwhile.
+  if sh.person and sh.fresh==""
+   sh.fresh=newer_version(version)
+   if sh.fresh!="":say "\e[1;94m~\e[0m Kinetica {version}{update_mark(sh.fresh)}"
   l=next_line(mut sh,"~ ")
   if l.how=="stop":continue
   if l.how=="end":break

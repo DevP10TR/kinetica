@@ -13,7 +13,7 @@ use code
 use lower
 use compute
 use llvm
-use shell
+use session_code
 use form
 use old
 
