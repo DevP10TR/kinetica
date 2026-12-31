@@ -1,0 +1,90 @@
+# A golden knot above dark glass, with colored lamps and reflections.
+const TAU=6.283185307
+
+to knot_at(a:num)->[num]
+ r=1.15+0.42*cos(3*a)
+ give [r*cos(2*a),0.62*sin(3*a),r*sin(2*a)]
+
+# A tube along the knot: `n` rings of `m` points.
+to knot(n:int,m:int,thick:num)->([num],[int])
+ points:[num]=[]
+ faces:[int]=[]
+ each i in 0..n
+  a=TAU*num(i)/num(n)
+  p=knot_at(a)
+  q=knot_at(a+0.01)
+  t=unit([q[0]-p[0],q[1]-p[1],q[2]-p[2]])
+  s=unit([t[2],0.0,0-t[0]])
+  u=[t[1]*s[2]-t[2]*s[1],t[2]*s[0]-t[0]*s[2],t[0]*s[1]-t[1]*s[0]]
+  each j in 0..m
+   b=TAU*num(j)/num(m)
+   each k in 0..3:points.push(p[k]+thick*(cos(b)*s[k]+sin(b)*u[k]))
+   x=(i+1)%n*m
+   y=(j+1)%m
+   faces.push(i*m+j)
+   faces.push(i*m+y)
+   faces.push(x+y)
+   faces.push(i*m+j)
+   faces.push(x+y)
+   faces.push(x+j)
+ give points,faces
+
+to unit(v:[num])->[num]
+ l=sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])
+ give [v[0]/l,v[1]/l,v[2]/l]
+
+# Everything above the floor; `up` -1 draws its picture in the floor.
+to things(points:[num],faces:[int],t:num,up:num)
+ world.smooth(true)
+ world.shine(0.9)
+ world.push()
+ world.shift(0,up*1.95,0)
+ world.turn_y(t*20)
+ world.mesh(points,faces,"#ffb52e")
+ world.pop()
+ colors=["#ff3d6e","#ff8a3d","#ffd84a","#52e07c","#35c8ff","#5b7bff","#b05cff","#ff5cd0"]
+ each i in 0..8
+  a=num(TAU*num(i)/8)+t*0.15
+  world.push()
+  world.shift(3.1*cos(a),up*(0.42+0.16*sin(t*1.5+num(i))),3.1*sin(a))
+  world.ball(0.36,colors[i])
+  world.pop()
+ world.shine(0.6)
+ each i in 0..20
+  a=TAU*num(i)/20
+  h=1.0+0.9*abs(sin(num(i)*2.4))
+  world.push()
+  world.shift(9*cos(a),up*h,9*sin(a))
+  world.turn_y(0-a*57.2958)
+  world.box(0.7,2*h,0.7,"#8fa0c8")
+  world.pop()
+
+start
+ points,faces=knot(260,20,0.27)
+ flipped:[num]=[]
+ each i in 0..points.len:flipped.push(i%3==1?0-points[i]:points[i])
+ back:[int]=[]
+ each i in 0..faces.len/3
+  back.push(faces[3*i])
+  back.push(faces[3*i+2])
+  back.push(faces[3*i+1])
+ draw.open("Gem",1280,720)
+ while draw.show()
+  t=clock()/1000
+  world.start("#070912")
+  c=t*0.12+0.6
+  world.camera(6.8*cos(c),3.3,6.8*sin(c),0,1.15,0)
+  world.zoom(48)
+  world.light(0.5,1,0.25,0.75)
+  world.shadow(true)
+  world.glow(0.13)
+  world.lamp(3,2.2,3,1.1,"#ff4f7a")
+  world.lamp(-3,2.2,2,1.1,"#3f8cff")
+  world.lamp(0,2.6,-3.5,1.0,"#8a5cff")
+  things(flipped,back,t,-1)
+  world.see(0.28)
+  world.shine(0.5)
+  world.tube(10.5,0.02,"#141a2c")
+  world.see(0)
+  things(points,faces,t,1)
+  world.draw()

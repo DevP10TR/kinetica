@@ -61,7 +61,7 @@ session session 2576
 hot hot 81357
 editor editor 50946
 site site 13414
-book book 146681
+book book 146715
 icon icon 14257
 version version 6
 
@@ -13685,7 +13685,7 @@ All of this is built in. Try the examples with `kin run`, and read more with the
 | an app for a window or the terminal, with buttons and lists | `examples/todo.kin` | kui |
 | a website | `examples/website.kin` | web, web.look |
 | a server for other programs (API) | | web.server |
-| a 3D world or game | `examples/planets.kin` | world |
+| a 3D world or game | `examples/planets.kin`, `examples/gem.kin` | world, world.frames |
 | a 2D game or your own drawing in a window | `examples/icons.kin` | draw, draw.window |
 | a terminal program that places every letter itself | `examples/files.kin` | shell.grid |
 
