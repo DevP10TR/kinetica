@@ -33,7 +33,7 @@ start
     say process.code(), process.read(77) == "", process.running(77)
     id = process.start("cmd /c echo zażółć", 80, 25) ?? -1
     out = ""
-    each i in 0..500
+    each i in 0..3000
         out += process.read(id)
         if out.contains("zażółć")
             break

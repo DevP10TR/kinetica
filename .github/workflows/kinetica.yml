@@ -56,7 +56,7 @@ jobs:
           cat test.txt
           # Failures as notes on the page of the run, readable without signing in.
           if [ $bad = 1 ]; then
-            grep -E "FAILED|^error" -A6 test.txt | cut -c1-700 | head -c 24000 | split -C 3500 - part.
+            grep -E "FAILED|^error" -A6 test.txt | cut -c1-2600 | head -c 24000 | split -C 3500 - part.
             for f in part.*; do echo "::error title=tests::$(sed 's/%/%25/g' $f | awk '{printf "%s%%0A",$0}')"; done
           fi
           exit $bad
