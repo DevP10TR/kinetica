@@ -69,7 +69,7 @@ kin into [FOLDER]        put the language into a project: AGENTS.md and `.kin` w
 kin install              the command `kin`, icons, a double click, the terminal (`install off` undoes it)
 kin update               the newest release (`update back` undoes it); once installed, it looks once a day (`update off`)
 kin run FILE             run at once
-kin build FILE           make a fast standalone .exe
+kin build FILE           make a fast standalone .exe (`--os`: a program that starts without Windows)
 kin check FILE           OK, or up to three exact errors
 kin fix F1               apply a suggested fix
 kin live FILE            check on every save
@@ -100,11 +100,12 @@ $ kin fix F1 shop.kin
 OK
 ```
 
-## New in 0.12.0
+## New in 0.13.0
 
-- **Large programs:** every file has names of its own, `_name` is private, and errors carry a reason: `x ?? error("why")`.
-- **Full types:** sets `{T}`, several values as one `(int, text)`, things and kinds for any type such as `Stack(int)`, and almost any value as the key of a map.
-- **Faster:** counting in maps by about 40%, nested lists by about 25%, JSON by about 10%.
+- **Updates by themselves, and only from the author:** an installed Kinetica looks once a day and takes only releases with the right signature. `kin update off` stops it.
+- **Programs without Windows:** `kin build --os` makes a file that a PC with UEFI starts by itself, with ports, memory, interrupts and tasks: `kin learn os`.
+- **Bytes and tasks:** lists with one byte for each element, `t.stop` ends a task, `t.wait(1000)` waits only so long.
+- **More to look at:** background tasks behind a button in the terminal and the editor, and a 3D scene in [examples/gem.kin](examples/gem.kin).
 
 ## Speed
 
