@@ -2,6 +2,7 @@
 use ../compiler/desk
 use ../compiler/builtins
 use ../compiler/rights
+use ../compiler/idle
 use computer
 use places
 
@@ -291,28 +292,48 @@ to save_fixes(f:Fixes)
  make_dir(".kin")
  write_file(FIXES,"{f.file}\n{f.next}\n"+f.known_.map("{it.id}\t{it.key}\n").join(""))
 
-# At most three errors with their numbers.
-to first_problems(s:Sources,d:[Problem])->[text]
+# The first errors with their numbers.
+to first_problems(s:Sources,d:[Problem],most:int=3)->[text]
  f=fixes_for(s.files[0].name)
  ids=f.number_fixes(s,d)
  save_fixes(f)
  names=names_of(s)
  v:[text]=[]
- each i in 0..min(3,d.len):v.push(shown_problem(d[i],names,ids[i]))
+ each i in 0..min(most,d.len):v.push(shown_problem(d[i],names,ids[i]))
  give v
 
 # Tells the errors, or OK when that is asked for. True if there are none.
 to report(s:Sources,d:[Problem],ok:flag)->flag
- each t in first_problems(s,d):say colored_problem(t)
- if d.len>3:say "+{d.len-3} more"
+ tell_problems(s,d,false)
  if d.empty and ok:say_done("OK","No errors in {s.files[0].name}")
  give d.empty
 
 # ---- check and fix ----
 
-to check_word(env_:Names,file:text)->int
+# `all_`: every problem, not only the first three.
+to check_word(env_:Names,file:text,all_:flag)->int
  s=load_program(file)
- give report(s,problems_of(file,checked(env_,s)),true)?0:1
+ p=checked(env_,s)
+ d=problems_of(file,p)
+ if d.empty
+  w=idle_code(p,own_files(s))
+  tell_problems(s,w,all_)
+ else if all_
+  tell_problems(s,d,true)
+  give 1
+ give report(s,d,true)?0:1
+
+to tell_problems(s:Sources,d:[Problem],all_:flag)
+ each t in first_problems(s,d,all_?d.len:3):say colored_problem(t)
+ if d.len>3 and not all_:say "+{d.len-3} more"
+
+# The numbers of the files that belong to the program itself: no library, no packages.
+to own_files(s:Sources)->{int}
+ o:{int}={}
+ each i in 0..s.files.len
+  n=s.files[i].name
+  if not n.starts_with("kinetica\\") and not n.contains("packages\\"):o.add(i)
+ give o
 
 # Fixes that pick a default value change what the program does, so they are applied only
 # when somebody asks for them by number.
@@ -411,7 +432,8 @@ to edit_word(env_:Names,file:text,a:[text])->int
    give 1
   new=from_pieces(p)
  put_text(file,old,new)
- give check_word(env_,file)
+ s2=load_program(file)
+ give report(s2,problems_of(file,checked(env_,s2)),true)?0:1
 
 # Writes files of the first version of the language in the present one.
 to convert_word(files:[text])->int

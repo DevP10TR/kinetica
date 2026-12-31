@@ -154,7 +154,7 @@ thing Started(name:text,at:int,how:text)
 to not_alone(symbol:text)->text
  each p in ["screen_","draw_","window_","app_","scene_"]:if symbol.starts_with(p):give "draws on the screen"
  if symbol.starts_with("web_") or symbol.starts_with("page_"):give "runs a web server"
- if symbol=="input":give "reads input"
+ if symbol is "input" or "typed_all":give "reads input"
  give ""
 
 # Functions that run in parallel cannot use the screen or read input.

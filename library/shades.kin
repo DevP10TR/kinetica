@@ -237,8 +237,6 @@ to shadow_band(f:uint,i:int)
     py=num(y)+0.5
     w0=mem.num(t,8)*py+mem.num(t,16)+0.5*a0
     w1=mem.num(t,32)*py+mem.num(t,40)+0.5*a1
-    from_=0.0
-    till=0.0
     # Where all three shares are above 0
     a=num(mem.get(t,M_X0))
     b=num(mem.get(t,M_X1))

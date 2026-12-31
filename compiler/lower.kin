@@ -67,6 +67,9 @@ thing Whole_
  stops:{text:flag}={}
  # What files the program may reach: 0 all, or 1 none, 3 those of its folder.
  files:int=0
+ # For `kin test --lines`: every statement marks that it ran, under its number in this list of places.
+ cover:flag=false
+ covered:[int]=[]
 
 thing Low
  p:Whole_
@@ -908,7 +911,9 @@ to pin_rows(mut l:Low,v:[RowUse],slow:int)
 
 to lower_lines(mut l:Low,b:[TS])
  if not l.p.debug
-  each s in b:l.lower_line(s)
+  each s in b
+   if l.p.cover:l.mark_run(s)
+   l.lower_line(s)
   give
  before=l.shown
  each s in b
@@ -928,6 +933,13 @@ to lower_lines(mut l:Low,b:[TS])
    Set(t,op,e):l.see(local_of(t))
    else:continue
  l.shown=before
+
+# Tests themselves and `start` are not what tests should reach.
+to mark_run(mut l:Low,s:TS)
+ at=place_of_line(s)
+ if line_of(at)==0 or l.ended[l.cur]!=0 or l.f.name=="main" or l.f.name.starts_with("test ") or l.f.name.starts_with("<fn test "):give
+ l.rt_do("test_ran",[l.whole(l.p.covered.len)])
+ l.p.covered.push(at)
 
 # ---- `kin debug` ----
 

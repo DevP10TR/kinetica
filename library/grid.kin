@@ -157,7 +157,6 @@ to begin_window_grid(title:text,w:num,h:num)
   rt_window_open(title,w,h)
   d=main_canvas()
   cw=cell_wide(d)
-  ch=2*cw
   ch=cell_high(d)
   share(S_GRID_AT,int(mem.give(blank_grid(max(10,dots_wide(d)/cw),max(4,dots_high(d)/ch),IN_WINDOW))))
  unlock(S_GRID)

@@ -58,7 +58,7 @@ to use_link(id:int,waits:flag)->uint
 
 to end_link(p:uint)
  if not let_go(S_LINKS,p):give
- closesocket(uint(mem.get(p,L_SOCKET)))
+ if mem.get(p,L_SOCKET)!=-1:closesocket(uint(mem.get(p,L_SOCKET)))
  mem.free(uint(mem.get(p,L_LEFT)))
  mem.free(p)
 
@@ -132,14 +132,19 @@ to rt_net_open(host:text,port:int)->int?
  give none
 
 # Only this computer can connect.
-to rt_net_listen(port:int)->int?
+to rt_net_listen(port:int)->int?:give listen_on(port,0x0100007f)
+
+# Others in the network can too.
+to rt_net_listen_all(port:int)->int?:give listen_on(port,0)
+
+to listen_on(port:int,who:int)->int?
  net_ready()
  s=new_socket(2)
  a=empty_memory(16)
  mem.put2(a,0,2)
  mem.put1(a,2,port>>8&255)
  mem.put1(a,3,port&255)
- mem.put4(a,4,0x0100007f)
+ mem.put4(a,4,who)
  ok=not no_handle(s)
  if ok:ok=bind(s,a,16)==0
  if ok:ok=listen(s,128)==0
@@ -206,4 +211,8 @@ to rt_net_close(id:int)
  s=uint(mem.get(p,L_SOCKET))
  # Whoever waits for this connection wakes up.
  if mem.get(p,L_WAITS)==0:shutdown(s,2)
+ else
+  # Only a closed door ends `accept`, which still holds it.
+  mem.put(p,L_SOCKET,-1)
+  closesocket(s)
  end_link(p)

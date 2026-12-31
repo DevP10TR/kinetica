@@ -42,6 +42,7 @@ const HELP="""
           kin learn [TOPIC]        what to know before writing; also takes a description
           kin doc [TOPIC]          the documentation, in the browser; as text for a program
           kin test [FILE] [WORD]   runs the tests in a file, tells only failures
+                                   --lines: which code no test runs; --rounds 5000: more random values
           kin add NAME/PROJECT     a package from GitHub, or from a folder; `kin remove NAME`
           kin explain E204         more about one error
           kin do COMMAND           run any command of cmd, PowerShell or Kinetica: short output, the exit
@@ -111,7 +112,7 @@ to run_kin_word(w:text,a:[text],version:text)->int
    env_=language_names()
    b=take_only(mut env_,a,false)
    file=word_or_stop(b,0,no_file)
-   give b.contains("--editor")?editor_check(env_,file):check_word(env_,file)
+   give b.contains("--editor")?editor_check(env_,file):check_word(env_,file,b.contains("--all"))
   "fix"
    what=word_or_stop(a,0,"write `kin fix F1` or `kin fix all`")
    # `kin fix FILE` means everything in that file.
@@ -120,7 +121,7 @@ to run_kin_word(w:text,a:[text],version:text)->int
    files=a.filter(not it.starts_with("--"))
    file=word_or_stop(files,0,no_file)
    give a.contains("--stream")?stream_file(language_names(),file):watch_file(language_names(),file,a.contains("--time"))
-  "test":give test_word(language_names(),a.first??"",a[1..].join(" "))
+  "test":give test_word(language_names(),a)
   "build"
    env_=language_names()
    b=take_only(mut env_,a,false)

@@ -97,6 +97,17 @@ start
     say whole, rest
 ```
 
+The values also have places, counted from 0. The place is a plain number, not a variable:
+```kin
+start
+    prices = [("tea", 3), ("milk", 1), ("bread", 2)]
+    prices.sort(it[1])
+    say prices[0][0]
+```
+```out
+milk
+```
+
 ## Several files
 - `use shapes` at the top of a file reads `shapes.kin` from the same folder. Then you can call its functions.
 - `use lib/shapes` reads it from the folder `lib`, `use ../shapes` from the folder above.

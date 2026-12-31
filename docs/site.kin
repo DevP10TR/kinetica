@@ -179,10 +179,6 @@ const NAMES=["Kinetica","C++","C++ native","Rust"]
 to times(i:int)->[int]
  give [[281,490,493,488],[46,84,47,89],[92,140,132,95],[72,74,78,74],[189,200,190,178],[24,31,33,22]][i]
 
-to round1(x:num)->text
- n=int(round(x*10.0))
- give "{n/10}.{n%10}"
-
 to speed(at:int)->int
  section("Really fast","Compiled to machine code. Checks every sum and every place in a list, and still keeps up with C++ and Rust.")
  web.note("Best of 5 runs on one core of one computer. Small tests do not show that every program is this fast.")

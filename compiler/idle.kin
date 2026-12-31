@@ -1,0 +1,250 @@
+# Code that does nothing: warnings of `kin check`, W01 to W05. They stop no program. Names that
+# begin with `_` are left alone.
+use tokens
+use tree
+use types
+use typed
+use names
+use uses
+use whole
+use lower
+
+# `files`: the numbers of the files to look at.
+to idle_code(p:Program,files:{int})->[Problem]
+ out:[Problem]=[]
+ pure=pure_functions(p)
+ called:{text}={}
+ each f in p.funs
+  all:[TE]=[]
+  flat_lines(f.body,mut all)
+  each e in all:if e.called!=f.name:called.add(no_types(e.called))
+  each n in f.needs:called.add(n.of)
+  l=Idle(f:f,pure:pure)
+  l.look_through(f.body)
+  l.look_at_names(all)
+  out+=l.out
+ # Without `start` a file is for others to use.
+ if p.funs.any(it.name=="main"):each f in p.funs
+  n=no_types(f.name)
+  if n=="main" or n.starts_with("test ") or n.starts_with("<") or n.starts_with("_") or called.contains(n):continue
+  if let at=first_place(f.body):if at>>52==0:out.push(Problem(code:"W05",at:at,msg:"nobody calls `{n.without_marks}`, which begins here",hint:"use it or remove it"))
+ seen:{(int,text)}={}
+ good:[Problem]=[]
+ each d in out
+  if not files.contains(d.at>>52) or seen.contains((d.at,d.code)):continue
+  seen.add((d.at,d.code))
+  good.push(d)
+ good.sort(it.at)
+ give good
+
+# `first<int>` is made from `first`.
+to no_types(n:text)->text
+ if n.starts_with("<"):give n
+ give n.split("<")[0]
+
+to first_place(b:[TS])->int?
+ each s in b
+  at=place_of_line(s)
+  if line_of(at)!=0:give at
+ give none
+
+thing Idle
+ f:TFunc
+ pure:{text}
+ out:[Problem]=[]
+ # Where each variable gets its first value, and those that are read somewhere.
+ begins:{int:int}={}
+ changed:{int:int}={}
+ writes:{int:int}={}
+
+to warn(mut l:Idle,code:text,at:int,msg:text,hint:text):if line_of(at)!=0:l.out.push(Problem(code,at,msg,hint))
+
+# The variable that a place belongs to, or -1.
+to root_local(e:TE)->int
+ match e.k
+  Local(i):give i
+  Field(x,i):give root_local(x)
+  Index(x,i,id):give root_local(x)
+  MutArg(x):give root_local(x)
+  else:give -1
+
+to look_through(mut l:Idle,b:[TS])
+ each i in 0..b.len
+  s=b[i]
+  # After `exit` a function that gives something still needs its `give`.
+  if ends_here(s) and i+1<b.len and not only_gives(b[i+1..])
+   if let at=first_place(b[i+1..]):l.warn("W01",at,"this never runs: what stands before it always leaves","remove it, or put it before")
+   # Only the first place of a block is told.
+   l.look_at_line(s,[],false)
+   give
+  l.look_at_line(s,b[i+1..],b.len==1)
+
+to only_gives(b:[TS])->flag
+ n=0
+ each s in b
+  match s
+   Return:n+=1
+   Drop:continue
+   else:give false
+ give n==1
+
+to ends_here(s:TS)->flag
+ match s
+  Return,Break,Continue:give true
+  Do(e)
+   match e.k
+    Rt(n,v):give n=="exit"
+    else:give false
+  If(c,a,b):give always_leaves(a) and always_leaves(b)
+  else:give false
+
+to always_leaves(b:[TS])->flag:give b.any(ends_here(it))
+
+# Names in `match` and in `a,b=f()` stand for places, needed or not; and an address is not a copy.
+to is_given(e:TE,alone:flag)->flag
+ match e.k
+  KInt,KFlag,KText,KNone:give alone
+  # A function in a function is called by its name.
+  Closure,FnRef:give true
+  Field(x,i)
+   match x.ty
+    Thing(n):give n.starts_with("(")
+    else:give true
+  Inline(n,v):give n.starts_with("=")
+  else:give false
+
+to look_at_line(mut l:Idle,s:TS,after:[TS],alone:flag)
+ match s
+  Set(t,op,e)
+   i=root_local(t)
+   if i>=0
+    match t.k
+     Local
+      if not l.begins.contains(i) and not is_given(e,alone):l.begins[i]=t.at
+      # The only line of a block may be there to do nothing.
+      if op=="" and e.k==t.k and not alone:l.warn("W03",t.at,"`{l.name_of(i)}={l.name_of(i)}` changes nothing","remove it")
+      else if op=="" and l.is_named(i) and written_again(i,after):l.warn("W02",t.at,"this value of `{l.name_of(i)}` is never read: the next one takes its place","remove it")
+     else:l.changed[i]=t.at
+    l.writes[i]=(l.writes.get(i)??0)+1
+   l.look_at_value(e)
+  If(c,a,b)
+   l.look_at_value(c)
+   l.look_through(a)
+   l.look_through(b)
+  IfLet(i,e,a,b)
+   l.look_at_value(e)
+   l.look_through(a)
+   l.look_through(b)
+  While(c,b)
+   l.look_at_value(c)
+   l.look_through(b)
+  ForRange(i,a,z,all,b):l.look_through(b)
+  ForList(i,e,b):l.look_through(b)
+  ForMap(k,v,e,b):l.look_through(b)
+  Return(e):if let x=e:l.look_at_value(x)
+  Do(e)
+   match e.k
+    ListOp(n,v)
+     i=v.empty?-1:root_local(v[0])
+     if i>=0
+      l.writes[i]=(l.writes.get(i)??0)+1
+      l.changed[i]=e.at
+    Call(n,v):if l.pure.contains(n) and e.ty!=Nothing:l.warn("W04",e.at,"`{no_types(n).without_marks}` only computes a value, and nobody uses it","assign it, print it or remove it")
+    else:l.look_at_value(e)
+  else:give
+
+# `x==x` and the like. A num that is no number differs from itself, so those are left out.
+to look_at_value(mut l:Idle,e:TE)
+ match e.k
+  Bin(op,a,b)
+   if a.ty!=Num and same_value(a,b) and (op is "==" or "!=" or "<" or ">" or "<=" or ">=" or "-" or "and" or "or"):l.warn("W03",e.at,"both sides of `{op}` are the same, so the result is always the same","one of them should be something else")
+  else:_=0
+ each x in parts(e):l.look_at_value(x)
+
+to same_value(a:TE,b:TE)->flag
+ match a.k
+  Local(i):give root_same(b,i)
+  Field(x,i)
+   match b.k
+    Field(y,k):give i==k and same_value(x,y)
+    else:give false
+  else:give false
+
+to root_same(b:TE,i:int)->flag
+ match b.k
+  Local(k):give i==k
+  else:give false
+
+# Whether the next line that has to do with variable `i` gives it another value.
+to written_again(i:int,after:[TS])->flag
+ each s in after
+  match s
+   Set(t,op,e)
+    all:[TE]=[]
+    flat_lines([Do(e)],mut all)
+    if all.any(it.id_in==i):give false
+    if root_same(t,i):give op==""
+    if root_local(t)==i or inside_of(t,i):give false
+   Do(e)
+    all:[TE]=[]
+    flat_lines([s],mut all)
+    if all.any(it.id_in==i):give false
+   else:give false
+ give false
+
+to inside_of(t:TE,i:int)->flag
+ all:[TE]=[]
+ flat_lines([Do(t)],mut all)
+ give all.any(it.id_in==i)
+
+to name_of(l:Idle,i:int)->text:give l.f.vars[i].name.without_marks
+
+to is_named(l:Idle,i:int)->flag
+ v=l.f.vars[i]
+ give not v.param and not v.mut_param and i>=l.f.params and v.name!="" and v.name[..1].is_letters
+
+# Variables that get values, but are never read.
+to look_at_names(mut l:Idle,all:[TE])
+ seen:{int:int}={}
+ each e in all
+  i=e.id_in
+  if i>=0:seen[i]=(seen.get(i)??0)+1
+ each i,at in l.begins
+  if not l.is_named(i) or (seen.get(i)??0)>(l.writes.get(i)??0):continue
+  n=l.name_of(i)
+  if l.changed.contains(i):l.warn("W02",at,"`{n}` is changed, but nobody reads it","a value belongs to its variable alone: changing a copy does not change what it came from")
+  else:l.warn("W02",at,"nobody reads `{n}`","remove it, or call it `_{n}`")
+
+# ---- functions that only compute ----
+
+const COMPUTE=["sin","cos","tan","atan2","exp","log","round","ceil","chr","ord","num_bits","bits_num","bytes_text"]
+
+to pure_functions(p:Program)->{text}
+ fine:{text}={}
+ each b in p.env.texts.values:fine.add(b.symbol.replace("!",""))
+ each n in COMPUTE:fine.add(n)
+ out:{text}={}
+ calls:{text:[text]}={}
+ each f in p.funs
+  if f.vars[..f.params].any(it.mut_param):continue
+  all:[TE]=[]
+  flat_lines(f.body,mut all)
+  if all.all(is_quiet(it,fine))
+   calls[f.name]=all.map(it.called).filter(it!="")
+   out.add(f.name)
+ # Whoever calls one that does more does more too.
+ more=true
+ while more
+  more=false
+  each n,v in calls
+   if out.contains(n) and v.any(not out.contains(it))
+    out.remove(n)
+    more=true
+ give out
+
+to is_quiet(e:TE,fine:{text})->flag
+ match e.k
+  Global,CallPtr,Parallel,Closure:give false
+  Rt(n,v):give fine.contains(n)
+  Inline(n,v):give not n.starts_with("=") and n!="bg" and n!="test_any"
+  else:give true

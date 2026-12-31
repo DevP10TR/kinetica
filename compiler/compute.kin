@@ -880,6 +880,7 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
   l.let_go(t,args_[0].ty)
   if e.ty==Num:r=l.un("BitsF",r)
   give val(r,e.ty.is_heap)
+ if n=="test_any":give val(l.rt(n,[l.type_id(e.ty.inside)]),true)
  if n=="list_len":if let p=l.pin_of(args_[0]):give borrowed(p.len)
  v=l.compute_all(args_)
  x=v[0].r

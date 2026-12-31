@@ -525,7 +525,6 @@ to rt_begin_ground(w:uint)
  i=0
  # The late ones find their own way; those before them that are missing go the same way.
  while i<n-mem.get4(b,32)
-  from_=p
   dot=p
   while p<end and mem.get1(p,0)!=10
    if mem.get1(p,0)==33:dot=p+1

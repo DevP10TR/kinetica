@@ -1,6 +1,6 @@
 # Kinetica project
 
-Kinetica (`.kin`) has its own words. Follow this.
+Kinetica (`.kin`) has its own words.
 
 ```kin
 thing Item(name:text,price:num)
@@ -26,17 +26,17 @@ start
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.
 - `use lib/shapes` reads `lib/shapes.kin`.
 - `and or not`, `else if`, `each i in 0..n`, `repeat 3`, `while`, `ask "Name? "`. `kind` and `match`: `kin learn kinds`.
-- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `data` (JSON), `pattern`, `test`.
-- `random(1,6)`, `clock()`, `min max abs sqrt floor`, `s.lines`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`; one: `kin learn sort`.
+- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `net` (online), `data` (JSON), `pattern`, `test`.
+- `random(1,6)`, `clock()`, `min max abs sqrt floor`, `s.lines`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`.
 
 Work loop:
-1. `kin learn "what you build"` once, before writing.
+1. `kin learn "what you build"` once.
 2. Write, then `kin check main.kin`.
 3. On an error, `kin fix F1` applies the fix.
 4. Change one function: `kin edit main.kin`, the new one as input.
-5. `kin run main.kin`
+5. `kin run main.kin`; code of others: `kin run --only files x.kin`
 
-More: `kin learn TOPIC` (short), `kin doc TOPIC` (everything), `kin doc find WORD`, `kin explain E204`.
+More: `kin learn TOPIC`, `kin doc TOPIC` (all), `kin doc find WORD`, `kin explain E204`.
 
 # basics: program structure, variables, control flow
 ```kin
@@ -159,7 +159,7 @@ time.add(t, n, unit) -> int: seconds minutes hours days weeks months years; n ma
 time.part(t, what) -> int: year month day hour minute second weekday (Monday is 1) yearday
 error() -> text: why the last built-in function gave `none` or false (files, web, json, time).
 
-# db: databases (SQLite), checksums, codes, network connections
+# db: databases (SQLite), checksums, codes
 ```kin
 thing Person(id:int,name:text,age:int,member:flag)
 
@@ -183,7 +183,7 @@ Many changes are 100 times faster between `begin` and `commit`.
 hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens (never `random`)
 Passwords: keep `hash.password(word) -> text`, never the password; at sign in `hash.check(word, kept) -> flag`
 base64(bytes) -> text   from_base64(s) -> [int]?   `base64(s.bytes())`, `bytes_text(b)`   from_url(s) undoes web.url
-net.open(host, port) -> int?   net.listen(port) -> int? on this computer   net.accept(id) -> int? waits   net.send(id, text) -> flag   net.line(id) -> text?: `none` at the end   net.close(id). For the web use `kin learn web`.
+Connections between programs: `kin learn net`.
 
 # debug: stop a program and look at its variables
 `kin debug main.kin` stops at the first line, `kin debug main.kin 12 30` before lines 12 and 30. At every stop it shows the line and the variables that are new or changed since the last look. Words for the program come after `--`: `kin debug main.kin 12 -- input.txt`.
@@ -352,7 +352,7 @@ start
 program_path() -> text   the file of this program   delete_folder(path) -> flag   with all in it, into the recycle bin   diff(old, new) -> [text]   lines of two texts with `  `, `- ` or `+ ` in front
 
 # functions: every built-in function
-say a, b, ...   ask(prompt) -> text   exit(code)   args() -> [text]
+say a, b, ...   ask(prompt) -> text   input() -> text: all lines that are left   exit(code)   args() -> [text]
 text(x)  int(x)  uint(x)  num(x)  byte(x)   parse_int(s) -> int?   parse_num(s) -> num?
 abs(x)  min(a, b)  max(a, b)   sqrt(num)  floor(num)  pow(num, num) -> num
 sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own names may replace these
@@ -547,6 +547,7 @@ start
 ```
 For lookups by key use a map: `kin learn maps`. There are no comprehensions: use `filter` and `map`.
 `a + b` joins two lists into a new one; `xs += ys` adds all of ys to xs.
+Pairs: `ps=[("a",1),("b",3)]`, `ps.sort(-it[1])`, `each p in ps:say p[0]`; the place is a plain number. A map by its values: `ks=m.keys`, `ks.sort(-m[it])`.
 
 # maps: {K: V}, values found by a key; sets {T}
 ```kin
@@ -592,6 +593,48 @@ A name that begins with `_` is private to its file: `to _step(n:int)->int`, `con
 `start` of an imported file is ignored, so a module can have one for trying it out. Files may import each other.
 Ready modules and packages: `kin learn library`.
 `kin check main.kin` checks every imported file too.
+
+# net: online games, chats, own servers: TCP connections between programs
+One program is the host, the others connect. A message is one line. `main.kin host` here, `main.kin 192.168.1.5` for each player:
+```kin
+const PORT=7777
+
+# One task for every player: keeps where this one is, answers with where all are.
+to talk(id:int,n:int)
+ while let line=net.line(id)
+  shared.set("p{n}",line)
+  net.send(id,[0,1,2,3].map(shared.get("p{it}")).join("|")+"\n")
+ shared.set("p{n}","") # this one has left
+ net.close(id)
+
+to host()
+ n=0
+ if let door=net.listen_all(PORT):while let id=net.accept(door)
+  bg talk(id,n%4)
+  n+=1
+ else:say error()
+
+to play(address:text)->flag
+ id=net.open(address,PORT)?
+ x=5
+ repeat 3 # in a game: once in every frame of `while draw.show()`
+  x+=1
+  net.send(id,"{x},7\n")
+  each p in (net.line(id)??"").split("|"):if p!="":say p
+ net.close(id)
+ give true
+
+start
+ a=args()
+ if a.first=="host":host()
+ else if not play(a.first??"127.0.0.1"):say error()
+```
+net.open(host, port) -> int?   net.listen(port) -> int? only this computer can connect   net.listen_all(port) -> int? others too
+net.accept(id) -> int? waits for the next one   net.send(id, text) -> flag; end a message with `\n`   net.line(id) -> text? waits for a line; `none` when the other side is gone   net.close(id)
+- Send whole values: `json.write(state)+"\n"`, and `json.read(line)` there. The host decides what is true; never believe a player.
+- Waiting in a game: `t=bg net.line(id)`, then `t.done` in every frame.
+- Over the internet the router of the host has to pass the port on. Nothing is encrypted.
+- Not there yet: UDP, WebSocket. Websites: `kin learn web`; APIs: `kin learn web.server`.
 
 # optional: values that may be missing (T?)
 ```kin
@@ -867,8 +910,24 @@ test "adds"
  expect add(2,2)==4
  expect add(-1,1)==0
 
+test "adds in any order"(a:int,b:int)
+ expect add(a,b)==add(b,a)
+
+test "waits a day"
+ test.time("2026-12-31 10:00")
+ sleep(86400000)
+ expect time.text(time.now(),"DD.MM.YYYY")=="01.01.2027"
+
+test "without internet"
+ test.web("https://a.com/rate",200,"4.25")
+ expect web.get("https://a.com/rate")=="4.25"
+
 start:say add(1,2)
 ```
+A test with values runs 100 times with random ones, of any type also your own things; a failure shows small ones: `with a=0, b=-1`. `if v.empty:give` leaves some out. More: `kin test main.kin --rounds 5000`.
+test.time(when): from here on time stands still, and `sleep` moves it at once; `time.now` and `clock` follow.
+test.web(address, status, answer): what `web.get`, `web.ask`, `web.download`, `bg.ask` get; `*` at the end of an address for the rest, status 0 for no connection. All other addresses fail. test.asked() -> [text]: what was asked, like "GET https://a.com/rate".
+`kin test main.kin --lines` also tells which lines no test has run.
 `kin test main.kin` runs every test, also of imported files; `kin test main.kin adds` those with this word; `kin test` those of all files in the folder. It prints `OK 1 tests`, or only what failed:
 FAILED adds
   T01 main.kin:5:5 expected 4, got 5
@@ -1275,4 +1334,9 @@ Functions:
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |
 | `R16` | `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`. |
 | `R17` | `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`. |
+| `W01` | This code never runs, for `give`, `break`, `continue` or `exit` stands before it. Warnings stop no program; `kin check` tells them. |
+| `W02` | A variable or this value of it is never read. Often a copy was changed: `q=p` and `q.x=1` leave `p` as it was. Call it `_name` when that is meant. |
+| `W03` | The line changes nothing, like `x=x`, or both sides are the same, like `x==x`. Probably another name was meant. |
+| `W04` | The function only computes a value, and the value is thrown away: `y=f(x)`. |
+| `W05` | No code calls this function, and the file has a `start`. Call it, remove it, or let its name begin with `_`. |
 

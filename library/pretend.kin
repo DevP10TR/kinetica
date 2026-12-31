@@ -1,0 +1,232 @@
+# What only tests use: random values, a clock that a test moves itself, and an internet that is
+# not there. See `kin learn test`.
+use kinds
+use base
+use objects
+use texts
+use output
+use json
+use dates
+use work
+use look
+
+# The milliseconds since 1970 that `now` pretends to be, plus one; 0: the real time.
+const S_NOW=4408
+const S_NOW_FROM=4416
+# How large random values are now, and the text of those that this round has.
+const S_SIZE=4424
+const S_ROUND_TEXT=4432
+const S_FAKED_LOCK=4440
+const S_FAKED=4448
+const S_COVER=4456
+const S_COVER_SIZE=4464
+
+thing Faked(status:int,text:text)
+thing Faking(answers:{text:Faked}={},asked:[text]=[])
+
+# Everything is real again, and the next round begins.
+to new_round(size:int)
+ share(S_NOW,0)
+ share(S_SIZE,size)
+ drop_text_at(S_ROUND_TEXT)
+ lock(S_FAKED_LOCK)
+ p=uint(shared_at(S_FAKED))
+ share(S_FAKED,0)
+ unlock(S_FAKED_LOCK)
+ if p!=0:old:Faking=mem.take(p)
+
+to drop_text_at(n:int)
+ p=uint(shared_at(n))
+ share(n,0)
+ if p!=0:old:text=mem.take(p)
+
+# ---- time ----
+
+to rt_test_time(t:text,pos:int)
+ if let s=rt_time_read(t,"YYYY-MM-DD hh:mm")??rt_time_read(t,"YYYY-MM-DD hh:mm:ss")
+  share(S_NOW,s*1000+1)
+  share(S_NOW_FROM,s*1000+1)
+ else:mem.fail("R09",pos,"`{t}` is no time; write it like \"2026-12-31 10:00\"")
+
+# ---- internet ----
+
+to rt_test_web(url:text,status:int,t:text)
+ lock(S_FAKED_LOCK)
+ v=Faking()
+ p=uint(shared_at(S_FAKED))
+ share(S_FAKED,0)
+ if p!=0:v=mem.take(p)
+ v.answers[own(url)]=Faked(status,text:own(t))
+ share(S_FAKED,int(mem.give(v)))
+ unlock(S_FAKED_LOCK)
+
+to rt_test_asked()->[text]
+ lock(S_FAKED_LOCK)
+ o:[text]=[]
+ p=uint(shared_at(S_FAKED))
+ if p!=0
+  v:Faking=mem.look(p)
+  each x in v.asked:o.push(own(x))
+ unlock(S_FAKED_LOCK)
+ give o
+
+# The answer that a test gave for this address; `*` at its end stands for the rest.
+to faked_answer(w:uint,method:text,url:text,body:text)->text
+ lock(S_FAKED_LOCK)
+ v:Faking=mem.take(uint(shared_at(S_FAKED)))
+ share(S_FAKED,0)
+ v.asked.push(own(body==""?"{method} {url}":"{method} {url} {body}"))
+ found=v.answers.get(url)
+ most=-1
+ if found==none
+  each k,a in v.answers
+   if k.ends_with("*") and url.starts_with(k[..k.len-1]) and k.len>most
+    most=k.len
+    found=a
+ bad=""
+ if let a=found
+  if a.status==0:bad="no connection"
+  else
+   mem.put(w,W_CODE,a.status)
+   add_work_text(w,a.text)
+ else:bad="this test has no answer for it: test.web(\"{url}\", 200, \"...\")"
+ share(S_FAKED,int(mem.give(v)))
+ unlock(S_FAKED_LOCK)
+ give bad
+
+# ---- random values ----
+
+to chance(n:int)->int:give rt_random(0,n-1,0)
+
+# `T?` for any type, as large as this round wants.
+to rt_test_any(t:int)->uint
+ b=buffer()
+ add_any(mut b,t,shared_at(S_SIZE),0)
+ give rt_json_read(b.finish,t)
+
+to rt_test_given(name:text,value:text)
+ p=uint(shared_at(S_ROUND_TEXT))
+ before=p==0?"":shared_copy(p)
+ drop_text_at(S_ROUND_TEXT)
+ share(S_ROUND_TEXT,int(mem.give(own(before+(before==""?"":", ")+name+"="+value[..200]+(value.len>200?"...":"")))))
+
+to shared_copy(p:uint)->text
+ t:text=mem.look(p)
+ give own(t)
+
+to any_whole(size:int)->int
+ # Large ones are rare, but they come.
+ if size>20 and chance(12)==0:give rt_random(-2147483648,2147483647,0)
+ give rt_random(0-size,size,0)
+
+const LETTERS=["a","b","z","A","Z","0","9"," "," ","_","-",".",",","/","\\\\","\\\"","\\n","\\t","'","<","&","ą","ß","Ж","中","😀"]
+
+to add_letters(mut b:Buffer,size:int)
+ b.add_byte(34)
+ repeat chance(size+1):b.put_text(LETTERS[chance(LETTERS.len)])
+ b.add_byte(34)
+
+to add_any(mut b:Buffer,t:int,size:int,deep:int)
+ d=mem.kind(t)
+ kind_=mem.get1(d,0)
+ less=deep>4?0:size/2
+ match kind_
+  IS_OPT
+   if size==0 or chance(4)==0:b.put_text("null")
+   else:add_any(mut b,mem.get4(d,1),size,deep+1)
+  IS_INT:b.put_text("{any_whole(size)}")
+  IS_UINT:b.put_text("{abs(any_whole(size))}")
+  IS_BYTE:b.put_text("{chance(min(256,size*6+1))}")
+  IS_NUM
+   n=any_whole(size)
+   b.put_text(chance(2)==0?"{n}":"{n}.{chance(100)}")
+  IS_FLAG:b.put_text(chance(2)==0?"false":"true")
+  IS_TEXT:add_letters(mut b,size)
+  IS_LIST
+   b.add_byte(91)
+   n=chance(size+1)
+   each i in 0..n
+    if i>0:b.add_byte(44)
+    add_any(mut b,mem.get4(d,1),less,deep+1)
+   b.add_byte(93)
+  IS_THING
+   at=skip_name(d+1)
+   if is_several(d)
+    n=mem.get4(at,0)
+    at+=4
+    b.add_byte(91)
+    each i in 0..n
+     if i>0:b.add_byte(44)
+     at=skip_name(at)
+     add_any(mut b,mem.get4(at,0),size,deep+1)
+     at+=4
+    b.add_byte(93)
+   else:add_any_fields(mut b,at,size,deep)
+  IS_MAP
+   key=mem.get4(d,1)
+   e=mem.get4(d,5)
+   n=chance(size+1)
+   if kind_of(key)==IS_FLAG:n=min(n,2)
+   if as_rows(d)
+    alone=kind_of(e)==IS_NOTHING
+    b.add_byte(91)
+    each i in 0..n
+     if i>0:b.add_byte(44)
+     if not alone:b.add_byte(91)
+     add_any(mut b,key,size,deep+1)
+     if not alone
+      b.add_byte(44)
+      add_any(mut b,e,less,deep+1)
+      b.add_byte(93)
+    b.add_byte(93)
+   else
+    b.add_byte(123)
+    each i in 0..n
+     if i>0:b.add_byte(44)
+     if kind_of(key)==IS_TEXT:add_letters(mut b,size)
+     else
+      b.add_byte(34)
+      add_any(mut b,key,size,deep+1)
+      b.add_byte(34)
+     b.add_byte(58)
+     add_any(mut b,e,less,deep+1)
+    b.add_byte(125)
+  IS_KIND
+   at=skip_name(d+1)
+   n=mem.get4(at,0)
+   at+=4
+   # Deep inside only the smallest case ends it.
+   want=chance(n)
+   if size==0 or deep>4
+    p=at
+    least=1000000
+    each i in 0..n
+     fields=mem.get4(skip_name(p),0)
+     if fields<least
+      least=fields
+      want=i
+     p=skip_case(p)
+   repeat want:at=skip_case(at)
+   name=piece(at+4,mem.get4(at,0))
+   fields=skip_name(at)
+   if mem.get4(fields,0)==0:b.put_text("\"{name}\"")
+   else
+    b.put_text("\{\"{name}\":")
+    add_any_fields(mut b,fields,less,deep+1)
+    b.add_byte(125)
+  else:b.put_text("null")
+
+to add_any_fields(mut b:Buffer,fields:uint,size:int,deep:int)
+ at=fields+4
+ b.add_byte(123)
+ each i in 0..mem.get4(fields,0)
+  if i>0:b.add_byte(44)
+  b.put_text("\"{piece(at+4,mem.get4(at,0))}\":")
+  at=skip_name(at)
+  add_any(mut b,mem.get4(at,0),deep>4?0:size,deep+1)
+  at+=4
+ b.add_byte(125)
+
+# ---- which code has run ----
+
+to rt_test_ran(i:int):if i<shared_at(S_COVER_SIZE):mem.put1(uint(shared_at(S_COVER)),i,1)

@@ -3,6 +3,7 @@
 
 const NAMES_OURS=r"""
   ask|text|text|input!
+  input||text|typed_all
   parse_int|text|int?|parse_i64
   parse_num|text|num?|parse_f64
   random|int,int|int|random!
@@ -78,6 +79,7 @@ const NAMES_OURS=r"""
   from_url|text|text|from_url
   net.open|text,int|int?|net_open
   net.listen|int|int?|net_listen
+  net.listen_all|int|int?|net_listen_all
   net.accept|int|int?|net_accept
   net.send|int,text|flag|net_send
   net.line|int|text?|net_line
@@ -483,6 +485,10 @@ const NAMES_OURS=r"""
   shared.get|text|text|shared_get
   $|text||command!
   # For the compiler that is written in Kinetica.
+  test.time|text||test_time!
+  test.web|text,int,text||test_web
+  test.asked||[text]|test_asked
+  test.given|text,text||test_given
   kin.host|text,text|text|host
   shared.set|text,text||shared_set
   shared.add|text,int|int|shared_add

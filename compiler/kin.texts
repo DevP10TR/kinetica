@@ -2,7 +2,7 @@ topic basics 982
 topic os 2586
 topic habits 1982
 topic optional 1370
-topic lists 1114
+topic lists 1271
 topic maps 1274
 topic icons 1525
 topic commands 1174
@@ -12,9 +12,10 @@ topic text 1351
 topic files 1221
 topic data 1748
 topic library 2321
-topic db 2140
+topic db 1896
+topic net 1895
 topic pattern 1126
-topic test 673
+topic test 1707
 topic debug 1184
 topic shell 1102
 topic shell.grid 1596
@@ -35,7 +36,7 @@ topic web.look 2993
 topic web.server 2228
 topic web 2820
 topic terminal 2066
-topic functions 2521
+topic functions 2564
 topic modules 910
 topic traps 2179
 topic safety 1835
@@ -54,14 +55,14 @@ terminal grid.kin 10388
 terminal icons.kin 1679
 terminal keys.kin 1201
 terminal look.kin 6402
-agents agents 1898
-errors errors 7081
+agents agents 1893
+errors errors 7677
 fixes fixes 2859
 session session 2576
-hot hot 81357
+hot hot 81587
 editor editor 50946
-site site 13414
-book book 150556
+site site 13346
+book book 156788
 icon icon 14257
 version version 6
 
@@ -206,6 +207,7 @@ start
 ```
 For lookups by key use a map: `kin learn maps`. There are no comprehensions: use `filter` and `map`.
 `a + b` joins two lists into a new one; `xs += ys` adds all of ys to xs.
+Pairs: `ps=[("a",1),("b",3)]`, `ps.sort(-it[1])`, `each p in ps:say p[0]`; the place is a plain number. A map by its values: `ks=m.keys`, `ks.sort(-m[it])`.
 # maps: {K: V}, values found by a key; sets {T}
 keys: unique visited distinct tuple zbiór map maps dict dictionary hashmap set count counter word words frequency inventory phone contacts lookup group słownik licznik zlicz słowa kontakty
 ```kin
@@ -417,8 +419,8 @@ folders: all_files(folder) -> [text] files_ending(folder, ".kin") folder_size fi
 matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [num]?
 big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
 Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It has only the rights that a person agreed to: `kin learn safety`.
-# db: databases (SQLite), checksums, codes, network connections
-keys: database databases sql sqlite table query select insert db store records baza danych bazy zapytanie hash sha256 md5 checksum base64 encode decode secret token password uuid socket tcp network server client port skrót sieć hasło
+# db: databases (SQLite), checksums, codes
+keys: database databases sql sqlite table query select insert db store records baza danych bazy zapytanie hash sha256 md5 checksum base64 encode decode secret token password uuid skrót hasło
 ```kin
 thing Person(id:int,name:text,age:int,member:flag)
 
@@ -442,7 +444,49 @@ Many changes are 100 times faster between `begin` and `commit`.
 hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens (never `random`)
 Passwords: keep `hash.password(word) -> text`, never the password; at sign in `hash.check(word, kept) -> flag`
 base64(bytes) -> text   from_base64(s) -> [int]?   `base64(s.bytes())`, `bytes_text(b)`   from_url(s) undoes web.url
-net.open(host, port) -> int?   net.listen(port) -> int? on this computer   net.accept(id) -> int? waits   net.send(id, text) -> flag   net.line(id) -> text?: `none` at the end   net.close(id). For the web use `kin learn web`.
+Connections between programs: `kin learn net`.
+# net: online games, chats, own servers: TCP connections between programs
+keys: net network online multiplayer internet tcp socket sockets lan server client host connect connection port players rooms chat remote sync gra sieciowa online wieloosobowa gracze serwer sieć połączenie czat
+One program is the host, the others connect. A message is one line. `main.kin host` here, `main.kin 192.168.1.5` for each player:
+```kin
+const PORT=7777
+
+# One task for every player: keeps where this one is, answers with where all are.
+to talk(id:int,n:int)
+ while let line=net.line(id)
+  shared.set("p{n}",line)
+  net.send(id,[0,1,2,3].map(shared.get("p{it}")).join("|")+"\n")
+ shared.set("p{n}","") # this one has left
+ net.close(id)
+
+to host()
+ n=0
+ if let door=net.listen_all(PORT):while let id=net.accept(door)
+  bg talk(id,n%4)
+  n+=1
+ else:say error()
+
+to play(address:text)->flag
+ id=net.open(address,PORT)?
+ x=5
+ repeat 3 # in a game: once in every frame of `while draw.show()`
+  x+=1
+  net.send(id,"{x},7\n")
+  each p in (net.line(id)??"").split("|"):if p!="":say p
+ net.close(id)
+ give true
+
+start
+ a=args()
+ if a.first=="host":host()
+ else if not play(a.first??"127.0.0.1"):say error()
+```
+net.open(host, port) -> int?   net.listen(port) -> int? only this computer can connect   net.listen_all(port) -> int? others too
+net.accept(id) -> int? waits for the next one   net.send(id, text) -> flag; end a message with `\n`   net.line(id) -> text? waits for a line; `none` when the other side is gone   net.close(id)
+- Send whole values: `json.write(state)+"\n"`, and `json.read(line)` there. The host decides what is true; never believe a player.
+- Waiting in a game: `t=bg net.line(id)`, then `t.done` in every frame.
+- Over the internet the router of the host has to pass the port on. Nothing is encrypted.
+- Not there yet: UDP, WebSocket. Websites: `kin learn web`; APIs: `kin learn web.server`.
 # pattern: find and replace with regular expressions
 keys: pattern regex regexp match find replace extract validate email phone wildcard log grep wzorzec wyrażenia regularne szukaj zamień sprawdź
 ```kin
@@ -460,7 +504,7 @@ start
 No pattern is slow, however odd the text. A wrong pattern is error E232, with the place.
 For plain text use `contains`, `find`, `replace`, `split`.
 # test: checking that code works
-keys: test tests testing assert expect unit check verify debug testy sprawdzanie
+keys: test tests testing assert expect unit check verify debug random property fuzz mock fake pretend time clock coverage testy sprawdzanie losowe pokrycie udawany
 ```kin
 to add(a:int,b:int)->int:give a+b
 
@@ -468,8 +512,24 @@ test "adds"
  expect add(2,2)==4
  expect add(-1,1)==0
 
+test "adds in any order"(a:int,b:int)
+ expect add(a,b)==add(b,a)
+
+test "waits a day"
+ test.time("2026-12-31 10:00")
+ sleep(86400000)
+ expect time.text(time.now(),"DD.MM.YYYY")=="01.01.2027"
+
+test "without internet"
+ test.web("https://a.com/rate",200,"4.25")
+ expect web.get("https://a.com/rate")=="4.25"
+
 start:say add(1,2)
 ```
+A test with values runs 100 times with random ones, of any type also your own things; a failure shows small ones: `with a=0, b=-1`. `if v.empty:give` leaves some out. More: `kin test main.kin --rounds 5000`.
+test.time(when): from here on time stands still, and `sleep` moves it at once; `time.now` and `clock` follow.
+test.web(address, status, answer): what `web.get`, `web.ask`, `web.download`, `bg.ask` get; `*` at the end of an address for the rest, status 0 for no connection. All other addresses fail. test.asked() -> [text]: what was asked, like "GET https://a.com/rate".
+`kin test main.kin --lines` also tells which lines no test has run.
 `kin test main.kin` runs every test, also of imported files; `kin test main.kin adds` those with this word; `kin test` those of all files in the folder. It prints `OK 1 tests`, or only what failed:
 FAILED adds
   T01 main.kin:5:5 expected 4, got 5
@@ -1059,7 +1119,7 @@ Test without a window (a program needs real time, so use `sleep`):
 KIN_WINDOW="1115x628 wait3 sleep:2000 wait3 l s enter sleep:900 wait3 save:a.png close" terminal/terminal.exe
 # functions: every built-in function
 keys: generic generics template any type bit bits bitwise hex shift dowolny typ bity callback callbacks function functions builtin builtins math random time sleep clock funkcje matematyka losowe czas dice kostka simulation symulacja
-say a, b, ...   ask(prompt) -> text   exit(code)   args() -> [text]
+say a, b, ...   ask(prompt) -> text   input() -> text: all lines that are left   exit(code)   args() -> [text]
 text(x)  int(x)  uint(x)  num(x)  byte(x)   parse_int(s) -> int?   parse_num(s) -> num?
 abs(x)  min(a, b)  max(a, b)   sqrt(num)  floor(num)  pow(num, num) -> num
 sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own names may replace these
@@ -3215,7 +3275,7 @@ to settings_page(mut s:Settings,fonts:[text],programs:[text],mut linked:flag,wid
  give false
 # Kinetica project
 
-Kinetica (`.kin`) has its own words. Follow this.
+Kinetica (`.kin`) has its own words.
 
 ```kin
 thing Item(name:text,price:num)
@@ -3241,17 +3301,17 @@ start
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.
 - `use lib/shapes` reads `lib/shapes.kin`.
 - `and or not`, `else if`, `each i in 0..n`, `repeat 3`, `while`, `ask "Name? "`. `kind` and `match`: `kin learn kinds`.
-- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `data` (JSON), `pattern`, `test`.
-- `random(1,6)`, `clock()`, `min max abs sqrt floor`, `s.lines`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`; one: `kin learn sort`.
+- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `net` (online), `data` (JSON), `pattern`, `test`.
+- `random(1,6)`, `clock()`, `min max abs sqrt floor`, `s.lines`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`.
 
 Work loop:
-1. `kin learn "what you build"` once, before writing.
+1. `kin learn "what you build"` once.
 2. Write, then `kin check main.kin`.
 3. On an error, `kin fix F1` applies the fix.
 4. Change one function: `kin edit main.kin`, the new one as input.
-5. `kin run main.kin`
+5. `kin run main.kin`; code of others: `kin run --only files x.kin`
 
-More: `kin learn TOPIC` (short), `kin doc TOPIC` (everything), `kin doc find WORD`, `kin explain E204`.
+More: `kin learn TOPIC`, `kin doc TOPIC` (all), `kin doc find WORD`, `kin explain E204`.
 E101 Indent with 4 spaces, not tabs.
 E102 A line is indented to a level that no open block has.
 E103 Strings use double quotes: "text".
@@ -3338,6 +3398,11 @@ R15 `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gi
 R12 `<<` and `>>` move bits by 0 to 63 places.
 R16 `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`.
 R17 `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`.
+W01 This code never runs, for `give`, `break`, `continue` or `exit` stands before it. Warnings stop no program; `kin check` tells them.
+W02 A variable or this value of it is never read. Often a copy was changed: `q=p` and `q.x=1` leave `p` as it was. Call it `_name` when that is meant.
+W03 The line changes nothing, like `x=x`, or both sides are the same, like `x==x`. Probably another name was meant.
+W04 The function only computes a value, and the value is thrown away: `y=f(x)`.
+W05 No code calls this function, and the file has a `start`. Call it, remove it, or let its name begin with `_`.
 E103
 - say 'tea'
 + say "tea"
@@ -5828,63 +5893,59 @@ jmp 1
 block
 jmp 1
 fun - 0 *rt_list_clear
-regs iiiiiiiiiiiiiiiiiiiiiiiiiiiiii
+regs iiiiiiiiiiiiiiiiiiiiiiiiiii
 params 0 1
 slots
 block
-int 27 0
-mov 2 27
-int 28 0
-mov 3 28
-int 29 0
-mov 4 29
+int 25 0
+mov 2 25
+int 26 0
+mov 3 26
 jmp 2
 block
 ret -
 block
-call 6 1 : *is_counted
-mov 5 6
-br 6 3 4 0
+call 5 1 : *is_counted
+mov 4 5
+br 5 3 4 0
 block
-load Raw 7 0 32
-int 8 8
-bin Eq 9 7 8
-mov 5 9
+load Raw 6 0 32
+int 7 8
+bin Eq 8 6 7
+mov 4 8
 jmp 4
 block
-br 5 5 6 0
+br 4 5 6 0
 block
-rt 10 : mem_thread
-mov 2 10
-load Raw 11 0 24
-int 12 18015008394838021
-int 13 0
-mov 3 11
-load Raw 14 0 8
-int 15 8
-bin Mul 16 14 15
-int 17 18015012689805319
-int 18 0
-bin Add 19 3 16
-mov 4 19
+load Raw 9 0 24
+int 10 18015004099870725
+int 11 0
+mov 2 9
+load Raw 12 0 8
+int 13 8
+bin Mul 14 12 13
+int 15 18015008394838023
+int 16 0
+bin Add 17 2 14
+mov 3 17
 jmp 8
 block
 jmp 7
 block
-int 26 0
-store Raw 0 8 26
+int 24 0
+store Raw 0 8 24
 jmp 1
 block
-bin ULt 20 3 4
-br 20 9 10 0
+bin ULt 18 2 3
+br 18 9 10 0
 block
-load Raw 21 3 0
-int 22 18015021279739919
-int 23 0
-rt - 21 1 : release
-int 24 8
-bin Add 25 3 24
-mov 3 25
+load Raw 19 2 0
+int 20 18015016984772623
+int 21 0
+rt - 19 1 : release
+int 22 8
+bin Add 23 2 22
+mov 2 23
 jmp 8
 block
 jmp 7
@@ -5929,7 +5990,7 @@ block
 jmp 5
 block
 load Raw 23 0 24
-int 24 18015085704249349
+int 24 18015081409282053
 int 25 0
 mov 4 23
 load Raw 26 0 32
@@ -5978,26 +6039,26 @@ br 31 17 18 0
 block
 bin Mul 32 1 5
 bin Add 33 32 6
-int 34 18015111474053138
+int 34 18015107179085842
 int 35 0
 bin Add 36 4 33
 load Raw 37 36 0
 mov 7 37
 bin Mul 38 1 5
 bin Add 39 38 6
-int 40 18015115769020432
+int 40 18015111474053136
 int 41 0
 bin Add 42 4 39
 bin Mul 43 2 5
 bin Add 44 43 6
-int 45 18015115769020460
+int 45 18015111474053164
 int 46 0
 bin Add 47 4 44
 load Raw 48 47 0
 store Raw 42 0 48
 bin Mul 49 2 5
 bin Add 50 49 6
-int 51 18015120063987728
+int 51 18015115769020432
 int 52 0
 bin Add 53 4 50
 store Raw 53 0 7
@@ -6021,26 +6082,26 @@ br 60 21 22 0
 block
 int 61 8
 bin Mul 62 1 61
-int 63 18015145833791504
+int 63 18015141538824208
 int 64 0
 bin Add 65 4 62
 load Raw 66 65 0
 mov 8 66
 int 67 8
 bin Mul 68 1 67
-int 69 18015150128758798
+int 69 18015145833791502
 int 70 0
 bin Add 71 4 68
 int 72 8
 bin Mul 73 2 72
-int 74 18015150128758821
+int 74 18015145833791525
 int 75 0
 bin Add 76 4 73
 load Raw 77 76 0
 store Raw 71 0 77
 int 78 8
 bin Mul 79 2 78
-int 80 18015154423726094
+int 80 18015150128758798
 int 81 0
 bin Add 82 4 79
 store Raw 82 0 8
@@ -6099,7 +6160,7 @@ block
 ret 20
 block
 load Raw 21 0 24
-int 22 18015175898562564
+int 22 18015171603595268
 int 23 0
 mov 3 21
 load Raw 24 0 8
@@ -6140,7 +6201,7 @@ bin SLt 32 30 31
 br 32 7 9 0
 block
 mov 6 30
-int 33 18015193078431778
+int 33 18015188783464482
 int 34 0
 bin Add 35 3 6
 load Raw1 36 35 0
@@ -6165,7 +6226,7 @@ br 51 12 13 0
 block
 int 52 8
 bin Mul 53 13 52
-int 54 18015240323072008
+int 54 18015236028104712
 int 55 0
 bin Add 56 3 53
 mov 14 56
@@ -6206,7 +6267,7 @@ br 75 15 16 0
 block
 int 76 8
 bin Mul 77 13 76
-int 78 18015291862679567
+int 78 18015287567712271
 int 79 0
 bin Add 80 3 77
 load Raw 81 80 0
@@ -6228,7 +6289,7 @@ bin SLt 91 4 90
 mov 87 91
 br 91 17 18 0
 block
-int 92 18015313337516049
+int 92 18015309042548753
 int 93 0
 int 94 43
 bin LShr 95 12 94
@@ -6301,9 +6362,9 @@ block
 mov 7 3
 jmp 1
 block
-int 17 18015347697254415
+int 17 18015343402287119
 int 18 0
-int 19 18015347697254423
+int 19 18015343402287127
 int 20 0
 bin ULt 21 6 5
 mov 16 21
@@ -6347,13 +6408,13 @@ block
 ret 4
 block
 load Raw 5 0 24
-int 6 18015369172090884
+int 6 18015364877123588
 int 7 0
 mov 1 5
 load Raw 8 0 8
 int 9 8
 bin Mul 10 8 9
-int 11 18015373467058182
+int 11 18015369172090886
 int 12 0
 bin Add 13 1 10
 mov 2 13
@@ -6427,7 +6488,7 @@ call 19 4 : *boxed_value
 mov 17 19
 jmp 12
 block
-int 20 18015850208428066
+int 20 18015845913460770
 int 21 0
 mov 17 4
 jmp 12
@@ -6462,7 +6523,7 @@ load Raw 7 0 24
 int 8 8
 bin Mul 9 1 8
 bin Add 10 7 9
-int 11 18016043481956356
+int 11 18016039186989060
 int 12 0
 mov 2 10
 load Raw 13 0 24
@@ -6470,7 +6531,7 @@ load Raw 14 0 8
 int 15 8
 bin Mul 16 14 15
 bin Add 17 13 16
-int 18 18016047776923652
+int 18 18016043481956356
 int 19 0
 mov 3 17
 jmp 7
@@ -6600,7 +6661,7 @@ jmp 9
 block
 call 18 0 3 : *element
 load Raw 19 1 24
-int 20 18016125086335002
+int 20 18016120791367706
 int 21 0
 load Raw 22 0 32
 bin Mul 23 4 22
@@ -6649,10 +6710,10 @@ bin SLt 12 11 3
 br 12 3 4 0
 block
 load Raw 13 4 24
-int 14 18016155151106068
+int 14 18016150856138772
 int 15 0
 load Raw 16 0 24
-int 17 18016155151106088
+int 17 18016150856138792
 int 18 0
 load Raw 19 0 32
 bin Mul 20 3 19
@@ -6722,12 +6783,12 @@ block
 bin Mul 19 17 3
 mov 4 19
 load Raw 20 0 24
-int 21 18016198100779012
+int 21 18016193805811716
 int 22 0
 mov 5 20
 int 23 8
 bin Mul 24 2 23
-int 25 18016202395746310
+int 25 18016198100779014
 int 26 0
 bin Add 27 5 24
 mov 6 27
@@ -6737,7 +6798,7 @@ bin ULt 28 5 6
 br 28 6 7 0
 block
 load Raw 29 5 0
-int 30 18016210985680912
+int 30 18016206690713616
 int 31 0
 load Raw 32 29 8
 bin Add 33 4 32
@@ -6753,7 +6814,7 @@ int 37 16
 bin Add 38 7 37
 mov 8 38
 load Raw 39 0 24
-int 40 18016228165550084
+int 40 18016223870582788
 int 41 0
 mov 5 39
 jmp 8
@@ -6762,7 +6823,7 @@ bin ULt 42 5 6
 br 42 9 10 0
 block
 load Raw 43 5 0
-int 44 18016236755484677
+int 44 18016232460517381
 int 45 0
 mov 9 43
 load Raw 46 9 8
@@ -6770,7 +6831,7 @@ mov 10 46
 int 47 16
 bin Add 48 9 47
 call - 8 48 10 : *copy_bytes
-int 49 18016249640386567
+int 49 18016245345419271
 int 50 0
 bin Add 51 8 10
 mov 8 51
@@ -6794,7 +6855,7 @@ block
 int 58 16
 bin Add 59 1 58
 call - 8 59 3 : *copy_bytes
-int 60 18016266820255752
+int 60 18016262525288456
 int 61 0
 bin Add 62 8 3
 mov 8 62
@@ -10536,6 +10597,32 @@ mov 1 12
 jmp 1
 block
 jmp 1
+fun - 0 *rt_test_ran
+regs iiiiiiiiii
+params 0
+slots
+block
+jmp 2
+block
+ret -
+block
+int 2 4464
+call 1 2 : *shared_at
+bin SLt 3 0 1
+br 3 3 4 0
+block
+int 5 4456
+call 4 5 : *shared_at
+int 6 153123383763009597
+int 7 0
+bin Add 8 4 0
+int 9 1
+store Raw1 8 0 9
+jmp 5
+block
+jmp 5
+block
+jmp 1
 fun i 0 *rt_process_code
 regs iiii
 params
@@ -10658,7 +10745,7 @@ int 4 24
 bin Add 5 3 4
 mov 0 5
 load Raw 6 0 0
-int 7 216173349049466901
+int 7 220676948676837397
 int 8 0
 mov 9 1
 mov 1 6
@@ -10681,7 +10768,7 @@ bin Sub 13 10 11
 store Head 9 0 13
 jmp 7
 block
-int 14 2097232
+int 14 2097236
 rt - 9 14 : release
 jmp 7
 block
@@ -10707,7 +10794,7 @@ bin Sub 24 21 22
 store Head 1 0 24
 jmp 15
 block
-int 25 2097232
+int 25 2097236
 rt - 1 25 : release
 jmp 15
 block
@@ -10734,7 +10821,7 @@ bin Add 8 4 5
 store Head 0 0 8
 jmp 4
 block
-int 9 216173366229336115
+int 9 220676965856706611
 int 10 0
 store Raw 3 0 0
 jmp 1
@@ -10814,7 +10901,7 @@ bin Sub 12 9 10
 store Head 8 0 12
 jmp 11
 block
-int 13 2097232
+int 13 2097236
 rt - 8 13 : release
 jmp 11
 block
@@ -10870,7 +10957,7 @@ bin Sub 34 31 32
 store Head 0 0 34
 jmp 26
 block
-int 35 2097232
+int 35 2097236
 rt - 0 35 : release
 jmp 26
 block
@@ -10907,7 +10994,7 @@ ret 1
 block
 rt 2 : mem_shared
 int 3 344
-int 4 234187489860911129
+int 4 238691089488281625
 int 5 0
 bin Add 6 2 3
 load Raw 7 6 0
@@ -10983,13 +11070,13 @@ block
 mov 11 10
 jmp 4
 block
-int 13 234192965944213541
+int 13 238696561276616741
 un I2F 14 11
 bin FDiv 15 9 14
 rt 16 15 : exp
 bin FMul 17 5 16
 mov 3 17
-int 19 234192970239180807
+int 19 238696565571584007
 un FAbs 20 3
 float 21 4576918229304087675
 bin FLt 22 20 21
@@ -12731,10 +12818,6 @@ const NAMES=["Kinetica","C++","C++ native","Rust"]
 to times(i:int)->[int]
  give [[281,490,493,488],[46,84,47,89],[92,140,132,95],[72,74,78,74],[189,200,190,178],[24,31,33,22]][i]
 
-to round1(x:num)->text
- n=int(round(x*10.0))
- give "{n/10}.{n%10}"
-
 to speed(at:int)->int
  section("Really fast","Compiled to machine code. Checks every sum and every place in a list, and still keeps up with C++ and Rust.")
  web.note("Best of 5 runs on one core of one computer. Small tests do not show that every program is this fast.")
@@ -13310,6 +13393,17 @@ start
     say "{whole} and {rest} left"
     whole, rest = rest, whole
     say whole, rest
+```
+
+The values also have places, counted from 0. The place is a plain number, not a variable:
+```kin
+start
+    prices = [("tea", 3), ("milk", 1), ("bread", 2)]
+    prices.sort(it[1])
+    say prices[0][0]
+```
+```out
+milk
 ```
 
 ## Several files
@@ -13958,6 +14052,50 @@ start
 - When something is wrong, it says where, what you expected and what came out.
 - `kin run` and `kin build` leave tests out, so they cost nothing.
 
+## Random values
+You try the values that you think of. Mistakes sit where nobody thinks of. Give a test values, and it runs 100 times with random ones, first small, then larger:
+```kin
+to largest(v: [int]) -> int
+    most = v[0]
+    each x in v
+        if x > most: most = x
+    give most
+
+test "nothing is larger"(v: [int])
+    if v.empty: give
+    expect v.all(it <= largest(v))
+```
+Had `most` begun with 0, you would read what broke it: `with v=[-1]`. Every type works, also your own things, kinds and maps. The values are the same every time; `kin test main.kin --rounds 5000` tries more.
+
+## Time and internet that a test makes up
+```kin
+to rate() -> num?
+    t = web.get("https://bank.example/rate")?
+    give parse_num(t)
+
+test "reads the rate"
+    test.web("https://bank.example/rate", 200, "4.25")
+    expect rate() == 4.25
+    test.web("https://bank.example/*", 0, "")
+    expect web.get("https://bank.example/other") == none
+    expect test.asked().len == 2
+
+test "a day goes by at once"
+    test.time("2026-12-31 10:00")
+    sleep(24 * 60 * 60 * 1000)
+    expect time.text(time.now(), "DD.MM.YYYY") == "01.01.2027"
+```
+- After `test.time` the clock stands still, and only `sleep` moves it, without waiting.
+- After `test.web` nothing goes to the internet. The status 0 means that there is no connection. An address without an answer fails and says so.
+- `test.asked()` lists what your program asked for.
+- Every test begins with the real time and the real internet again.
+
+## What no test runs
+`kin test main.kin --lines` tells it for every file: `main.kin 92%, not run: 14 20-23`. A line counts as run when all of it has run. `start` and the tests themselves are left out.
+
+## Warnings
+`kin check` also tells what does nothing: code after `give`, a value that nobody reads, `x == x`, a function that nobody calls. These have the letter W and stop no program. A name that begins with `_` is left alone.
+
 ## Look inside a running program
 `kin debug` stops a program before a line, so you see what is in every variable.
 ```text
@@ -14094,6 +14232,28 @@ start
 hello 0
 ```
 `bg.read` gives what is new, or `""`. `bg.stop(id)` ends the program with all that it started. `bg.ask("POST", url, headers, body)` asks a website the same way, and `bg.find(folder, word)` looks for a word in all files.
+
+## Programs on several computers
+With `net` programs talk to each other: online games, chats, servers of your own. A message is one line of text. One program waits, the others connect:
+```kin
+to answer(id: int)
+    while let line = net.line(id)
+        net.send(id, "you said {line}\n")
+    net.close(id)
+
+to wait_for_all()
+    if let door = net.listen_all(7777)
+        while let id = net.accept(door)
+            bg answer(id)
+    else: say error()
+
+start
+    if args().first == "host": wait_for_all()
+    else if let id = net.open("127.0.0.1", 7777)
+        net.send(id, "hello\n")
+        say net.line(id) ?? "gone"
+```
+`net.listen` lets in only programs of this computer, `net.listen_all` those of others too. `kin learn net` has a small game for several players. Nothing is encrypted, so send no passwords.
 
 ## What it costs
 Starting a task and waiting for it costs a few thousandths of a millisecond. Lists and maps are not copied when a task begins, only when somebody changes them.
@@ -15007,7 +15167,7 @@ time.add(t, n, unit) -> int: seconds minutes hours days weeks months years; n ma
 time.part(t, what) -> int: year month day hour minute second weekday (Monday is 1) yearday
 error() -> text: why the last built-in function gave `none` or false (files, web, json, time).
 === /ref/db
-# db: databases (SQLite), checksums, codes, network connections
+# db: databases (SQLite), checksums, codes
 ```kin
 thing Person(id:int,name:text,age:int,member:flag)
 
@@ -15031,7 +15191,7 @@ Many changes are 100 times faster between `begin` and `commit`.
 hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens (never `random`)
 Passwords: keep `hash.password(word) -> text`, never the password; at sign in `hash.check(word, kept) -> flag`
 base64(bytes) -> text   from_base64(s) -> [int]?   `base64(s.bytes())`, `bytes_text(b)`   from_url(s) undoes web.url
-net.open(host, port) -> int?   net.listen(port) -> int? on this computer   net.accept(id) -> int? waits   net.send(id, text) -> flag   net.line(id) -> text?: `none` at the end   net.close(id). For the web use `kin learn web`.
+Connections between programs: `kin learn net`.
 === /ref/debug
 # debug: stop a program and look at its variables
 `kin debug main.kin` stops at the first line, `kin debug main.kin 12 30` before lines 12 and 30. At every stop it shows the line and the variables that are new or changed since the last look. Words for the program come after `--`: `kin debug main.kin 12 -- input.txt`.
@@ -15200,7 +15360,7 @@ start
 program_path() -> text   the file of this program   delete_folder(path) -> flag   with all in it, into the recycle bin   diff(old, new) -> [text]   lines of two texts with `  `, `- ` or `+ ` in front
 === /ref/functions
 # functions: every built-in function
-say a, b, ...   ask(prompt) -> text   exit(code)   args() -> [text]
+say a, b, ...   ask(prompt) -> text   input() -> text: all lines that are left   exit(code)   args() -> [text]
 text(x)  int(x)  uint(x)  num(x)  byte(x)   parse_int(s) -> int?   parse_num(s) -> num?
 abs(x)  min(a, b)  max(a, b)   sqrt(num)  floor(num)  pow(num, num) -> num
 sin cos tan (radians)  atan2(y, x)  exp  log  round  ceil: all num; your own names may replace these
@@ -15395,6 +15555,7 @@ start
 ```
 For lookups by key use a map: `kin learn maps`. There are no comprehensions: use `filter` and `map`.
 `a + b` joins two lists into a new one; `xs += ys` adds all of ys to xs.
+Pairs: `ps=[("a",1),("b",3)]`, `ps.sort(-it[1])`, `each p in ps:say p[0]`; the place is a plain number. A map by its values: `ks=m.keys`, `ks.sort(-m[it])`.
 === /ref/maps
 # maps: {K: V}, values found by a key; sets {T}
 ```kin
@@ -15440,6 +15601,48 @@ A name that begins with `_` is private to its file: `to _step(n:int)->int`, `con
 `start` of an imported file is ignored, so a module can have one for trying it out. Files may import each other.
 Ready modules and packages: `kin learn library`.
 `kin check main.kin` checks every imported file too.
+=== /ref/net
+# net: online games, chats, own servers: TCP connections between programs
+One program is the host, the others connect. A message is one line. `main.kin host` here, `main.kin 192.168.1.5` for each player:
+```kin
+const PORT=7777
+
+# One task for every player: keeps where this one is, answers with where all are.
+to talk(id:int,n:int)
+ while let line=net.line(id)
+  shared.set("p{n}",line)
+  net.send(id,[0,1,2,3].map(shared.get("p{it}")).join("|")+"\n")
+ shared.set("p{n}","") # this one has left
+ net.close(id)
+
+to host()
+ n=0
+ if let door=net.listen_all(PORT):while let id=net.accept(door)
+  bg talk(id,n%4)
+  n+=1
+ else:say error()
+
+to play(address:text)->flag
+ id=net.open(address,PORT)?
+ x=5
+ repeat 3 # in a game: once in every frame of `while draw.show()`
+  x+=1
+  net.send(id,"{x},7\n")
+  each p in (net.line(id)??"").split("|"):if p!="":say p
+ net.close(id)
+ give true
+
+start
+ a=args()
+ if a.first=="host":host()
+ else if not play(a.first??"127.0.0.1"):say error()
+```
+net.open(host, port) -> int?   net.listen(port) -> int? only this computer can connect   net.listen_all(port) -> int? others too
+net.accept(id) -> int? waits for the next one   net.send(id, text) -> flag; end a message with `\n`   net.line(id) -> text? waits for a line; `none` when the other side is gone   net.close(id)
+- Send whole values: `json.write(state)+"\n"`, and `json.read(line)` there. The host decides what is true; never believe a player.
+- Waiting in a game: `t=bg net.line(id)`, then `t.done` in every frame.
+- Over the internet the router of the host has to pass the port on. Nothing is encrypted.
+- Not there yet: UDP, WebSocket. Websites: `kin learn web`; APIs: `kin learn web.server`.
 === /ref/optional
 # optional: values that may be missing (T?)
 ```kin
@@ -15715,8 +15918,24 @@ test "adds"
  expect add(2,2)==4
  expect add(-1,1)==0
 
+test "adds in any order"(a:int,b:int)
+ expect add(a,b)==add(b,a)
+
+test "waits a day"
+ test.time("2026-12-31 10:00")
+ sleep(86400000)
+ expect time.text(time.now(),"DD.MM.YYYY")=="01.01.2027"
+
+test "without internet"
+ test.web("https://a.com/rate",200,"4.25")
+ expect web.get("https://a.com/rate")=="4.25"
+
 start:say add(1,2)
 ```
+A test with values runs 100 times with random ones, of any type also your own things; a failure shows small ones: `with a=0, b=-1`. `if v.empty:give` leaves some out. More: `kin test main.kin --rounds 5000`.
+test.time(when): from here on time stands still, and `sleep` moves it at once; `time.now` and `clock` follow.
+test.web(address, status, answer): what `web.get`, `web.ask`, `web.download`, `bg.ask` get; `*` at the end of an address for the rest, status 0 for no connection. All other addresses fail. test.asked() -> [text]: what was asked, like "GET https://a.com/rate".
+`kin test main.kin --lines` also tells which lines no test has run.
 `kin test main.kin` runs every test, also of imported files; `kin test main.kin adds` those with this word; `kin test` those of all files in the folder. It prints `OK 1 tests`, or only what failed:
 FAILED adds
   T01 main.kin:5:5 expected 4, got 5
@@ -16123,6 +16342,11 @@ Functions:
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |
 | `R16` | `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`. |
 | `R17` | `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`. |
+| `W01` | This code never runs, for `give`, `break`, `continue` or `exit` stands before it. Warnings stop no program; `kin check` tells them. |
+| `W02` | A variable or this value of it is never read. Often a copy was changed: `q=p` and `q.x=1` leave `p` as it was. Call it `_name` when that is meant. |
+| `W03` | The line changes nothing, like `x=x`, or both sides are the same, like `x==x`. Probably another name was meant. |
+| `W04` | The function only computes a value, and the value is thrown away: `y=f(x)`. |
+| `W05` | No code calls this function, and the file has a `start`. Call it, remove it, or let its name begin with `_`. |
          �  v        (  1       d  Y         y  �  00     p  6
   @@       �         !  �  �PNG
 

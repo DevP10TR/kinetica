@@ -1,6 +1,6 @@
 # Kinetica project
 
-Kinetica (`.kin`) has its own words. Follow this.
+Kinetica (`.kin`) has its own words.
 
 ```kin
 thing Item(name:text,price:num)
@@ -26,14 +26,14 @@ start
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.
 - `use lib/shapes` reads `lib/shapes.kin`.
 - `and or not`, `else if`, `each i in 0..n`, `repeat 3`, `while`, `ask "Name? "`. `kind` and `match`: `kin learn kinds`.
-- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `data` (JSON), `pattern`, `test`.
-- `random(1,6)`, `clock()`, `min max abs sqrt floor`, `s.lines`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`; one: `kin learn sort`.
+- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `net` (online), `data` (JSON), `pattern`, `test`.
+- `random(1,6)`, `clock()`, `min max abs sqrt floor`, `s.lines`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`.
 
 Work loop:
-1. `kin learn "what you build"` once, before writing.
+1. `kin learn "what you build"` once.
 2. Write, then `kin check main.kin`.
 3. On an error, `kin fix F1` applies the fix.
 4. Change one function: `kin edit main.kin`, the new one as input.
-5. `kin run main.kin`
+5. `kin run main.kin`; code of others: `kin run --only files x.kin`
 
-More: `kin learn TOPIC` (short), `kin doc TOPIC` (everything), `kin doc find WORD`, `kin explain E204`.
+More: `kin learn TOPIC`, `kin doc TOPIC` (all), `kin doc find WORD`, `kin explain E204`.

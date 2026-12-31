@@ -134,7 +134,7 @@ to any_value(mut c:Check,e:Expr,expect:Ty?=none)->TE
   Index(b,i):give c.index_value(b,i,at)
   Lambda(names,body):give c.lambda(names,body,at,inner)
   Tuple(xs):give c.tuple_value(xs,at,inner)
-  Try(x):give c.try_value(x,at,maybe_bytes(inner))
+  Try(x):give c.try_value(x,at,maybe_of(inner))
   Apply(f,given)
    t=c.value(f)
    match t.ty
@@ -360,7 +360,7 @@ to bin_value(mut c:Check,op:text,a:Expr,b:Expr,at:int,inner:Ty?)->TE
   x=c.want(a,Flag)
   give te(Bin(op,x,c.want(b,Flag)),Flag,at)
  if op=="??"
-  l=c.value(a,maybe_bytes(inner))
+  l=c.value(a,maybe_of(inner))
   # `f() ?? error("why")`: the value, or the end of the function with this reason.
   if l.ty.is_opt:if let why=c.reason_in(b)
    other=c.no_value_because(why,l.ty,b.at)
@@ -394,6 +394,13 @@ to bin_value(mut c:Check,op:text,a:Expr,b:Expr,at:int,inner:Ty?)->TE
  else if not eq and not (l.ty.is_num or l.ty==Text):c.err("E211",at,"`{op}` does not work on {l.ty.show}")
  give te(Bin(op,l,r),Flag,at)
 
+to first_name(fs:[Slot])->text:give fs.empty?"name":fs[0].name
+
+to whole_in(e:TE)->int
+ match e.k
+  KInt(n):give n
+  else:give -1
+
 to index_value(mut c:Check,b:Expr,i:Expr,at:int)->TE
  x=c.value(b)
  c.ids+=1
@@ -410,6 +417,12 @@ to index_value(mut c:Check,b:Expr,i:Expr,at:int)->TE
  match x.ty
   List(of):give te(Index(x,y,id),of,at)
   Bad:give bad(at)
+  Thing(n)
+   # `pair[1]`: which value it is has to be known here, for each has its own type.
+   fs=c.env.known_fields(n)
+   k=whole_in(y)
+   if n.starts_with("(") and k>=0 and k<fs.len:give te(Field(x,k),fs[k].ty,at)
+   c.err("E217",at,"{x.ty.show} cannot be indexed",n.starts_with("(")?"it has {fs.len} values: write [0] to [{fs.len-1}], or `a,b=pair`":"its fields have names: `x.{fs.first_name}`")
   Text:c.err("E217",at,"a text cannot be indexed","make a list once, before the loop: `cs = text.chars()`, then `cs[i]`")
   else:c.err("E217",at,"{x.ty.show} cannot be indexed")
  give bad(at)
@@ -455,8 +468,9 @@ to no_value_because(mut c:Check,why:Expr,ty:Ty,at:int)->TE
 to is_top(c:Check)->flag:give c.shell or c.name=="main" or c.name.starts_with("test ")
 
 # `[byte]?` where `[byte]` is needed after `?` or `??`.
-to maybe_bytes(t:Ty?)->Ty?
- if let x=t:if x.is_bytes and x.is_list:give Opt(x)
+# What stands before `?` and `??` when this is wanted: `c:Config=json.read(t)?` knows its type.
+to maybe_of(t:Ty?)->Ty?
+ if let x=t:if not x.is_opt and not x.has_bad and x!=Nothing:give Opt(x)
  give none
 
 to try_value(mut c:Check,x:Expr,at:int,expect:Ty?)->TE

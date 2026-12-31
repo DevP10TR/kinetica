@@ -92,7 +92,10 @@ to no_colon(mut p:Parser)->flag
   give true
  give false
 
-to need(mut p:Parser,s:text):if not p.sign_here(s):p.missing("`{s}`","")
+to need(mut p:Parser,s:text)
+ if p.sign_here(s):give
+ if p.is_sign("=") and p.t[p.i+1].sort==Sign and p.t[p.i+1].s.starts_with(">"):p.refuse("E110",p.now().at,"`=>` starts no function here","`to(a) a*2`, or only `it*2` where one value comes in")
+ p.missing("`{s}`","")
 
 to name(mut p:Parser,what:text)->Naming
  t=p.now()
@@ -227,7 +230,13 @@ to item(mut p:Parser)->Item
   if next.parts.len!=1 or next.parts[0].code
    p.refuse("E110",next.at,"a test has a plain name","test \"adds two numbers\"")
    give Broken
-  give IsFunction(f:Function(name:"test "+next.parts[0].s,at:next.at,params:[],gives:none,body:p.block()))
+  f=Function(name:"test "+next.parts[0].s,at:next.at,params:[],gives:none,body:[])
+  if p.is_sign("(")
+   p.parameters(mut f)
+   each a in f.params:f.body+=random_start(a)
+   f.params=[]
+  f.body+=p.block()
+  give IsFunction(f:f)
  if p.is_word("use")
   p.forward()
   give p.use_line()
@@ -273,6 +282,24 @@ to use_line(mut p:Parser)->Item
 to function(mut p:Parser)->Function
  n=p.name("a function name")
  f=Function(name:n.name,at:n.at,params:[],gives:none,body:[])
+ p.parameters(mut f)
+ if p.sign_here("->"):f.gives=p.type()
+ if p.is_word("from"):f.body=p.from_dll(f)
+ else:f.body=p.block()
+ give f
+
+# What a test with values begins with: `a:int=test.any()?`, and its text for a failure.
+to random_start(a:Param)->[Stmt]
+ e=a.at+a.name.len
+ name=Expr(k:Name(name:a.name),at:a.at,end:e)
+ value=Expr(k:Try(e:Expr(k:Call(name:"test.any",args:[]),at:a.at,end:e)),at:a.at,end:e)
+ shown=module_words("json","write",[name],a.at,e)
+ give [Stmt(k:Set(target:name,of:a.of,op:"",value:value),at:a.at),Stmt(k:Do(e:module_words("test","given",[plain_text(a.name,a.at,e),shown],a.at,e)),at:a.at)]
+
+to module_words(m:text,what:text,given:[Expr],at:int,end:int)->Expr
+ give Expr(k:Method(e:Expr(k:Name(name:m),at:at,end:end),name:what,name_at:at,args:given.map(Arg(e:it))),at:at,end:end)
+
+to parameters(mut p:Parser,mut f:Function)
  p.need("(")
  optional=false
  while not p.is_sign(")")
@@ -289,10 +316,6 @@ to function(mut p:Parser)->Function
   f.params.push(x)
   if not p.sign_here(","):break
  p.need(")")
- if p.sign_here("->"):f.gives=p.type()
- if p.is_word("from"):f.body=p.from_dll(f)
- else:f.body=p.block()
- give f
 
 to plain_name(t:Type?)->text
  if let x=t
@@ -348,8 +371,7 @@ to from_dll(mut p:Parser,f:Function)->[Stmt]
 to plain_text(s:text,at:int,end:int)->Expr:give Expr(k:TextLit(parts:[Piece(s:s)]),at:at,end:end)
 
 to dll_call(what:text,given:[Expr],at:int,end:int)->Expr
- dll=Expr(k:Name(name:"dll"),at:at,end:end)
- give Expr(k:Method(e:dll,name:what,name_at:at,args:given.map(Arg(e:it))),at:at,end:end)
+ give module_words("dll",what,given,at,end)
 
 to type(mut p:Parser)->Type
  t=p.simple_type()

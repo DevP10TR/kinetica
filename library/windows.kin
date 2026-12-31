@@ -164,14 +164,11 @@ to hold_key(k:text,on:flag)
 
 to drop_window_state()
  take_input()
- v=take_typed()
- v.keys.clear()
+ _=take_typed()
  leave_input()
  p=uint(shared_at(S_STEPS))
  share(S_STEPS,0)
- if p!=0
-  s:[text]=mem.take(p)
-  s.clear()
+ if p!=0:_s:[text]=mem.take(p)
 
 # ---- the window ----
 

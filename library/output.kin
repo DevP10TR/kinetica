@@ -161,7 +161,7 @@ to rt_input(t:uint,pos:int)->text
  unlock(S_OUT)
  rt_mem_flush()
  line_=rt_mem_typed_line()
- if line_=="":mem.fail("R06",pos,"input has ended")
+ if line_=="":mem.fail("R06",pos,"input has ended; `input()` takes all of it at once")
  n=size_of(line_)
  while n>0 and byte_of(line_,n-1) is 10 or 13:n-=1
  give n==size_of(line_)?line_:piece(mem.at(line_)+16,n)
@@ -184,6 +184,12 @@ to rt_typed_lines()->text
  give buffer_text(b)
 
 # The whole rest after `ok`, or "" when it is no text.
+# `input()`: all that is left, without marks of Windows at the ends of lines.
+to rt_typed_all()->text
+ t=rt_typed_rest()
+ if t=="":mem.fail("R06",0,"the input is no text in UTF-8")
+ give part_of(t,2,size_of(t)).replace("\r\n","\n")
+
 to rt_typed_rest()->text
  b=buffer()
  b.put_text("ok")
@@ -288,11 +294,16 @@ to real_time()->num
 
 # In a window with a script every frame takes 16 ms.
 to rt_clock()->num
+ if shared_at(S_NOW)!=0:give num(shared_at(S_NOW)-shared_at(S_NOW_FROM))
  t=shared_at(S_PASSED)
  give t!=0?bits_num(uint(t)):real_time()
 
 to rt_sleep(ms_:int)
  rt_mem_flush()
+ # A test that set the time does not wait: its clock goes on at once.
+ if shared_at(S_NOW)!=0
+  share(S_NOW,shared_at(S_NOW)+max(0,min(ms_,1<<49)))
+  give
  ms=task_nap(ms_)
  if ms>0
   h=CreateWaitableTimerExW(0,0,2,0x1f0003)

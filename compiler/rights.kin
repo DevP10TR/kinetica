@@ -9,7 +9,7 @@ use names
 const RIGHTS=["files","disk","web","programs","dll","env"]
 
 const NEEDS_FILES="read_file write_file append_file list_dir make_dir rename_file delete_file file_exists read_bytes write_bytes copy_file file_size file_time delete_folder db.open hash.file bg.find draw.picture draw.save kui.picture world.save world.load web.write web.send_file web.download shared.file all_files files_ending folder_size zip_folder unzip"
-const NEEDS_WEB="web.open web.open_all web.run web.run_all web.get web.download web.ask bg.ask net.open net.listen"
+const NEEDS_WEB="web.open web.open_all web.run web.run_all web.get web.download web.ask bg.ask net.open net.listen net.listen_all"
 const NEEDS_PROGRAMS="process.run process.start process.write bg.run kui.shell $ zip_folder unzip"
 # Of the module `folders`: these are functions in Kinetica, and their needs count where they are called.
 const OF_FOLDERS=["all_files","files_ending","folder_size","zip_folder","unzip"]

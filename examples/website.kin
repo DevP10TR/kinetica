@@ -4,7 +4,6 @@ const SHOWN=50
 to visit()
  name=web.kept("name") # what this browser remembers
  message=""
- page_of=0
  while web.show()
   web.accent("#e0592a")
   web.side()

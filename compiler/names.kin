@@ -55,7 +55,7 @@ thing Names
 const PRELUDE="thing DirEntry\n    name: text\n    is_dir: flag\n    size: int\nthing WebReply\n    status: int\n    text: text\nthing Solid\n    id: int\n"
 
 # Names that stand before a dot: `draw.line`.
-const MODULES={"shell":true,"kui":true,"web":true,"draw":true,"world":true,"json":true,"time":true,"shared":true,"process":true,"clipboard":true,"bg":true,"cli":true,"db":true,"hash":true,"net":true,"kin":true,"dll":true,"os":true,"mem":true}
+const MODULES={"shell":true,"kui":true,"web":true,"draw":true,"world":true,"json":true,"time":true,"shared":true,"process":true,"clipboard":true,"bg":true,"cli":true,"db":true,"hash":true,"net":true,"kin":true,"dll":true,"os":true,"mem":true,"test":true}
 const MAP_METHODS=["len","get","contains","remove","keys","values","clear"]
 const LIST_METHODS=["len","push","pop","insert","remove","clear","sort","reverse","contains","slice","join","map","filter","sum","min","max","any","all","count","find","first","last","index","unique"]
 const SET_METHODS=["len","add","remove","contains","list","clear"]
@@ -64,7 +64,7 @@ const TASK_METHODS=["done","wait","stop"]
 const EACH=["map","filter","sort","any","all","count","find"]
 const SPECIAL=["say","text","int","uint","num","flag","abs","min","max","sqrt","floor","pow","len","parallel","byte"]
 # Built-in functions whose names a program may use for something else.
-const SOFT={"sin":true,"cos":true,"tan":true,"atan2":true,"exp":true,"log":true,"round":true,"ceil":true,"chr":true,"ord":true,"error":true,"icon":true,"env":true,"set_env":true,"diff":true,"delete_folder":true}
+const SOFT={"sin":true,"cos":true,"tan":true,"atan2":true,"exp":true,"log":true,"round":true,"ceil":true,"chr":true,"ord":true,"error":true,"icon":true,"env":true,"set_env":true,"diff":true,"delete_folder":true,"input":true}
 # Words that start something, so nothing of a program can be called like this.
 const OURS=["to","give","each","repeat","text","int","uint","num","flag"]
 # What other languages call our types.

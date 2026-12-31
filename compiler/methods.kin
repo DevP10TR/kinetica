@@ -334,6 +334,7 @@ to map_method(mut c:Check,recv:TE,k:Ty,v:Ty,b:Expr,n:text,n_at:int,given:[Arg],a
    give bad(at)
   t=c.unknown("E222","map method",n,n_at,MAP_METHODS)
   c.better_hint(n is "insert" or "set" or "push"?"m[key] = value":MAP_METHODS.join(" "))
+  if n is "sort" or "items" or "pairs" or "entries":c.better_hint(n=="sort"?"sort its keys: `ks=m.keys`, then `ks.sort(-m[it])`, then `each k in ks`":"`each k,v in m` gives both")
   give t
  ps:[Ty]=[]
  if n is "get" or "contains" or "remove":ps=[k]

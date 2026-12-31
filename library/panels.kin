@@ -518,7 +518,6 @@ to palette(mut s:Kui,c:Grid,name:text,hint:text,items:[text],search:flag)->int
  old=p.letters_
  if old.len==0:s.cursors.remove(id)
  # The page may still have keys of this frame, from before it opened.
- rest=s.keys
  s.keys=p.keys
  p.keys=[]
  at=s.edit(id,mut p.letters_,false)

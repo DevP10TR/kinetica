@@ -15,6 +15,50 @@ start
 - When something is wrong, it says where, what you expected and what came out.
 - `kin run` and `kin build` leave tests out, so they cost nothing.
 
+## Random values
+You try the values that you think of. Mistakes sit where nobody thinks of. Give a test values, and it runs 100 times with random ones, first small, then larger:
+```kin
+to largest(v: [int]) -> int
+    most = v[0]
+    each x in v
+        if x > most: most = x
+    give most
+
+test "nothing is larger"(v: [int])
+    if v.empty: give
+    expect v.all(it <= largest(v))
+```
+Had `most` begun with 0, you would read what broke it: `with v=[-1]`. Every type works, also your own things, kinds and maps. The values are the same every time; `kin test main.kin --rounds 5000` tries more.
+
+## Time and internet that a test makes up
+```kin
+to rate() -> num?
+    t = web.get("https://bank.example/rate")?
+    give parse_num(t)
+
+test "reads the rate"
+    test.web("https://bank.example/rate", 200, "4.25")
+    expect rate() == 4.25
+    test.web("https://bank.example/*", 0, "")
+    expect web.get("https://bank.example/other") == none
+    expect test.asked().len == 2
+
+test "a day goes by at once"
+    test.time("2026-12-31 10:00")
+    sleep(24 * 60 * 60 * 1000)
+    expect time.text(time.now(), "DD.MM.YYYY") == "01.01.2027"
+```
+- After `test.time` the clock stands still, and only `sleep` moves it, without waiting.
+- After `test.web` nothing goes to the internet. The status 0 means that there is no connection. An address without an answer fails and says so.
+- `test.asked()` lists what your program asked for.
+- Every test begins with the real time and the real internet again.
+
+## What no test runs
+`kin test main.kin --lines` tells it for every file: `main.kin 92%, not run: 14 20-23`. A line counts as run when all of it has run. `start` and the tests themselves are left out.
+
+## Warnings
+`kin check` also tells what does nothing: code after `give`, a value that nobody reads, `x == x`, a function that nobody calls. These have the letter W and stop no program. A name that begins with `_` is left alone.
+
 ## Look inside a running program
 `kin debug` stops a program before a line, so you see what is in every variable.
 ```text

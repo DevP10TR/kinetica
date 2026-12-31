@@ -56,6 +56,7 @@ to change_zone(t:int,local:flag)->int
  give r
 
 to rt_time_now()->int
+ if shared_at(S_NOW)!=0:give (shared_at(S_NOW)-1)/1000
  p=mem.make(8)
  GetSystemTimeAsFileTime(p)
  t=mem.get(p,0)/10000000-11644473600

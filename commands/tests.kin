@@ -121,7 +121,7 @@ test "a description finds its topic"
  g=all_guides()
  expect learn_text(g,"I want a calculator").contains("# optional") and learn_text(g,"menedżer plików, lista").contains("# lists")
  expect learn_text(g,"xyz").contains("nothing matches") and learn_text(g,"count words in a text").contains("# maps")
- first={"a snake game in a window":"# draw.window","gra w okienku z myszą":"# draw.window","todo list saved in files":"# files","strona internetowa z formularzem":"# web","a json api server":"# web.server","a 3d world with light":"# world","desktop app with buttons":"# kui","menedżer plików":"# files","full-screen terminal dashboard":"# shell.grid","run git and read its output":"# process","my own svg icon":"# draw","use all cores":"# parallel","I know python":"# habits","match on an enum":"# kinds","run bash commands from an agent":"# agents"}
+ first={"a snake game in a window":"# draw.window","gra w okienku z myszą":"# draw.window","todo list saved in files":"# files","strona internetowa z formularzem":"# web","a json api server":"# web.server","an online multiplayer game":"# net","tcp socket server":"# net","gra online dla dwóch graczy":"# net","a 3d world with light":"# world","desktop app with buttons":"# kui","menedżer plików":"# files","full-screen terminal dashboard":"# shell.grid","run git and read its output":"# process","my own svg icon":"# draw","use all cores":"# parallel","I know python":"# habits","match on an enum":"# kinds","run bash commands from an agent":"# agents"}
  bad:[text]=[]
  each q in first.keys
   t=learn_text(g,q)

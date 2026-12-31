@@ -1,5 +1,5 @@
-# db: databases (SQLite), checksums, codes, network connections
-keys: database databases sql sqlite table query select insert db store records baza danych bazy zapytanie hash sha256 md5 checksum base64 encode decode secret token password uuid socket tcp network server client port skrót sieć hasło
+# db: databases (SQLite), checksums, codes
+keys: database databases sql sqlite table query select insert db store records baza danych bazy zapytanie hash sha256 md5 checksum base64 encode decode secret token password uuid skrót hasło
 ```kin
 thing Person(id:int,name:text,age:int,member:flag)
 
@@ -23,4 +23,4 @@ Many changes are 100 times faster between `begin` and `commit`.
 hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens (never `random`)
 Passwords: keep `hash.password(word) -> text`, never the password; at sign in `hash.check(word, kept) -> flag`
 base64(bytes) -> text   from_base64(s) -> [int]?   `base64(s.bytes())`, `bytes_text(b)`   from_url(s) undoes web.url
-net.open(host, port) -> int?   net.listen(port) -> int? on this computer   net.accept(id) -> int? waits   net.send(id, text) -> flag   net.line(id) -> text?: `none` at the end   net.close(id). For the web use `kin learn web`.
+Connections between programs: `kin learn net`.

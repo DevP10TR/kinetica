@@ -138,7 +138,6 @@ to rt_list_remove(p:uint,i:int,pos:int)->int
 
 to rt_list_clear(p:uint,t:int)
  if is_counted(t) and mem.get(p,32)==8
-  w=mem.thread()
   v=uint(mem.get(p,24))
   z=v+uint(mem.get(p,8)*8)
   while v<z

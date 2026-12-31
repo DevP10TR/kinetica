@@ -613,3 +613,41 @@ test "the documentation tells the truth about output"
   r=done(jobs[i])
   expect r.out.replace("\r","")==wants[i]
  gone(d)
+
+test "tests make up values, time and internet"
+ d=scratch("made_up")
+ put(d,"a.kin","thing Pet(name:text,toys:[text],best:Pet?)\nkind Shape\n Dot\n Ball(r:num)\n Group(all:[Shape])\nto largest(v:[int])->int\n m=0\n each x in v:if x>m:m=x\n give m\nto rate()->num?\n t=web.get(\"https://a.example/rate\")?\n give parse_num(t)\ntest \"largest\"(v:[int])\n if v.empty:give\n expect v.contains(largest(v))\ntest \"all types\"(p:Pet,s:Shape,m:\{text:int},k:\{(int,flag):num},u:\{int},b:byte,o:num?,t:(int,text))\n q:Pet?=json.read(json.write(p))\n z:Shape?=json.read(json.write(s))\n expect q==p and z==s and b<256\ntest \"time\"\n test.time(\"2026-12-31 23:59\")\n sleep(90000)\n expect time.text(time.now(),\"YYYY-MM-DD hh:mm:ss\")==\"2027-01-01 00:00:30\"\n expect clock()==90000.0\ntest \"real time again\"\n expect time.text(time.now(),\"YYYY-MM-DD\")!=\"2027-01-01\" or clock()<90000.0\ntest \"internet\"\n test.web(\"https://a.example/rate\",200,\"4.25\")\n expect rate()==4.25\n test.web(\"https://a.example/*\",0,\"\")\n expect web.get(\"https://a.example/x\")==none and error().contains(\"no connection\")\n r=web.ask(\"POST\",\"https://a.example/rate\",[\"A: b\"],\"hi\")\n expect r!=none and test.asked().len==3 and test.asked()[2]==\"POST https://a.example/rate hi\"\n expect web.get(\"http://b.example\")==none and error().contains(\"no answer\")\n")
+ r=run_in(d,["test","a.kin"])
+ expect refuses(r,["FAILED largest","T01 a.kin:15:2","with v=[-","1 failed, 4 passed"])==""
+ # The same every time.
+ expect run_in(d,["test","a.kin"]).out==r.out
+ expect run_in(d,["test","a.kin","all types","--rounds","2000"]).code==0
+ put(d,"b.kin","test \"a\"(f:to(int)->int)\n expect f(1)==1\n")
+ expect refuses(run_in(d,["check","b.kin"]),["E204","cannot make up"])==""
+ gone(d)
+
+test "lines that no test runs"
+ d=scratch("lines")
+ put(d,"a.kin","to word(n:int)->text\n if n<0\n  give \"below\"\n if n>9:give \"many\"\n give \"few\"\n\nto unused(a:int)\n b=a+1\n say b\n\nto size(v:[T])->int:give v.len\n\ntest \"words\"\n expect word(3)==\"few\" and word(-3)==\"below\"\n expect size([1])==1 and size([\"a\"])==1\n\nstart:say 1\n")
+ expect run_in(d,["test","a.kin","--lines"]).out=="a.kin 57%, not run: 4 8-9\nOK 1 tests\n"
+ gone(d)
+
+test "code that does nothing"
+ d=scratch("idle")
+ put(d,"a.kin","to f(a:int)->int\n give a\n say \"after\"\nto g(mut v:[int]):v.push(1)\nto _spare():say 1\nto k(a:int)->int:give a\nto lost():say 2\nto ends()->int\n exit(1)\n give 0\nstart\n x=3\n say f(3)\n k(3)\n x=x\n if x==x:say 1\n w=[1,2]\n w.push(3)\n z=5\n z=6\n say z\n v=[1]\n g(mut v)\n _n=4\n y=0.5\n if y!=y:say 2\n if x>5:say ends()\n else:x=x\n")
+ r=run_in(d,["check","a.kin","--all"])
+ expect r.code==0
+ expect r.out.lines.filter(it.starts_with("W")).map(it.split(" ")[..2].join(" "))==["W01 a.kin:3:2","W05 a.kin:7:11","W04 a.kin:14:2","W03 a.kin:15:2","W03 a.kin:16:5","W02 a.kin:17:2","W02 a.kin:19:2"]
+ expect r.out.ends_with("OK\n")
+ # Only `check` tells them.
+ expect not all_of(run_in(d,["run","a.kin"])).contains("W0")
+ gone(d)
+
+test "what models like to write"
+ d=scratch("models")
+ put(d,"a.kin","thing Config(size:int=1)\nto read(t:text)->Config?\n c:Config=json.read(t)?\n give c\nstart\n ps=[(\"a\",1),(\"b\",3)]\n ps.sort(-it[1])\n ps[0][1]=7\n say ps[0][0],ps[0][1]\n c:Config=json.read(\"x\")??Config(size:4)\n say c.size,(read(\"\{\\\"size\\\":9}\")??c).size\n say ask \"\"\n each l in input().lines:say \"[\{l}]\"\n say input()==\"\"\n")
+ expect done(begin(d,program_path(),["run","a.kin"],"one\r\ntwo\r\n\r\nłast",[])).out=="b 7\n4 9\none\n[two]\n[]\n[łast]\ntrue\n"
+ each c,w in {"ps=[(1,2)]\n say ps[0][2]":"write [0] to [1]","m=\{\"a\":1}\n m.sort(1)":"ks=m.keys","xs=[1].map((x) => x)":"`to(a) a*2`","while let l=ask(\"\"):say l":"input().lines","[2,1].sort()":"give it a name"}
+  put(d,"b.kin","start\n "+c+"\n")
+  expect refuses(run_in(d,["check","b.kin"]),[w])==""
+ gone(d)

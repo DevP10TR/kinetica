@@ -37,6 +37,7 @@ to port_of(t:text)->int
 
 # Asks, and puts the answer into `w`. Gives "", or what went wrong.
 to ask_server(w:uint,method:text,url:text,headers:text,body:text)->text
+ if shared_at(S_FAKED)!=0:give faked_answer(w,method,url,body)
  low=url.lower
  safe=low.starts_with("https://")
  if not safe and not low.starts_with("http://"):give "an address starts with https:// or http://"

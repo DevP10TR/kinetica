@@ -109,5 +109,27 @@ hello 0
 ```
 `bg.read` gives what is new, or `""`. `bg.stop(id)` ends the program with all that it started. `bg.ask("POST", url, headers, body)` asks a website the same way, and `bg.find(folder, word)` looks for a word in all files.
 
+## Programs on several computers
+With `net` programs talk to each other: online games, chats, servers of your own. A message is one line of text. One program waits, the others connect:
+```kin
+to answer(id: int)
+    while let line = net.line(id)
+        net.send(id, "you said {line}\n")
+    net.close(id)
+
+to wait_for_all()
+    if let door = net.listen_all(7777)
+        while let id = net.accept(door)
+            bg answer(id)
+    else: say error()
+
+start
+    if args().first == "host": wait_for_all()
+    else if let id = net.open("127.0.0.1", 7777)
+        net.send(id, "hello\n")
+        say net.line(id) ?? "gone"
+```
+`net.listen` lets in only programs of this computer, `net.listen_all` those of others too. `kin learn net` has a small game for several players. Nothing is encrypted, so send no passwords.
+
 ## What it costs
 Starting a task and waiting for it costs a few thousandths of a millisecond. Lists and maps are not copied when a task begins, only when somebody changes them.

@@ -84,3 +84,8 @@ R15 `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gi
 R12 `<<` and `>>` move bits by 0 to 63 places.
 R16 `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`.
 R17 `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`.
+W01 This code never runs, for `give`, `break`, `continue` or `exit` stands before it. Warnings stop no program; `kin check` tells them.
+W02 A variable or this value of it is never read. Often a copy was changed: `q=p` and `q.x=1` leave `p` as it was. Call it `_name` when that is meant.
+W03 The line changes nothing, like `x=x`, or both sides are the same, like `x==x`. Probably another name was meant.
+W04 The function only computes a value, and the value is thrown away: `y=f(x)`.
+W05 No code calls this function, and the file has a `start`. Call it, remove it, or let its name begin with `_`.

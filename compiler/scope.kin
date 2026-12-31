@@ -117,7 +117,7 @@ to changeable(mut c:Check,t:TE,src:Expr)->flag
      give false
    else:give true
   give true
- c.err("E302",src.at,"only a variable, field or list element can be changed")
+ c.err("E302",src.at,"only a variable, field or list element can be changed","give it a name first: `v=...`, then `v.sort()`")
  give false
 
 to unknown(mut c:Check,code:text,what:text,n:text,at:int,all:[text])->TE

@@ -490,15 +490,62 @@ to try_thread(y:uint)->int
  give 0
 
 # Runs a test or a line of the shell; an error in it ends only that part. "" when all is well.
+#
+# A test with values runs in rounds, each with larger ones. After the first failure smaller values
+# are looked for that fail at the same place.
 to try_part(t:text)->text
  all=t.split(SECTION)
+ f=int(ready_code(all,one_part(all,"entry")))
+ seconds=parse_int(one_part(all,"seconds"))
+ rounds=parse_int(one_part(all,"rounds"))??1
+ if rounds<=1
+  new_round(0)
+  why_=one_round(f,seconds)
+  new_round(0)
+  give why_
+ till=real_time()+num((seconds??60)*1000)
+ each r in 0..rounds
+  if real_time()>till:break
+  why_=round_with(f,r,r%60,seconds)
+  if why_=="":continue
+  given=shared_text(S_ROUND_TEXT)
+  place_=first_words(why_)
+  size=r%60
+  # Every failure leaves a thread behind, so not too many.
+  left=12
+  n=0
+  soon=min(till,real_time()+2000.0)
+  while n<400 and left>0 and size>0 and real_time()<soon
+   n+=1
+   s=n*size/400
+   w=round_with(f,rounds+r+n,s,seconds)
+   if w=="":continue
+   left-=1
+   other=shared_text(S_ROUND_TEXT)
+   if first_words(w)==place_ and other.len<given.len
+    why_=w
+    given=other
+  new_round(0)
+  give "{why_}\n  with {given}"
+ new_round(0)
+ give ""
+
+# The error and its place, without what it says.
+to first_words(t:text)->text:give t.split(" ")[..2].join(" ")
+
+to round_with(f:int,seed:int,size:int,seconds:int?)->text
+ new_round(size)
+ share(S_CHANCE,(seed+1)*0x2545F4914F6CDD1D)
+ give one_round(f,seconds)
+
+to one_round(f:int,seconds:int?)->text
  y=empty_memory(24)
- mem.put(y,16,int(ready_code(all,one_part(all,"entry"))))
+ mem.put(y,16,f)
  mem.put(y,0,int(CreateEventW(0,1,0,0)))
  share(S_TRY,int(y))
  share(S_RUN,shared_at(S_RUN)+1)
  if not on_thread_of(dll.entry(try_thread),y,ROOM_FOR_CALLS):no_thread()
- s=parse_int(one_part(all,"seconds"))
+ s=seconds
  late=WaitForSingleObject(uint(mem.get(y,0)),s==none?0xffffffff:uint((s??0)*1000))!=0
  rt_mem_flush()
  if late:give "it did not end in {s??0} seconds"
@@ -628,6 +675,15 @@ to rt_host(what:text,t:text)->text
   "object":give object_of(t)
   "try":give try_part(t)
   "stops":give "{shared_at(S_STOPS)}"
+  # Room for so many marks of code that has run, and then these marks: 0 or 1.
+  "cover"
+   n=parse_int(t)??0
+   share(S_COVER,int(empty_memory(n+8)))
+   share(S_COVER_SIZE,n)
+  "covered"
+   b=buffer()
+   each i in 0..shared_at(S_COVER_SIZE):b.add_byte(48+mem.get1(uint(shared_at(S_COVER)),i))
+   give b.finish
   "keep"
    lock(S_LEFT_LOCK)
    p=uint(shared_at(S_LEFT))

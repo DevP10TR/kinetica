@@ -27,3 +27,4 @@ start
 ```
 For lookups by key use a map: `kin learn maps`. There are no comprehensions: use `filter` and `map`.
 `a + b` joins two lists into a new one; `xs += ys` adds all of ys to xs.
+Pairs: `ps=[("a",1),("b",3)]`, `ps.sort(-it[1])`, `each p in ps:say p[0]`; the place is a plain number. A map by its values: `ks=m.keys`, `ks.sort(-m[it])`.

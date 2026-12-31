@@ -106,7 +106,7 @@ to if_let(mut c:Check,k:Cond,a:[Stmt],b:[Stmt],mut v:[TS])
  t=c.value(k.e)
  inner=Bad
  if t.ty.is_opt:inner=t.ty.inside.wide
- else if t.ty!=Bad:c.err("E204",k.e.at,"`if let` needs an optional, got {t.ty.show}","the value is always there; use a plain assignment")
+ else if t.ty!=Bad:c.err("E204",k.e.at,"`if let` needs an optional, got {t.ty.show}",k.e.is_ask?"for all lines of the input: `each l in input().lines`":"the value is always there; use a plain assignment")
  c.check_name(k.name,k.at)
  c.scopes.push({})
  id=c.new_var(k.name,inner)
@@ -492,3 +492,8 @@ to set_new(mut c:Check,n:text,t:TE,of:Ty,found:TE?,top:flag,at:int,mut v:[TS])
   c.slot+=1
  else:k=Local(c.new_var(n,ty))
  v.push(Set(te(k,ty,at),"",t))
+
+to is_ask(e:Expr)->flag
+ match e.k
+  Call(n,given):give n is "ask" or "input"
+  else:give false

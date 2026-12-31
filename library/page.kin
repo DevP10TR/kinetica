@@ -467,11 +467,11 @@ to visit_script(f:uint,steps:text)
 to for_all(f:to())->uint
  p=mem.give(f)
  q=mem.forever(p)
- drop_code(mem.take(p))
+ _=drop_code(mem.take(p))
  give q
 
 # Taken only to be dropped.
-to drop_code(f:to())->int:give f==f?0:1
+to drop_code(f:to())->int:give 0
 
 to run_pages(port:int,f:to(),all:flag)->int
  visit=for_all(f)

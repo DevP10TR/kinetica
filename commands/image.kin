@@ -14,7 +14,7 @@ const TABLE_ALIGN=4096
 # `make_exe` puts two steps into the library behind a program, before its table begins.
 const STEPS_BEHIND=48
 # The library has its variables behind the table; see `library/start.kin`.
-const ROOM_BEHIND=4480
+const ROOM_BEHIND=4608
 # These work before anything else does: they are looked for when the file is loaded.
 const EARLY=["rt_mem_slot","rt_mem_place"]
 const PLAIN_FROM={"memcpy":"ntdll.dll","memmove":"ntdll.dll","memset":"ntdll.dll","memcmp":"ntdll.dll","__chkstk":"ntdll.dll","fmod":"ucrtbase.dll"}

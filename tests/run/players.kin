@@ -1,0 +1,28 @@
+# A host and two players in one program.
+to talk(id:int,n:int)
+ while let line=net.line(id)
+  shared.set("p{n}",line)
+  net.send(id,[0,1].map(shared.get("p{it}")).join("|")+"\n")
+ net.close(id)
+
+to host(door:int)
+ n=0
+ while let id=net.accept(door)
+  bg talk(id,n)
+  n+=1
+
+start
+ port=47311
+ door=net.listen_all(port)??0
+ h=bg host(door)
+ a=net.open("127.0.0.1",port)??0
+ b=net.open("127.0.0.1",port)??0
+ net.send(a,"3,4\n")
+ say net.line(a)??"gone"
+ net.send(b,"5,6\n")
+ say net.line(b)??"gone"
+ net.close(a)
+ net.close(b)
+ net.close(door)
+ h.wait()
+ say "end"

@@ -217,6 +217,12 @@ to has_it(c:Check,e:Expr)->flag
 
 to call(mut c:Check,written:text,given:[Arg],e:Expr,expect:Ty?)->TE
  at=e.at
+ # Written by the parser, for `test "name"(a:int)`.
+ if written=="test.any"
+  if let t=expect
+   if t!=Bad and not no_random(t):give te(Inline("test_any",[]),t.is_opt?t:Opt(t),at)
+   if t!=Bad:c.err("E204",at,"a test cannot make up a value of {t.show}","make it in the test from simpler ones")
+  give bad(at)
  n=c.env.mine(written,at)
  ready=c.ready
  c.ready=none
@@ -506,6 +512,11 @@ to right_count(mut c:Check,n:text,given:[Arg],k:int,at:int)->flag
  give false
 
 # Functions of the language that take several types.
+to no_random(t:Ty)->flag
+ match t
+  Fn,Task,Env,Any,Nothing:give true
+  else:give t.is_opt and no_random(t.inside)
+
 to special(mut c:Check,n:text,given:[Arg],e:Expr,wanted:Ty?)->TE
  at=e.at
  expect=wide_place(wanted)

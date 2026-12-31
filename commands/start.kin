@@ -90,14 +90,28 @@ thing Ready
  types:text
  sources:Sources
  tests:[text]
+ # Those that make random values, and the places that `--lines` watches.
+ random:{text}={}
+ covered:[int]=[]
 
-to translate(p:Program,s:Sources,funs:[TFunc],debug:flag)->Ready
- w=Whole_(debug:debug)
+to translate(p:Program,s:Sources,funs:[TFunc],debug:flag,cover:flag=false)->Ready
+ w=Whole_(debug:debug,cover:cover)
  if let l=p.env.limits.get(0):if not is_allowed("disk",l.only):w.files=is_allowed("files",l.only)?3:1
  if not debug:w.flat=flat_things(p.env,funs)
  lower_all(mut w,funs)
  lines_=type_lines(mut w.types,p.env).join("\n")
- give Ready(code:code_text(w),types:lines_,sources:s,tests:p.funs.filter(it.name.starts_with("test ")).map(it.name[5..]))
+ tests=p.funs.filter(it.name.starts_with("test "))
+ random_:{text}={}
+ each f in tests
+  all:[TE]=[]
+  flat_lines(f.body,mut all)
+  if all.any(is_random(it)):random_.add(f.name[5..])
+ give Ready(code:code_text(w),types:lines_,sources:s,tests:tests.map(it.name[5..]),random:random_,covered:w.covered)
+
+to is_random(e:TE)->flag
+ match e.k
+  Inline(n,v):give n=="test_any"
+  else:give false
 
 # Checks a program that is about to run and translates it.
 to ready_program(env_:Names,s:Sources,debug:flag)->Ready
@@ -144,7 +158,21 @@ to debug_program(env_:Names,a:[text])->[text]
 # ---- tests ----
 
 # Runs every `test "name"` of a file, or of all files in this folder. Only failures are told.
-to test_word(env_:Names,file:text,word:text)->int
+to test_word(env_:Names,given:[text])->int
+ words:[text]=[]
+ lines_=false
+ rounds="100"
+ i=0
+ while i<given.len
+  if given[i]=="--lines":lines_=true
+  else if given[i]=="--rounds"
+   i+=1
+   rounds=i<given.len?given[i]:""
+   if (parse_int(rounds)??0)<1:stop_with("how many rounds? for example: kin test main.kin --rounds 5000")
+  else:words.push(given[i])
+  i+=1
+ file=words.first??""
+ word=words[1..].join(" ")
  files=[file]
  if file=="":files=(folder_entries(".")??[]).filter(not it.is_dir and is_program_name(it.name)).map(it.name)
  good=0
@@ -154,19 +182,52 @@ to test_word(env_:Names,file:text,word:text)->int
   if file=="" and not s.files[0].text.lines.any(it.starts_with("test \"")):continue
   p=checked(env_,s)
   if not report(s,p.out,false):give 1
-  r=translate(p,s,p.funs,false)
+  r=translate(p,s,p.funs,false,lines_)
+  if lines_:kin.host("cover","{r.covered.len}")
   each n in r.tests
    if not n.contains(word):continue
-   e=kin.host("try",(engine_parts(r)+[engine_part("entry",["test "+n]),engine_part("seconds",[env("KIN_TEST_SECONDS")??"60"])]).join(SECTION))
+   e=kin.host("try",(engine_parts(r)+[engine_part("entry",["test "+n]),engine_part("seconds",[env("KIN_TEST_SECONDS")??"60"]),engine_part("rounds",[r.random.contains(n)?rounds:"1"])]).join(SECTION))
    if e=="":good+=1
    else
     bad+=1
     say "FAILED {n}"
     say "  {e}"
+  if lines_:tell_lines(r,kin.host("covered",""))
  if bad>0:say "{bad} failed, {good} passed"
  else if good==0:say "there are no tests; write one: `test \"adds\"` and below it `expect 1 + 1 == 2`"
  else:say_done("OK {good} tests",good==1?"1 test passed":"All {good} tests passed")
  give bad>0?1:0
+
+# Which lines no test has run, for every file of the program. A line where a part did not run counts.
+to tell_lines(r:Ready,ran:text)
+ each i in 0..r.sources.files.len
+  name=r.sources.files[i].name
+  if name.starts_with("kinetica\\") or name.starts_with("packages\\"):continue
+  # A function for any type is there several times: one that ran is enough.
+  places:{int:flag}={}
+  each k in 0..r.covered.len
+   at=r.covered[k]
+   if at>>52==i:places[at]=(places.get(at)??false) or mem.get1(byte_at(ran,k),0)==49
+  lines_:{int:flag}={}
+  each at,yes in places
+   n=line_of(at)&0xf_ffff
+   lines_[n]=(lines_.get(n)??true) and yes
+  if lines_.len==0:continue
+  missing=lines_.keys.filter(not (lines_.get(it)??true))
+  missing.sort()
+  part=100*(lines_.len-missing.len)/lines_.len
+  say missing.empty?"{name} 100%":"{name} {part}%, not run: {ranges(missing).join(" ")}"
+
+# `3-5 9` for 3, 4, 5 and 9.
+to ranges(v:[int])->[text]
+ out:[text]=[]
+ i=0
+ while i<v.len
+  k=i
+  while k+1<v.len and v[k+1]==v[k]+1:k+=1
+  out.push(k==i?"{v[i]}":"{v[i]}-{v[k]}")
+  i=k+1
+ give out
 
 # ---- a file of its own ----
 
@@ -300,7 +361,7 @@ to has_only_window(r:Ready)->flag
   if l.starts_with("rt "):if let i=l.find(" : "):calls[l[i+3..]]=true
  v=calls.keys
  uses=to(n:text) v.any(it.starts_with(n))
- give (uses("window_") or uses("app_") and not uses("app_terminal")) and not uses("screen_") and not uses("shell_") and not uses("input")
+ give (uses("window_") or uses("app_") and not uses("app_terminal")) and not uses("screen_") and not uses("shell_") and not uses("input") and not uses("typed_all")
 
 # Functions of the library by their numbers, so that a program does not look for their names.
 to library_numbers()->{text:int}
