@@ -5,6 +5,7 @@ use image
 # For each: its sort, its name, the file.
 const TEXTS="""
         topic basics crates/kin/guide/basics.md
+        topic os crates/kin/guide/os.md
         topic habits crates/kin/guide/habits.md
         topic optional crates/kin/guide/optional.md
         topic lists crates/kin/guide/lists.md

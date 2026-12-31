@@ -23,7 +23,8 @@ const HELP="""
                                    `kin update off`
           kin run FILE [ARGS]      run a program
           kin debug FILE [LINE..]  stop before lines, look at variables, go on step by step
-          kin build FILE [-o EXE]  make a fast, standalone .exe
+          kin build FILE [-o EXE]  make a fast, standalone .exe; with --os a program that starts
+                                   without Windows: `kin learn os`
           kin check FILE           check a program; prints OK or errors
           kin fix F1               apply one suggested fix; `kin fix all` applies the safe ones
           kin code [FILE]          the editor; --window opens it in a window of its own

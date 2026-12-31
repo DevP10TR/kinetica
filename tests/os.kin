@@ -1,0 +1,93 @@
+# Starts programs of `kin build --os` in a virtual machine and compares what they say. It needs
+# VirtualBox, so it is not a part of `tests/all.kin`: `kin run tests/os.kin`, about a minute. The
+# machine lies in a temporary folder; the list of machines of VirtualBox stays as it is.
+use help
+
+const PROGRAMS=[r"""
+  thing Item(name:text,n:int)
+  to twice(n:int)->int
+   sleep(20)
+   give n*2
+  start
+   m={"a":1}
+   m["b"]=2
+   say json.write(Item(name:"zażółć",n:5)),m,7.5*2
+   t=bg twice(4)
+   say t.wait,parallel(twice,[1,2,3]),os.screen().len
+   say read_file("a.txt")==none
+  """,r"""
+  to tick(n:int)
+   words=["a","b"].map(it+"!")
+   os.put(0x5000,8,os.get(0x5000,8)+words.len)
+   os.put_port(0x20,1,0x20)
+  to other(x:uint)
+   each i in 0..3
+    say "other {i}"
+    os.switch(x+8,uint(os.get(x,8)))
+  start
+   say os.leave()
+   os.put(0x5000,8,0)
+   ports=[0x20,0xa0,0x21,0xa1,0x21,0xa1,0x21,0xa1,0x21,0xa1,0x43,0x40,0x40]
+   values=[0x11,0x11,32,40,4,2,1,1,0xfe,0xff,0x36,0x9c,0x2e]
+   each i in 0..ports.len:os.put_port(ports[i],1,values[i])
+   os.on(32,dll.entry(tick))
+   os.interrupts(true)
+   while os.get(0x5000,8)<20:os.halt()
+   os.interrupts(false)
+   say "ticks"
+   two=os.room(16)
+   os.put(two+8,8,int(os.stack(dll.entry(other),two,65536)))
+   each i in 0..2
+    say "main {i}"
+    os.switch(two,uint(os.get(two+8,8)))
+   v=[1,2]
+   say v[two==0?0:5]
+  """,r"""
+  start
+   say os.leave()
+   say os.get(0xfff0000000000,8)
+  """]
+const ANSWERS=[["{\"name\":\"zażółć\",\"n\":5} {\"a\": 1, \"b\": 2} 15","8 [2, 4, 6] 4","GetFullPathNameW is a part of Windows"],["true","ticks","main 0","other 0","main 1","other 1","R03 a.kin:26:6 index 5"],["true","the processor stopped the program: protection fault"]]
+
+start
+ tool=join_path(env("ProgramFiles")??"","Oracle\\VirtualBox\\VBoxManage.exe")
+ if not file_exists(tool)
+  say "this test needs VirtualBox"
+  exit(1)
+ if process.run("tasklist").contains("VBoxSVC.exe")
+  say "VirtualBox is in use; close it first"
+  exit(1)
+ d=scratch("os")
+ set_env("VBOX_USER_HOME",join_path(d,"home"))
+ box=to(words:text) process.run("\"{tool}\" {words}")
+ box("createvm --name kin --ostype Other_64 --register --basefolder \"{d}\"")
+ box("modifyvm kin --firmware efi64 --memory 256 --vram 16 --graphicscontroller vboxsvga --uart1 0x3F8 4 --uartmode1 file \"{d}\\serial.txt\" --nic1 none")
+ box("storagectl kin --name D --add sata --portcount 1")
+ bad=0
+ each i in 0..PROGRAMS.len
+  put(d,"a.kin",PROGRAMS[i])
+  delete_file(join_path(d,"serial.txt"))
+  made=run_in(d,["build","a.kin","--os"])
+  if made.code!=0:say all_of(made)
+  box("convertfromraw \"{d}\\a.img\" \"{d}\\{i}.vdi\"")
+  box("storageattach kin --storagectl D --port 0 --device 0 --type hdd --medium \"{d}\\{i}.vdi\"")
+  box("startvm kin --type headless")
+  t=clock()
+  told=""
+  while clock()-t<40000 and not told.contains(ANSWERS[i].last??"")
+   sleep(500)
+   told=read_file(join_path(d,"serial.txt"))??""
+  box("controlvm kin poweroff")
+  sleep(1500)
+  at=0
+  each a in ANSWERS[i]
+   if let k=told[at..].find(a):at+=k+a.len
+   else
+    bad+=1
+    say "program {i}: no `{a}` in\n{told.replace("\e","")}"
+    break
+ box("unregistervm kin --delete")
+ sleep(1500)
+ gone(d)
+ say bad==0?"OK {PROGRAMS.len} programs without Windows":"{bad} failed"
+ if bad>0:exit(1)

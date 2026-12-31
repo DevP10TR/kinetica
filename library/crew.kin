@@ -395,6 +395,11 @@ to task_thread(x:uint)->int
  while true
   b=uint(shared_at(S_IDLE_FIRST))
   if b==0
+   # Without Windows a task runs at once where it is started, and its thread ends with it.
+   if shared_at(S_GROUND)!=0
+    share(S_IDLE_N,shared_at(S_IDLE_N)-1)
+    unlock(S_IDLE)
+    give 0
    SleepConditionVariableSRW(mem.shared()+S_IDLE_WAKE,mem.shared()+S_IDLE,0xffffffff,0)
    continue
   share(S_IDLE_FIRST,mem.get(b,B_NEXT))

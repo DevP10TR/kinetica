@@ -50,7 +50,7 @@ thing Names
 const PRELUDE="thing DirEntry\n    name: text\n    is_dir: flag\n    size: int\nthing WebReply\n    status: int\n    text: text\nthing Solid\n    id: int\n"
 
 # Names that stand before a dot: `draw.line`.
-const MODULES={"shell":true,"kui":true,"web":true,"draw":true,"world":true,"json":true,"time":true,"shared":true,"process":true,"clipboard":true,"bg":true,"cli":true,"db":true,"hash":true,"net":true,"kin":true,"dll":true,"mem":true}
+const MODULES={"shell":true,"kui":true,"web":true,"draw":true,"world":true,"json":true,"time":true,"shared":true,"process":true,"clipboard":true,"bg":true,"cli":true,"db":true,"hash":true,"net":true,"kin":true,"dll":true,"os":true,"mem":true}
 const MAP_METHODS=["len","get","contains","remove","keys","values","clear"]
 const LIST_METHODS=["len","push","pop","insert","remove","clear","sort","reverse","contains","slice","join","map","filter","sum","min","max","any","all","count","find","first","last","index","unique"]
 const SET_METHODS=["len","add","remove","contains","list","clear"]

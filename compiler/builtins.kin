@@ -285,6 +285,29 @@ const NAMES_OURS=r"""
   cli.rest||[text]|cli_rest
   diff|text,text|[text]|diff
   delete_folder|text|flag|delete_folder
+  # The computer itself, for programs of `kin build --os`: library/ground.kin.
+  os.get_port|int,int|int|os_get_port!
+  os.put_port|int,int,int||os_put_port!
+  os.get|uint,int|int|os_get!
+  os.put|uint,int,int||os_put!
+  os.cpu|text|int|os_cpu!
+  os.set_cpu|text,int||os_set_cpu!
+  os.msr|int|int|os_msr!
+  os.set_msr|int,int||os_set_msr!
+  os.halt|||os_halt!
+  os.interrupts|flag||os_interrupts!
+  os.on|int,uint||os_on!
+  os.load|text,uint,int||os_load!
+  os.forget|uint||os_forget!
+  os.room|int|uint|os_room!
+  os.drop|uint||os_drop!
+  os.stack|uint,uint,int|uint|os_stack!
+  os.switch|uint,uint||os_switch!
+  os.screen||[int]|os_screen!
+  os.memory||[int]|os_memory!
+  os.leave||flag|os_leave!
+  os.acpi||uint|os_acpi!
+  os.power|text||os_power!
   # `to f(a:int)->int from "x.dll"` becomes calls of these.
   # Memory without any check. Only the library in Kinetica (folder `library`) uses it.
   # `=` is no call: the compiler writes the instruction.
@@ -309,6 +332,7 @@ const NAMES_OURS=r"""
   mem.thread||uint|mem_thread
   mem.call|uint,uint,int,uint||mem_call
   mem.cpu|int,int,uint||mem_cpu
+  mem.step|int,int,int,int|int|mem_step
   mem.image||uint|mem_image
   mem.dll|uint,uint,int|int|mem_dll
   mem.dll_num|uint,uint,int|num|mem_dll_num

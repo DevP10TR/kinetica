@@ -1,6 +1,21 @@
 # Built programs, and that the parts of kin.exe are fresh: `kin test tests/build.kin`.
 use help
 
+# The file for a computer without Windows, and the disk that starts it. `tests/os.kin` runs such ones.
+test "a program without windows"
+ d=scratch("os")
+ put(d,"a.kin","start\n say 1\n say os.leave()\n")
+ expect run_in(d,["build","a.kin","--os"]).code==0
+ v=read_bytes(join_path(d,"a.efi"))??[]
+ expect v.len>1000000 and v[0]==77 and v[0x40+24+68]==10
+ disk=read_bytes(join_path(d,"a.img"))??[]
+ expect disk.len==(2048+32768)*512 and disk[510]==0x55 and disk[446+4]==0xef
+ # The file lies whole on it, behind the two folders.
+ at=(2048+4+64+32+8)*512
+ expect disk[at..at+v.len]==v
+ expect refuses(run_in(d,["run","a.kin"]),["R16 a.kin:3:","--os"])==""
+ gone(d)
+
 # Built programs must behave exactly like `kin run`, errors included.
 test "built programs match run"
  d=scratch("build")

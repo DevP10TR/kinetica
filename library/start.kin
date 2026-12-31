@@ -98,7 +98,7 @@ to rt_find_late(at:uint)->uint
  f=function_of(name)
  if f==0
   v=name.split("!")
-  rt_mem_tell("this Windows has no {v[1]} in {v[0]}")
+  rt_mem_tell(shared_at(S_GROUND)!=0?"{v[1]} is a part of Windows, so a program made with --os cannot use it":"this Windows has no {v[1]} in {v[0]}")
   ExitProcess(2)
  mem.put(at,0,int(f))
  give f
@@ -119,6 +119,7 @@ to function_of(name:text)->uint
 # Whether this processor can run the faster version: AVX2, FMA, MOVBE, F16C, BMI, LZCNT, and
 # whether Windows keeps the long registers.
 to is_modern()->int
+ if shared_at(S_GROUND)!=0:give 0
  w=mem.make(16)
  mem.cpu(0,0,w)
  ok=mem.get4(w,0)>=7

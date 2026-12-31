@@ -14,7 +14,7 @@ const TABLE_ALIGN=4096
 # `make_exe` puts two steps into the library behind a program, before its table begins.
 const STEPS_BEHIND=48
 # The library has its variables behind the table; see `library/start.kin`.
-const ROOM_BEHIND=4352
+const ROOM_BEHIND=4480
 # These work before anything else does: they are looked for when the file is loaded.
 const EARLY=["rt_mem_slot","rt_mem_place"]
 const PLAIN_FROM={"memcpy":"ntdll.dll","memmove":"ntdll.dll","memset":"ntdll.dll","memcmp":"ntdll.dll","__chkstk":"ntdll.dll","fmod":"ucrtbase.dll"}
@@ -332,6 +332,59 @@ to put1_(t:text,i:int,v:int):mem.put1(byte_at(t,i),0,v)
 to bytes_of(t:text,at:int,n:int)->text
  o=blank(n)
  copy_part(o,0,t,at,n)
+ give o
+
+# The same library and program as a file that the computer itself starts, without Windows. Nobody
+# looks up functions for it: `library/ground.kin` puts its own ones into the table.
+to make_os(lib_:text,program:Image)->text
+ lib_at=PAGE
+ count=get4(lib_,24)
+ late=get4(lib_,32)
+ table_at=lib_at+get4(lib_,20)
+ table_size=8*count+get4(lib_,36)
+ at=up_to(table_at+table_size,PAGE)
+ own_table=at+program.table_at
+ here=up_to(own_table+max(8,8*program.table.len),PAGE)
+ # The beginning, then a step for each function that is looked for early in Windows.
+ early=count-late
+ code=blank(32+16*early)
+ # lea rax, [program]; push rax; push rdx; push rcx; mov rdx, rsp; sub rsp, 32; mov ecx, 5; call
+ put2(code,0,0x8d48)
+ put1_(code,2,5)
+ put4(code,3,at-here-7)
+ put4(code,7,0x48515250)
+ put2(code,11,0xe289)
+ put4(code,13,0x20ec8348)
+ put1_(code,17,0xb9)
+ put4(code,18,5)
+ put1_(code,22,0xe8)
+ put4(code,23,lib_at+get4(lib_,0)-here-27)
+ put1_(code,27,0xcc)
+ # Where the late ones go: behind the first of their steps.
+ first=get4(lib_,28)
+ late_step=lib_at+first+12+signed(get4(lib_,first+8))
+ words=blank(8*count)
+ each i in 0..early
+  k=32+16*i
+  # lea r10, [entry]; jmp
+  put4(code,k,0x158d4c)
+  put4(code,k+3,table_at+8*i-here-k-7)
+  put1_(code,k+7,0xe9)
+  put4(code,k+8,late_step-here-k-12)
+  put8(words,8*i,here+k-lib_at)
+ last=up_to(here+size_in(code),PAGE)
+ moved=blank(16)
+ put4(moved,0,PAGE)
+ put4(moved,4,12)
+ parts=[ExePart(name:".text",at:lib_at,size:size_in(lib_),how:CODE_IS,bytes:lib_)]
+ parts.push(ExePart(name:".data",at:table_at,size:table_size,how:DATA_IS,bytes:words))
+ parts.push(ExePart(name:".kin",at:at,size:size_in(program.bytes),how:CODE_IS,bytes:program.bytes))
+ parts.push(ExePart(name:".kind",at:own_table,size:max(8,8*program.table.len),how:DATA_IS,bytes:""))
+ parts.push(ExePart(name:".step",at:here,size:size_in(code),how:CODE_IS,bytes:code))
+ parts.push(ExePart(name:".reloc",at:last,size:16,how:0x42000040,bytes:moved))
+ o=whole_file(parts,here,[0,0,0,0,0,0,0,0,0,0,last,12,0,0,0,0,0,0,0,0],false)
+ # A program for UEFI.
+ put2(o,0x40+24+68,10)
  give o
 
 to whole_file(parts:[ExePart],begin:int,places:[int],windowed:flag)->text

@@ -80,3 +80,4 @@ R13 A `?` or `error("why")` in `start` found no value; this is the reason. To go
 R14 A .dll file or its function is missing, or it stopped inside. Compare names and types with its description; see `kin learn dll`.
 R15 `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gives `none` then, and never stops the program.
 R12 `<<` and `>>` move bits by 0 to 63 places.
+R16 `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`.

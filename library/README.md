@@ -12,6 +12,7 @@ What a program needs while it runs, from its start to its end.
 | `outside.kin`, `watch.kin` | functions of `.dll` files; `kin debug` |
 | `areas.kin` | filling shapes and lines with smooth edges |
 | `start.kin` | the start and the end of programs, functions of Windows, threads, what `kin.exe` asks the code generators for |
+| `ground.kin` | what takes the place of Windows in programs of `kin build --os`, and `os.` |
 | `base.kin` | memory, texts from bytes, locks, why something did not work |
 | `unicode.kin`, `letters.kin` | letters of all languages: big and small, widths |
 | `more.kin` | base64, checksums, more for texts |

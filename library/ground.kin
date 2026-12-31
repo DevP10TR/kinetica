@@ -1,0 +1,830 @@
+# What the library stands on when there is no Windows: programs of `kin build --os`.
+#
+# The computer starts such a file through UEFI. The library still calls the same few functions of
+# kernel32.dll, but their table is filled with the ones of this file. What is missing here says so
+# when a program needs it. One processor works, and a thread runs to its end where it is started.
+#
+# Nothing can take memory before `rt_thread_changes`, so what comes first uses only addresses.
+use base
+use objects
+use output
+use start
+use tables
+
+# Where our own block is; 0 in Windows. Then four values for a call.
+const S_GROUND=4352
+const S_GIVEN=4360
+
+# Our own block, from the firmware.
+const G_TEB=0
+const G_IDT=8192
+const G_HANDLERS=12288
+const G_WIDE=16384
+const G_MAP=20480
+const G_MAP_ROOM=65536
+const G_FREE=86016
+const G_IMAGE=86528
+const G_SYSTEM=86536
+const G_LEFT=86544
+const G_AT=86552
+const G_END=86560
+const G_LOCKS=86568
+const G_WERE_ON=86576
+const G_SPEED=86584
+const G_ESCAPE=86592
+const G_MAP_SIZE=86600
+const G_MAP_STEP=86608
+const G_OWN_IDT=86616
+const G_INSIDE=86624
+const G_NUMBER=86632
+const G_TABLE_LINE=86664
+const G_SIZE=90112
+const TLS_AT=0x1480
+
+# The steps that only machine code can do; see STEPS in compiler/llvm.kin.
+const STEP_PLACE=0
+const STEP_IN=1
+const STEP_OUT=2
+const STEP_HALT=3
+const STEP_OFF=4
+const STEP_ON=5
+const STEP_FLAGS=6
+const STEP_MSR=7
+const STEP_SET_MSR=8
+const STEP_CR=9
+const STEP_SET_CR=10
+const STEP_FORGET=11
+const STEP_LOAD=12
+const STEP_COPY=13
+const STEP_FILL=14
+const STEP_COMPARE=15
+const STEP_STACK=16
+const STEP_RUN=17
+const STEP_VECTORS=18
+const STEP_SWITCH=19
+const STEP_BEGIN=20
+const STEP_TIME=21
+const STEP_CHANCE=22
+const STEP_CS=23
+const STEP_KEEP_IDT=24
+const STEP_PUT=25
+
+to g_step(n:int,a:int,b:int,c:int)->int:give mem.step(n,a,b,c)
+to g_ground()->uint:give uint(shared_at(S_GROUND))
+to g_kept(n:int)->int:give mem.get(g_ground()+uint(n),0)
+to g_keep(n:int,v:int):mem.put(g_ground()+uint(n),0,v)
+
+# ---- one thing at a time: no interrupt may come in between ----
+
+to g_hold_all()
+ on=g_step(STEP_FLAGS,0,0,0)>>9&1
+ g_step(STEP_OFF,0,0,0)
+ if g_kept(G_LOCKS)==0:g_keep(G_WERE_ON,on)
+ g_keep(G_LOCKS,g_kept(G_LOCKS)+1)
+
+to g_let_all()
+ g_keep(G_LOCKS,g_kept(G_LOCKS)-1)
+ if g_kept(G_LOCKS)==0 and g_kept(G_WERE_ON)!=0:g_step(STEP_ON,0,0,0)
+
+# ---- the firmware ----
+
+# Calls a function of the firmware with up to five values.
+to g_firmware(f:int,a:int,b:int,c:int,d:int,e:int)->int
+ was=g_step(STEP_FLAGS,0,0,0)>>9&1
+ g_step(STEP_OFF,0,0,0)
+ p=mem.shared()+uint(S_GIVEN)
+ mem.put(p,0,a)
+ mem.put(p,8,b)
+ mem.put(p,16,c)
+ mem.put(p,24,d)
+ mem.put(p,32,e)
+ if was!=0:g_step(STEP_ON,0,0,0)
+ give mem.dll(uint(f),p,5)
+
+to g_part_of(at:int,n:int)->int:give mem.get(uint(at),n)
+to g_alive()->flag:give g_kept(G_LEFT)==0
+to g_boot(n:int)->int:give g_part_of(g_part_of(g_kept(G_SYSTEM),96),n)
+to g_running(n:int)->int:give g_part_of(g_part_of(g_kept(G_SYSTEM),88),n)
+
+# ---- memory: blocks of 32 bytes, 64, 128 ... with 16 bytes before each that say how large ----
+
+to g_first_memory()
+ n=1<<30
+ p=g_ground()+uint(G_NUMBER)
+ while n>=1<<21
+  if g_firmware(g_boot(40),0,2,n/4096,int(p),0)==0
+   g_keep(G_AT,mem.get(p,0))
+   g_keep(G_END,mem.get(p,0)+n)
+   give
+  n/=2
+
+to g_block(n:int)->uint
+ k=5
+ while 1<<k<n+16:k+=1
+ if k>62:give 0
+ g_hold_all()
+ list=g_ground()+uint(G_FREE+8*k)
+ p=mem.get(list,0)
+ if p!=0:mem.put(list,0,g_part_of(p,16))
+ else
+  p=g_kept(G_AT)
+  # The last large ones take only what they need.
+  size=1<<k
+  if p+size>g_kept(G_END) and k>16:size=(n+16+4095)&~4095
+  if p+size>g_kept(G_END) or p+size<p:p=0
+  else:g_keep(G_AT,p+size)
+ g_let_all()
+ if p==0:give 0
+ mem.put(uint(p),0,k)
+ mem.put(uint(p),8,p)
+ give uint(p)+16
+
+to g_free_block(p:uint)
+ q=uint(mem.get(p,-8))
+ list=g_ground()+uint(G_FREE+8*mem.get(p,-16))
+ g_hold_all()
+ mem.put(q,16,mem.get(list,0))
+ mem.put(list,0,int(q))
+ g_let_all()
+
+# At an address that `by` divides, full of zeros.
+to g_even_block(n:int,by:int)->uint
+ p=g_block(n+by+16)
+ if p==0:give 0
+ q=(int(p)+16+by-1)&~(by-1)
+ k=mem.get(p,-16)
+ from_=mem.get(p,-8)
+ mem.put(uint(q),-16,k)
+ mem.put(uint(q),-8,from_)
+ g_step(STEP_FILL,q,0,n)
+ give uint(q)
+
+to g_heap()->uint:give 1
+to g_alloc(h:uint,how:uint,n:uint)->uint
+ p=n>1<<46?0:g_block(int(n))
+ if p!=0 and how&8!=0:g_step(STEP_FILL,int(p),0,int(n))
+ give p
+to g_free(h:uint,how:uint,p:uint)->int
+ if p!=0:g_free_block(p)
+ give 1
+to g_again(h:uint,how:uint,p:uint,n:uint)->uint
+ q=g_block(int(n))
+ if q==0:give 0
+ room=(1<<mem.get(p,-16))-16
+ g_step(STEP_COPY,int(q),int(p),min(room,int(n)))
+ g_free_block(p)
+ give q
+to g_pages(at:uint,n:uint,how:uint,access:uint)->uint:give n>1<<46?0:g_even_block(int(n),65536)
+to g_pages_back(at:uint,n:uint,how:uint)->int
+ g_free_block(at)
+ give 1
+
+# ---- what is said: on the screen of the firmware, and after `os.leave()` to the first serial port ----
+
+to g_serial(c:int)
+ n=0
+ while g_step(STEP_IN,0x3fd,1,0)&32==0 and n<100000:n+=1
+ g_step(STEP_OUT,0x3f8,1,c)
+
+to g_on_screen(p:uint,n:int)
+ w=g_ground()+uint(G_WIDE)
+ at=p
+ end=p+uint(n)
+ k=0
+ while at<end
+  c=letter_at(at)
+  at+=uint(letter_wide(c))
+  # The firmware knows no codes for colors.
+  if g_kept(G_ESCAPE)!=0
+   if c>=64 and c!=91:g_keep(G_ESCAPE,0)
+   continue
+  if c==27
+   g_keep(G_ESCAPE,1)
+   continue
+  if c==10
+   mem.put2(w+uint(k),0,13)
+   k+=2
+  mem.put2(w+uint(k),0,c<65536?c:63)
+  k+=2
+  if k>4000 or at>=end
+   mem.put2(w+uint(k),0,0)
+   out=g_part_of(g_kept(G_SYSTEM),64)
+   g_firmware(g_part_of(out,8),out,int(w),0,0,0)
+   k=0
+ if k>0
+  mem.put2(w+uint(k),0,0)
+  out=g_part_of(g_kept(G_SYSTEM),64)
+  g_firmware(g_part_of(out,8),out,int(w),0,0,0)
+
+to g_write(h:uint,p:uint,n:uint,done:uint,x:uint)->int
+ # The firmware itself copies its screen to the serial port when somebody listens there.
+ if g_alive():g_on_screen(p,int(n))
+ else
+  g_hold_all()
+  each i in 0..int(n)
+   c=mem.get1(p+uint(i),0)
+   if c==10:g_serial(13)
+   g_serial(c)
+  g_let_all()
+ if done!=0:mem.put4(done,0,int(n))
+ give 1
+
+# A line from the keyboard, through the firmware; after `os.leave()` there is none.
+to g_read(h:uint,p:uint,n:uint,done:uint,x:uint)->int
+ mem.put4(done,0,0)
+ if not g_alive():give 1
+ k=0
+ key=g_ground()+uint(G_NUMBER)
+ in_=g_part_of(g_kept(G_SYSTEM),48)
+ while k+4<int(n)
+  if g_firmware(g_part_of(in_,8),in_,int(key),0,0,0)!=0
+   g_firmware(g_boot(248),1000,0,0,0,0)
+   continue
+  c=mem.get2(key,2)
+  if c==8
+   if k>0
+    k-=1
+    while k>0 and mem.get1(p+uint(k),0)&0xc0==0x80:k-=1
+    mem.put1(key,8,8)
+    g_on_screen(key+8,1)
+   continue
+  if c==0:continue
+  if c==13:c=10
+  from_=k
+  if c<128:mem.put1(p+uint(k),0,c)
+  else if c<2048
+   mem.put1(p+uint(k),0,0xc0|c>>6)
+   k+=1
+   mem.put1(p+uint(k),0,0x80|c&63)
+  else
+   mem.put1(p+uint(k),0,0xe0|c>>12)
+   mem.put1(p+uint(k),1,0x80|c>>6&63)
+   mem.put1(p+uint(k),2,0x80|c&63)
+   k+=2
+  k+=1
+  g_on_screen(p+uint(from_),k-from_)
+  if c==10:break
+ mem.put4(done,0,k)
+ give 1
+
+# ---- time ----
+
+to g_ticks()->int:give g_step(STEP_TIME,0,0,0)&0x7fffffffffffffff
+
+# How many ticks a second has: the timer of the PC counts 50 ms. The firmware is often far off, so it
+# is asked only where that timer is missing.
+to g_measured()->int
+ old=g_step(STEP_IN,0x61,1,0)
+ g_step(STEP_OUT,0x61,1,old&0xfc)
+ g_step(STEP_OUT,0x43,1,0xb0)
+ g_step(STEP_OUT,0x42,1,59659&255)
+ g_step(STEP_OUT,0x42,1,59659>>8)
+ from_=g_ticks()
+ g_step(STEP_OUT,0x61,1,old&0xfc|1)
+ n=0
+ while g_step(STEP_IN,0x61,1,0)&32==0 and n<2000000:n+=1
+ took=g_ticks()-from_
+ g_step(STEP_OUT,0x61,1,old)
+ if n>10 and n<2000000:give took*20
+ from_=g_ticks()
+ g_firmware(g_boot(248),100000,0,0,0,0)
+ give (g_ticks()-from_)*10
+
+to g_milliseconds()->int:give g_ticks()/max(1,g_kept(G_SPEED)/1000)
+
+to g_count(p:uint)->int
+ mem.put(p,0,g_ticks())
+ give 1
+to g_speed(p:uint)->int
+ mem.put(p,0,g_kept(G_SPEED))
+ give 1
+to g_sleep(ms:uint)
+ ms_=ms&0xffffffff
+ # Forever.
+ if ms_==0xffffffff:while true:g_step(STEP_HALT,0,0,0)
+ end=g_ticks()+int(ms_)*(g_kept(G_SPEED)/1000)
+ while g_ticks()<end
+  g_ticks()
+
+# The clock of the computer, as Windows counts: 100 ns since 1601.
+to g_today(p:uint)
+ t=g_ground()+uint(G_NUMBER)
+ mem.put(p,0,g_ticks())
+ if g_firmware(g_running(24),int(t),0,0,0,0)!=0:give
+ y=mem.get2(t,0)
+ m=mem.get1(t,2)
+ if y<1601 or m<1 or m>12:give
+ a=(14-m)/12
+ yy=y+4800-a
+ days=mem.get1(t,3)+(153*(m+12*a-3)+2)/5+365*yy+yy/4-yy/100+yy/400-32045-2305814
+ s=((days*24+mem.get1(t,4))*60+mem.get1(t,5))*60+mem.get1(t,6)
+ mem.put(p,0,s*10000000+mem.get4(t,8)/100)
+
+to g_chance(id:uint,p:uint,n:int,how:int)->int
+ each i in 0..n
+  v=g_step(STEP_CHANCE,0,0,0)
+  if v<0:give -1
+  mem.put1(p+uint(i),0,v&255)
+ give 0
+
+# ---- threads: they run at once, with a block and a stack of their own ----
+
+to g_slot()->uint:give g_ground()+uint(TLS_AT)
+to g_slot_new()->int:give 0
+to g_slot_put(i:uint,v:uint)->int
+ mem.put(g_slot()+i*8,0,int(v))
+ give 1
+to g_slot_get(i:uint)->uint:give uint(mem.get(g_slot()+i*8,0))
+
+to g_thread(a:uint,room_:uint,f:uint,x:uint,how:uint,id:uint)->uint
+ size=max(65536,min(int(room_),8388608))
+ stack=g_even_block(size,4096)
+ if stack==0:give 0
+ was=mem.get(g_slot(),0)
+ rt_thread_changes(2)
+ g_step(STEP_RUN,int(f),int(x),int(stack)+size)
+ rt_thread_changes(3)
+ mem.put(g_slot(),0,was)
+ g_free_block(stack)
+ give 1
+
+to g_lock(p:uint):g_hold_all()
+to g_unlock(p:uint):g_let_all()
+to g_try_lock(p:uint)->int
+ g_hold_all()
+ give 1
+
+# Waiting for another thread: there is none that could still wake this one.
+to g_nap(c:uint,p:uint,ms:uint,how:uint)->int
+ if ms&0xffffffff==0xffffffff
+  rt_mem_tell("the program waits for something that nobody will do")
+  g_end(1)
+ g_let_all()
+ g_sleep(ms)
+ g_hold_all()
+ give 1
+
+# ---- the rest of Windows that every program meets ----
+
+to g_yes()->int:give 1
+to g_no()->int:give 0
+# No variable has this name.
+to g_error()->int:give 203
+to g_words()->uint
+ p=g_ground()+uint(G_NUMBER)
+ mem.put(p,16,0x73006f)
+ give p+16
+
+# Bytes in UTF-8 become letters of 16 bits; without a place for them only their number.
+to g_to_wide(page:uint,how:uint,p:uint,n:int,o:uint,most:int)->int
+ size=n
+ if size<0
+  size=0
+  while mem.get1(p+uint(size),0)!=0:size+=1
+  size+=1
+ k=0
+ at=p
+ while at<p+uint(size)
+  c=letter_at(at)
+  at+=uint(letter_wide(c))
+  wide_=c<65536?1:2
+  if o!=0
+   if k+wide_>most:give 0
+   if wide_==1:mem.put2(o+uint(2*k),0,c)
+   else
+    mem.put2(o+uint(2*k),0,0xd800|(c-65536)>>10)
+    mem.put2(o+uint(2*k),2,0xdc00|(c-65536)&1023)
+  k+=wide_
+ give k
+
+to g_from_wide(page:uint,how:uint,p:uint,n:int,o:uint,most:int,a:uint,b:uint)->int
+ size=n
+ if size<0
+  size=0
+  while mem.get2(p+uint(2*size),0)!=0:size+=1
+  size+=1
+ k=0
+ i=0
+ while i<size
+  c=mem.get2(p+uint(2*i),0)
+  i+=1
+  if c&0xfc00==0xd800 and i<size
+   c=65536+((c&1023)<<10|mem.get2(p+uint(2*i),0)&1023)
+   i+=1
+  m=letter_wide(c)
+  if o!=0
+   if k+m>most:give 0
+   q=o+uint(k)
+   if m==1:mem.put1(q,0,c)
+   else
+    j=m-1
+    while j>0
+     mem.put1(q+uint(j),0,0x80|c&63)
+     c>>=6
+     j-=1
+    mem.put1(q,0,(m==2?0xc0:(m==3?0xe0:0xf0))|c)
+  k+=m
+ give k
+
+# The program is over. All went well: the computer goes off. After an error it stays, so that
+# somebody can read why.
+to g_end(code:int)
+ if code&0xffffffff==0:g_power(2)
+ g_step(STEP_OFF,0,0,0)
+ while true:g_step(STEP_HALT,0,0,0)
+
+to g_power(how:int)
+ g_firmware(g_running(104),how,0,0,0,0)
+
+# ---- the table ----
+
+to g_is_name(p:uint,n:int,t:text)->flag
+ if n!=size_of(t):give false
+ q=mem.at(t)+16
+ i=0
+ while i<n
+  if mem.get1(p+uint(i),0)!=mem.get1(q+uint(i),0):give false
+  i+=1
+ give true
+
+to g_ground_for(p:uint,n:int)->uint
+ if g_is_name(p,n,"HeapAlloc"):give dll.entry(g_alloc)
+ if g_is_name(p,n,"HeapFree"):give dll.entry(g_free)
+ if g_is_name(p,n,"HeapReAlloc"):give dll.entry(g_again)
+ if g_is_name(p,n,"GetProcessHeap"):give dll.entry(g_heap)
+ if g_is_name(p,n,"VirtualAlloc"):give dll.entry(g_pages)
+ if g_is_name(p,n,"VirtualFree"):give dll.entry(g_pages_back)
+ if g_is_name(p,n,"TlsAlloc"):give dll.entry(g_slot_new)
+ if g_is_name(p,n,"TlsSetValue"):give dll.entry(g_slot_put)
+ if g_is_name(p,n,"TlsGetValue"):give dll.entry(g_slot_get)
+ if g_is_name(p,n,"AcquireSRWLockExclusive"):give dll.entry(g_lock)
+ if g_is_name(p,n,"ReleaseSRWLockExclusive"):give dll.entry(g_unlock)
+ if g_is_name(p,n,"TryAcquireSRWLockExclusive"):give dll.entry(g_try_lock)
+ if g_is_name(p,n,"CreateThread"):give dll.entry(g_thread)
+ if g_is_name(p,n,"WriteFile"):give dll.entry(g_write)
+ if g_is_name(p,n,"ReadFile"):give dll.entry(g_read)
+ if g_is_name(p,n,"ExitProcess"):give dll.entry(g_end)
+ if g_is_name(p,n,"Sleep"):give dll.entry(g_sleep)
+ if g_is_name(p,n,"QueryPerformanceCounter"):give dll.entry(g_count)
+ if g_is_name(p,n,"QueryPerformanceFrequency"):give dll.entry(g_speed)
+ if g_is_name(p,n,"GetSystemTimePreciseAsFileTime") or g_is_name(p,n,"GetSystemTimeAsFileTime"):give dll.entry(g_today)
+ if g_is_name(p,n,"BCryptGenRandom"):give dll.entry(g_chance)
+ if g_is_name(p,n,"MultiByteToWideChar"):give dll.entry(g_to_wide)
+ if g_is_name(p,n,"WideCharToMultiByte"):give dll.entry(g_from_wide)
+ if g_is_name(p,n,"GetCommandLineW"):give dll.entry(g_words)
+ if g_is_name(p,n,"SleepConditionVariableSRW"):give dll.entry(g_nap)
+ if g_is_name(p,n,"GetTickCount64"):give dll.entry(g_milliseconds)
+ if g_is_name(p,n,"GetLastError"):give dll.entry(g_error)
+ if g_is_name(p,n,"GetProcAddress"):give dll.entry(g_find)
+ if g_is_name(p,n,"memcpy") or g_is_name(p,n,"memmove"):give uint(g_step(STEP_PLACE,STEP_COPY,0,0))
+ if g_is_name(p,n,"memset"):give uint(g_step(STEP_PLACE,STEP_FILL,0,0))
+ if g_is_name(p,n,"memcmp"):give uint(g_step(STEP_PLACE,STEP_COMPARE,0,0))
+ if g_is_name(p,n,"__chkstk"):give uint(g_step(STEP_PLACE,STEP_STACK,0,0))
+ each t in 0..10:if g_is_yes(p,n,t):give dll.entry(g_yes)
+ each t in 0..6:if g_is_no(p,n,t):give dll.entry(g_no)
+ give 0
+
+to g_is_yes(p:uint,n:int,t:int)->flag
+ match t
+  0:give g_is_name(p,n,"LoadLibraryExW")
+  1:give g_is_name(p,n,"AddVectoredExceptionHandler")
+  2:give g_is_name(p,n,"SetThreadStackGuarantee")
+  3:give g_is_name(p,n,"GetActiveProcessorCount")
+  4:give g_is_name(p,n,"CloseHandle")
+  5:give g_is_name(p,n,"GetStdHandle")
+  6:give g_is_name(p,n,"SetEvent")
+  7:give g_is_name(p,n,"CreateEventW")
+  8:give g_is_name(p,n,"WakeAllConditionVariable")
+  else:give g_is_name(p,n,"WakeConditionVariable")
+
+to g_is_no(p:uint,n:int,t:int)->flag
+ match t
+  0:give g_is_name(p,n,"AttachConsole")
+  1:give g_is_name(p,n,"GetConsoleMode")
+  2:give g_is_name(p,n,"GetFileType")
+  3:give g_is_name(p,n,"GetEnvironmentVariableW")
+  4:give g_is_name(p,n,"WaitForSingleObject")
+  else:give g_is_name(p,n,"CreateWaitableTimerExW")
+
+to g_find(h:uint,p:uint)->uint
+ n=0
+ while mem.get1(p+uint(n),0)!=0:n+=1
+ give g_ground_for(p,n)
+
+# ---- the beginning ----
+
+# `w` has what the firmware gave, its image and its table, and where the program lies.
+to rt_begin_ground(w:uint)
+ b=mem.image()
+ t=b+names_table(b)
+ n=mem.get4(b,24)
+ p=b+uint(mem.get4(b,12))
+ end=p+uint(mem.get4(b,16))
+ while mem.get1(p,0)!=10:p+=1
+ p+=1
+ i=0
+ # The late ones find their own way; those before them that are missing go the same way.
+ while i<n-mem.get4(b,32)
+  from_=p
+  dot=p
+  while p<end and mem.get1(p,0)!=10
+   if mem.get1(p,0)==33:dot=p+1
+   p+=1
+  f=i<2?0:g_ground_for(dot,int(p-dot))
+  mem.put(t+uint(8*i),0,f==0?mem.get(t+uint(8*i),0)+int(b):int(f))
+  p+=1
+  i+=1
+ # `mem.shared` works from here on, but the code generator reads it as early as it likes: the rest
+ # is behind a step that it cannot see through.
+ v=t+uint(8*n)
+ mem.put(t,8,int(v))
+ mem.put(v,S_GIVEN,int(w))
+ mem.dll(dll.entry(g_second),v+uint(S_GIVEN),1)
+
+to g_second(w:uint)->int
+ v=mem.shared()
+ system=mem.get(w,8)
+ if g_firmware(g_part_of(g_part_of(system,96),40),0,2,G_SIZE/4096,int(v)+S_GROUND,0)!=0:give 1
+ g=uint(mem.get(v,S_GROUND))
+ g_step(STEP_FILL,int(g),0,G_SIZE)
+ g_keep(G_IMAGE,mem.get(w,0))
+ g_keep(G_SYSTEM,system)
+ # It would start again after five minutes.
+ g_firmware(g_boot(256),0,0,0,0,0)
+ g_first_memory()
+ g_keep(G_SPEED,max(1000,g_measured()))
+ # Where a thread looks for its block.
+ g_step(STEP_SET_MSR,0xC0000101,int(g),0)
+ rt_thread_changes(1)
+ # Every line is seen at once.
+ share(S_OUT_SEEN,1)
+ stack=g_even_block(16777216,4096)
+ size=16777216
+ if stack==0
+  size=1048576
+  stack=g_even_block(size,4096)
+ g_step(STEP_RUN,int(dll.entry(g_begin_system)),mem.get(w,16),int(stack)+size)
+ give 0
+
+to g_begin_system(p:uint)->int
+ rt_begin(p)
+ give 0
+
+# ---- what a program does with the computer itself: `os.` ----
+
+to g_only_there(pos:int):if g_ground()==0:mem.fail("R16",pos,"only a program made with `kin build --os` can do this")
+
+to g_good_size(n:int,pos:int):if not (n is 1 or 2 or 4):mem.fail("R04",pos,"a port has 1, 2 or 4 bytes, not {n}")
+
+to rt_os_get_port(port:int,n:int,pos:int)->int
+ g_only_there(pos)
+ g_good_size(n,pos)
+ give g_step(STEP_IN,port,n,0)
+
+to rt_os_put_port(port:int,n:int,v:int,pos:int)
+ g_only_there(pos)
+ g_good_size(n,pos)
+ g_step(STEP_OUT,port,n,v)
+
+# A call of the library is never left out and never moved, so devices see every one of them.
+to rt_os_get(at:uint,n:int,pos:int)->int
+ g_only_there(pos)
+ match n
+  1:give mem.get1(at,0)
+  2:give mem.get2(at,0)
+  4:give mem.get4(at,0)
+  8:give mem.get(at,0)
+  else:mem.fail("R04",pos,"a number in memory has 1, 2, 4 or 8 bytes, not {n}")
+ give 0
+
+to rt_os_put(at:uint,n:int,v:int,pos:int)
+ g_only_there(pos)
+ if not (n is 1 or 2 or 4 or 8):mem.fail("R04",pos,"a number in memory has 1, 2, 4 or 8 bytes, not {n}")
+ g_step(STEP_PUT,int(at),n,v)
+
+to rt_os_cpu(name:text,pos:int)->int
+ g_only_there(pos)
+ match name
+  "cr0":give g_step(STEP_CR,0,0,0)
+  "cr2":give g_step(STEP_CR,2,0,0)
+  "cr3":give g_step(STEP_CR,3,0,0)
+  "cr4":give g_step(STEP_CR,4,0,0)
+  "flags":give g_step(STEP_FLAGS,0,0,0)
+  "cs":give g_step(STEP_CS,0,0,0)
+  "ticks":give g_ticks()
+  else:mem.fail("R04",pos,"no register `{name}`: cr0, cr2, cr3, cr4, flags, cs, ticks")
+ give 0
+
+to rt_os_set_cpu(name:text,v:int,pos:int)
+ g_only_there(pos)
+ match name
+  "cr0":g_step(STEP_SET_CR,0,v,0)
+  "cr3":g_step(STEP_SET_CR,3,v,0)
+  "cr4":g_step(STEP_SET_CR,4,v,0)
+  else:mem.fail("R04",pos,"`{name}` cannot be set: cr0, cr3, cr4")
+
+to rt_os_msr(n:int,pos:int)->int
+ g_only_there(pos)
+ give g_step(STEP_MSR,n,0,0)
+
+to rt_os_set_msr(n:int,v:int,pos:int)
+ g_only_there(pos)
+ g_step(STEP_SET_MSR,n,v,0)
+
+to rt_os_halt(pos:int)
+ g_only_there(pos)
+ rt_mem_flush()
+ g_step(STEP_HALT,0,0,0)
+
+to rt_os_interrupts(on:int,pos:int)
+ g_only_there(pos)
+ g_step(on!=0?STEP_ON:STEP_OFF,0,0,0)
+
+to rt_os_forget(at:uint,pos:int)
+ g_only_there(pos)
+ g_step(STEP_FORGET,int(at),0,0)
+
+to rt_os_room(n:int,pos:int)->uint
+ g_only_there(pos)
+ p=n<0 or n>1<<46?0:g_even_block(n,4096)
+ if p==0:mem.fail("R07",pos,"out of memory")
+ give p
+
+to rt_os_drop(p:uint,pos:int)
+ g_only_there(pos)
+ if p!=0:g_free_block(p)
+
+# `gdt` and `idt` are tables, `tss` is a number in the first of them.
+to rt_os_load(what:text,at:uint,n:int,pos:int)
+ g_only_there(pos)
+ line=g_ground()+uint(G_TABLE_LINE)
+ mem.put2(line,0,n-1)
+ mem.put(line,2,int(at))
+ match what
+  "gdt":g_step(STEP_LOAD,0,int(line),0)
+  "idt":g_step(STEP_LOAD,1,int(line),0)
+  "tss":g_step(STEP_LOAD,2,int(at),0)
+  else:mem.fail("R04",pos,"gdt, idt or tss, not `{what}`")
+
+# ---- interrupts ----
+
+# Entry `n` of the table of the processor goes to our step.
+to g_gate(n:int)
+ to_=g_step(STEP_PLACE,STEP_VECTORS,0,0)+16*n
+ p=g_ground()+uint(G_IDT+16*n)
+ mem.put2(p,0,to_&0xffff)
+ mem.put2(p,2,g_step(STEP_CS,0,0,0))
+ mem.put2(p,4,0x8e00)
+ mem.put2(p,6,to_>>16&0xffff)
+ mem.put(p,8,to_>>32&0xffffffff)
+
+to g_own_gates(all:flag)
+ g_hold_all()
+ g=g_ground()
+ line=g+uint(G_TABLE_LINE)
+ if g_kept(G_OWN_IDT)==0
+  # What the firmware does with the others goes on.
+  g_step(STEP_KEEP_IDT,int(line),0,0)
+  old=int(uint(mem.get2(line,2))|uint(mem.get2(line,4))<<16|uint(mem.get2(line,6))<<32|uint(mem.get2(line,8))<<48)
+  g_step(STEP_COPY,int(g)+G_IDT,old,min(4096,mem.get2(line,0)+1))
+  each i in 0..32:g_gate(i)
+  g_keep(G_OWN_IDT,1)
+ if all:each i in 0..256:g_gate(i)
+ mem.put2(line,0,4095)
+ mem.put(line,2,int(g)+G_IDT)
+ g_step(STEP_LOAD,1,int(line),0)
+ g_let_all()
+
+to rt_os_on(n:int,f:uint,pos:int)
+ g_only_there(pos)
+ if n<0 or n>255:mem.fail("R04",pos,"an interrupt has a number from 0 to 255, not {n}")
+ g_own_gates(false)
+ mem.put(g_ground()+uint(G_HANDLERS+8*n),0,int(f))
+ g_gate(n)
+
+const G_KINDS=["division by zero","debug","NMI","breakpoint","overflow","bound","invalid instruction","no FPU","double fault","","invalid TSS","no segment","stack segment","protection fault","page fault","","number error","wrong alignment","machine check","vector error"]
+
+to g_hex(v:int)->text
+ b=buffer()
+ i=60
+ while i>=0
+  c=v>>i&15
+  if c!=0 or b.n>0 or i==0:b.add_byte(c<10?48+c:87+c)
+  i-=4
+ give "0x"+b.finish
+
+# From the step of an interrupt; `at` is where the registers were kept, then the way back to the
+# step, which tells its number. Gives whether the processor left a number of its own there.
+to rt_interrupt(at:uint)->int
+ n=(mem.get(at,120)-5-g_step(STEP_PLACE,STEP_VECTORS,0,0))/16
+ has=n==8 or n>=10 and n<=14 or n is 17 or 21 or 29 or 30
+ # A block of its own: the program may be in the middle of taking memory.
+ was=mem.get(g_slot(),0)
+ inside=g_kept(G_INSIDE)
+ g_keep(G_INSIDE,inside+1)
+ rt_thread_changes(2)
+ f=mem.get(g_ground()+uint(G_HANDLERS+8*n),0)
+ mem.put(at,120,n)
+ if f!=0:mem.dll(uint(f),at+120,1)
+ else if n<32
+  place_=mem.get(at,has?136:128)
+  why_=n<G_KINDS.len?G_KINDS[n]:""
+  more_=n==14?" at address "+g_hex(g_step(STEP_CR,2,0,0)):""
+  rt_mem_flush()
+  rt_mem_tell("the processor stopped the program: {why_==""?"exception {n}":why_}{more_}, in the code at {g_hex(place_)}")
+  g_end(1)
+ rt_thread_changes(3)
+ mem.put(g_slot(),0,was)
+ g_keep(G_INSIDE,inside)
+ give int(has)
+
+# ---- tasks of a system ----
+
+# A stack on which `f(x)` begins as soon as somebody switches to it.
+to rt_os_stack(f:uint,x:uint,n:int,pos:int)->uint
+ g_only_there(pos)
+ size=max(n,16384)
+ p=g_even_block(size,4096)
+ if p==0:mem.fail("R07",pos,"out of memory")
+ # xmm6 to xmm15 with 8 bytes more, r15 r14 r13 r12 rdi rsi rbp rbx, the way back.
+ q=p+uint(size-64-160-8-64-8)
+ mem.put(q,168+48,int(x))
+ mem.put(q,168+56,int(f))
+ mem.put(q,168+64,g_step(STEP_PLACE,STEP_BEGIN,0,0))
+ give q
+
+to rt_os_switch(old:uint,new:uint,pos:int)
+ g_only_there(pos)
+ g_step(STEP_SWITCH,int(old),int(new),0)
+
+# ---- what the firmware knows, and its end ----
+
+to g_locate(a:int,b:int)->int
+ if not g_alive():give 0
+ p=g_ground()+uint(G_NUMBER)
+ mem.put(p,0,a)
+ mem.put(p,8,b)
+ mem.put(p,16,0)
+ if g_firmware(g_boot(320),int(p),0,int(p)+16,0,0)!=0:give 0
+ give mem.get(p,16)
+
+to rt_os_screen(pos:int)->[int]
+ g_only_there(pos)
+ g=g_locate(0x4a3823dc9042a9de,0x6a5180d0de7afb96)
+ if g==0:give []
+ mode=g_part_of(g,24)
+ info=uint(g_part_of(mode,8))
+ give [g_part_of(mode,24),mem.get4(info,4),mem.get4(info,8),mem.get4(info,32)]
+
+to g_read_map()->int
+ g=g_ground()
+ p=g+uint(G_NUMBER)
+ mem.put(g,G_MAP_SIZE,G_MAP_ROOM)
+ r=g_firmware(g_boot(56),int(g)+G_MAP_SIZE,int(g)+G_MAP,int(p),int(g)+G_MAP_STEP,int(p)+8)
+ give r==0?mem.get(p,0):-1
+
+# Threes: where, how many pages, what kind. 7 is free.
+to rt_os_memory(pos:int)->[int]
+ g_only_there(pos)
+ if g_alive():if g_read_map()==-1:give []
+ out:[int]=[]
+ at=g_ground()+uint(G_MAP)
+ end=at+uint(g_kept(G_MAP_SIZE))
+ while at<end
+  out.push(mem.get(at,8))
+  out.push(mem.get(at,24))
+  out.push(mem.get4(at,0))
+  at+=uint(max(1,g_kept(G_MAP_STEP)))
+ give out
+
+to rt_os_leave(pos:int)->int
+ g_only_there(pos)
+ if not g_alive():give 1
+ rt_mem_flush()
+ g_step(STEP_OFF,0,0,0)
+ repeat 4
+  key=g_read_map()
+  if g_firmware(g_boot(232),g_kept(G_IMAGE),key,0,0,0)==0
+   # From here on nobody else answers interrupts.
+   g_step(STEP_OFF,0,0,0)
+   g_keep(G_LEFT,1)
+   g_own_gates(true)
+   give 1
+ give 0
+
+to rt_os_acpi(pos:int)->uint
+ g_only_there(pos)
+ s=g_kept(G_SYSTEM)
+ at=uint(g_part_of(s,112))
+ repeat g_part_of(s,104)
+  if mem.get(at,0)==0x11d3e4f18868e871 and uint(mem.get(at,8))==0x81883cc7800022bc:give uint(mem.get(at,16))
+  at+=24
+ give 0
+
+to rt_os_power(how:text,pos:int)
+ g_only_there(pos)
+ rt_mem_flush()
+ match how
+  "off":g_power(2)
+  "restart":g_power(0)
+  else:mem.fail("R04",pos,"off or restart, not `{how}`")
