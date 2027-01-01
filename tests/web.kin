@@ -462,6 +462,53 @@ test "players in a room"
  h.leave
  expect soon(to() not b.is_open) and b.others.empty
 
+test "one computer cannot take all places"
+ d=scratch("places")
+ port=free_port()
+ put(d,"main.kin",(r"""
+  to asks(v:[int])->int
+   n=0
+   each c in v
+    net.send(c,"GET /x HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    if (net.line(c)??"").contains("200"):n+=1
+    net.close(c)
+   give n
+  to many(k:int)->[int]
+   v:[int]=[]
+   repeat k:v.push(net.open("127.0.0.1",{port})??-1)
+   sleep(300)
+   give v
+  to visits()->text
+   a=asks(many(8))
+   sleep(300)
+   b=asks(many(8))
+   ws:[int]=[]
+   repeat 5:if let s=net.web("ws://127.0.0.1:{port}/ws"):ws.push(s)
+   c=asks(many(1))
+   each s in ws:net.close(s)
+   sleep(500)
+   e=asks(many(1))
+   web.get("http://localhost:{port}/end")
+   give "{a} {b} {ws.len} {c} {e}"
+  to hears(s:int)
+   while let m=net.line(s):say m
+   net.close(s)
+  start
+   if not web.open({port}):exit(1)
+   t=bg visits()
+   while web.next()
+    if web.path()=="/ws"
+     if let s=web.socket():_=bg hears(s)
+    else
+     web.send_text("ok")
+     if web.path()=="/end":break
+   say t.wait
+   web.close()
+  """).replace("\{port}","{port}"))
+ expect done(begin(d,program_path(),["run","main.kin"],"",["KIN_VISITS=5"])).out=="5 5 5 0 1\n"
+ expect done(begin(d,program_path(),["run","main.kin"],"",[])).out=="8 8 5 1 1\n"
+ gone(d)
+
 # What was for one server in a header must not reach another one that it sends on to.
 test "passwords stay with their server"
  d=scratch("sent_on")

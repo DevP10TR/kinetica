@@ -44,6 +44,8 @@ const L_ROOM=65536
 const L_SORT=48
 const L_LOCK=56
 const L_SENDER=64
+# For a websocket of a visitor its address with 1 before it, until `gone_from` is told.
+const L_VISITOR=80
 const LINK_LINES=0
 const LINK_ASKS=1
 const LINK_ANSWERS=2
@@ -53,7 +55,7 @@ to lock_link(p:uint):AcquireSRWLockExclusive(p+L_LOCK)
 to unlock_link(p:uint):ReleaseSRWLockExclusive(p+L_LOCK)
 
 to new_link(s:uint,waits:flag,sort:int=0)->int
- p=empty_memory(80)
+ p=empty_memory(88)
  mem.put(p,L_SORT,sort)
  # A short message goes at once; games cannot wait for more of them.
  if not waits and sort!=LINK_UDP
@@ -76,6 +78,7 @@ to end_link(p:uint)
  if not let_go(S_LINKS,p):give
  if mem.get(p,L_SOCKET)!=-1:end_socket(uint(mem.get(p,L_SOCKET)))
  mem.free(uint(mem.get(p,L_LEFT)))
+ if mem.get(p,L_VISITOR)!=0:gone_from(mem.get(p,L_VISITOR)&0xffffffff)
  mem.free(p)
 
 to new_socket(family:int)->uint:give WSASocketW(family,1,6,0,0,0x81)

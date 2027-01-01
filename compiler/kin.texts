@@ -66,7 +66,7 @@ session session 2576
 hot hot 79429
 editor editor 50946
 site site 13346
-book book 184040
+book book 184287
 icon icon 14257
 version version 6
 
@@ -14925,7 +14925,7 @@ Packages have rights as well. `kin add` finds out what the code of a package nee
 ## Not promised
 - Nobody outside has examined Kinetica yet; the author has looked for holes, and what was found is in the notes of the releases. Do not build a bank with it.
 - `kin update` compares the SHA-256 of the new program with the one that GitHub shows. That finds damaged files; it does not help when somebody steals the account of the author there. So nothing is installed by itself: you decide when. The shell asks GitHub at most once an hour which version is the newest, and tells nothing about you; `kin update off` ends that.
-- A server takes at most 1000 connections, each with a body of up to 10 MB and a form of up to 1000 fields. It does not count them by visitor: one computer can use up all places. For a website that everybody knows, put a proxy in front that limits this, such as Caddy or nginx.
+- A server takes at most 1000 connections, and 100 from one computer, websockets too; each with a body of up to 10 MB and a form of up to 1000 fields. Connections of this computer itself are not limited, for a proxy may stand there. `KIN_VISITS=300` sets another number, which then counts for all, and `KIN_VISITS=0` no limit: for a proxy on another computer. Many computers together can still use up all places; against that only a service in front helps. Connections of `net.accept` are counted by nobody but your program.
 - A package with few rights may call functions of your other packages, and those work with their own rights.
 - An endless loop is not stopped, and a program may use all the memory there is.
 === /python
@@ -16980,4 +16980,4 @@ t>‚)E³û§„ÈG3ß(²Fÿ¯Èžp ú;ýŒþ>CŸµr¬YY9!¶!:>Ü¸qSèUZ}SðgŸ}.ÊËwˆ²²µ¡%~ïÞ}1¿õ=¼
 {,Ïí7©Š¥Ä pSI¯eU}fK5Ÿ HE à:™‡éõüVK³Ðp.Þå¿D>`“ž§!¢Q°nsþmìžöÚ ôCóÀŽO6Þo ÕˆBmÈpR 8‘º«DyÇ'
 55¬éJŒÖä€ÝqlYY£NwíÒ¥òÊ¤¯À ›á
 Ù.Ù0<9Jñù|A©ÌER©•0,@sT’­’ÍÂsK0¼G¾GMõWÀÐ ÍÎò+È6ÉFá©Ì’””t—Tz-±$PrXµ£®æµ€lžiQB‘Ï—/'¢+Àœ'½¿”lÎÕ	<šÊòÝ«=·HvD‰«dKdSd[dcp3ÛyïŽ‰	äÊ¨]T³BØ-'ò{5`¼¤'Û 	ÙJÙŽ#Ër].wÆÆÆ&ÇÄø
-å„O‘]\=áõÕ¹¡ q°f©WÇ°ý{zUÍÝÁç.¯™ëÒê¹L![ › Ûp›3ü?de’Þ£•@Ã    IEND®B`‚0.18.1
+å„O‘]\=áõÕ¹¡ q°f©WÇ°ý{zUÍÝÁç.¯™ëÒê¹L![ › Ûp›3ü?de’Þ£•@Ã    IEND®B`‚0.18.2

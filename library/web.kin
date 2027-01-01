@@ -32,11 +32,17 @@ const BODY_TIME=60000
 const READ_TIME=5000
 # Connections at the same time; each has a thread.
 const MAX_TALKS=1000
+# And from one computer, websockets too. A browser opens up to six, and an office can share one address.
+const MAX_EACH=100
+# How many each address has, 16 bytes for one: where, how many addresses, for how many there is room.
+const S_EACH=4632
+const S_EACH_N=4640
+const S_EACH_MOST=4648
 const PLAIN="text/plain; charset=utf-8"
 const HTML="text/html; charset=utf-8"
 
 thing Pair(k:text,v:text)
-thing Request(method:text="",target:text="",path:text="",query:[Pair]=[],form:[Pair]=[],headers:[Pair]=[],cookies:[Pair]=[],body:text="",keep:flag=false,code:int=0,wrong:text="")
+thing Request(method:text="",target:text="",path:text="",query:[Pair]=[],form:[Pair]=[],headers:[Pair]=[],cookies:[Pair]=[],body:text="",keep:flag=false,code:int=0,wrong:text="",from_:int=0)
 # `extra` has whole lines, each with its end. The body is memory of its own.
 thing Response(status:int,kind_:text,extra:text,p:uint,n:int)
 
@@ -112,7 +118,7 @@ to own_pairs(v:[Pair])->[Pair]
 
 # Another thread gets a request that shares nothing with this one.
 to own_request(r:Request)->Request
- give Request(method:own(r.method),target:own(r.target),path:own(r.path),query:own_pairs(r.query),form:own_pairs(r.form),headers:own_pairs(r.headers),cookies:own_pairs(r.cookies),body:own(r.body),keep:r.keep)
+ give Request(method:own(r.method),target:own(r.target),path:own(r.path),query:own_pairs(r.query),form:own_pairs(r.form),headers:own_pairs(r.headers),cookies:own_pairs(r.cookies),body:own(r.body),keep:r.keep,from_:r.from_)
 
 # ---- files that a browser may have ----
 
@@ -451,6 +457,50 @@ const V_PAGES=40
 const V_BOX=48
 const V_VISIT=56
 const V_ID=64
+# The most connections from one computer: 0 for no end, -1 for MAX_EACH, except from this computer
+# itself, where a proxy may stand.
+const V_EACH=72
+
+# Counts one more connection from an address, unless it has `most`, which is 0 for no end.
+to comes_from(a:int,most:int)->flag
+ lock(S_TALKS)
+ n=shared_at(S_EACH_N)
+ p=uint(shared_at(S_EACH))
+ i=0
+ while i<n and mem.get(p+uint(16*i),0)!=a:i+=1
+ if i==n and n==shared_at(S_EACH_MOST)
+  q=mem.make(32*n+256)
+  copy_bytes(q,p,16*n)
+  if p!=0:mem.free(p)
+  p=q
+  share(S_EACH,int(p))
+  share(S_EACH_MOST,2*n+16)
+ e=p+uint(16*i)
+ if i==n
+  mem.put(e,0,a)
+  mem.put(e,8,0)
+  share(S_EACH_N,n+1)
+ k=mem.get(e,8)
+ ok=most==0 or k<most
+ if ok:mem.put(e,8,k+1)
+ unlock(S_TALKS)
+ give ok
+
+to gone_from(a:int)
+ lock(S_TALKS)
+ n=shared_at(S_EACH_N)
+ p=uint(shared_at(S_EACH))
+ i=0
+ while i<n and mem.get(p+uint(16*i),0)!=a:i+=1
+ if i<n
+  e=p+uint(16*i)
+  mem.put(e,8,mem.get(e,8)-1)
+  if mem.get(e,8)<=0
+   last_=p+uint(16*(n-1))
+   mem.put(e,0,mem.get(last_,0))
+   mem.put(e,8,mem.get(last_,8))
+   share(S_EACH_N,n-1)
+ unlock(S_TALKS)
 
 to new_server(port:int,all:flag,tries:int)->uint
  net_ready()
@@ -467,7 +517,9 @@ to new_server(port:int,all:flag,tries:int)->uint
   if ok:ok=listen(s,128)==0
   mem.free(a)
   if ok
-   v=empty_memory(72)
+   v=empty_memory(80)
+   each_=parse_int(variable("KIN_VISITS")??"")??-1
+   mem.put(v,V_EACH,max(each_,-1))
    mem.put(v,0,1)
    mem.put(v,V_SOCKET,int(s))
    mem.put(v,V_LOCAL,int(not all))
@@ -497,25 +549,38 @@ to use_server(v:uint)
  unlock(S_TALKS)
 
 to accepts(v:uint)->int
+ a=empty_memory(32)
  while mem.get(v,V_STOP)==0
-  s=accept(uint(mem.get(v,V_SOCKET)),0,0)
+  mem.put4(a,16,16)
+  s=accept(uint(mem.get(v,V_SOCKET)),a,a+16)
   if no_handle(s)
    if mem.get(v,V_STOP)==0:Sleep(20)
    continue
+  from_=mem.get4(a,4)
+  most=mem.get(v,V_EACH)
+  if most<0:most=mem.get1(a,4)==127?0:MAX_EACH
+  if not comes_from(from_,most)
+   # Without a thread, and without an answer that somebody could hold up.
+   closesocket(s)
+   continue
   use_server(v)
-  t=mem.make(16)
+  t=mem.make(24)
   mem.put(t,0,int(v))
   mem.put(t,8,int(s))
+  mem.put(t,16,from_)
   if not on_thread(dll.entry(talks),t)
+   gone_from(from_)
    closesocket(s)
    mem.free(t)
    leave_server(v)
+ mem.free(a)
  leave_server(v)
  give 0
 
 to talks(t:uint)->int
  v=uint(mem.get(t,0))
  s=uint(mem.get(t,8))
+ from_=mem.get(t,16)
  mem.free(t)
  lock(S_TALKS)
  n=shared_at(S_TALKS_N)
@@ -533,11 +598,13 @@ to talks(t:uint)->int
   cred=uint(shared_at(S_SECURE_AT))
   e=cred==0?s:begin_tls(s,cred,0,false)
   if e!=0:s=e
-  ok=e==0 or talk_with(v,s)
+  ok=e==0 or talk_with(v,s,from_)
   if not ok:s=0
  if s!=0
   last_sent(s)
   end_socket(s)
+  # A websocket is counted until the program lets go of it.
+  gone_from(from_)
  lock(S_TALKS)
  share(S_TALKS_N,shared_at(S_TALKS_N)-1)
  unlock(S_TALKS)
@@ -548,10 +615,11 @@ to talks(t:uint)->int
 # Answers requests on one connection until it ends. False when the program took it, for a websocket.
 # A server for this computer answers only to its names. Otherwise a strange website could give its
 # own name the address 127.0.0.1 and read the pages.
-to talk_with(v:uint,s:uint)->flag
+to talk_with(v:uint,s:uint,from_:int)->flag
  b=buffer()
  while mem.get(v,V_STOP)==0
   r=read_request(s,mut b,mem.get(v,V_MOST))
+  r.from_=from_
   if r.code==1:break
   if r.code!=0
    send_response(s,new_response(r.code,PLAIN,"",r.wrong+"\n"),false,false)

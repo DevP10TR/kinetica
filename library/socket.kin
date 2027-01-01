@@ -138,6 +138,7 @@ to rt_web_socket()->int?
  s=w.s
  bad=""
  if not w.has or w.answered or s==0:bad="there is no request that waits for an answer"
+ else if w.reply==0 or box_closed(w.reply):bad="the visitor is gone"
  else if pair_value(h,"upgrade").lower!="websocket" or pair_value(h,"sec-websocket-version")!="13":bad="this request is not for a websocket"
  else
   # Another website must not talk to this one in the name of its visitor.
@@ -160,10 +161,21 @@ to rt_web_socket()->int?
  id=new_link(s,false,LINK_ANSWERS)
  # The thread of this connection lets go of it.
  e=mem.give(sent_response(-1,"","",0,0))
- if not put_box(w.reply,e):drop_thing(4,e)
+ l=hold(S_LINKS,id)
+ if put_box(w.reply,e):mem.put(l,L_VISITOR,w.r.from_|1<<32)
+ else
+  # The thread gave up waiting meanwhile, and closes the connection itself.
+  drop_thing(4,e)
+  mem.put(l,L_SOCKET,-1)
+  p=table_take(S_LINKS,id)
+  end_link(p)
+  id=-1
+  why("the visitor is gone")
+ end_link(l)
  drop_box(w.reply)
  w.reply=0
  keep_web(w)
+ if id<0:give none
  give id
 
 to rt_net_web(url:text)->int?

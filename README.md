@@ -100,6 +100,10 @@ $ kin fix F1 shop.kin
 OK
 ```
 
+## New in 0.18.2
+
+- **Websites:** one computer gets at most 100 connections at the same time, open websockets too, so it cannot take all places. `KIN_VISITS=300` sets another number; with a proxy on another computer set `KIN_VISITS=0`. Connections from the computer of the server itself have no limit.
+
 ## New in 0.18.1
 
 Safety. Please update if you use `web`, `net` or packages.
