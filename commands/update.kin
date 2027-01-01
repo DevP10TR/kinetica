@@ -164,15 +164,47 @@ to update_plainly(version:text,exe:text,part:text)->(Fresh,text)
 
 thing UpdateView(from_:text,to_:text="",note:text="",part:num=0.0,shown:num=0.0)
 
-# One turn of the wave of the logo; `ahead` 90 turns sine into cosine.
-to logo_wave(ahead:num,width:num,color:text)
+# The wave of the logo at a part of its turn, `aside` from its middle; `ahead` 90 turns sine into
+# cosine.
+to on_wave(turn:num,ahead:num,aside:num)->(num,num)
+ a=(turn*360.0+ahead)*3.14159265/180.0
+ slope=-5.6*6.2831853*cos(a)/16.2
+ long=sqrt(1.0+slope*slope)
+ give 1.7+16.2*turn-aside*slope/long,7.0-5.6*sin(a)+aside/long
+
+to near_sine(x:num,y:num)->flag
+ each i in 0..=180
+  p,q=on_wave(num(i)/180.0,0.0,0.0)
+  if (x-p)*(x-p)+(y-q)*(y-q)<2.1:give true
+ give false
+
+# A piece of cosine that ends where sine passes in front of it. Nothing is behind the logo, so the
+# gap must be a real one: both edges end there by themselves.
+to cosine_piece(from_:num,till:num)
+ first=true
+ each side in 0..2
+  each i in 0..=120
+   k=side==0?i:120-i
+   x,y=on_wave(from_+(till-from_)*num(k)/120.0,90.0,side==0?-0.95:0.95)
+   if near_sine(x,y):continue
+   if first:draw.start(x,y)
+   else:draw.to(x,y)
+   first=false
+ draw.fill("#3b82f6")
+
+to draw_logo()
+ draw.canvas(19.6,14,20)
+ cosine_piece(0.0,0.125)
+ cosine_piece(0.125,0.625)
+ cosine_piece(0.625,1.0)
+ each end_ in [0.0,1.0]
+  x,y=on_wave(end_,90.0,0.0)
+  draw.circle(x,y,0.95,"#3b82f6")
  each i in 0..=72
-  turn=num(i)/72.0
-  x=3.9+16.2*turn
-  y=12.0-5.6*sin((turn*360.0+ahead)*3.14159265/180.0)
+  x,y=on_wave(num(i)/72.0,0.0,0.0)
   if i==0:draw.start(x,y)
   else:draw.to(x,y)
- draw.stroke(width,color)
+ draw.stroke(1.9,"white")
 
 to in_middle(y:int,t:text,style:text):shell.put((shell.width()-t.len)/2,y,t,style)
 
@@ -180,11 +212,12 @@ to update_frame(mut v:UpdateView)
  w=shell.width()
  h=shell.height()
  # A cell is twice as high as it is wide.
- size=max(4,min(14,min(h-9,w/2-2)))
+ size=max(4,min(10,min(h-9,(w-4)*5/14)))
  top=max(0,(h-size-8)/2)
- shell.paint((w-size*2)/2,top,size*2,size)
+ wide=size*14/5
+ shell.paint((w-wide)/2,top,wide,size)
  y=top+size+1
- in_middle(y,"K i n e t i c a","bold")
+ in_middle(y,"kinetica","bold")
  in_middle(y+1,v.to_==""?v.from_:"{v.from_}  \u{2192}  {v.to_}","bright_blue")
  wide=min(46,w-4)
  v.shown+=(v.part-v.shown)*0.18
@@ -195,11 +228,7 @@ to update_frame(mut v:UpdateView)
 
 to update_on_screen(version:text,exe:text,part:text)->(Fresh,text)
  shell.grid("Kinetica update")
- draw.canvas(24,24,16)
- draw.round(0,0,24,24,6.75,"#18181b")
- logo_wave(90.0,1.9,"#3b82f6")
- logo_wave(0.0,2.9,"#18181b") # sine passes in front of cosine
- logo_wave(0.0,1.9,"white")
+ draw_logo()
  v=UpdateView(from_:version,note:"Looking for a new version")
  looking=bg find_release()
  while not looking.done:update_frame(mut v)
