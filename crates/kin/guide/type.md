@@ -13,7 +13,7 @@ start
  n=40
  if n is Month:p.born=n
  else:say "{n} is no month"
- q:Person?=json.read("""
+ q:Person?=json.read(r"""
   {"mail":"x@y","born":13}
   """)
  if q==none:say error()

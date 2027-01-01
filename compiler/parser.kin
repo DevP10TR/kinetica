@@ -572,7 +572,7 @@ to statement(mut p:Parser)->Stmt
  if p.begins("each"):give Stmt(k:p.each_line(),at:t.at)
  if p.is_word("match") and (n.sort==Word or n.sort==Whole or n.sort==Quote or n.sort==Key and ["true","false","none"].contains(n.s))
   give Stmt(k:p.match_lines(),at:t.at)
- if p.is_word("expect") and n.sort!=Line and not (n.sort==Sign and NOT_EXPECT.contains(n.s))
+ if p.is_word("expect") and n.sort!=Line and not (n.sort==Sign and NOT_EXPECT.contains(n.s) and not (n.s=="[" and n.at>t.end))
   p.forward()
   e=p.expr()
   p.line_end()

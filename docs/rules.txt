@@ -1,0 +1,521 @@
+Small programs that prove rules of docs/pages/23_rules.md. tests/language.kin runs them all.
+`= 1.2 prints` a program that prints exactly what stands behind `>`. `= 1.2 E204` one that must
+begin its answer so. `-- shapes.kin` begins another file of the same program.
+
+= 1.1 prints
+start
+ say "żółć 😀"
+> żółć 😀
+
+= 1.2 prints
+start
+ xs=[1,
+   2,
+  3]
+ say max(xs.len,
+  2)
+> 3
+
+= 1.2 E110
+start
+ a=1 b=2
+
+= 1.3 prints
+start
+    if true
+        say 1
+    each i in 0..1
+     say 2
+> 1
+> 2
+
+= 1.3 E102
+start
+    if true
+        say 1
+      say 2
+
+= 1.4 E101
+start
+	say 1
+
+= 1.5 prints
+start:if 1<2:say "one line"
+> one line
+
+= 1.6 prints
+# nothing
+start
+ say "a#b" # the rest
+> a#b
+
+= 1.7 prints
+start
+ word_2=1
+ Word_2=2
+ say word_2,Word_2
+> 1 2
+
+= 1.7 E
+start
+ 2word=1
+
+= 1.8 E111
+thing P(in:int)
+start:say 1
+
+= 1.9 E126
+start
+ say 1 # a​b
+
+= 1.9 E126
+start
+ аdmin=1
+ say аdmin
+
+= 2.1 E114
+x=1
+start
+ say x
+
+= 2.2 prints
+start:say twice_(LIMIT)
+to twice_(n:int)->int:give n*2
+const LIMIT=4
+> 8
+
+= 2.3 E202
+to f(a:int)->int:give 1
+to f(a:int)->int:give 2
+start:say 1
+
+= 2.3 prints
+to f(a:int)->text:give "int"
+to f(a:text)->text:give "text"
+start:say f(1),f("")
+> int text
+
+= 2.4 prints
+use other
+start:say "mine",other.one()
+-- other.kin
+to one()->int:give 1
+start:say "theirs"
+test "no":expect false
+> mine 1
+
+= 2.4 E223
+to f()->int:give 1
+
+= 2.5 E
+const N=1
+start:N=2
+
+= 2.5 E204
+to f()->int:give 1
+const N=f()
+start:say N
+
+= 3.1 prints
+use shapes
+use lib/more
+start:say area(2,3),shapes.area(1,2),more.half(8)
+-- shapes.kin
+to area(w:int,h:int)->int:give w*h
+-- lib/more.kin
+to half(n:int)->int:give n/2
+> 6 2 4
+
+= 3.2 prints
+use a_
+use b_
+to f()->int:give 1
+start:say f(),a_.f(),b_.f(),a_.g(),b_.g()
+-- a_.kin
+to f()->int:give 2
+to g()->int:give f()
+-- b_.kin
+to f()->int:give 3
+to g()->int:give f()
+> 1 2 3 2 3
+
+= 3.2 E238
+use a_
+use b_
+start:say f()
+-- a_.kin
+to f()->int:give 2
+-- b_.kin
+to f()->int:give 3
+
+= 3.3 E
+use a_
+start:say _f()
+-- a_.kin
+to _f()->int:give 2
+
+= 3.4 prints
+use a_
+use b_
+start:say down(5)
+-- a_.kin
+use b_
+to down(n:int)->int:give n<=0?n:other(n-1)
+-- b_.kin
+use a_
+to other(n:int)->int:give down(n-1)
+> -1
+
+= 4.1 prints
+start
+ a=-9223372036854775807-1
+ v:[byte]=[0,255]
+ w:[i16]=[-32768,32767]
+ x:[u16]=[0,65535]
+ y:[i32]=[-2147483648,2147483647]
+ z:[u32]=[0,4294967295]
+ say a,9223372036854775807,v,w,x,y,z
+ c:uint=18446744073709551615
+ say c
+> -9223372036854775808 9223372036854775807 [0, 255] [-32768, 32767] [0, 65535] [-2147483648, 2147483647] [0, 4294967295]
+> 18446744073709551615
+
+= 4.1 E214
+start
+ x:i32=2147483648
+ say x
+
+= 4.1 E214
+start
+ v:[byte]=[256]
+ say v
+
+= 4.2 E204
+start
+ x=1
+ x=2.0
+
+= 4.3 E204
+start
+ n=1
+ say n+1.0
+
+= 4.3 prints
+start
+ a:num=1
+ say a+1,1.5*2
+> 2.0 3.0
+
+= 4.4 prints
+start
+ x=-2.9
+ say int(x),int(2.9),uint(3.99)
+> -2 2 3
+
+= 4.4 R04
+start
+ x=1e300
+ say int(x)
+
+= 4.4 R04
+start
+ n=-1
+ say uint(n)
+
+= 4.5 prints
+start
+ v:[byte]=[200,100]
+ w:[i16]=[30000]
+ f:[f32]=[0.5]
+ say v[0]+v[1],w[0]*w[0],f[0]*3
+> 300 900000000 1.5
+
+= 4.6 R04
+start
+ v:[i16]=[1]
+ v[0]+=40000
+
+= 4.6 R04
+start
+ n=-1
+ x:u32=n
+ say x
+
+= 4.6 prints
+start
+ n=513
+ v:[byte]=[n&255]
+ f:f32=0.1
+ say v,f==0.1,abs(f-0.1)<0.00000001
+> [1] false true
+
+= 4.7 prints
+type Month=int if it>=1 and it<=12
+to after(m:Month)->Month:give m%12+1
+start
+ m:Month=12
+ n=m+1
+ say n,after(m),n is Month
+> 13 1 false
+
+= 4.7 E214
+type Month=int if it>=1 and it<=12
+start
+ m:Month=13
+ say m
+
+= 4.7 R18
+type Month=int if it>=1 and it<=12
+start
+ m:Month=12
+ m+=1
+ say m
+
+= 4.8 E225
+start
+ s={1.5}
+
+= 4.8 prints
+thing P(x:int)
+start
+ m={P(x:1):"a",P(x:2):"b"}
+ s={(1,2),(1,2)}
+ say m[P(x:2)],s.len,{[1]:3}[[1]]
+> b 1 3
+
+= 4.9 E204
+start
+ n=parse_int("1")
+ m=0
+ m=n
+ say m
+
+= 4.9 prints
+start
+ n=parse_int("1")
+ if let x=n:say x+1
+ say (n??0)+2
+> 2
+> 3
+
+= 4.10 E204
+thing A(x:int)
+thing B(x:int)
+to f(a:A)->int:give a.x
+start:say f(B(x:1))
+
+= 5.1 E216
+start
+ if true:y=1
+ say y
+
+= 5.3 E301
+to f(n:int)
+ n=2
+start:f(1)
+
+= 5.3 E301
+start
+ each i in 0..2:i=1
+
+= 5.3 E301
+start
+ if let x=parse_int("1"):x=2
+
+= 5.4 E303
+to f(mut xs:[int]):xs.push(1)
+start
+ xs=[1]
+ f(xs)
+
+= 5.4 E304
+to f(mut a:[int],mut b:[int]):a.push(b.len)
+start
+ xs=[1]
+ f(mut xs,mut xs)
+
+= 5.5 E216
+to f()->int:give x
+start
+ x=1
+ say f()
+
+= 5.6 E209
+start
+ xs=[]
+
+= 6.1 R01
+start
+ n=9223372036854775807
+ say n+1
+
+= 6.1 R01
+start
+ u:uint=0
+ say u-1
+
+= 6.1 R01
+start
+ n=4611686018427387904
+ say n*2
+
+= 6.2 R02
+start
+ n=0
+ say 1/n
+
+= 6.2 R02
+start
+ n=0
+ say 1%n
+
+= 6.4 R12
+start
+ n=64
+ say 1<<n
+
+= 7.2 E120
+start
+ x=1
+ say 0<x<2
+
+= 7.6 E211
+start
+ say [1]<[2]
+
+= 8.1 E204
+start
+ if 1:say 2
+
+= 8.1 E204
+start
+ xs=[1]
+ while xs:say 2
+
+= 8.4 E230
+kind K(A,B)
+start
+ k=K.A
+ match k
+  A:say 1
+
+= 8.4 E
+start
+ n=1
+ match n
+  1:say 1
+
+= 9.1 R03
+start
+ xs=[1]
+ say xs[-1]
+
+= 9.1 R03
+start
+ xs=[1]
+ xs[1]=2
+
+= 9.1 R08
+start
+ m={1:2}
+ say m[3]
+
+= 10.1 E
+thing P(x:int,y:int)
+start:say P(x:1)
+
+= 10.2 E
+kind K(A(n:int),B)
+start
+ k=K.A(1)
+ say k.n
+
+= 10.3 E203
+thing T(t:T)
+start:say 1
+
+= 10.3 prints
+thing T(n:int,kids:[T]=[],next:T?=none)
+start
+ say T(n:1,kids:[T(n:2)],next:T(n:3)).kids.len
+> 1
+
+= 11.1 E206
+to f()->int
+ if true:give 1
+start:say f()
+
+= 11.1 prints
+to f()->int
+ n=0
+ while true
+  n+=1
+  if n>4:give n
+start:say f()
+> 5
+
+= 11.2 E220
+to f(a:int,b:int)->int:give a-b
+start:say f(b:1,2)
+
+= 11.4 E
+start
+ n=1
+ f=to(x:int)
+  n=x
+ f(2)
+ say n
+
+= 11.5 E235
+to f(xs:[T]):say xs.len
+start:f([])
+
+= 11.6 E207
+start
+ 3+4
+
+= 11.6 prints
+to f()->int
+ say "f"
+ give 1
+start:f()
+> f
+
+= 11.7 R05
+to f(n:int)->int:give f(n+1)+1
+start:say f(1)
+
+= 12.1 E204
+start
+ say "never"
+ x:int="a"
+
+= 12.2 R13
+start
+ x:int?=none
+ say x?
+
+= 12.4 before
+start
+ say "before"
+ xs=[1]
+ say xs[5]
+
+= 13.3 prints
+to slow()->int
+ sleep(100000)
+ say "never"
+ give 1
+start
+ t=bg slow()
+ say t.done
+> false
+
+= 14.2 R03
+start
+ v:[byte]=[0;4]
+ i=v.len
+ say v[i]
+
+= 15.1 E127
+start:say web.get("https://a.com")??""

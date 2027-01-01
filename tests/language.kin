@@ -549,26 +549,68 @@ test "functions of a dll work"
  ])==[]
  gone(d)
 
-# What the page about the rules of the language promises: programs that must stop or be refused.
+# Every rule of docs/pages/23_rules.md has a number, and every number a test: in docs/rules.kin, in
+# docs/rules.txt, or in one of these files as `rule 12.5`.
+test "every rule of the language has a test"
+ page=must_have("docs/pages/23_rules.md").find_all(r"\*\*\d+\.\d+\*\*").map(it[2..it.len-2])
+ expect page.len>70 and page.len==page.unique.len
+ tested=must_have("docs/rules.txt").lines.filter(it.starts_with("= ")).map(it.split(" ")[1])
+ each l in must_have("docs/rules.kin").lines:if l.starts_with("test "):tested+=l.find_all(r"\b\d+\.\d+\b")
+ each f in files_in("tests",".kin"):tested+=must_have(f).find_all(r"rule \d+\.\d+").map(it[5..])
+ expect page.filter(not tested.contains(it))==[] and tested.unique.filter(not page.contains(it))==[]
+
+thing Proof(rule:text,wants:text,files:{text:text},out:text="")
+
+to proofs(src:text)->[Proof]
+ o:[Proof]=[]
+ name="a.kin"
+ each l in src.lines
+  if l.starts_with("= ")
+   v=l.split(" ")
+   o.push(Proof(rule:v[1],wants:v[2],files:{"a.kin":""}))
+   name="a.kin"
+  else if o.empty:continue
+  else if l.starts_with("-- ")
+   name=l[3..]
+   o[o.len-1].files[name]=""
+  else if l.starts_with("> "):o[o.len-1].out+=l[2..]+"\n"
+  else:o[o.len-1].files[name]+=l+"\n"
+ give o
+
+# Rule 14.1 is proved by all of them: in the end nothing is left. (rule 14.1)
 test "the rules hold"
  r=kin(["test","docs/rules.kin"],"")
  expect r.code==0 and r.out.starts_with("OK")
+ d=scratch("rules")
+ all=proofs(must_have("docs/rules.txt"))
+ expect all.len>80
+ bad:[text]=[]
+ from_=0
+ # Not more than 24 programs at once.
+ while from_<all.len
+  jobs:[Job]=[]
+  each i in from_..min(all.len,from_+24)
+   own=join_path(d,"{i}")
+   each f,t in all[i].files
+    if f.contains("/"):make_dir(join_path(own,f.split("/")[0]))
+    else:make_dir(own)
+    put(own,f,t)
+   jobs.push(begin(own,program_path(),all[i].rule=="15.1"?["run","--only","none","a.kin"]:["run","a.kin"],"",all[i].wants=="prints" and all[i].rule!="13.3"?["KIN_LEAKS=1"]:[]))
+  each i in 0..jobs.len
+   p=all[from_+i]
+   x=done(jobs[i])
+   ok=false
+   if p.wants=="prints":ok=x==Ran(out:p.out,err:p.rule=="13.3"?"":"live objects: 0\n",code:0)
+   else if p.wants=="before":ok=x.out=="before\n" and x.err.starts_with("R03 a.kin:4:") and x.code==1
+   else:ok=x.code==1 and (x.out+x.err).starts_with(p.wants)
+   if not ok:bad.push("{p.rule} {p.wants}: {x}")
+  from_+=24
+ gone(d)
+ expect bad==[]
+
+test "what does not belong together"
  expect not_refused("run",[
-  Case(error_:"R01",code:"start\n n=9223372036854775807\n say n+1\n"),
-  Case(error_:"R01",code:"start\n u:uint=0\n say u-1\n"),
-  Case(error_:"R04",code:"start\n v:[i16]=[1]\n v[0]+=40000\n"),
-  Case(error_:"R04",code:"start\n n=-1\n x:u32=n\n say x\n"),
-  Case(error_:"E214",code:"start\n x:i32=3000000000\n say x\n"),
   Case(error_:"E204",code:"thing P(a:text)\nstart\n say bytes.of(P(a:\"x\"))\n"),
-  Case(error_:"R02",code:"start\n n=0\n say 1/n\n"),
-  Case(error_:"R03",code:"start\n xs=[1]\n say xs[-1]\n"),
-  Case(error_:"R04",code:"start\n x=1e300\n say int(x)\n"),
-  Case(error_:"R04",code:"start\n n=-1\n say uint(n)\n"),
-  Case(error_:"R08",code:"start\n m=\{1:2}\n say m[3]\n"),
-  Case(error_:"R12",code:"start\n n=64\n say 1<<n\n"),
-  Case(error_:"R13",code:"start\n x:int?=none\n say x?\n"),
-  Case(error_:"E120",code:"start\n x=1\n say 0<x<2\n"),
-  Case(error_:"E202",code:"to f(a:int)->int:give 1\nto f(a:int)->int:give 2\nstart:say 1\n"),
   Case(error_:"E239",code:"thing S(x:[T])\nstart\n s:S=S(x:[1])\n"),
   Case(error_:"E239",code:"start\n s:int(text)=1\n"),
   Case(error_:"E235",code:"thing S(x:[T]=[])\nstart\n s=S()\n"),
@@ -576,22 +618,7 @@ test "the rules hold"
   Case(error_:"E204",code:"to f(a:int):say a\nto f(a:text):say a\nstart:f(1.5)\n"),
   Case(error_:"E217",code:"start\n s=\{1,2}\n say s[1]\n"),
   Case(error_:"E222",code:"start\n s=\{1,2}\n s.push(3)\n"),
-  Case(error_:"E225",code:"start\n s=\{1.5}\n"),
-  Case(error_:"E226",code:"start\n each a,b in \{1,2}:say a\n"),
-  Case(error_:"E203",code:"thing T(t:T)\nstart:say 1\n"),
-  Case(error_:"E204",code:"start\n x=1\n x=2.0\n"),
-  Case(error_:"E204",code:"start\n n=1\n say n+1.0\n"),
-  Case(error_:"E204",code:"start\n if 1:say 2\n"),
-  Case(error_:"E206",code:"to f()->int\n if true:give 1\nstart:say f()\n"),
-  Case(error_:"E207",code:"start\n 3+4\n"),
-  Case(error_:"E209",code:"start\n xs=[]\n"),
-  Case(error_:"E211",code:"start\n say [1]<[2]\n"),
-  Case(error_:"E216",code:"start\n if true:y=1\n say y\n"),
-  Case(error_:"E230",code:"kind K(A,B)\nstart\n k=K.A\n match k\n  A:say 1\n"),
-  Case(error_:"E301",code:"to f(n:int)\n n=2\nstart:f(1)\n"),
-  Case(error_:"E301",code:"start\n each i in 0..2:i=1\n"),
-  Case(error_:"E303",code:"to f(mut xs:[int]):xs.push(1)\nstart\n xs=[1]\n f(xs)\n"),
-  Case(error_:"E304",code:"to f(mut a:[int],mut b:[int]):a.push(b.len)\nstart\n xs=[1]\n f(mut xs,mut xs)\n")
+  Case(error_:"E226",code:"start\n each a,b in \{1,2}:say a\n")
  ])==[]
 
 test "types with a condition"

@@ -197,6 +197,7 @@ to event(port:int,b:text)->text:give answer_of(port,"POST /_kin HTTP/1.1\r\nHost
 to visitor(page:text)->text:give page.split("SID=\"")[1].split("\"")[0]
 
 # A website from parts: every visitor has their own values, shared ones are kept, an error ends only one visit.
+# This is rule 12.5 of the language.
 test "websites need no html"
  d=scratch("pages")
  port=free_port()
