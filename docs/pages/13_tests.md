@@ -80,6 +80,26 @@ It stops before line 4 and waits. Press Enter to run one line. Write the name of
 - Without a number it stops at the first line.
 - Words for your program come after `--`, as in `kin debug main.kin 4 -- notes.txt`.
 
+## What takes the time
+`kin time` runs a program and then tells where the time went. So you make the right place faster, and do not guess.
+```text
+kin time main.kin
+```
+```text
+1.18 s
+ self   all      calls  function
+  84%  100%          1  start main.kin:3
+  16%   16%  238617778  f main.kin:1
+ self   line
+  84%   main.kin:5  s=(s+f(s))%1000
+```
+
+- `self` is the time in the function itself, `all` also counts the functions that it calls.
+- `calls` tells how often the function was called.
+- Waiting counts too, for the line that waits.
+- A program that does not end, such as a game or a website, tells it when you press `Ctrl` with `C` or close it.
+- Words for your program come after the name: `kin time main.kin notes.txt`.
+
 ## In VS Code
 The file `kinetica.vsix` from the page of the releases teaches VS Code Kinetica. Open Extensions, then `...`, then "Install from VSIX".
 - Mistakes are marked while you write, and `Ctrl` with `.` repairs those that have one clear repair.

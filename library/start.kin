@@ -282,6 +282,7 @@ to begin_counting()->flag
 to end_of_program(counting:flag)
  rt_mem_restore()
  rt_mem_flush()
+ time_ends()
  if counting
   # A task that is done gives back its result a moment after others can have it.
   # The folder of `--only` stays to the end.
@@ -474,6 +475,8 @@ to answered()->uint
   rt_debug_begin(b.finish,parts_named(all,"stops").join(" "))
  if one_part(all,"quiet")=="1":on_thread(dll.entry(ends_when_quiet),0)
  f=ready_code(all,"main")
+ times_=parts_named(all,"times")
+ if not times_.empty:rt_time_begin(times_,parts_named(all,"time_texts"))
  words_=buffer()
  each x in parts_named(all,"args")
   words_.put_text(x)
@@ -715,6 +718,9 @@ to object_of(ir:text)->text
  # `ok` and the bytes, or why it did not work.
  give bad!=0?t:"ok"+t
 
+# A copy, for the text itself may go as soon as the lock is open.
+to text_left()->text:give own(shared_text(S_LEFT))
+
 to rt_host(what:text,t:text)->text
  match what
   "answer":share(S_ANSWER,int(mem.give(piece(mem.at(t)+16,size_of(t)))))
@@ -746,7 +752,7 @@ to rt_host(what:text,t:text)->text
    if p!=0:give mem.take(p)
   "kept"
    lock(S_LEFT_LOCK)
-   k=shared_text(S_LEFT)
+   k=text_left()
    unlock(S_LEFT_LOCK)
    give k
   # One line with its end; "" when there are no more.

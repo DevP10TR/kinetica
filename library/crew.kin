@@ -200,7 +200,10 @@ to rt_check_stop()
  if mem.get(mem.thread(),T_RUN)<=shared_at(S_STOPPED):rt_stop_here()
 
 # Its thread waits for ever; the shell goes on without it.
-to rt_stop_here():if rt_mem_stopping()!=0:while true:Sleep(0xffffffff)
+to rt_stop_here()
+ if rt_mem_stopping()==0:give
+ time_row_ends()
+ while true:Sleep(0xffffffff)
 
 # ---- parallel ----
 
@@ -479,6 +482,7 @@ to rt_task_end()
  why_stopped(b)
  rt_release(uint(mem.get(b,B_WITH)),mem.get(b,B_WITH_T))
  task_ended(b,false)
+ time_row_ends()
  ExitThread(0)
 
 # Sleeps most of the time where `t.stop` can wake it; the end is for the exact clock of `sleep`.

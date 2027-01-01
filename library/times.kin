@@ -1,0 +1,207 @@
+# `kin time`: which functions and lines take the time. Every function keeps a row of where it is:
+# its number and the place of the statement that runs, one pair for each call that has not ended.
+# A thread of its own looks at all rows a thousand times a second and notes what it sees, so the
+# program itself does next to nothing for it, and waiting counts as well.
+use base
+use objects
+use output
+
+to VirtualAlloc(at:uint,size:uint,how:uint,access:uint)->uint from "kernel32.dll"
+
+# The first row, and how many functions there are; the end that is asked for, and the event for it.
+const S_TIME_ROWS=4496
+const S_TIME_FUNS=4504
+const S_TIME_END=4512
+const S_TIME_DONE=4520
+const S_TIME_LOCK=4528
+const S_TIME_NAMES=4536
+const S_TIME_TEXTS=4544
+# In the room of a thread: its row.
+const T_TIME=1512
+
+# A row: the next one, whether a thread has it, where its last pair is, how often each function was
+# called, and then the pairs. Memory that nobody touches costs nothing.
+const TIME_ROOM=16777216
+const TIME_HEAD=64
+
+to pairs_at(row:uint)->uint:give row+uint(TIME_HEAD+8*shared_at(S_TIME_FUNS))
+
+to own_row()->uint
+ w=mem.thread()
+ lock(S_TIME_LOCK)
+ p=uint(shared_at(S_TIME_ROWS))
+ while p!=0 and mem.get(p,8)!=0:p=uint(mem.get(p,0))
+ if p==0
+  p=VirtualAlloc(0,uint(TIME_ROOM),0x3000,4)
+  if p==0:no_memory_for_times()
+  mem.put(p,0,shared_at(S_TIME_ROWS))
+  share(S_TIME_ROWS,int(p))
+ mem.put(p,16,int(pairs_at(p))-16)
+ mem.put(p,8,1)
+ unlock(S_TIME_LOCK)
+ mem.put(w,T_TIME,int(p))
+ give p
+
+to no_memory_for_times()
+ rt_mem_tell("no memory to measure the time")
+ ExitProcess(1)
+
+# A function begins: its pair, into which the program writes where it is.
+to rt_time_enter(id:int)->uint
+ row=uint(mem.get(mem.thread(),T_TIME))
+ if row==0:row=own_row()
+ q=row+uint(TIME_HEAD+8*id)
+ mem.put(q,0,mem.get(q,0)+1)
+ p=uint(mem.get(row,16))+16
+ mem.put(row,16,int(p))
+ # Calls that are deeper than the row share its last pair.
+ last=row+uint(TIME_ROOM-16)
+ if p>last:p=last
+ mem.put(p,8,0)
+ mem.put(p,0,id)
+ give p
+
+to rt_time_leave()
+ row=uint(mem.get(mem.thread(),T_TIME))
+ if row!=0:mem.put(row,16,mem.get(row,16)-16)
+
+to time_row_ends()
+ row=uint(mem.get(mem.thread(),T_TIME))
+ mem.put(mem.thread(),T_TIME,0)
+ if row!=0:mem.put(row,8,0)
+
+# ---- looking ----
+
+to rt_time_begin(names:[text],texts:[text])
+ share(S_TIME_FUNS,names.len)
+ share(S_TIME_DONE,int(CreateEventW(0,1,0,0)))
+ keep_for_all(S_TIME_NAMES,names.join("\n"))
+ # The program may have no right to read its own files.
+ keep_for_all(S_TIME_TEXTS,texts.join("\0"))
+ SetConsoleCtrlHandler(0,0)
+ SetConsoleCtrlHandler(dll.entry(time_is_up),1)
+ on_thread(dll.entry(time_looks),0)
+
+# ctrl+c, or the window of the console is closed: what was seen so far is told.
+to time_is_up(kind_:uint)->int
+ rt_mem_restore()
+ rt_mem_flush()
+ time_ends()
+ ExitProcess(1)
+ give 1
+
+# The program ends. Only the first one who says so waits for the answer.
+to time_ends()
+ if shared_at(S_TIME_FUNS)==0:give
+ lock(S_TIME_LOCK)
+ first=shared_at(S_TIME_END)==0
+ share(S_TIME_END,1)
+ unlock(S_TIME_LOCK)
+ if first:WaitForSingleObject(uint(shared_at(S_TIME_DONE)),10000)
+
+to ticks(m:uint)->int
+ QueryPerformanceCounter(m)
+ give mem.get(m,0)
+
+to time_looks(x:uint)->int
+ m=mem.make(8)
+ n=shared_at(S_TIME_FUNS)
+ self_=[0;n]
+ whole_=[0;n]
+ seen=[0;n]
+ places:{int:int}={}
+ timer=CreateWaitableTimerExW(0,0,2,0x1f0003)
+ begin_=ticks(m)
+ before=begin_
+ round_=0
+ while shared_at(S_TIME_END)==0
+  if timer==0:Sleep(1)
+  else
+   mem.put(m,0,-10000)
+   SetWaitableTimer(timer,m,0,0,0,0)
+   WaitForSingleObject(timer,0xffffffff)
+  now_=ticks(m)
+  gone_=now_-before
+  before=now_
+  row=uint(shared_at(S_TIME_ROWS))
+  while row!=0
+   round_+=1
+   p=pairs_at(row)
+   last=min(uint(mem.get(row,16)),row+uint(TIME_ROOM-16))
+   if mem.get(row,8)!=0 and last>=p and last!=0
+    id=mem.get(last,0)
+    if id>=0 and id<n
+     self_[id]+=gone_
+     at=mem.get(last,8)>>32
+     if at!=0:places[at]=(places.get(at)??0)+gone_
+    # A function that calls itself counts once. Of very deep calls the first ones are enough.
+    last=min(last,p+800000)
+    while p<=last
+     id=mem.get(p,0)
+     if id>=0 and id<n
+      if seen[id]!=round_
+       seen[id]=round_
+       whole_[id]+=gone_
+     p+=16
+   row=uint(mem.get(row,0))
+ all_=ticks(m)-begin_
+ QueryPerformanceFrequency(m)
+ second=num(mem.get(m,0))
+ work=0
+ each t in self_:work+=t
+ rt_mem_tell(time_report(self_,whole_,places,num(all_)/second,num(work)/second))
+ mem.free(m)
+ SetEvent(uint(shared_at(S_TIME_DONE)))
+ give 0
+
+# ---- telling ----
+
+to right(t:text,n:int)->text:give " ".repeat(max(0,n-t.len))+t
+
+to share_text(a:int,all_:int)->text
+ k=(a*100+all_/2)/max(1,all_)
+ give right(k==0 and a>0?"<1%":"{k}%",5)
+
+to calls_of(id:int)->int
+ k=0
+ row=uint(shared_at(S_TIME_ROWS))
+ while row!=0
+  k+=mem.get(row+uint(TIME_HEAD+8*id),0)
+  row=uint(mem.get(row,0))
+ give k
+
+const MOST_FUNS=15
+const MOST_LINES=8
+
+to time_report(self_:[int],whole_:[int],places:{int:int},seconds:num,work:num)->text
+ names=shared_text(S_TIME_NAMES).split("\n")
+ all_=0
+ each x in self_:all_+=x
+ o="\n{seconds:.2} s"
+ if work*5.0>seconds*6.0:o+=", {work:.2} s on all threads"
+ if all_==0:give o+", too short to see anything: let it do more work"
+ order:[int]=[]
+ each i in 0..self_.len:if self_[i]>0 or whole_[i]>0:order.push(i)
+ order.sort(to(i:int) 0-self_[i])
+ o+="\n self   all      calls  function"
+ k=0
+ each i in order
+  if k>=MOST_FUNS or k>0 and self_[i]*200<all_ and whole_[i]*20<all_:continue
+  k+=1
+  o+="\n{share_text(self_[i],all_)} {share_text(whole_[i],all_)} {right("{calls_of(i)}",10)}  {names[i]}"
+ lines_=places.keys
+ lines_.sort(to(i:int) 0-(places.get(i)??0))
+ o+="\n self   line"
+ files_=shared_text(S_FILES).split("\t")
+ texts=shared_text(S_TIME_TEXTS).split("\0")
+ each i in 0..min(MOST_LINES,lines_.len)
+  at=lines_[i]
+  n=places.get(at)??0
+  if i>0 and n*50<all_:break
+  f=at>>20
+  name=f<files_.len?files_[f]:""
+  row=at&0xfffff
+  v:[text]=[]
+  if f<texts.len:v=texts[f].split("\n")
+  o+="\n{share_text(n,all_)}   {name}:{row}  {row<=v.len?v[row-1].trim:""}"
+ give o

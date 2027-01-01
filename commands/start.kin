@@ -94,9 +94,10 @@ thing Ready
  # Those that make random values, and the places that `--lines` watches.
  random:{text}={}
  covered:[int]=[]
+ timings:[text]=[]
 
-to translate(p:Program,s:Sources,funs:[TFunc],debug:flag,cover:flag=false)->Ready
- w=Whole_(debug:debug,cover:cover,env:p.env)
+to translate(p:Program,s:Sources,funs:[TFunc],debug:flag,cover:flag=false,timed:flag=false)->Ready
+ w=Whole_(debug:debug,cover:cover,timed:timed,env:p.env)
  given=funs
  if p.env.checked.len>0
   w.env=bare_names(p.env)
@@ -111,7 +112,7 @@ to translate(p:Program,s:Sources,funs:[TFunc],debug:flag,cover:flag=false)->Read
   all:[TE]=[]
   flat_lines(f.body,mut all)
   if all.any(is_random(it)):random_.add(f.name[5..])
- give Ready(code:code_text(w),types:lines_,sources:s,tests:tests.map(it.name[5..]),random:random_,covered:w.covered)
+ give Ready(code:code_text(w),types:lines_,sources:s,tests:tests.map(it.name[5..]),random:random_,covered:w.covered,timings:w.timings)
 
 to is_random(e:TE)->flag
  match e.k
@@ -145,6 +146,21 @@ to take_only(mut env_:Names,a:[text],first:flag)->[text]
 
 to run_program(env_:Names,file:text,words:[text])->[text]
  give and_run(ready_program(env_,load_program(file),false),words)
+
+# `kin time main.kin`: runs it and tells at the end which functions and lines took the time.
+to time_program(env_:Names,file:text,words:[text])->[text]
+ s=load_program(file)
+ p=checked(env_,s)
+ if not report(s,p.out+no_start(p),false):exit(1)
+ r=translate(p,s,p.funs.filter(not it.name.starts_with("test ")),false,false,true)
+ names=r.timings.map(to(t:text) timed_place(t,names_of(s)))
+ give and_run(r,words)+[engine_part("times",names),engine_part("time_texts",s.files.map(it.text))]
+
+to timed_place(t:text,files:[text])->text
+ v=t.split("\t")
+ at=parse_int(v[1])??0
+ i=file_at(at)
+ give row_at(at)==0 or i>=files.len?v[0]:"{v[0]} {files[i]}:{row_at(at)}"
 
 # `kin debug main.kin 12 30 [-- words for the program]`: stops at these lines, or at the first one.
 to debug_program(env_:Names,a:[text])->[text]

@@ -62,17 +62,26 @@ to rt_test_web(url:text,status:int,t:text)
 
 to rt_test_asked()->[text]
  lock(S_FAKED_LOCK)
+ o=asked_so_far(uint(shared_at(S_FAKED)))
+ unlock(S_FAKED_LOCK)
+ give o
+
+# With the lock; what it looks at must be let go before others may have it.
+to asked_so_far(p:uint)->[text]
  o:[text]=[]
- p=uint(shared_at(S_FAKED))
  if p!=0
   v:Faking=mem.look(p)
   each x in v.asked:o.push(own(x))
- unlock(S_FAKED_LOCK)
  give o
 
 # The answer that a test gave for this address; `*` at its end stands for the rest.
 to faked_answer(w:uint,method:text,url:text,body:text)->text
  lock(S_FAKED_LOCK)
+ bad=answer_for(w,method,url,body)
+ unlock(S_FAKED_LOCK)
+ give bad
+
+to answer_for(w:uint,method:text,url:text,body:text)->text
  v:Faking=mem.take(uint(shared_at(S_FAKED)))
  share(S_FAKED,0)
  v.asked.push(own(body==""?"{method} {url}":"{method} {url} {body}"))
@@ -91,7 +100,6 @@ to faked_answer(w:uint,method:text,url:text,body:text)->text
    add_work_text(w,a.text)
  else:bad="this test has no answer for it: test.web(\"{url}\", 200, \"...\")"
  share(S_FAKED,int(mem.give(v)))
- unlock(S_FAKED_LOCK)
  give bad
 
 # ---- random values ----

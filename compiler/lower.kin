@@ -72,6 +72,9 @@ thing Whole_
  files:int=0
  # For `kin test --lines`: every statement marks that it ran, under its number in this list of places.
  cover:flag=false
+ # For `kin time`: every function tells where it is; its name and the place of its first statement.
+ timed:flag=false
+ timings:[text]=[]
  covered:[int]=[]
 
 thing Low
@@ -107,6 +110,8 @@ thing Low
  # Whether a task that runs this may be stopped, and the block that ends it there.
  stops:flag=false
  stop:int=-1
+ # Where the function writes the place it is at, for `kin time`.
+ here:int=-1
 
 to sort_of(t:Ty)->text:give t.wide==Num?"f":"i"
 
@@ -309,6 +314,9 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
  if l.p.debug
   each i in 0..f.params:l.shown.push(i)
   l.rt_do("debug_enter",[l.text_reg(f.name=="main"?"start":shown_names(without_marks(f.name)))])
+ if l.p.timed
+  l.here=l.rt("time_enter",[l.whole(l.p.timings.len)])
+  l.p.timings.push(timed_name(f))
  if l.p.files!=0 and f.name=="main":l.rt_do("only",[l.whole(l.p.files)])
  if l.stops and all.any(it.called==f.name):l.stop_here
  l.lower_lines(f.body)
@@ -327,6 +335,7 @@ to lower_one(mut p:Whole_,f:TFunc)->Body_
   at=l.place_at(s.loc)
   r=l.fetch(at,s.ty)
   l.release(r,s.ty)
+ if l.p.timed:l.rt_do("time_leave",[])
  l.emit(IRet(l.ret))
  # Every register that is not a parameter starts at zero.
  l.cur=0
@@ -961,6 +970,7 @@ to lower_lines(mut l:Low,b:[TS])
  if not l.p.debug
   each s in b
    if l.p.cover:l.mark_run(s)
+   if l.p.timed:l.mark_time(s)
    l.lower_line(s)
   give
  before=l.shown
@@ -988,6 +998,22 @@ to mark_run(mut l:Low,s:TS)
  if line_of(at)==0 or l.ended[l.cur]!=0 or l.f.name=="main" or l.f.name.starts_with("test ") or l.f.name.starts_with("<fn test "):give
  l.rt_do("test_ran",[l.whole(l.p.covered.len)])
  l.p.covered.push(at)
+
+# ---- `kin time` ----
+
+to mark_time(mut l:Low,s:TS)
+ at=place_of_line(s)
+ if line_of(at)==0 or l.ended[l.cur]!=0:give
+ l.emit(IStore("Field",l.here,8,l.whole(at)))
+
+# The name, a tab, and the place of its first statement.
+to timed_name(f:TFunc)->text
+ at=0
+ each s in f.body:if at==0 or line_of(at)==0:at=place_of_line(s)
+ n=shown_names(f.name)
+ if n=="main":n="start"
+ if n.starts_with("<fn "):n="a function in "+without_marks(n.split(" ")[2..].join(" ")).replace("main","start")
+ give "{n}\t{at}"
 
 # ---- `kin debug` ----
 

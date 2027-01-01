@@ -505,6 +505,32 @@ test "the debugger stops and shows"
  gone(d)
 
 # The same as VS Code asks for it: a program sends each request when the answer to the one before is there.
+test "what takes the time"
+ d=scratch("time")
+ write_file(d+"/a.kin",r"""
+  to slow(n:int)->int
+   sleep(n)
+   give n
+  to quick(n:int)->int:give n<2?n:quick(n-1)+quick(n-2)
+  start
+   say quick(15),slow(150)
+   t=bg slow(5000)
+   sleep(60)
+   t.stop
+   say args()
+   v=[1]
+   if args().len>1:say v[args().len]
+   exit(3)
+  """+"\n")
+ r=kin(["time",d+"/a.kin","x"],"")
+ expect r.code==3 and r.out=="610 150\n[\"x\"]\n"
+ v=r.err.replace(d+"/","").lines.map(it.split(" ").filter(it!="").join(" "))
+ expect v.contains("self all calls function") and v.contains("self line")
+ expect v.any(it.ends_with(" 2 slow a.kin:2")) and v.any(it.ends_with("a.kin:2 sleep(n)"))
+ # An error comes first, then the times. The program needs no right to read its own text.
+ r=kin(["time","--only","none",d+"/a.kin","x","y"],"")
+ expect r.code==1 and r.err.contains("R03 ") and r.err.contains("sleep(n)")
+
 test "editors can debug"
  d=scratch("dap")
  put(d,"shop.kin",shop())

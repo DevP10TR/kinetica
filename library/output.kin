@@ -212,6 +212,7 @@ to rt_mem_restore():if shared_at(S_GRID_KIND)!=0:rt_screen_restore()
 to rt_exit(code:int)
  rt_mem_restore()
  rt_mem_flush()
+ time_ends()
  ExitProcess(code)
 
 to keep_for_all(at:int,t:text)
@@ -254,8 +255,11 @@ to rt_mem_fail(code:text,pos:int,t:text)
  all="{code} {place_text(pos)} {t}{way_here()}"
  # The compiler itself, not a program; only one visitor of a website; a part of a program that
  # somebody tries, such as a test.
- if mem.broke(all,0) or rt_page_broke(all)!=0 or mem.broke(all,1):while true:Sleep(0xffffffff)
+ if mem.broke(all,0) or rt_page_broke(all)!=0 or mem.broke(all,1)
+  time_row_ends()
+  while true:Sleep(0xffffffff)
  rt_mem_tell(all)
+ time_ends()
  rt_window_alert(all)
  ExitProcess(1)
 

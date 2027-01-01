@@ -125,6 +125,16 @@ test "a dll that others can call"
    say breaks(3)
   """)
  expect run_in(d,["run","main.kin"])==Ran(out:"10.0 192 Hello Zażółć, ąę\nP(x: 2.0, y: 5.0) [2, -4] [0, 1, 4] 9 true [1] false\n332834500 36\n",err:"R03 shapes.kin:14:28 index 3 is outside a list of length 3\n",code:1)
+ # Many threads that call at the same time: what the program found must stay whole.
+ put(d,"many.kin",r"""
+  to area(w:num,h:num)->num from "shapes.dll"
+  to lstrlenA(t:text)->int from "kernel32.dll"
+  to many(k:int)->int
+   each i in 0..3000:if area(2,3)!=6 or lstrlenA("n{i}")<2:give 0
+   give k
+  start:say parallel(many,[1,2,3,4,5,6,7,8]).sum
+  """)
+ each _ in 0..12:expect run_in(d,["run","many.kin"])==Ran(out:"36\n",err:"",code:0)
  put(d,"none.kin","to f(v:\{text:int\})->int:give v.len\n")
  expect refuses(run_in(d,["build","none.kin","--dll"]),["no function that C can call","f: C has nothing like"])==""
  gone(d)

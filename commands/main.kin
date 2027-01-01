@@ -23,6 +23,7 @@ const HELP="""
           kin run FILE [ARGS]      run a program
           kin run --only files,web FILE   it may use nothing else outside of itself: files (of this
                                    folder), disk (all files), web, programs, dll, env, none
+          kin time FILE [ARGS]     run it, then tell which functions and lines took the time
           kin debug FILE [LINE..]  stop before lines, look at variables, go on step by step
           kin build FILE [-o EXE]  make a fast, standalone .exe; with --os a program that starts
                                    without Windows: `kin learn os`; with --dll a library for
@@ -96,6 +97,10 @@ to kin_main(a:[text])->[text]
    rest=take_only(mut env_,rest,true)
    give run_program(env_,word_or_stop(rest,0,no_file),rest[1..])
   "debug":give debug_program(language_names(),rest)
+  "time"
+   env_=language_names()
+   rest=take_only(mut env_,rest,true)
+   give time_program(env_,word_or_stop(rest,0,no_file),rest[1..])
   "code":give editor_program(language_names(),rest)
   "doc-server":give doc_program(language_names(),rest.first??"0")
   "doc":if env("KIN_WEB")!=none:give doc_program(language_names(),"0")

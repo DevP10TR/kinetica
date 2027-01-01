@@ -138,6 +138,11 @@ to folder_part(p:text)->text
  v=p.replace("/","\\").split("\\")
  give v[..v.len-1].join("\\")
 
+# With the lock. A function of its own, so that it lets go of the map before the lock is open.
+to found_before(p:uint,key_:text)->int
+ k:Found=mem.look(p)
+ give k.all.get(key_)??0
+
 to find_outside(file:text,name:text,pos:int)->uint
  key_="{file}\0{name}"
  lock(S_FOUND)
@@ -146,8 +151,7 @@ to find_outside(file:text,name:text,pos:int)->uint
   AddVectoredExceptionHandler(0,dll.entry(outside_broke))
   p=mem.give(Found(all:{}))
   share(S_FOUND_AT,int(p))
- k:Found=mem.look(p)
- f=k.all.get(key_)??0
+ f=found_before(p,key_)
  unlock(S_FOUND)
  if f!=0:give uint(f)
  h=open_outside(file,pos)
@@ -158,13 +162,16 @@ to find_outside(file:text,name:text,pos:int)->uint
  mem.free(b.p)
  if f==0:mem.fail("R14",pos,"{file} has no function {name}")
  lock(S_FOUND)
+ keep_found(key_,f)
+ unlock(S_FOUND)
+ give uint(f)
+
+to keep_found(key_:text,f:int)
  q=uint(shared_at(S_FOUND_AT))
  share(S_FOUND_AT,0)
  all:Found=mem.take(q)
  all.all[key_]=f
  share(S_FOUND_AT,int(mem.give(all)))
- unlock(S_FOUND)
- give uint(f)
 
 # What was found is only counted when somebody counts.
 to drop_found()
