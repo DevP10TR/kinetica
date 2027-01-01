@@ -100,6 +100,14 @@ $ kin fix F1 shop.kin
 OK
 ```
 
+## New in 0.18.1
+
+Safety. Please update if you use `web`, `net` or packages.
+
+- **Passwords in headers:** when a server sent `web.ask` on to another one, headers such as `Authorization` went along. Now they stay with the server they were for.
+- **Servers** cannot be filled up any more with announced but empty bodies, endless forms, tiny parts, slow encrypted connections or empty websocket messages. A visitor who takes nothing no longer holds up `net.send` for all others.
+- **Packages** cannot take the name of a module such as `lists`, come only through `https` or ssh, and cannot steer the terminal with their text.
+
 ## New in 0.18.0
 
 - **Words of other languages:** whoever writes `xs.size()`, `s.strip()`, `now()` or `json.dumps(x)` is told at once what it is called here, and often `kin fix` repairs it. About 190 habits from Python, JavaScript and Rust.

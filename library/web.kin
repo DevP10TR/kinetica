@@ -103,7 +103,7 @@ to read_cookies(headers:[Pair])->[Pair]
 to new_request(method:text,target:text,headers:[Pair],body:text,old:flag)->Request
  whole=text_before(target,"#")
  how=pair_value(headers,"connection").lower
- give Request(method:method,target:whole,path:from_percent(text_before(whole,"?"),false),query:read_pairs(text_after(whole,"?")),form:read_pairs(body),headers:headers,cookies:read_cookies(headers),body:body,keep:old?how.contains("keep-alive"):not how.contains("close"))
+ give Request(method:method,target:whole,path:from_percent(text_before(whole,"?"),false),query:read_pairs(text_after(whole,"?")),form:has_many_fields(body)?[]:read_pairs(body),headers:headers,cookies:read_cookies(headers),body:body,keep:old?how.contains("keep-alive"):not how.contains("close"))
 
 to own_pairs(v:[Pair])->[Pair]
  o:[Pair]=[]
@@ -181,16 +181,27 @@ to timeout(s:uint,what:int,ms:int)
  setsockopt(s,0xffff,what,p,4)
  mem.free(p)
 
-# Reads more. 0: the other side has ended, -1: it is broken or too slow.
-to more_bytes(s:uint,mut b:Buffer,end_:int)->int
+# Reads more, `want` bytes if that many are missing. 0: the other side has ended, -1: it is broken
+# or too slow. Room is only made for about as much as has come already: who just says that much will
+# follow gets no memory for it. And little at a time, for what is left over has to be moved.
+to more_bytes(s:uint,mut b:Buffer,end_:int,want:int=0)->int
+ until_tls(s,end_>0?end_:GetTickCount64()+HEAD_TIME)
  if end_>0
   left=end_-GetTickCount64()
   if left<=0:give -1
   if left<READ_TIME:timeout(real_socket(s),0x1006,left)
- b.room(8192)
- n=read_from(s,b.p+uint(b.n),min(b.most-b.n,1<<30))
+ k=max(8192,min(want,max(65536,b.n)))
+ b.room(k)
+ n=read_from(s,b.p+uint(b.n),k)
  if n>0:b.n+=n
  give n<0?-1:n
+
+const MOST_FIELDS=1000
+
+to has_many_fields(t:text)->flag
+ k=0
+ each i in 0..size_of(t):if byte_of(t,i)==38:k+=1
+ give k>=MOST_FIELDS
 
 to send_all(s:uint,p:uint,n:int)->flag:give send_through(s,p,n)
 
@@ -264,6 +275,10 @@ to read_request(s:uint,mut b:Buffer,most:int)->Request
  each i in 1..lines.len
   h=lines[i]
   if h=="":continue
+  # A new line alone ends a header for some servers and not for others.
+  each k in 0..size_of(h)
+   c=byte_of(h,k)
+   if c<32 and c!=9 or c==127:give no_request(400,"bad header")
   name=text_before(h,":").lower
   # A space before `:` or a line that goes on is read in another way by some servers.
   if not h.contains(":") or not is_name(name):give no_request(400,"bad header")
@@ -274,7 +289,10 @@ to read_request(s:uint,mut b:Buffer,most:int)->Request
    coded+=1
    chunked=v.lower=="chunked"
   else if name=="expect":wait_=wait_ or v.lower.contains("100-continue")
+ hosts=0
  each h in headers
+  if h.k=="host":hosts+=1
+  if hosts>1:give no_request(400,"bad host")
   if h.k=="content-length"
    n=rt_str_is_digits(h.v)==0 or size_of(h.v)>18?-1:parse_int(h.v)??-1
    if n<0:give no_request(400,"bad content-length")
@@ -297,19 +315,23 @@ to read_request(s:uint,mut b:Buffer,most:int)->Request
    give no_request(code,code==413?"body too large":"bad chunk")
   body=o.checked
  else if size>0
-  b.room(head+size-b.n)
   while b.n<head+size
-   k=more_bytes(s,mut b,end_)
+   k=more_bytes(s,mut b,end_,head+size-b.n)
    if k<0:give no_request(1,"")
    if k==0:give no_request(400,"incomplete body")
   body=text_at(b.p+uint(head),size)
   at=head+size
+ if has_many_fields(body) and pair_value(headers,"content-type").lower.contains("form-urlencoded"):give no_request(413,"too many fields")
  b.forget_bytes(at)
  give new_request(method,target,headers,body,version=="HTTP/1.0")
 
 # 0, or the number of what is wrong.
 to read_chunks(s:uint,mut b:Buffer,mut at:int,mut o:Buffer,end_:int,most:int)->int
  while true
+  # What has been read is not kept: many small parts would need far more room than the body.
+  if at>=65536
+   b.forget_bytes(at)
+   at=0
   z=end_of_line(b,at)
   while z<0
    if b.n-at>64:give 400
@@ -323,13 +345,15 @@ to read_chunks(s:uint,mut b:Buffer,mut at:int,mut o:Buffer,end_:int,most:int)->i
   if size>most or o.n+size>most:give 413
   if size==0:break
   while b.n<at+size+2
-   k=more_bytes(s,mut b,end_)
+   k=more_bytes(s,mut b,end_,at+size+2-b.n)
    if k<=0:give k<0?1:400
   if mem.get2(b.p+uint(at+size),0)!=0x0a0d:give 400
   o.add_bytes(b.p+uint(at),size)
   at+=size+2
  # Lines after the last part, up to an empty one.
+ from_=at
  while true
+  if at-from_>MAX_HEAD:give 400
   z=end_of_line(b,at)
   while z<0
    if b.n-at>MAX_HEAD:give 400

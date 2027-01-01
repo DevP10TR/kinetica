@@ -288,6 +288,10 @@ test "a server refuses tricks"
   ["a hidden coding","400",raw(port,"Transfer-Encoding: xchunked","0\r\n\r\n")],
   ["a space in a name","400",raw(port,"Content-Length : 1","a")],
   ["a line that goes on","400",raw(port,"A: b\r\n c: d","")],
+  ["a new line alone","400",raw(port,"A: b\nTransfer-Encoding: chunked","")],
+  ["two hosts","400",raw(port,"Host: evil.example","")],
+  ["a form without end","413",raw(port,"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 4000","&a".repeat(2000))],
+  ["lines behind the body","400",raw(port,"Transfer-Encoding: chunked","0\r\n"+"a: b\r\n".repeat(7000)+"\r\n")],
   ["a length with a sign","400",raw(port,"Content-Length: +1","a")],
   ["a chunk with a sign","400",raw(port,"Transfer-Encoding: chunked","+1\r\na\r\n0\r\n\r\n")]]
  kind_=with_host(port,"/open.txt","localhost")
@@ -457,6 +461,41 @@ test "players in a room"
  expect soon(to() h.others=={b.me:"B"} and b.others=={0:"host \"x\"\n"})
  h.leave
  expect soon(to() not b.is_open) and b.others.empty
+
+# What was for one server in a header must not reach another one that it sends on to.
+test "passwords stay with their server"
+ d=scratch("sent_on")
+ a=free_port()
+ put(d,"main.kin",(r"""
+  to other(l:int)->text
+   c=net.accept(l)??-1
+   all=""
+   while let h=net.line(c)
+    if h=="":break
+    all+=h+"\n"
+   net.send(c,"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+   net.close(c)
+   give all
+  start
+   l=net.listen({port}+1)??-1
+   t=bg other(l)
+   if not web.open({port}):exit(1)
+   asks=bg web.ask("POST","http://127.0.0.1:{port}/a",["Authorization: Bearer 77","X-Key: 77","Accept: text/plain"],"body 77")
+   while web.next()
+    if web.path()=="/a"
+     web.status(302)
+     web.redirect("b?x=1")
+    else
+     say web.method(),web.path(),web.query("x"),web.header("x-key"),web.body()
+     web.redirect("http://localhost:{port}1/c")
+     break
+   if let r=asks.wait:say r.status,r.text
+   h=t.wait.lower
+   say h.contains("77"),h.contains("accept: text/plain"),h.starts_with("get /c ")
+   web.close()
+  """).replace("\{port}+1","{a+1}").replace("\{port}1","{a+1}").replace("\{port}","{a}"))
+ expect done(begin(d,program_path(),["run","main.kin"],"",[])).out=="GET /b 1 77 \n200 ok\nfalse true true\n"
+ gone(d)
 
 test "a task asks another website"
  d=scratch("bgget")

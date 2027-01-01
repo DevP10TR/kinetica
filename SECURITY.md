@@ -1,6 +1,6 @@
 # Security
 
-Kinetica is a demo. Please do not use it for anything important yet: neither its compiler nor its web server has had a security review.
+Kinetica is a demo. Please do not use it for anything important yet: nobody from outside has reviewed it. For 0.18.1 `web`, `net`, `db` and the packages were examined by the project itself; that does not replace a review by others.
 
 ## Telling about a hole
 

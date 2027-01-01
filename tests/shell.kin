@@ -612,6 +612,13 @@ test "packages have a catalog"
  expect all_of(run_with(app,["packages","CHART"],with))=="bars  charts\nkin add NAME\n"
  expect lacks(all_of(run_with(app,["add","shapes"],with)),["shapes: ../shapes","shapes added"])==""
  expect lacks(all_of(run_with(app,["add","nothing"],with)),["no package `nothing`"])==""
+ # Nobody can take the place of a module, steer the terminal, or come without protection.
+ make_dir(join_path(d,"lists"))
+ put(d,"lists/lists.kin","to tally(xs: [int]) -> int\n    give 1\n")
+ expect lacks(all_of(run_with(app,["add","../lists"],with)),["a package cannot be called `lists`"])=="" and not file_exists(join_path(app,"packages/lists"))
+ expect lacks(all_of(run_with(app,["add","http://localhost:1/a/b"],with)),["only through https://"])==""
+ put(d,"list.txt","shapes\t../shapes\tred \u{1b}[31m\u{9b}2J\n")
+ expect all_of(run_with(app,["packages"],with))=="shapes  red [31m2J\nkin add NAME\n"
  gone(d)
 
 test "packages have only their rights"

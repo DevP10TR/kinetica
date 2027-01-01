@@ -50,7 +50,9 @@ const T_OUT=176
 const T_GOT=256
 const T_SEND=272
 const T_SEND_AT=352
-const T_SIZE=368
+# When waiting for the rest of a piece ends, 0: never.
+const T_UNTIL=368
+const T_SIZE=384
 const RAW_ROOM=65536
 
 to tls_of(s:uint)->uint:give int(s)>0 and int(s)&IS_TLS!=0?uint(int(s)&(IS_TLS-1)):0
@@ -85,6 +87,19 @@ to drop_tls(t:uint)
  mem.free(uint(mem.get(t,T_SEND_AT)))
  mem.free(t)
 
+# A client that sends one byte now and then may not hold its place for long.
+to until_tls(s:uint,end_:int)
+ t=tls_of(s)
+ if t!=0:mem.put(t,T_UNTIL,end_)
+
+# Before the next read of a server; false when the time is over.
+to in_time(t:uint)->flag
+ end_=mem.get(t,T_UNTIL)
+ if end_==0:give true
+ left=end_-GetTickCount64()
+ if left>0 and left<READ_TIME:timeout(uint(mem.get(t,T_SOCKET)),0x1006,left)
+ give left>0
+
 const MORE_TO_DO=0x90312
 const NOT_ALL_THERE=0x80090318
 
@@ -94,6 +109,7 @@ to begin_tls(s:uint,cred:uint,name:uint,here:flag)->uint
  t=empty_memory(T_SIZE)
  mem.put(t,T_SOCKET,int(s))
  mem.put(t,T_RAW,int(mem.make(RAW_ROOM)))
+ if name==0:mem.put(t,T_UNTIL,GetTickCount64()+HEAD_TIME)
  raw=uint(mem.get(t,T_RAW))
  first=true
  code=MORE_TO_DO
@@ -101,7 +117,7 @@ to begin_tls(s:uint,cred:uint,name:uint,here:flag)->uint
  while code==MORE_TO_DO or code==NOT_ALL_THERE
   if need
    n=mem.get(t,T_RAW_N)
-   k=n<RAW_ROOM?recv(s,raw+uint(n),RAW_ROOM-n,0):0
+   k=n<RAW_ROOM and in_time(t)?recv(s,raw+uint(n),RAW_ROOM-n,0):0
    if k<=0
     code=-1
     break
@@ -139,6 +155,9 @@ to begin_tls(s:uint,cred:uint,name:uint,here:flag)->uint
   mem.put(t,T_HEAD,mem.get4(t,T_OUT))
   mem.put(t,T_TAIL,mem.get4(t,T_OUT+4))
   mem.put(t,T_MOST,min(16384,mem.get4(t,T_OUT+8)))
+  if name==0
+   mem.put(t,T_UNTIL,0)
+   timeout(s,0x1006,READ_TIME)
   mem.put(t,T_SEND_AT,int(mem.make(mem.get(t,T_HEAD)+mem.get(t,T_TAIL)+16384+16)))
   give uint(int(t)|IS_TLS)
  why(code==-1?"the other side ended the connection":windows_text(code))
@@ -161,7 +180,7 @@ to read_from(s:uint,p:uint,n:int)->int
    each i in 1..4:piece_is(t,T_IN,i,0,0,0)
    code=DecryptMessage(t+T_CONTEXT,pieces(t,T_IN,4),0,0)&0xffffffff
   if code==NOT_ALL_THERE
-   if have>=RAW_ROOM:give -1
+   if have>=RAW_ROOM or not in_time(t):give -1
    k=recv(uint(mem.get(t,T_SOCKET)),raw+uint(have),RAW_ROOM-have,0)
    if k<=0:give k
    mem.put(t,T_RAW_N,have+k)
@@ -242,9 +261,10 @@ to credentials(c:uint,way:int)->uint
   mem.put4(p,4,1)
   mem.put(p,96,int(c))
   mem.put(p,8,int(p)+96)
- # TLS 1.2; a client sends no certificate of its own and checks that of the server.
+ # TLS 1.2; a client sends no certificate of its own and checks that of the server. 0x400000: no old
+ # ways to encrypt.
  mem.put4(p,56,way==1?0x400:0x800)
- if way==2:mem.put4(p,72,0x30)
+ mem.put4(p,72,way==2?0x400030:0x400000)
  name=wide("Microsoft Unified Security Protocol Provider")
  o=empty_memory(24)
  r=AcquireCredentialsHandleW(0,name,uint(way),0,p,0,0,o,o+16)

@@ -36,6 +36,9 @@ to save_packages(v:[Package])->text
 
 to is_package_name(n:text)->flag:give n!="" and n.chars.all(it.is_letters or it.is_digits or it=="_")
 
+# Text of somebody else for the terminal: without signs that would steer it.
+to for_eyes(t:text)->text:give t.chars.filter(it>=" " and it!="\u{7f}" and not (it>="\u{80}" and it<"\u{a0}") or it=="\n").join("")
+
 to from_internet(source:text)->flag:give source.contains("://") or source.starts_with("git@")
 
 to only_letters_of(s:text,signs:text)->flag:give s.chars.all("abcdefghijklmnopqrstuvwxyz0123456789".contains(it.lower) or signs.contains(it))
@@ -48,7 +51,7 @@ to run_git(folder:text,words:[text])->(flag,text)
  if git=="":give false,"packages from the internet need git: https://git-scm.com"
  set_env("GIT_TERMINAL_PROMPT","0")
  out=process.run("\"{git}\" -C \"{folder}\" {words.join(" ")}").trim
- give process.code()==0,out
+ give process.code()==0,for_eyes(out)
 
 # Copies what belongs to a package.
 to copy_package(from:text,place:text,depth:int)->text
@@ -129,6 +132,10 @@ to take_package(name:text,want:Wanted)->(text,text,text)
 
 to fill_package(name:text,want:Wanted,fresh:text,plain_copy:text)->(text,text,text)
  source=want.source
+ # `use lists` would read the code of a stranger instead of the library.
+ if inside_files("module").any(it.name==name.lower):give "{source}: a package cannot be called `{name}`, like a module of Kinetica","",""
+ # Anybody on the way could put other files into it.
+ if source.lower.starts_with("http://") or source.lower.starts_with("git://"):give "{source}: packages come only through https:// or ssh","",""
  ready=fresh
  version=""
  if from_internet(source)
@@ -197,7 +204,7 @@ to catalog_lines(t:text)->[Listed]
  o:[Listed]=[]
  each l in t.lines
   v=l.split("\t")
-  if not l.starts_with("#") and v.len>=3:if is_package_name(v[0].trim):o.push(Listed(name:v[0].trim,source:v[1].trim,about:v[2].trim))
+  if not l.starts_with("#") and v.len>=3:if is_package_name(v[0].trim):o.push(Listed(name:v[0].trim,source:v[1].trim,about:for_eyes(v[2]).trim))
  give o
 
 to read_catalog()->[Listed]?

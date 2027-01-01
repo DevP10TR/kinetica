@@ -14,6 +14,7 @@ to recvfrom(s:uint,p:uint,n:int,how:int,a:uint,an:uint)->int from "ws2_32.dll"
 to WSAIoctl(s:uint,what:uint,p:uint,n:uint,q:uint,m:uint,got:uint,a:uint,b:uint)->int from "ws2_32.dll"
 
 const MOST_MESSAGE=16777216
+const SEND_TIME=15000
 
 # ---- frames ----
 
@@ -35,13 +36,16 @@ to send_frame(l:uint,sort:int,p:uint,n:int)->flag
   each i in 0..8:mem.put1(b,2+i,n>>(56-8*i)&255)
   at=10
  if masked
-  x=rt_random(0,0xffffffff,0)
-  mem.put4(b,at,x)
+  BCryptGenRandom(0,b+uint(at),4,2)
+  x=mem.get4(b,at)
   at+=4
   each i in 0..n:mem.put1(b,at+i,mem.get1(p,i)^(x>>8*(i&3)&255))
  else:copy_bytes(b+uint(at),p,n)
  lock_link(l)
- ok=send_through(uint(mem.get(l,L_SOCKET)),b,at+n)
+ s=uint(mem.get(l,L_SOCKET))
+ ok=send_through(s,b,at+n)
+ # Half a message may be on its way: nothing that follows could be understood.
+ if not ok:shutdown(real_socket(s),2)
  unlock_link(l)
  mem.free(b)
  give ok
@@ -49,8 +53,10 @@ to send_frame(l:uint,sort:int,p:uint,n:int)->flag
 # Until there are `n` bytes that nobody has read.
 to have_bytes(l:uint,mut b:Buffer,n:int)->flag
  while b.n<n
-  b.room(max(8192,n-b.n))
-  k=read_from(uint(mem.get(l,L_SOCKET)),b.p+uint(b.n),b.most-b.n)
+  # As `more_bytes` does it.
+  m=max(8192,min(n-b.n,max(65536,b.n)))
+  b.room(m)
+  k=read_from(uint(mem.get(l,L_SOCKET)),b.p+uint(b.n),m)
   if k<=0:give false
   b.n+=k
  give true
@@ -147,8 +153,10 @@ to rt_web_socket()->int?
  b.put_text("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {key_answer(pair_value(h,"sec-websocket-key"))}\r\n\r\n")
  send_through(s,b.p,b.n)
  mem.free(b.p)
- timeout(real_socket(s),0x1005,0)
+ # One visitor who takes nothing may not hold up all the others.
+ timeout(real_socket(s),0x1005,SEND_TIME)
  timeout(real_socket(s),0x1006,0)
+ until_tls(s,0)
  id=new_link(s,false,LINK_ANSWERS)
  # The thread of this connection lets go of it.
  e=mem.give(sent_response(-1,"","",0,0))

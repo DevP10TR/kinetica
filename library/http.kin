@@ -35,8 +35,50 @@ to port_of(t:text)->int
   n=10*n+c-48
  give n<65536?n:-1
 
-# Asks, and puts the answer into `w`. Gives "", or what went wrong.
-to ask_server(w:uint,method:text,url:text,headers:text,body:text)->text
+# Where the server of an address ends: behind `https://name:port`.
+to end_of_server(url:text)->int
+ i=(url.find("://")??-3)+3
+ k=0
+ each c in url.chars
+  if k>=i and (c is "/" or "?" or "#"):give k
+  k+=1
+ give k
+
+# The address that `to_` means on the page `url`.
+to next_address(url:text,to_:text)->text
+ if to_.lower.starts_with("http://") or to_.lower.starts_with("https://"):give to_
+ if to_.starts_with("//"):give url[..(url.find("://")??0)+1]+to_
+ k=end_of_server(url)
+ if to_.starts_with("/"):give url[..k]+to_
+ page=url.split("#")[0].split("?")[0]
+ if to_.starts_with("?"):give page+to_
+ give (page.len>k?page[..(page.find_last("/")??0)+1]:url[..k]+"/")+to_
+
+# Headers that say nothing secret.
+to harmless(headers:text)->text
+ give headers.split("\r\n").filter(to(h) ["accept","accept-language","content-type","user-agent"].contains(text_before(h,":").trim.lower)).join("\r\n")
+
+# Asks, and puts the answer into `w`. Gives "", or what went wrong. Windows would take a password in
+# a header along to wherever it is sent on, so with headers we go there ourselves and without them.
+to ask_server(w:uint,method_:text,url_:text,headers_:text,body_:text)->text
+ method=method_
+ url=url_
+ headers=headers_
+ body=body_
+ repeat 11
+  bad=ask_once(w,method,url,headers,body,headers!="")
+  if not bad.starts_with("\n"):give bad
+  new=next_address(url,bad[1..])
+  if new[..end_of_server(new)].lower!=url[..end_of_server(url)].lower:headers=harmless(headers)
+  code=mem.get(w,W_CODE)
+  if method!="HEAD" and (code==303 or method=="POST" and (code is 301 or 302))
+   method="GET"
+   body=""
+  url=new
+ give "the server sends it on again and again"
+
+# `stops`: when the answer is to go somewhere else, gives a new line and that address.
+to ask_once(w:uint,method:text,url:text,headers:text,body:text,stops:flag)->text
  if shared_at(S_FAKED)!=0:give faked_answer(w,method,url,body)
  low=url.lower
  safe=low.starts_with("https://")
@@ -81,12 +123,12 @@ to ask_server(w:uint,method:text,url:text,headers:text,body:text)->text
   WinHttpSetTimeouts(s,10000,10000,30000,120000)
   c=WinHttpConnect(s,texts[1],uint(port),0)
  if c!=0:r=WinHttpOpenRequest(c,texts[2],texts[3],0,0,0,safe?0x800000:0)
- bad=r==0?http_wrong():talk(w,r,texts[4],body)
+ bad=r==0?http_wrong():talk(w,r,texts[4],body,stops,safe)
  each h in [r,c,s]:if h!=0:WinHttpCloseHandle(h)
  each p in texts:mem.free(p)
  give bad
 
-to talk(w:uint,r:uint,headers:uint,body:text)->text
+to talk(w:uint,r:uint,headers:uint,body:text,stops:flag,safe:flag)->text
  p=mem.make(16)
  # Smaller answers: gzip and deflate.
  mem.put4(p,0,3)
@@ -94,6 +136,9 @@ to talk(w:uint,r:uint,headers:uint,body:text)->text
  # Cookies are the business of the program.
  mem.put4(p,0,1)
  WinHttpSetOption(r,63,p,4)
+ if stops
+  mem.put4(p,0,0)
+  WinHttpSetOption(r,88,p,4)
  n=wide_length(headers)
  size=uint(size_of(body))
  ok=WinHttpSendRequest(r,n==0?0:headers,uint(n),mem.at(body)+16,size,size,0)!=0
@@ -107,6 +152,15 @@ to talk(w:uint,r:uint,headers:uint,body:text)->text
  WinHttpQueryHeaders(r,0x20000013,0,p,p+4,0)
  mem.put(w,W_CODE,mem.get4(p,0))
  b=mem.make(65536)
+ if stops and (mem.get(w,W_CODE) is 301 or 302 or 303 or 307 or 308)
+  mem.put4(p,0,65536)
+  if WinHttpQueryHeaders(r,33,0,b,p,0)!=0
+   to_=from_wide(b,mem.get4(p,0)/2)
+   # From https to http nobody goes; then this is the answer.
+   if not safe or not to_.trim.lower.starts_with("http://")
+    mem.free(b)
+    mem.free(p)
+    give "\n"+to_.trim
  bad=""
  while true
   # Only what is there already, so that a slow answer comes in parts.

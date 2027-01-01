@@ -181,6 +181,7 @@ to rt_net_accept(id:int)->int?
  s=accept(uint(mem.get(p,L_SOCKET)),0,0)
  end_link(p)
  if no_handle(s):give none
+ timeout(s,0x1005,SEND_TIME)
  give new_link(s,false)
 
 to rt_net_send(id:int,t:text)->int
@@ -200,11 +201,14 @@ to rt_net_send(id:int,t:text)->int
   k=send(uint(mem.get(p,L_SOCKET)),mem.at(t)+16+uint(at),min(size_of(t)-at,1<<30),0)
   if k<=0
    blame_net("the connection",WSAGetLastError())
+   shutdown(uint(mem.get(p,L_SOCKET)),2)
    ok=false
   at+=k
  unlock_link(p)
  end_link(p)
  give int(ok)
+
+const MOST_LINE=67108864
 
 # One line, or `none` when the other side has closed.
 to rt_net_line(id:int)->text?
@@ -233,6 +237,11 @@ to rt_net_line(id:int)->text?
   b.add_bytes(room_+uint(a),i-a)
   ended=i<z
   mem.put(p,L_FROM,ended?i+1:z)
+  if b.n>MOST_LINE
+   why("a line of more than 64 MB")
+   shutdown(uint(mem.get(p,L_SOCKET)),2)
+   b.n=0
+   break
  end_link(p)
  if b.n==0 and not ended
   mem.free(b.p)

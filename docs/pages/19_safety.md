@@ -88,6 +88,8 @@ Packages have rights as well. `kin add` finds out what the code of a package nee
 - Functions from a `.dll` work without the checks of the language.
 
 ## Not promised
-- Nobody outside has examined Kinetica yet. Do not build a bank with it.
+- Nobody outside has examined Kinetica yet; the author has looked for holes, and what was found is in the notes of the releases. Do not build a bank with it.
 - `kin update` compares the SHA-256 of the new program with the one that GitHub shows. That finds damaged files; it does not help when somebody steals the account of the author there. So nothing is installed by itself: you decide when. The shell asks GitHub at most once an hour which version is the newest, and tells nothing about you; `kin update off` ends that.
+- A server takes at most 1000 connections, each with a body of up to 10 MB and a form of up to 1000 fields. It does not count them by visitor: one computer can use up all places. For a website that everybody knows, put a proxy in front that limits this, such as Caddy or nginx.
+- A package with few rights may call functions of your other packages, and those work with their own rights.
 - An endless loop is not stopped, and a program may use all the memory there is.
