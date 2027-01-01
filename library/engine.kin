@@ -1,0 +1,216 @@
+# `kin` itself on Linux: the engine of kin.exe, which holds Cranelift and LLVM, runs there as it is.
+# `kin parts linux` puts its parts into a file for Linux where kin.exe has them; here its table of
+# functions is filled with ours, and it begins. What is here only the engine needs.
+use base
+use ground
+use linux
+use objects
+use runs
+use start
+
+# Where the engine lies, 0 in every other program; `make_linux` writes this into the file.
+const S_ENGINE=4672
+
+# Every thread has the engine's own places for it: a list with one entry, then a copy of the first state.
+const X_TLS=0x1700
+const X_TLS_ROOM=2240
+
+to l_engine()->uint:give uint(shared_at(S_ENGINE))
+
+# The line of the head of the engine that says where such a part is.
+to e_part(i:int)->uint
+ b=l_engine()
+ give b+uint(mem.get4(b+uint(mem.get4(b,60)),136+8*i))
+
+to l_engine_thread(me:uint)
+ b=l_engine()
+ if b==0:give
+ t=e_part(9)
+ mem.put(me,0x58,int(me)+X_TLS)
+ mem.put(me,X_TLS,int(me)+X_TLS+64)
+ mem.put(me,0x60,int(me)+X_TLS+64+X_TLS_ROOM-64)
+ n=mem.get(t,8)-mem.get(t,0)
+ if n>X_TLS_ROOM-128:l_end(3)
+ mem.step(STEP_COPY,int(me)+X_TLS+64,mem.get(t,0),n)
+
+to l_begin_engine()
+ b=l_engine()
+ # A list here already needs the types of the library.
+ find_own()
+ l_watch(0,0)
+ # A step for each function that is missing: it names it and ends the program.
+ steps=l_map(1<<16)
+ k=0
+ d=e_part(1)
+ while mem.get4(d,12)!=0
+  names=b+uint(mem.get4(d,0))
+  at=b+uint(mem.get4(d,16))
+  i=0
+  while mem.get(names,8*i)!=0
+   name=b+uint(mem.get(names,8*i)+2)
+   f=l_engine_for(name,l_length(name))
+   if f==0:f=l_look_up(1,name)
+   if f==0
+    f=steps+uint(32*k)
+    mem.put2(f,0,0xb948)
+    mem.put(f+2,0,int(name))
+    mem.put2(f,10,0xb848)
+    mem.put(f+12,0,int(dll.entry(e_missing)))
+    mem.put2(f,20,0xe0ff)
+    k+=1
+   mem.put(at,8*i,int(f))
+   i+=1
+  d+=20
+ l_ask(10,int(steps),1<<16,5)
+ mem.dll(b+uint(mem.get4(b+uint(mem.get4(b,60)),40)),l_me()+uint(X_ROOM),1)
+
+to e_missing(name:uint)->int
+ rt_mem_tell("the engine asked for {piece(name,l_length(name))}, which is not there on Linux")
+ l_end(3)
+ give 0
+
+# ---- the functions ----
+
+to e_commands(host_:uint)->int
+ rt_begin_commands(host_)
+ give 0
+
+to e_zero()->int:give 0
+to e_one()->int:give 1
+to e_same(p:uint)->uint:give p
+to e_self()->int:give -1
+to e_utf8()->int:give 65001
+
+to e_set_error(code:uint):l_why(int(code&0xffffffff))
+
+to e_system(p:uint)
+ mem.fill(p,0,48)
+ mem.put4(p,0,9)
+ mem.put4(p,4,4096)
+ mem.put(p,8,65536)
+ mem.put(p,16,0x7ffffffeffff)
+ n=l_processors(0)
+ mem.put(p,24,n>63?-1:(1<<n)-1)
+ mem.put4(p,32,n)
+ mem.put4(p,36,8664)
+ mem.put4(p,40,65536)
+
+to e_started(p:uint)
+ mem.fill(p,0,104)
+ mem.put4(p,0,104)
+
+to e_list(p:uint)
+ mem.put(p,0,0)
+ mem.put(p,8,0)
+
+to e_words8()->uint:give mem.at("kin\0")+16
+to e_words16()->uint:give mem.at("k\0i\0n\0\0\0")+16
+
+to e_no_module(how:uint,name:uint,p:uint)->int
+ mem.put(p,0,0)
+ give 0
+
+to e_module(name:uint)->int:give int(name!=0)
+
+to e_chance(p:uint,n:uint)->int
+ done=0
+ while done<int(n)
+  r=l_ask(318,int(p)+done,int(n)-done,0)
+  if r>0:done+=r
+ give 1
+
+to e_size(h:uint,how:uint,p:uint)->int
+ k=mem.get(p,-16)
+ give (k<0?0-k:(4+(k&3))<<(k>>2))-16
+
+# C gives numbers of 32 bits, and what stands above them means nothing.
+to e_32(n:uint)->int:give int((n&0xffffffff)^0x80000000)-0x80000000
+to e_to_wide(page:uint,how:uint,p:uint,n:uint,o:uint,most:uint)->int:give g_to_wide(0,0,p,e_32(n),o,e_32(most))
+to e_from_wide(page:uint,how:uint,p:uint,n:uint,o:uint,most:uint,a:uint,b:uint)->int:give g_from_wide(0,0,p,e_32(n),o,e_32(most),0,0)
+
+# A lock that its thread may take again: the lock, how often, whose.
+to e_new_lock(p:uint)->int
+ mem.fill(p,0,40)
+ give 1
+to e_enter(p:uint)
+ me=l_thread_id()
+ if mem.get(p,16)!=me
+  l_lock(p)
+  mem.put(p,16,me)
+ mem.put(p,8,mem.get(p,8)+1)
+to e_leave(p:uint)
+ n=mem.get(p,8)-1
+ mem.put(p,8,n)
+ if n==0
+  mem.put(p,16,0)
+  l_unlock(p)
+
+# Once: 0 nobody was there, 1 somebody works, 2 done.
+to e_once(p:uint,how:uint,pending:uint,with:uint)->int
+ if with!=0:mem.put(with,0,0)
+ while true
+  s=mem.step(STEP_MORE,int(p),0,0)
+  mem.put4(pending,0,int(s!=2))
+  if s==2:give 1
+  if how&1!=0:give 0
+  if s==0 and mem.step(STEP_SWAP_IF,int(p),0,1)==0:give 1
+  if s==1:l_sleep(1)
+to e_once_done(p:uint,how:uint,with:uint)->int
+ mem.step(STEP_SWAP,int(p),(how&4!=0)?0:2,0)
+ give 1
+
+# Waits while the value at `p` is the one at `old`; to come back too early is allowed.
+to e_wait(p:uint,old:uint,n:uint,ms_:uint)->int
+ ms=ms_&0xffffffff
+ if n==4
+  if l_wait_at(p,mem.get4(old,0),ms):give 1
+  give l_why(1460)
+ each i in 0..int(n):if mem.get1(p,i)!=mem.get1(old,i):give 1
+ if ms==0:give l_why(1460)
+ l_sleep(1)
+ give 1
+to e_wake_all(p:uint):l_ask(202,int(p),129,0x7fffffff)
+
+to e_write(h:uint,event:uint,f:uint,x:uint,state:uint,p:uint,n:uint,at:uint,key:uint)->int
+ w=l_me()+uint(X_ROOM+128)
+ ok=l_write(h,p,n,w,0)
+ mem.put(state,0,0)
+ mem.put(state,8,mem.get4(w,0))
+ give ok!=0?0:0xc000003a
+
+to l_engine_for(p:uint,n:int)->uint
+ if l_engine()==0:give 0
+ if g_is_name(p,n,"kin_commands"):give dll.entry(e_commands)
+ if g_is_name(p,n,"MultiByteToWideChar"):give dll.entry(e_to_wide)
+ if g_is_name(p,n,"WideCharToMultiByte"):give dll.entry(e_from_wide)
+ if g_is_name(p,n,"FlsAlloc"):give dll.entry(l_slot_new)
+ if g_is_name(p,n,"FlsSetValue"):give dll.entry(l_slot_put)
+ if g_is_name(p,n,"FlsGetValue"):give dll.entry(l_slot_get)
+ if g_is_name(p,n,"GetCurrentProcess") or g_is_name(p,n,"GetCurrentThread"):give dll.entry(e_self)
+ if g_is_name(p,n,"EncodePointer") or g_is_name(p,n,"DecodePointer"):give dll.entry(e_same)
+ if g_is_name(p,n,"SetLastError"):give dll.entry(e_set_error)
+ if g_is_name(p,n,"GetSystemInfo") or g_is_name(p,n,"GetNativeSystemInfo"):give dll.entry(e_system)
+ if g_is_name(p,n,"GetStartupInfoW"):give dll.entry(e_started)
+ if g_is_name(p,n,"InitializeSListHead"):give dll.entry(e_list)
+ if g_is_name(p,n,"GetCommandLineA"):give dll.entry(e_words8)
+ if g_is_name(p,n,"GetCommandLineW"):give dll.entry(e_words16)
+ if g_is_name(p,n,"GetModuleHandleExW"):give dll.entry(e_no_module)
+ if g_is_name(p,n,"GetModuleHandleA") or g_is_name(p,n,"GetModuleHandleW"):give dll.entry(e_module)
+ if g_is_name(p,n,"ProcessPrng"):give dll.entry(e_chance)
+ if g_is_name(p,n,"HeapSize"):give dll.entry(e_size)
+ if g_is_name(p,n,"InitializeCriticalSection") or g_is_name(p,n,"InitializeCriticalSectionEx") or g_is_name(p,n,"InitializeCriticalSectionAndSpinCount"):give dll.entry(e_new_lock)
+ if g_is_name(p,n,"EnterCriticalSection"):give dll.entry(e_enter)
+ if g_is_name(p,n,"LeaveCriticalSection"):give dll.entry(e_leave)
+ if g_is_name(p,n,"InitOnceBeginInitialize"):give dll.entry(e_once)
+ if g_is_name(p,n,"InitOnceComplete"):give dll.entry(e_once_done)
+ if g_is_name(p,n,"AcquireSRWLockShared"):give dll.entry(l_lock)
+ if g_is_name(p,n,"ReleaseSRWLockShared"):give dll.entry(l_unlock)
+ if g_is_name(p,n,"WaitOnAddress"):give dll.entry(e_wait)
+ if g_is_name(p,n,"WakeByAddressSingle") or g_is_name(p,n,"WakeByAddressAll"):give dll.entry(e_wake_all)
+ if g_is_name(p,n,"NtWriteFile"):give dll.entry(e_write)
+ if g_is_name(p,n,"GetACP"):give dll.entry(e_utf8)
+ if g_is_name(p,n,"IsValidCodePage") or g_is_name(p,n,"FlushInstructionCache") or g_is_name(p,n,"HeapValidate"):give dll.entry(e_one)
+ if g_is_name(p,n,"DeleteCriticalSection") or g_is_name(p,n,"SetUnhandledExceptionFilter") or g_is_name(p,n,"IsDebuggerPresent") or g_is_name(p,n,"IsProcessorFeaturePresent") or g_is_name(p,n,"FlsFree") or g_is_name(p,n,"TlsFree"):give dll.entry(e_zero)
+ if g_is_name(p,n,"GetOEMCP") or g_is_name(p,n,"GetCPInfo") or g_is_name(p,n,"GetStringTypeW") or g_is_name(p,n,"LCMapStringEx") or g_is_name(p,n,"LCMapStringW") or g_is_name(p,n,"IsThreadAFiber") or g_is_name(p,n,"GetLocaleInfoEx"):give dll.entry(e_zero)
+ if g_is_name(p,n,"GetConsoleOutputCP") or g_is_name(p,n,"RtlLookupFunctionEntry") or g_is_name(p,n,"RtlPcToFileHeader") or g_is_name(p,n,"GetLargePageMinimum") or g_is_name(p,n,"RtlGetLastNtStatus"):give dll.entry(e_zero)
+ give 0

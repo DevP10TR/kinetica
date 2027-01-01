@@ -92,8 +92,12 @@ to texts_together()->text
 
 # A file as it is, also when it is no text.
 to raw_file(p:text)->text
- v=read_bytes(p)??[]
- if v.empty:stop_with("cannot read {p}")
- o=blank(v.len)
- each i in 0..v.len:put1_(o,i,v[i])
+ n=file_size(p)??0
+ o=blank(n)
+ h=CreateFileW(p,0x80000000,7,0,3,0x80,0)
+ got=dll.memory(8)
+ at=0
+ while at<n and ReadFile(h,byte_at(o,at),n-at,got,0) and dll.read(got,4)>0:at+=dll.read(got,4)
+ CloseHandle(h)
+ if n==0 or at<n:stop_with("cannot read {p}")
  give o

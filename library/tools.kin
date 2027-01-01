@@ -1,0 +1,281 @@
+# What the commands ask of the system beyond the library, on Linux: other programs, memory, disks.
+use base
+use engine
+use files
+use ground
+use linux
+use objects
+use runs
+use zones
+
+const NO_WINDOW=0x08000000
+
+# Starts a line the way Windows does: its first word is the program, and no shell reads it.
+to t_start(app:uint,line:uint,a:uint,b:uint,inherit:int,flags:uint,env_:uint,folder:uint,how:uint,out:uint)->int
+ text_=l_narrow(line)
+ n=l_length(text_)
+ args_=l_alloc(0,8,uint(8*n+32))
+ letters=l_alloc(0,8,uint(2*n+16))
+ count=0
+ i=0
+ o=0
+ while true
+  while mem.get1(text_,i) is 32 or 9:i+=1
+  if mem.get1(text_,i)==0:break
+  mem.put(args_,8*count,int(letters)+o)
+  count+=1
+  quoted_=false
+  while true
+   c=mem.get1(text_,i)
+   if c==0 or not quoted_ and (c==32 or c==9):break
+   slashes=0
+   while mem.get1(text_,i)==92
+    slashes+=1
+    i+=1
+   c=mem.get1(text_,i)
+   keep=c==34?slashes/2:slashes
+   repeat keep
+    mem.put1(letters,o,92)
+    o+=1
+   if c==34
+    if slashes%2==1
+     mem.put1(letters,o,34)
+     o+=1
+    else:quoted_=not quoted_
+    i+=1
+   else if slashes==0
+    mem.put1(letters,o,c)
+    o+=1
+    i+=1
+  mem.put1(letters,o,0)
+  o+=1
+ l_free(0,0,text_)
+ place=l_alloc(0,8,8200)
+ ok=count>0 and t_find(uint(mem.get(args_,0)),place)
+ code=2
+ h:uint=0
+ if ok
+  files_:[uint]=[]
+  empty_:uint=0
+  if how!=0 and mem.get4(how,60)&0x100!=0
+   each k in 0..3:files_.push(uint(mem.get(how,80+8*k)))
+  if flags&NO_WINDOW!=0 and (files_.empty or files_[0]==0)
+   empty_=l_open(mem.at("N\0U\0L\0\0\0\0\0")+16,0xc0000000,0,0,3,0,0)
+   files_=files_.empty?[empty_,empty_,empty_]:[empty_,files_[1],files_[2]]
+  d=folder==0?uint(0):l_path(folder)
+  h=l_start(place,args_,files_,0,flags&NO_WINDOW!=0?OWN_SESSION:0,d,mut code)
+  if d!=0:l_free(0,0,d)
+  if empty_!=0:l_close(empty_)
+ each p in [place,args_,letters]:l_free(0,0,p)
+ if h==0:give l_why(code)
+ mem.put(out,0,int(h))
+ mem.put(out,8,int(l_event(0,1,0,0)))
+ mem.put4(out,16,mem.get(h,H_PID))
+ mem.put4(out,20,0)
+ give 1
+
+# Puts the path of a program at `place`: as it stands, or from the folders of PATH.
+to t_find(name:uint,place:uint)->flag
+ n=l_length(name)
+ i=0
+ while i<n and mem.get1(name,i)!=47:i+=1
+ if i<n
+  if n>8000:give false
+  mem.step(STEP_COPY,int(place),int(name),n+1)
+  give t_runs(place)
+ at=l_find_name(mem.at("PATH\0")+16)
+ p=mem.at("/usr/local/bin:/usr/bin:/bin\0")+16
+ if at>=0:p=uint(mem.get(uint(mem.get(l_block(),L_NAMES)),8*at)+5)
+ while true
+  k=0
+  while not (mem.get1(p,k) is 0 or 58):k+=1
+  if k>0 and k+n<8000
+   mem.step(STEP_COPY,int(place),int(p),k)
+   mem.put1(place,k,47)
+   mem.step(STEP_COPY,int(place)+k+1,int(name),n+1)
+   if t_runs(place):give true
+  if mem.get1(p,k)==0:give false
+  p+=uint(k+1)
+ give false
+
+to t_runs(path:uint)->flag
+ if l_ask(21,int(path),1,0)!=0:give false
+ s=l_alloc(0,8,256)
+ ok=l_call(262,-100,int(path),int(s),0,0,0)==0 and mem.get4(s,24)&0xf000==0x8000
+ l_free(0,0,s)
+ give ok
+
+# A short file of the kernel.
+to t_file(path:text)->text
+ name=path+"\0"
+ f=l_call(257,-100,int(mem.at(name)+16),0x80000,0,0,0)
+ if l_bad(f):give ""
+ p=l_alloc(0,8,65536)
+ n=0
+ while n<65000
+  r=l_ask(0,f,int(p)+n,65000-n)
+  if r<=0:break
+  n+=r
+ l_ask(3,f,0,0)
+ t=piece(p,n)
+ l_free(0,0,p)
+ give t
+
+# ---- what runs ----
+
+to t_programs(what:uint,id:uint)->uint
+ m=l_alloc(0,8,640)
+ h=l_first(mem.at("/\0p\0r\0o\0c\0\0\0")+16,m)
+ l_free(0,0,m)
+ give h
+
+to t_next(h:uint,p:uint)->int
+ m=l_alloc(0,8,640)
+ found=0
+ while found==0 and l_next(h,m)!=0
+  id=0
+  i=0
+  while mem.get2(m,44+2*i)>=48 and mem.get2(m,44+2*i)<58
+   id=10*id+mem.get2(m,44+2*i)-48
+   i+=1
+  if i==0 or mem.get2(m,44+2*i)!=0:continue
+  # Parts of the kernel have no line.
+  if size_of(t_file("/proc/{id}/cmdline"))==0:continue
+  name=t_file("/proc/{id}/comm").trim
+  if size_of(name)==0:continue
+  mem.put4(p,8,id)
+  k=l_to_wide(0,0,mem.at(name)+16,size_of(name),p+44,250)
+  mem.put2(p,44+2*k,0)
+  found=1
+ l_free(0,0,m)
+ give found
+
+to t_open(rights:uint,inherit:uint,id_:uint)->uint
+ id=int(id_&0xffffffff)
+ if id<=0 or l_ask(62,id,0,0)==-3
+  l_why(87)
+  give 0
+ h=l_new_handle(IS_PROCESS,96)
+ mem.put(h,H_PID,id)
+ mem.put(h,H_MANUAL,1)
+ give h
+
+to t_memory(h:uint,p:uint,n:uint)->int
+ v=t_file("/proc/{mem.get(h,H_PID)}/statm").split(" ")
+ mem.put(p,16,v.len>1?(parse_int(v[1])??0)*4096:0)
+ give 1
+
+# Bytes that wait in a pipe; 0 when nothing can come any more.
+to t_waits(h:uint,m:uint,n:uint,got:uint,there:uint,left:uint)->int
+ w=l_me()+uint(X_ROOM+128)
+ mem.put(w,0,0)
+ l_ask(16,l_file(h),0x541b,int(w))
+ k=mem.get4(w,0)
+ if there!=0:mem.put4(there,0,k)
+ if k>0:give 1
+ mem.put4(w,0,l_file(h))
+ mem.put4(w,4,1)
+ l_ask(7,int(w),1,0)
+ give mem.get2(w,6)&25!=0?l_why(109):1
+
+to t_keep(h:uint,which:uint,on:uint)->int
+ if which&1!=0:l_ask(72,l_file(h),2,on&1!=0?0:1)
+ give 1
+
+# ---- the computer ----
+
+to t_computer(p:uint)->int
+ each l in t_file("/proc/meminfo").split("\n")
+  v=l.split(" ").filter(size_of(it)>0)
+  if v.len<2:continue
+  if v[0]=="MemTotal:":mem.put(p,8,(parse_int(v[1])??0)*1024)
+  if v[0]=="MemAvailable:":mem.put(p,16,(parse_int(v[1])??0)*1024)
+ give 1
+
+to t_disk(folder:uint,free_:uint,all_:uint,any_:uint)->int
+ q=l_path(folder)
+ s=l_alloc(0,8,256)
+ r=l_ask(137,int(q),int(s),0)
+ b=mem.get(s,8)
+ if free_!=0:mem.put(free_,0,b*mem.get(s,32))
+ if all_!=0:mem.put(all_,0,b*mem.get(s,16))
+ if any_!=0:mem.put(any_,0,b*mem.get(s,24))
+ l_free(0,0,s)
+ l_free(0,0,q)
+ give l_done(r)
+
+to t_clock(p:uint)
+ t=l_now(0)/1000000000
+ put_clock(p,t+gap_at(read_zone(),t))
+
+to t_names()->uint
+ g=l_block()
+ l_lock(g+uint(L_NAMES_LOCK))
+ all=uint(mem.get(g,L_NAMES))
+ n=mem.get(g,L_NAMES_N)
+ room=2
+ each i in 0..n:room+=l_length(uint(mem.get(all,8*i)))+1
+ o=l_alloc(0,8,uint(2*room))
+ at=0
+ each i in 0..n
+  p=uint(mem.get(all,8*i))
+  if l_length(p)>0:at+=l_to_wide(0,0,p,l_length(p),o+uint(2*at),room-at)+1
+ l_unlock(g+uint(L_NAMES_LOCK))
+ give o
+to t_names_back(p:uint)->int:give l_free(0,0,p)
+
+# ---- files ----
+
+to t_about(name:uint)->int
+ m=l_alloc(0,8,64)
+ r=l_about(name,0,m)!=0?mem.get4(m,0):-1
+ if r==-1
+  # A link that leads nowhere is there too.
+  q=l_path(name)
+  s=l_alloc(0,8,256)
+  if l_call(262,-100,int(q),int(s),0x100,0,0)==0:r=0x400
+  l_free(0,0,s)
+  l_free(0,0,q)
+ l_free(0,0,m)
+ give r
+
+to t_to_bin(p:uint)->int
+ q=l_path(uint(mem.get(p,16)))
+ full=piece(q,l_length(q))
+ l_free(0,0,q)
+ give into_trash(full)!=0?0:1
+
+# Opens a file or an address with what the desktop has for it.
+to t_show(window:uint,verb:uint,file:uint,args_:uint,folder:uint,how:uint)->uint
+ q=l_narrow(file)
+ line="xdg-open \"{piece(q,l_length(q))}\"\0"
+ l_free(0,0,q)
+ n=size_of(line)
+ w=l_alloc(0,8,uint(2*n+2))
+ l_to_wide(0,0,mem.at(line)+16,n,w,n)
+ m=l_alloc(0,8,24)
+ ok=t_start(0,w,0,0,0,uint(NO_WINDOW),0,0,0,m)
+ if ok!=0
+  l_close(uint(mem.get(m,0)))
+  l_close(uint(mem.get(m,8)))
+ l_free(0,0,m)
+ l_free(0,0,w)
+ give ok!=0?33:2
+
+to l_tools_for(p:uint,n:int)->uint
+ if g_is_name(p,n,"CreateProcessW"):give dll.entry(t_start)
+ if g_is_name(p,n,"CreateToolhelp32Snapshot"):give dll.entry(t_programs)
+ if g_is_name(p,n,"Process32FirstW") or g_is_name(p,n,"Process32NextW"):give dll.entry(t_next)
+ if g_is_name(p,n,"OpenProcess"):give dll.entry(t_open)
+ if g_is_name(p,n,"K32GetProcessMemoryInfo"):give dll.entry(t_memory)
+ if g_is_name(p,n,"PeekNamedPipe"):give dll.entry(t_waits)
+ if g_is_name(p,n,"SetHandleInformation"):give dll.entry(t_keep)
+ if g_is_name(p,n,"GlobalMemoryStatusEx"):give dll.entry(t_computer)
+ if g_is_name(p,n,"GetDiskFreeSpaceExW"):give dll.entry(t_disk)
+ if g_is_name(p,n,"GetLocalTime"):give dll.entry(t_clock)
+ if g_is_name(p,n,"GetEnvironmentStringsW"):give dll.entry(t_names)
+ if g_is_name(p,n,"FreeEnvironmentStringsW"):give dll.entry(t_names_back)
+ if g_is_name(p,n,"GetFileAttributesW"):give dll.entry(t_about)
+ if g_is_name(p,n,"SHFileOperationW"):give dll.entry(t_to_bin)
+ if g_is_name(p,n,"ShellExecuteW"):give dll.entry(t_show)
+ give 0

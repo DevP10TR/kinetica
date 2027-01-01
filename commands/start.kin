@@ -462,6 +462,10 @@ to parts_word(env_:Names,a:[text])->int
  if a[0]=="icons"
   save_image(icon_file([raw_file("crates/kin/icon/kinetica.ico"),raw_file("crates/kin/icon/script.ico")]),a[1])
   give 0
+ if a[0]=="linux"
+  if a.len<3:stop_with("for example: kin parts linux kin.exe kin")
+  save_image(make_kin_linux(raw_file(a[1])),a[2])
+  give 0
  s=load_program(a[1])
  o=""
  match a[0]
@@ -483,7 +487,7 @@ to parts_word(env_:Names,a:[text])->int
    image=make_image(object_of(read_file(a[2])??""),kin.host("types",r.types),names_of(s).join("\t"),false,library_numbers())
    save_image(make_exe(kin.host("bytes","library"),image,kin.host("bytes","icon"),false),a[3])
    give 0
-  else:stop_with("a part is code, errors, icons, image, llvm, library, seed or texts")
+  else:stop_with("a part is code, errors, icons, image, llvm, library, linux, seed or texts")
  if a.len<3:kin.host("write",o)
  else if not write_file(a[2],o):stop_with("cannot write {error()}")
  give 0

@@ -389,10 +389,12 @@ to make_os(lib_:text,program:Image)->text
 
 # In the room of the library: where the SQLite of a file for Linux begins. `library/bases.kin` reads it.
 const BASE_AT=4648
+# The same for the engine of kin.exe: `library/engine.kin`.
+const ENGINE_AT=4672
 
 # The same as a file for Linux, which needs no other one: `library/linux.kin` asks the kernel. `base_`
-# is the SQLite for programs with databases, as `library/sqlite/make.kin` made it, or nothing.
-to make_linux(lib_:text,program:Image,base_:text)->text
+# is the SQLite for programs with databases, as `library/sqlite/make.kin` made it, or nothing. `engine_` is kin.exe, when the file is `kin` itself.
+to make_linux(lib_:text,program:Image,base_:text,engine_:text="")->text
  lib_at=PAGE
  count=get4(lib_,24)
  late=get4(lib_,32)
@@ -418,9 +420,10 @@ to make_linux(lib_:text,program:Image,base_:text)->text
  words=late_words(lib_,code,early,count,lib_at,table_at,here)
  base=0x10000000
  if base_!=""
-  all=blank(size_in(words)+BASE_AT+8)
+  all=blank(size_in(words)+ENGINE_AT+8)
   put_all(all,0,words)
   put8(all,size_in(words)+BASE_AT,get4(base_,0))
+  if engine_!="":put8(all,size_in(words)+ENGINE_AT,ENGINE_BASE)
   words=all
  parts=[ExePart(name:"",at:lib_at,size:table_at-lib_at,how:5,bytes:lib_)]
  parts.push(ExePart(name:"",at:table_at,size:table_size,how:6,bytes:words))
@@ -435,6 +438,14 @@ to make_linux(lib_:text,program:Image,base_:text)->text
    n=get4(base_,h+8)
    parts.push(ExePart(name:"",at:get4(base_,h)-base,size:get4(base_,h+16),how:i==0?5:6,bytes:bytes_of(base_,from_,n)))
    from_+=n
+ if engine_!=""
+  # Its head and its sections, where Windows would put them.
+  q=get4(engine_,60)
+  parts.push(ExePart(name:"",at:ENGINE_BASE-base,size:PAGE,how:4,bytes:bytes_of(engine_,0,get4(engine_,q+84))))
+  each i in 0..get2(engine_,q+6)
+   h=q+24+get2(engine_,q+20)+40*i
+   room=get4(engine_,h+8)
+   parts.push(ExePart(name:"",at:ENGINE_BASE-base+get4(engine_,h+12),size:room,how:get4(engine_,h+36)&0x20000000!=0?5:6,bytes:bytes_of(engine_,get4(engine_,h+20),min(room,get4(engine_,h+16)))))
  size=PAGE
  each p in parts:size+=up_to(size_in(p.bytes),PAGE)
  o=blank(size)
@@ -466,6 +477,10 @@ to make_linux(lib_:text,program:Image,base_:text)->text
  put4(o,64+56*parts.len,0x6474e551)
  put4(o,64+56*parts.len+4,6)
  give o
+
+# `kin` for Linux, from a kin.exe: `kin parts linux kin.exe kin`.
+const ENGINE_BASE=0x140000000
+to make_kin_linux(exe:text)->text:give make_linux(kin.host("bytes","library"),Image(bytes:blank(PAGE),table_at:PAGE,table:[],late:0,behind:0),kin.host("bytes","base"),exe)
 
 # Where the functions go that nobody has looked up: behind the first step of the late ones.
 to late_words(lib_:text,code:text,early:int,count:int,lib_at:int,table_at:int,here:int)->text

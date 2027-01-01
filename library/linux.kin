@@ -11,11 +11,13 @@ use objects
 use output
 use start
 use bases
+use engine
 use ground
 use keys
 use plugs
 use runs
 use sums
+use tools
 use zones
 
 # Where our own block is; 0 elsewhere.
@@ -59,6 +61,7 @@ const L_NAMES_N=40
 const L_NAMES_LOCK=48
 const L_SHOWN=56
 const L_KEYS=72
+const L_SLOTS=80
 const L_FREE=1024
 const L_SIZE=8192
 
@@ -213,21 +216,29 @@ to l_again(h:uint,how:uint,p:uint,n:uint)->uint
  l_free(h,0,p)
  give q
 
-# Whole pages. The one before them says how many they are.
+# Whole pages, at a multiple of 64 KB as in Windows. The page before them says what was taken.
 to l_pages(at:uint,n:uint,how:uint,access:uint)->uint
+ # These are there already.
+ if at!=0:give at
  if n>1<<46
   l_why(8)
   give 0
  size=(int(n)+4095)&~4095
- b=l_map(size+4096)
+ all=size+69632
+ b=l_map(all)
  if b==0
   l_why(8)
   give 0
- mem.put(b,0,size+4096)
- give b+4096
+ p=uint((int(b)+69631)&~65535)
+ mem.put(p,-4096,int(b))
+ mem.put(p,-4088,all)
+ give p
 
 to l_pages_back(at:uint,n:uint,how:uint)->int
- if at!=0:l_ask(11,int(at)-4096,mem.get(at,-4096),0)
+ if at==0:give 1
+ # Only what is in them goes.
+ if how&0x4000!=0:l_ask(28,int(at),int(n),4)
+ else:l_ask(11,mem.get(at,-4096),mem.get(at,-4088),0)
  give 1
 
 to l_protect(at:uint,size:uint,access:uint,old:uint)->int
@@ -386,7 +397,11 @@ const ALT_ROOM=327680
 const GUARD_ROOM=65536
 
 to l_slot()->uint:give l_me()+uint(TLS_AT)
-to l_slot_new()->int:give 0
+# The library is the first who asks, and wants the first one.
+to l_slot_new()->int
+ i=mem.step(STEP_MORE,int(l_block())+L_SLOTS,1,0)
+ if i>62:l_end(3)
+ give i
 to l_slot_put(i:uint,v:uint)->int
  mem.put(l_slot()+i*8,0,int(v))
  give 1
@@ -411,6 +426,7 @@ to l_thread(a:uint,room_:uint,f:uint,x:uint,how:uint,id:uint)->uint
  mem.put(me,X_BASE,int(b))
  mem.put(me,X_SIZE,size)
  mem.put(me,X_GUARD,int(b)+ALT_ROOM)
+ l_engine_thread(me)
  mem.put(me-64,0,int(me))
  mem.put(me-64,8,int(dll.entry(l_runs)))
  w=l_me()+uint(X_ROOM)
@@ -468,7 +484,7 @@ to rt_linux_signal(n:int,about:uint)->int
  guard=mem.get(l_me(),X_GUARD)
  if n==11 and guard!=0 and at>=guard-4096 and at<guard+GUARD_ROOM+4096 and mem.thread()!=0:mem.fail("R05",0,"recursion is too deep")
  rt_mem_flush()
- rt_mem_tell("the processor stopped the program: {n==11?"memory that is not there":"signal {n}"}")
+ rt_mem_tell("the processor stopped the program: {n==11?"memory that is not there":"signal {n}"} (at {at}, from {mem.get(about,-136)})")
  l_end(128+n)
  give 0
 
@@ -1038,6 +1054,7 @@ to l_linux_for(p:uint,n:int)->uint
  if f==0:f=l_plugs_for(p,n)
  if f==0:f=l_keys_for(p,n)
  if f==0:f=l_bases_for(p,n)
+ if f==0:f=l_tools_for(p,n)
  give f
 
 to l_files_for(p:uint,n:int)->uint
@@ -1090,7 +1107,10 @@ to l_files_for(p:uint,n:int)->uint
  if g_is_name(p,n,"memcpy") or g_is_name(p,n,"memmove") or g_is_name(p,n,"memset") or g_is_name(p,n,"memcmp") or g_is_name(p,n,"__chkstk") or g_is_name(p,n,"GetProcessHeap") or g_is_name(p,n,"MultiByteToWideChar") or g_is_name(p,n,"WideCharToMultiByte") or g_is_name(p,n,"LoadLibraryExW") or g_is_name(p,n,"SetThreadStackGuarantee"):give g_ground_for(p,n)
  give 0
 
-to l_look_up(h:uint,p:uint)->uint:give l_linux_for(p,l_length(p))
+to l_look_up(h:uint,p:uint)->uint
+ n=l_length(p)
+ f=l_linux_for(p,n)
+ give f==0?l_engine_for(p,n):f
 
 # ---- the beginning ----
 
@@ -1151,5 +1171,6 @@ to l_second(w:uint)->int
  give 0
 
 to l_begin_program(p:uint)->int
- rt_begin(p)
+ if l_engine()!=0:l_begin_engine()
+ else:rt_begin(p)
  give 0

@@ -4,6 +4,7 @@ use files
 use linux
 use objects
 use process
+use tools
 
 const IS_PROCESS=5
 const IS_JOB=6
@@ -11,22 +12,29 @@ const IS_JOB=6
 const H_PID=56
 const H_CODE=64
 const OWN_GROUP=0x200
+# For one that goes on when its terminal closes.
+const OWN_SESSION=0x400
 
 # Starts a command line with three files, or in the terminal `console`. Gives the process, or 0 and
 # the number of the error.
 to l_launch(line:text,files_:[uint],console:uint,flags:uint,mut code:int)->uint
- g=l_block()
- h=l_new_handle(IS_PROCESS,96)
  cmd=line+"\0"
  words=[int(mem.at("/bin/sh\0")+16),int(mem.at("-c\0")+16),int(mem.at(cmd)+16),0]
  args_=mem.make(32)
  each i in 0..4:mem.put(args_,8*i,words[i])
+ h=l_start(uint(words[0]),args_,files_,console,flags,0,mut code)
+ mem.free(args_)
+ give h
+
+# The program at the path `place` with its words; `folder` is where it works, 0 for here.
+to l_start(place:uint,args_:uint,files_:[uint],console:uint,flags:uint,folder:uint,mut code:int)->uint
+ g=l_block()
+ h=l_new_handle(IS_PROCESS,96)
  # Nobody may change the variables now, or the new program would see half of a change.
  l_lock(g+uint(L_NAMES_LOCK))
  pid=l_ask(57,0,0,0)
- if pid==0:l_new_program(files_,console,flags,args_,words[0],mem.get(g,L_NAMES))
+ if pid==0:l_new_program(files_,console,flags,args_,int(place),mem.get(g,L_NAMES),int(folder))
  l_unlock(g+uint(L_NAMES_LOCK))
- mem.free(args_)
  if l_bad(pid)
   l_free(0,0,h)
   l_wrong(pid)
@@ -39,7 +47,9 @@ to l_launch(line:text,files_:[uint],console:uint,flags:uint,mut code:int)->uint
  give h
 
 # This runs in the copy of our program, which has only this thread: no memory may be asked for.
-to l_new_program(files_:[uint],console:uint,flags:uint,args_:uint,shell_:int,names:int)
+to l_new_program(files_:[uint],console:uint,flags:uint,args_:uint,place:int,names:int,folder:int)
+ if flags&OWN_SESSION!=0:l_ask(112,0,0,0)
+ if folder!=0:l_ask(80,folder,0,0)
  if flags&OWN_GROUP!=0
   l_ask(109,0,0,0)
   # It ends with us.
@@ -62,7 +72,7 @@ to l_new_program(files_:[uint],console:uint,flags:uint,args_:uint,shell_:int,nam
  mem.put(w,16,0)
  mem.put(w,24,0)
  l_call(13,13,int(w),0,8,0,0)
- l_ask(59,shell_,int(args_),names)
+ l_ask(59,place,int(args_),names)
  l_ask(231,127,0,0)
 
 # 0 when it has ended, 258 when that time is over.
@@ -71,7 +81,11 @@ to l_wait_program(h:uint,ms:uint)->int
  pause_=1000000
  while mem.get(h,H_ON)==0
   l_lock(h+uint(H_LOCK))
-  if mem.get(h,H_ON)==0
+  if mem.get(h,H_ON)==0 and mem.get(h,H_MANUAL)!=0
+   # Somebody else's: only whether it is still there.
+   id=mem.get(h,H_PID)
+   if l_ask(62,id,0,0)==-3 or t_file("/proc/{id}/stat").contains(") Z "):mem.put(h,H_ON,1)
+  else if mem.get(h,H_ON)==0
    w=l_me()+uint(X_ROOM)
    mem.put(w,64,0)
    r=l_call(61,mem.get(h,H_PID),int(w)+64,1,0,0,0)
@@ -81,17 +95,18 @@ to l_wait_program(h:uint,ms:uint)->int
     mem.put(h,H_ON,1)
   l_unlock(h+uint(H_LOCK))
   if mem.get(h,H_ON)!=0:break
-  if ms==0xffffffff
+  if ms==0xffffffff and mem.get(h,H_MANUAL)==0
    # Waits without taking its end, which the lines above do.
    l_call(247,1,mem.get(h,H_PID),int(l_me())+X_ROOM+128,0x1000004,0,0)
   else
-   left=till-l_now(1)
+   left=ms==0xffffffff?pause_:till-l_now(1)
    if left<=0:give 258
    l_rest(min(left,pause_))
    pause_=min(2*pause_,20000000)
  give 0
 
 to l_code_of(h:uint,p:uint)->int
+ l_wait_program(h,0)
  mem.put4(p,0,mem.get(h,H_ON)!=0?mem.get(h,H_CODE):259)
  give 1
 

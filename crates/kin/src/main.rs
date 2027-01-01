@@ -43,6 +43,15 @@ unsafe extern "system" fn thread_changes(_: usize, why: u32, _: usize) {
 static THREAD_CHANGES: unsafe extern "system" fn(usize, u32, usize) = thread_changes;
 
 fn main() {
+    let at = |b: &[u8]| (b.as_ptr() as usize, b.len());
+    let (s, t, l) = (at(SEED), at(TEXTS), at(LIBRARY));
+    let given = [s.0, s.1, t.0, t.1, l.0, l.1, jit::code as *const () as usize, llvm::object as *const () as usize];
+    // On Linux the library is there already: `library/engine.kin` has begun this program.
+    let there = unsafe { GetProcAddress(GetModuleHandleA(c"kernel32.dll".as_ptr().cast()), c"kin_commands".as_ptr().cast()) };
+    if there != 0 {
+        let f: extern "C" fn(usize) = unsafe { std::mem::transmute(there) };
+        return f(given.as_ptr() as usize);
+    }
     let word = |i: usize| u32::from_le_bytes(LIBRARY[4 * i..4 * i + 4].try_into().unwrap()) as usize;
     let (names, table, count) = (&LIBRARY[word(3)..word(3) + word(4)], word(5), word(6));
     unsafe {
@@ -62,9 +71,6 @@ fn main() {
         LIBRARY_AT.store(base as usize + word(0), Relaxed);
     }
     enter(3, 1);
-    let at = |b: &[u8]| (b.as_ptr() as usize, b.len());
-    let (s, t, l) = (at(SEED), at(TEXTS), at(LIBRARY));
-    let given = [s.0, s.1, t.0, t.1, l.0, l.1, jit::code as *const () as usize, llvm::object as *const () as usize];
     enter(4, given.as_ptr() as usize);
 }
 
