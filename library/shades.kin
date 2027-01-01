@@ -8,6 +8,7 @@ use card
 use helpers
 use paths
 use pictures
+use sight
 use skins
 use space
 
@@ -86,6 +87,7 @@ to unit3(p:uint)
 to draw_space(z:uint,d:uint)
  w=dots_wide(d)
  h=dots_high(d)
+ look_around(z,w,h)
  if draw_on_card(z,d)
   # Who is seen where is found out when somebody asks.
   mem.put(z,Z_PICK_W,0)
@@ -115,50 +117,23 @@ to draw_space(z:uint,d:uint)
 
 # The world as the sun sees it: the depth of what is nearest to it.
 to make_shadow(f:uint,z:uint)
- v=empty_memory(96)
- fwd=v
- right=v+24
- up=v+48
- hint=v+72
- put3(fwd,0,-mem.num(z,Z_SUN),-mem.num(z,Z_SUN+8),-mem.num(z,Z_SUN+16))
- put3(hint,0,abs(mem.num(fwd,8))>0.99?1.0:0.0,abs(mem.num(fwd,8))>0.99?0.0:1.0,0.0)
- cross_to(right,0,fwd,hint)
- unit3(right)
- cross_to(up,0,right,fwd)
- unit3(up)
  n=mem.get(z,Z_TRIS+8)
  tris=uint(mem.get(z,Z_TRIS))
- rx=mem.num(right,0)
- ry=mem.num(right,8)
- rz=mem.num(right,16)
- ux=mem.num(up,0)
- uy=mem.num(up,8)
- uz=mem.num(up,16)
- fx=mem.num(fwd,0)
- fy=mem.num(fwd,8)
- fz=mem.num(fwd,16)
- mem.free(v)
- a0=1e300
- a1=-1e300
- b0=1e300
- b1=-1e300
- c0=1e300
- c1=-1e300
- each i in 0..n
-  t=tris+uint(i*TRI)
-  each k in 0..3
-   x=mem.num4(t,12*k)
-   y=mem.num4(t,12*k+4)
-   w=mem.num4(t,12*k+8)
-   a=x*rx+y*ry+w*rz
-   b=x*ux+y*uy+w*uz
-   c=x*fx+y*fy+w*fz
-   if a<a0:a0=a
-   if a>a1:a1=a
-   if b<b0:b0=b
-   if b>b1:b1=b
-   if c<c0:c0=c
-   if c>c1:c1=c
+ rx=mem.num(z,Z_AXES)
+ ry=mem.num(z,Z_AXES+8)
+ rz=mem.num(z,Z_AXES+16)
+ ux=mem.num(z,Z_AXES+24)
+ uy=mem.num(z,Z_AXES+32)
+ uz=mem.num(z,Z_AXES+40)
+ fx=mem.num(z,Z_AXES+48)
+ fy=mem.num(z,Z_AXES+56)
+ fz=mem.num(z,Z_AXES+64)
+ a0=mem.num(z,Z_LOW)
+ a1=mem.num(z,Z_HIGH)
+ b0=mem.num(z,Z_LOW+8)
+ b1=mem.num(z,Z_HIGH+8)
+ c0=mem.num(z,Z_LOW+16)
+ c1=mem.num(z,Z_HIGH+16)
  if not (a1>a0) or not (b1>b0):give
  # The whole map
  kx=num(MAP_SIDE)/(a1-a0)
@@ -315,7 +290,7 @@ to to_screen(f:uint,z:uint)
  mid=num(w)*0.5
  cut=mem.make(3*CORNER)
  poly=mem.make(4*CORNER)
- n=mem.get(z,Z_TRIS+8)
+ n=mem.get(z,Z_IN)
  make_room(f+F_SOLID,n+8,P_ROW)
  each i in 0..n
   t=uint(mem.get(z,Z_TRIS))+uint(i*TRI)

@@ -86,4 +86,8 @@ start
     world.add("box 2 wood.png", 0, 0, 0)
     world.play()
 ```
+
+A world may be much larger than what one sees. Solids out of the picture, gone in fog or behind one
+large box or wall are left out before anything is drawn, so they cost almost nothing; their shadows
+still fall into the picture. One picture takes 500000 triangles: a box has 12, a ball 1152.
 `tile 3` repeats the picture every 3 units; without it there is one on each side. Clear parts of a .png are holes, good for fences and leaves.

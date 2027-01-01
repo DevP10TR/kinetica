@@ -276,7 +276,8 @@ thing Run(picture:int,first:int,count:int)
 # The triangles for the card: solid ones by their pictures, then those one sees through from far to
 # near. Gives how many runs are solid, or -1.
 to card_triangles(c:uint,z:uint,mut runs:[Run])->int
- n=mem.get(z,Z_TRIS+8)
+ all=mem.get(z,Z_TRIS+8)
+ n=mem.get(z,Z_IN)
  tris=uint(mem.get(z,Z_TRIS))
  clear_:[FarOne]=[]
  # How many solid ones each picture has
@@ -293,7 +294,7 @@ to card_triangles(c:uint,z:uint,mut runs:[Run])->int
   if runs.empty or runs[k].picture!=p:k=run_of(mut runs,p)
   runs[k].count+=1
  solid=runs.len
- if clear_.empty and solid==1:give card_fill(c,C_TRIS,tris,n*TRI)?solid:-1
+ if clear_.empty and solid==1:give card_fill(c,C_TRIS,tris,all*TRI)?solid:-1
  clear_.sort(0.0-it.far_)
  x=uint(mem.get(c,C_CONTEXT))
  if not went_well(card_call(x,14,[mem.get(c,C_TRIS),0,4,0,int(c)+C_ROOM])):give -1
@@ -319,6 +320,8 @@ to card_triangles(c:uint,z:uint,mut runs:[Run])->int
   runs[runs.len-1].count+=1
   mem.copy(o+uint(at*TRI),one.at,TRI)
   at+=1
+ # Those that only throw a shadow come last.
+ if all>n:mem.copy(o+uint(n*TRI),tris+uint(n*TRI),(all-n)*TRI)
  card_call(x,15,[mem.get(c,C_TRIS),0])
  give solid
 
@@ -384,35 +387,17 @@ to card_camera(p:uint,z:uint,w:int,h:int)
 # From a place in the world to one in the map of the sun, each from 0 to 1. False without shadows.
 to card_sun(p:uint,z:uint)->flag
  if mem.get(z,Z_SHADOW)==0 or not (mem.num(z,Z_SUN_POWER)>0.0) or mem.get(z,Z_TRIS+8)==0:give false
- v=empty_memory(96)
- put3(v,48,-mem.num(z,Z_SUN),-mem.num(z,Z_SUN+8),-mem.num(z,Z_SUN+16))
- steep=abs(mem.num(v,56))>0.99
- put3(v,72,steep?1.0:0.0,steep?0.0:1.0,0.0)
- cross_to(v,0,v+48,v+72)
- unit3(v)
- cross_to(v,24,v,v+48)
- unit3(v+24)
- tris=uint(mem.get(z,Z_TRIS))
  ok=true
  each k in 0..3
-  a=mem.num(v,24*k)
-  b=mem.num(v,24*k+8)
-  c=mem.num(v,24*k+16)
-  from_=1e300
-  till= -1e300
-  each i in 0..mem.get(z,Z_TRIS+8)
-   t=tris+uint(i*TRI)
-   each j in 0..3
-    m=mem.num4(t,12*j)*a+mem.num4(t,12*j+4)*b+mem.num4(t,12*j+8)*c
-    if m<from_:from_=m
-    if m>till:till=m
+  from_=mem.num(z,Z_LOW+8*k)
+  till=mem.num(z,Z_HIGH+8*k)
   if not (till>from_)
    ok=ok and k==2
    till=from_+1.0
   if k==2:mem.put_num4(p,100,high(till-from_,0.01)*0.0015+0.005)
   s=1.0/(till-from_)
-  put4s(p,112+16*k,a*s,b*s,c*s,-from_*s-(k==2?0.0005:0.0))
- mem.free(v)
+  a=z+uint(Z_AXES+24*k)
+  put4s(p,112+16*k,mem.num(a,0)*s,mem.num(a,8)*s,mem.num(a,16)*s,-from_*s-(k==2?0.0005:0.0))
  give ok
 
 to card_first(c:uint,v:num)->flag
