@@ -262,7 +262,8 @@ to rt_mem_fail(code:text,pos:int,t:text)
 # Compiled code does not look at the stack itself. The page behind its end does, and this makes
 # an ordinary error of it.
 to stack_ended(p:uint)->int
- if mem.get4(uint(mem.get(p,0)),0)==0xC00000FD:mem.fail("R05",0,"recursion is too deep")
+ # In a .dll there are threads that never called us.
+ if mem.get4(uint(mem.get(p,0)),0)==0xC00000FD and mem.thread()!=0:mem.fail("R05",0,"recursion is too deep")
  give 0
 
 # Every thread that runs code of a program begins with it.

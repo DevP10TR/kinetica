@@ -54,7 +54,7 @@ const THREAD_ROOM=2048
 # 3 one ends. In the first call nothing works yet but the functions of kernel32.dll.
 to rt_thread_changes(why:int)
  if why==1
-  find_places()
+  if not find_places():ExitProcess(3)
   begin_hashes()
  v=mem.image()+names_table(mem.image())+uint(8*mem.get4(mem.image(),24))
  i=uint(mem.get(v,S_SLOT))
@@ -69,18 +69,19 @@ to rt_thread_changes(why:int)
 to names_table(b:uint)->uint:give uint(mem.get4(b,20))
 
 # The first 64 places of a thread stand where one instruction reads them.
-to find_places()
+to find_places()->flag
  b=mem.image()
  t=b+names_table(b)
  n=mem.get4(b,24)
  v=t+uint(8*n)
  i=TlsAlloc()
- if i<0 or i>63:ExitProcess(3)
+ if i<0 or i>63:give false
  mem.put(t,0,0x1480+8*i)
  mem.put(t,8,int(v))
  mem.put(v,S_SLOT,i)
  late=mem.get4(b,32)
  each k in 0..late:mem.put(t+uint(8*(n-late+k)),0,int(b)+mem.get4(b,28)+16*k)
+ give true
 
 # Line `i` of the names of an image, after the first one.
 to line_of_names(b:uint,i:int)->text
@@ -348,6 +349,59 @@ to rt_begin(p:uint)
  counting=begin_counting()
  call_program(p+uint(mem.get4(p,0)))
  end_of_program(counting)
+
+# ---- a program as a .dll ----
+
+const S_DLL_TABLE=4472
+const S_DLL_IMAGE=4480
+const S_DLL_LOCK=4488
+# In the room of a thread: it may call functions of this .dll.
+const T_READY=1496
+
+to GetModuleHandleExW(how:uint,at:uint,out:uint)->int from "kernel32.dll"
+
+# Windows tells about the file itself and about threads, ours and those of others. When there is no
+# place for threads, the table stays empty and the file is not loaded.
+to rt_dll_loads(why_:uint)
+ why=int(why_&0xffffffff)
+ if why==1
+  if find_places():begin_hashes()
+ else if why is 2 or 3:rt_thread_changes(why)
+
+# Before every call from outside; `p` is the image of the program. Nothing here may use the room of
+# the thread before it is there, so the rest is behind a step.
+to rt_dll_enter(p:uint)
+ v=mem.image()+names_table(mem.image())+uint(8*mem.get4(mem.image(),24))
+ i=uint(mem.get(v,S_SLOT))
+ w=TlsGetValue(i)
+ if w!=0:if mem.get(w,T_READY)!=0:give
+ if w==0:TlsSetValue(i,HeapAlloc(GetProcessHeap(),8,THREAD_ROOM))
+ mem.put(v,S_DLL_IMAGE,int(p))
+ mem.dll(dll.entry(dll_thread),v+uint(S_DLL_IMAGE),1)
+
+to dll_thread(p:uint)->int
+ mem.prepare()
+ lock(S_DLL_LOCK)
+ if shared_at(S_DLL_TABLE)==0:begin_dll(p)
+ unlock(S_DLL_LOCK)
+ mem.put(mem.thread(),T_READY,1)
+ give 0
+
+to begin_dll(p:uint)
+ # It stays loaded: Windows knows functions of it.
+ m=mem.make(8)
+ GetModuleHandleExW(5,p,m)
+ mem.free(m)
+ find_own()
+ rt_types_read(p+uint(mem.get4(p,4)),0)
+ n=p+uint(mem.get4(p,12))
+ rt_set_files(piece(n,find_byte(n,mem.get4(p,16),10)))
+ rt_set_args("")
+ fill_table(p,p+names_table(p))
+ share(S_DLL_TABLE,int(p)+mem.get4(p,20)+8*max(1,mem.get4(p,24)))
+ mem.call(p+uint(mem.get4(p,0)),uint(is_modern()),0,0)
+
+to rt_dll_table()->int:give shared_at(S_DLL_TABLE)
 
 # ---- kin.exe ----
 

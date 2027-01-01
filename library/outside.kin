@@ -24,6 +24,8 @@ const T_FLOOR=1384
 const T_ERROR=1456
 const T_CALL_AT=1464
 const T_CALL_NAME=1472
+# The text that C got last.
+const T_RESULT=1504
 
 thing Found(all:{text:int})
 
@@ -65,12 +67,24 @@ to rt_dll_from_single(x:num)->num
  mem.free(p)
  give r
 
+# A text for C, which lives until this thread asks for the next one.
+to rt_dll_answer(t:text)->uint
+ n=size_of(t)
+ p=mem.make(n+8)
+ copy_bytes(p,mem.at(t)+16,n)
+ mem.put1(p+uint(n),0,0)
+ w=mem.thread()
+ mem.free(uint(mem.get(w,T_RESULT)))
+ mem.put(w,T_RESULT,int(p))
+ give p
+
 # A mistake inside of the library, such as a wrong address, ends the program with its place.
 to outside_broke(p:uint)->int
  code=mem.get4(uint(mem.get(p,0)),0)
  # Wrong memory, a wrong instruction, a division by zero. Others are for the library itself.
  if code!=0xC0000005 and code!=0xC000001D and code!=0xC0000094:give 0
  w=mem.thread()
+ if w==0:give 0
  pos=mem.get(w,T_CALL_AT)
  if pos==0:give 0
  mem.put(w,T_CALL_AT,0)

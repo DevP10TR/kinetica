@@ -4845,7 +4845,7 @@ rt 7 6 : mem_make
 mov 2 7
 load Raw 8 1 1376
 store Raw 2 0 8
-int 9 45036142302593043
+int 9 45036150892527635
 int 10 0
 store Raw 1 1376 2
 int 11 16
@@ -4878,12 +4878,12 @@ mov 2 5
 int 8 16
 bin Add 9 0 8
 call - 2 9 1 : *copy_bytes
-int 10 45036202432135181
+int 10 45036211022069773
 int 11 0
 bin Add 12 2 1
 int 13 0
 store Raw2 12 0 13
-int 14 45036206727102471
+int 14 45036215317037063
 int 15 0
 mov 3 2
 jmp 1
@@ -4953,6 +4953,50 @@ load RawF 6 1 0
 mov 2 6
 rt - 1 : mem_free
 mov 3 2
+jmp 1
+block
+jmp 1
+fun i 0 *rt_dll_answer
+regs iiiiiiiiiiiiiiiiiiiiiiiii
+params 0
+slots
+block
+int 21 0
+mov 1 21
+int 22 0
+mov 2 22
+int 23 0
+mov 3 23
+int 24 0
+mov 4 24
+jmp 2
+block
+ret 4
+block
+call 5 0 : *size_of
+mov 1 5
+int 6 8
+bin Add 7 1 6
+rt 8 7 : mem_make
+mov 2 8
+int 9 16
+bin Add 10 0 9
+call - 2 10 1 : *copy_bytes
+int 11 45036318396252173
+int 12 0
+bin Add 13 2 1
+int 14 0
+store Raw1 13 0 14
+rt 15 : mem_thread
+mov 3 15
+load Raw 16 3 1504
+int 17 45036326986186763
+int 18 0
+rt - 16 : mem_free
+int 19 45036331281154069
+int 20 0
+store Raw 3 1504 2
+mov 4 2
 jmp 1
 block
 jmp 1
@@ -6287,6 +6331,23 @@ int 5 16
 bin Add 6 2 5
 call - 6 0 1 : *copy_bytes
 mov 3 2
+jmp 1
+block
+jmp 1
+fun i 0 *rt_dll_table
+regs iiii
+params
+slots
+block
+int 3 0
+mov 0 3
+jmp 2
+block
+ret 0
+block
+int 2 4472
+call 1 2 : *shared_at
+mov 0 1
 jmp 1
 block
 jmp 1

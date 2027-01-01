@@ -141,7 +141,7 @@ to write_llvm(c:Code)->text
 
 # Where the library is entered, by the first value: 0 and 1 give its functions, for an old
 # processor and a new one.
-const BEGINNINGS={2:"begin",3:"thread_changes",4:"begin_commands",5:"begin_ground"}
+const BEGINNINGS={2:"begin",3:"thread_changes",4:"begin_commands",5:"begin_ground",6:"dll_enter",7:"dll_loads"}
 
 # The few steps that no function can do. `kin_late` keeps what a function gets while its address
 # is looked for; `kin_dll` puts every value where whole numbers go and where fractions go, so that

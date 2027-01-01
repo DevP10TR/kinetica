@@ -939,6 +939,8 @@ to inline(mut l:Low,n:text,args_:[TE],e:TE)->Val
   "byte","f32":r=l.fits_in(x,e.ty,at)
   "list_as":r=l.rt(n,[x,l.whole(l.element_code(e.ty.inside)),l.whole(at)])
   "bytes_of":r=l.rt(n,[x,l.type_id(args_[0].ty)])
+  "dll_given":r=l.rt(n,[x,v[1].r,l.type_id(e.ty),l.whole(e.ty.is_list?l.element_code(e.ty.inside):0)])
+  "dll_put":r=l.rt(n,[x,v[1].r,v[2].r,l.type_id(args_[1].ty)])
   "bytes_read"
    of=e.ty.inside
    r=l.rt(n,[x,v[1].r,l.type_id(of),l.whole(of.is_list?l.element_code(of.inside):0)])

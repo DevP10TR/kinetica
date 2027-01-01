@@ -67,5 +67,50 @@ true true
 ```
 `dll.memory(n)` gives n bytes of zeros. `dll.read(at, 1|2|4|8)` and `dll.write(at, 1|2|4|8, value)` read and write whole numbers, `dll.read_text(at, wide)` a text. `dll.error()` is `GetLastError` of the last call. `dll.entry(f)` gives a place at which a library can call your function `f`.
 
+## Your own .dll
+Other languages can call functions that you wrote. Take a file with functions:
+```kin
+# shapes.kin
+thing Point(x: num, y: num)
+
+to area(w: num, h: num) -> num: give w * h
+
+to hello(name: text) -> text: give "Hello {name}"
+
+to middle(points: [Point]) -> Point
+    give Point(x: points.map(it.x).sum / num(points.len), y: points.map(it.y).sum / num(points.len))
+```
+`kin build shapes.kin --dll` makes `shapes.dll` and `shapes.h`, which says how C sees them:
+```text
+double area(double w, double h);
+const char* hello(const char* name);
+void middle(const Point* points, int64_t points_len, Point* result);
+```
+In Python the first two are called like this:
+```text
+import ctypes
+d = ctypes.CDLL("./shapes.dll")
+d.area.argtypes = [ctypes.c_double, ctypes.c_double]
+d.area.restype = ctypes.c_double
+d.hello.restype = ctypes.c_char_p
+print(d.area(2, 3), d.hello("Anna".encode()).decode())
+```
+| In Kinetica | In C |
+|---|---|
+| `int`, `uint`, `num`, `flag` | `int64_t`, `uint64_t`, `double`, `bool` |
+| `i16`, `u32`, `byte`, `f32` and so on | `int16_t`, `uint32_t`, `uint8_t`, `float` |
+| `text` | `const char*` in UTF-8 |
+| a thing with only numbers and flags | the address of a struct |
+| a list of numbers or of such things | its address and its length |
+| `mut` | the function writes into the memory of the caller |
+| a thing as the result | the address `result`, where it is written |
+| a list as the result | `result` and `result_most`, the room there; the real length comes back |
+| `T?` as the result | `bool`, and the value at `result`; for `text?` an address or `NULL` |
+
+- All functions of this file go in, except those whose name begins with `_`. What C cannot have, such as a map, is left out, and the command says so. `start` is left out too.
+- A text that a function gives lives until the same thread calls the next function that gives a text. Copy it if you need it longer.
+- Every thread may call, also several at once.
+- An error such as `R03` is written to the errors of the program and ends it, as in an ordinary program. Give `T?` where something can go wrong.
+
 ## This part is not safe
 Here the rules of Kinetica end. Nobody compares your types with those of the library. A wrong size, or memory that is used after `dll.free`, can damage the program without an error. Keep these calls in one small file, and free what you took.

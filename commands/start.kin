@@ -2,6 +2,7 @@
 # finished code: it makes machine code of it and starts it.
 use live
 use image
+use cdll
 use disk
 use pack
 
@@ -373,16 +374,19 @@ to build_word(env_:Names,a:[text])->int
  file=""
  out=""
  for_os=false
+ for_c=false
  i=0
  while i<a.len
   if a[i]=="-o"
    i+=1
    if i<a.len:out=a[i]
   else if a[i]=="--os":for_os=true
+  else if a[i]=="--dll":for_c=true
   # Built programs are always optimized.
   else if a[i]!="--release":file=a[i]
   i+=1
  if file=="":stop_with("which file? for example: kin build main.kin")
+ if for_c:give build_library(env_,file,out)
  r=ready_program(env_,load_program(file),false)
  if out==""
   name=last_name(file)
@@ -398,6 +402,26 @@ to build_word(env_:Names,a:[text])->int
  if not write_file(out,make_exe(kin.host("bytes","library"),image,kin.host("bytes","icon"),has_only_window(r))):stop_with("cannot build: cannot write {error()}")
  kb=(file_size(out)??0)/1024
  say_done("OK {out} ({kb} KB)","Built {out}, {kb} KB")
+ give 0
+
+# The .dll, and next to it a header for C.
+to build_library(env_:Names,file:text,out_:text)->int
+ s=load_program(file)
+ p=checked(env_,s)
+ if not report(s,p.out,false):give 1
+ o=outside_of(p,s.files[0].text)
+ if o.names.empty:stop_with("cannot build: {file} has no function that C can call"+(o.left.empty?"":"\n  "+o.left.join("\n  ")))
+ s.added=o.code.join("")
+ r=ready_program(env_,s,false)
+ out=out_
+ if out=="":out=other_end(file,"dll")
+ image=make_image(object_of(llvm_text(r)),kin.host("types",r.types),names_of(r.sources).join("\t"),false,library_numbers())
+ if not write_file(out,make_dll(kin.host("bytes","library"),image,last_name(out),o.names)):stop_with("cannot build: cannot write {error()}")
+ head=other_end(out,"h")
+ name=last_name(out)
+ if not write_file(head,header_of(o,name[..name.find_last(".")??name.len])):stop_with("cannot build: cannot write {error()}")
+ each l in o.left:say "not in it: {l}"
+ say_done("OK {out} {last_name(head)}","Built {out} with {o.names.len} functions, and {head} for C")
  give 0
 
 # `kin parts`: what is inside, for those who work on Kinetica itself.

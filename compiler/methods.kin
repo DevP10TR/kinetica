@@ -36,6 +36,7 @@ to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)
  if m=="json" and (n=="write" or n=="read"):give c.json_value(n,given,at,expect)
  if m=="bytes":give c.bytes_value(n,n_at,given,at,expect)
  if m=="dll" and (n=="lend" or n=="back"):give c.for_c(n,given,at)
+ if m=="dll" and (n=="given" or n=="put"):give c.from_c(n,given,at,expect)
  full="{m}.{n}"
  if full=="dll.entry" or m=="mem":if let d=right_problem(c.env,full,at):c.out.push(d)
  if full=="dll.entry":give c.entry_address(given,at)
@@ -204,6 +205,16 @@ to for_c(mut c:Check,n:text,given:[Arg],at:int)->TE
  x=given[0].changes?te(MutArg(t),t.ty,t.at):t
  if n=="lend":give te(Inline("dll_lend",[x]),Int,at)
  give te(Inline("dll_back",[x,c.want(given[1].e,Int)]),Nothing,at)
+
+# The other way round, in functions that C calls: a value from its address, and back.
+to from_c(mut c:Check,n:text,given:[Arg],at:int,expect:Ty?)->TE
+ if n=="given" and given.len==2
+  if let t=expect:if c.env.is_of_c(t):give te(Inline("dll_given",[c.want(given[0].e,Uint),c.want(given[1].e,Int)]),t,at)
+ if n=="put" and given.len==3
+  x=c.any_value(given[1].e)
+  if c.env.is_of_c(x.ty):give te(Inline("dll_put",[c.want(given[0].e,Uint),x,c.want(given[2].e,Int)]),Int,at)
+ c.err("E219",at,"`dll.{n}` is only for what `kin build --dll` writes")
+ give bad(at)
 
 to field_is_fn(fs:[Slot],n:text)->flag:give fs.any(it.name==n and it.ty.is_fn)
 

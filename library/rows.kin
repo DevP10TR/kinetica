@@ -555,8 +555,11 @@ to rt_bytes_read(l:uint,at:int,t:int,code:int)->uint
  k=shape(t)
  if mem.get(k,0)!=IS_LIST:give at+bytes_each(t)>n?0:pick_up(p,t)
  e=mem.get(k,K_A)
+ give rows_at(p,(n-at)/bytes_each(e),e,code)
+
+# A list of `m` elements that lie at `p`.
+to rows_at(p:uint,m:int,e:int,code:int)->uint
  size=bytes_each(e)
- m=(n-at)/size
  o=rt_new_list(m,code)
  q=uint(mem.get(o,24))
  if not is_plain(e)
@@ -566,6 +569,28 @@ to rt_bytes_read(l:uint,at:int,t:int,code:int)->uint
  else:each i in 0..m:read_fields(q+uint(i*size),p+uint(i*size),e)
  mem.put(o,8,m)
  give o
+
+# For functions that C calls: what lies at an address, and `most` elements of a value back to it.
+# Gives how many there are in all.
+to rt_dll_given(at:uint,n:int,t:int,code:int)->uint
+ k=shape(t)
+ if mem.get(k,0)==IS_LIST
+  if n<=0:give rt_new_list(0,code)
+  if at<65536:mem.fail("R14",0,"a list of {n} elements came without an address")
+  give rows_at(at,n,mem.get(k,K_A),code)
+ if at<65536:mem.fail("R14",0,"a thing came without an address")
+ give pick_up(at,t)
+
+to rt_dll_put(at:uint,p:uint,most:int,t:int)->int
+ k=shape(t)
+ if mem.get(k,0)!=IS_LIST
+  if at>=65536:lay_down(at,int(p),t)
+  give 1
+ e=mem.get(k,K_A)
+ size=bytes_each(e)
+ n=mem.get(p,8)
+ if at>=65536:each i in 0..min(n,most):lay_down(at+uint(i*size),element_value(p,i),e)
+ give n
 
 # A list whose things are objects of their own, side by side for a function in C.
 to rt_dll_rows(p:uint,t:int)->uint

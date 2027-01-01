@@ -1,0 +1,227 @@
+# `kin build shapes.kin --dll`: a library for programs in other languages. Every function of the
+# file gets a small one in front that speaks the types of C: it is written here in Kinetica, as if
+# it stood at the end of the file. A header for C says what there is.
+use image
+use program
+
+const C_NAMES={"int":"int64_t","uint":"uint64_t","num":"double","flag":"bool","text":"const char*","byte":"uint8_t","i16":"int16_t","u16":"uint16_t","i32":"int32_t","u32":"uint32_t","f32":"float"}
+# What of a number in a whole register counts.
+const CUT={"flag":"(#&255)!=0","byte":"#&255","i16":"#<<48>>48","u16":"#&65535","i32":"#<<32>>32","u32":"#&4294967295","f32":"dll.from_single(#)","text":"dll.read_text(#,false)"}
+
+thing Outside
+ # The functions in Kinetica, their names, and the lines of the header.
+ code:[text]=[]
+ names:[text]=[]
+ heads:[text]=[]
+ things:{text:text}={}
+ # Functions that C cannot call, and why.
+ left:[text]=[]
+
+# The functions that stand in a file, in their order.
+to own_functions(src:text)->[text]
+ o:[text]=[]
+ each c in chunks_of(src)
+  if not c.text.starts_with("to ") or c.text.lines[0].contains(" from \""):continue
+  n=c.text[3..c.text.find("(")??3].trim
+  if n!="" and not n.starts_with("_"):o.push(n)
+ give o
+
+# How C calls this type in front of `*`, or "" when it has none. Notes the things.
+to c_type(mut o:Outside,env:Names,t:Ty)->text
+ s=t.show
+ if let n=C_NAMES.get(s):give n
+ match t
+  Thing(n)
+   if not s.fits("[A-Za-z_][A-Za-z0-9_]*") or not env.is_of_c(t):give ""
+   fs=env.known_fields(n).map("    {C_NAMES[it.ty.show]} {it.name};\n").join("")
+   o.things[s]="typedef struct \{\n{fs}\} {s};\n"
+   give s
+  else:give ""
+
+to is_thing_(t:Ty)->flag
+ match t
+  Thing:give true
+  else:give false
+
+# One function for C, or why there is none.
+to add_outside(mut o:Outside,env:Names,n:text)->text
+ if env.any.contains(n):give "it takes any type"
+ s:Sig=env.fns.get(env.mine(n,place(1,1)))??Sig(params:[],gives:Bad)
+ if s.gives==Bad:give "there are several with this name"
+ takes:[text]=[]
+ head:[text]=[]
+ first:[text]=[]
+ given:[text]=[]
+ last:[text]=[]
+ each i in 0..s.params.len
+  p=s.params[i]
+  a="kin_a{i}"
+  v="kin_v{i}"
+  t=p.ty
+  is_list_=t.is_list
+  c=c_type(mut o,env,is_list_?t.inside:t)
+  if c=="" or is_list_ and t.inside==Text or p.changes and t==Text:give "C has nothing like `{p.changes?"mut ":""}{t.show}`"
+  # The name of a parameter may be a word of C.
+  name=C_WORDS.contains(p.name)?p.name+"_":p.name
+  if is_list_
+   takes+=["{a}:uint","kin_n{i}:int"]
+   head+=["{p.changes?"":"const "}{c}* {name}","int64_t {name}_len"]
+   first.push("{v}:{t.show}=dll.given({a},kin_n{i})")
+   if p.changes:last.push("dll.put({a},{v},kin_n{i})")
+   given.push(p.changes?"mut {v}":v)
+  else if is_thing_(t)
+   takes.push("{a}:uint")
+   head.push("{p.changes?"":"const "}{c}* {name}")
+   first.push("{v}:{t.show}=dll.given({a},1)")
+   if p.changes:last.push("dll.put({a},{v},1)")
+   given.push(p.changes?"mut {v}":v)
+  else if p.changes
+   takes.push("{a}:uint")
+   head.push("{c}* {name}")
+   first+=["kin_m{i}:[{t.show}]=dll.given({a},1)","{v}:{t.show}=kin_m{i}[0]"]
+   last+=["kin_m{i}[0]={v}","dll.put({a},kin_m{i},1)"]
+   given.push("mut {v}")
+  else
+   takes.push("{a}:{t==Uint or t==Text?"uint":(t.wide==Num?"num":"int")}")
+   head.push("{c} {name}")
+   given.push((CUT.get(t.show)??"#").replace("#",a))
+ call_="{n}({given.join(", ")})"
+ gives="int"
+ result="void"
+ g=s.gives
+ maybe=g.is_opt
+ of=maybe?g.inside:g
+ if g==Nothing
+  gives=""
+  first.push(call_)
+ else
+  first.push("kin_r={call_}")
+  c=c_type(mut o,env,of.is_list?of.inside:of)
+  if c=="" or of.is_list and (maybe or of.inside==Text):give "C has nothing like `{g.show}`"
+  if of==Text
+   result="const char* "
+   gives="uint"
+   if maybe:last+=["if let kin_x=kin_r:give dll.answer(kin_x)","give 0"]
+   else:last.push("give dll.answer(kin_r)")
+  else if of.is_list
+   takes+=["kin_out:uint","kin_most:int"]
+   head+=["{c}* result","int64_t result_most"]
+   result="int64_t"
+   last.push("give dll.put(kin_out,kin_r,kin_most)")
+  else if maybe or is_thing_(of)
+   takes.push("kin_out:uint")
+   head.push("{c}* result")
+   result=maybe?"bool":"void"
+   if not maybe
+    gives=""
+    last.push("dll.put(kin_out,kin_r,1)")
+   else
+    last+=["if let kin_x=kin_r"," kin_o:{is_thing_(of)?of.show:"[{of.show}]"}={is_thing_(of)?"kin_x":"[kin_x]"}"," dll.put(kin_out,kin_o,1)"," give 1","give 0"]
+  else
+   result=c
+   if of.wide==Num:gives="num"
+   if of==Uint:gives="uint"
+   last.push(of==Flag?"give int(kin_r)":(of.show=="f32"?"give bits_num(uint(dll.single(kin_r)))":"give kin_r"))
+ o.code.push("to kin_c_{n}({takes.join(",")}){gives==""?"":"->{gives}"}\n"+(first+["mem.flush()"]+last).map(" {it}\n").join(""))
+ o.names.push(n)
+ o.heads.push("{result}{result.ends_with(" ")?"":" "}{n}({head.empty?"void":head.join(", ")});\n")
+ give ""
+
+const C_WORDS=["auto","break","case","char","const","continue","default","do","double","else","enum","extern","float","for","goto","if","inline","int","long","register","return","short","signed","sizeof","static","struct","switch","typedef","union","unsigned","void","volatile","while","class","new","delete","this","template","namespace","operator","private","public","protected","result","bool","true","false"]
+
+to outside_of(p:Program,src:text)->Outside
+ o=Outside()
+ each n in own_functions(src)
+  why=add_outside(mut o,p.env,n)
+  if why!="":o.left.push("{n}: {why}")
+ begin_="start\n kin_t=dll.table()\n"
+ each i in 0..o.names.len:begin_+=" mem.put(kin_t,{8*i},int(dll.entry(kin_c_{o.names[i]})))\n"
+ o.code.push(begin_)
+ give o
+
+to header_of(o:Outside,name:text)->text
+ w="KIN_{name.upper.chars.map(it.fits("[A-Z0-9]")?it:"_").join("")}_H"
+ give "// {name}.dll, made by `kin build --dll`\n"+"#ifndef {w}\n#define {w}\n#include <stdbool.h>\n#include <stdint.h>\n#ifdef __cplusplus\nextern \"C\" \{\n#endif\n\n"+o.things.values.map(it+"\n").join("")+o.heads.join("")+"\n#ifdef __cplusplus\n\}\n#endif\n#endif\n"
+
+# ---- the file ----
+
+# The library, the program, a step for each function, and what Windows looks up. The program
+# begins when somebody calls a function for the first time.
+to make_dll(lib_:text,program:Image,file:text,given:[text])->text
+ lib_at=PAGE
+ names=bytes_of(lib_,get4(lib_,12),get4(lib_,16)).split("\n")[1..]
+ table_at=lib_at+get4(lib_,20)
+ table_size=8*names.len+get4(lib_,36)
+ enter=lib_at+get4(lib_,0)
+ at=up_to(table_at+table_size,PAGE)
+ own_table=at+program.table_at
+ own_size=8*(max(1,program.table.len)+given.len)
+ slots=own_table+8*max(1,program.table.len)
+ # ---- the steps, behind all that is the program ----
+ here=up_to(own_table+own_size,PAGE)
+ code=blank(160+16*given.len)
+ # When it is loaded and for threads: sub rsp,40; mov ecx,7; call the library; then whether it
+ # found room: cmp qword [table],0; setne al; movzx eax,al; add rsp,40; ret
+ put_bytes(code,0,[0x48,0x83,0xec,0x28,0xb9,7,0,0,0,0xe8,0,0,0,0,0x48,0x83,0x3d,0,0,0,0,0,0x0f,0x95,0xc0,0x0f,0xb6,0xc0,0x48,0x83,0xc4,0x28,0xc3])
+ put4(code,10,enter-here-14)
+ put4(code,17,table_at-here-22)
+ # For every call: keeps what the function gets, lets the library make this thread ready, and
+ # goes on to the function whose place rax tells.
+ put_bytes(code,48,[0x50,0x51,0x52,0x41,0x50,0x41,0x51,0x48,0x83,0xec,0x60,0x0f,0x29,0x44,0x24,0x20,0x0f,0x29,0x4c,0x24,0x30,0x0f,0x29,0x54,0x24,0x40,0x0f,0x29,0x5c,0x24,0x50,0xb9,6,0,0,0,0x48,0x8d,0x15,0,0,0,0,0xe8,0,0,0,0])
+ put4(code,48+39,at-here-48-43)
+ put4(code,48+44,enter-here-48-48)
+ put_bytes(code,96,[0x0f,0x28,0x44,0x24,0x20,0x0f,0x28,0x4c,0x24,0x30,0x0f,0x28,0x54,0x24,0x40,0x0f,0x28,0x5c,0x24,0x50,0x48,0x83,0xc4,0x60,0x41,0x59,0x41,0x58,0x5a,0x59,0x58,0xff,0x20])
+ each i in 0..given.len
+  k=160+16*i
+  # lea rax,[slot]; jmp
+  put_bytes(code,k,[0x48,0x8d,0x05,0,0,0,0,0xe9])
+  put4(code,k+3,slots+8*i-here-k-7)
+  put4(code,k+8,48-k-12)
+ # ---- what it needs from Windows, and what it gives ----
+ extra=up_to(here+size_in(code),PAGE)
+ found=looked_up(names,extra,table_at,0)
+ sorted=given
+ sorted.sort()
+ from_=up_to(size_in(found.look),16)
+ # The head, the places of the functions, those of the names, their numbers, then the names.
+ places_=from_+40
+ name_places=places_+4*given.len
+ numbers=name_places+4*given.len
+ letters=numbers+2*given.len
+ size=letters+([file]+given).map(it.bytes().len+1).sum
+ look=blank(size)
+ put_all(look,0,found.look)
+ put4(look,from_+12,extra+letters)
+ put4(look,from_+16,1)
+ put4(look,from_+20,given.len)
+ put4(look,from_+24,given.len)
+ put4(look,from_+28,extra+places_)
+ put4(look,from_+32,extra+name_places)
+ put4(look,from_+36,extra+numbers)
+ put_all(look,letters,file)
+ w=letters+size_in(file)+1
+ each i in 0..given.len
+  put4(look,places_+4*i,here+160+16*i)
+  put4(look,name_places+4*i,extra+w)
+  put2(look,numbers+2*i,given.index(sorted[i])??0)
+  put_all(look,w,sorted[i])
+  w+=size_in(sorted[i])+1
+ # Nothing in it has an address of its own.
+ moved_at=up_to(extra+size,PAGE)
+ moved=blank(12)
+ put4(moved,0,PAGE)
+ put4(moved,4,12)
+ parts=[ExePart(name:".text",at:lib_at,size:table_at-lib_at,how:CODE_IS,bytes:lib_)]
+ parts.push(ExePart(name:".data",at:table_at,size:table_size,how:DATA_IS,bytes:found.words))
+ parts.push(ExePart(name:".kin",at:at,size:own_table-at,how:CODE_IS,bytes:program.bytes))
+ parts.push(ExePart(name:".kind",at:own_table,size:own_size,how:DATA_IS,bytes:""))
+ parts.push(ExePart(name:".step",at:here,size:size_in(code),how:CODE_IS,bytes:code))
+ parts.push(ExePart(name:".rdata",at:extra,size:size,how:READ_IS,bytes:look))
+ parts.push(ExePart(name:".reloc",at:moved_at,size:12,how:0x42000040,bytes:moved))
+ o=whole_file(parts,here,[extra+from_,size-from_,extra,20*(found.files+1),0,0,0,0,0,0,moved_at,12],false)
+ # A library, at its own usual address.
+ put2(o,0x40+22,0x2022)
+ put8(o,0x40+24+24,0x180000000)
+ give o
+
+to put_bytes(t:text,i:int,v:[int]):each k in 0..v.len:put1_(t,i+k,v[k])

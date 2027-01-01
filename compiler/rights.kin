@@ -37,8 +37,11 @@ to wrong_rights(only:text)->text
 to shown_rights(only:text)->text:give only=="" or only=="none"?"nothing outside":only.replace(",",", ")
 
 # An error when the file with this word may not use it.
+const ADDED_LINES=900000
+
 to right_problem(env:Names,n:text,at:int)->Problem?
- if env.limits.empty:give none
+ # What `kin build --dll` adds to a program is ours.
+ if env.limits.empty or (line_of(at)&0xf_ffff)>=ADDED_LINES:give none
  l=env.limits.get(at>>52)?
  each r in needs_of(n)
   if is_allowed(r,l.only):continue

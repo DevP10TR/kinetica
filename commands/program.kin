@@ -45,6 +45,8 @@ thing Sources
  files:[File]=[]
  # What could not be read.
  missing:[Problem]=[]
+ # What `kin build --dll` adds to the first file; then its own `start` is left out.
+ added:text=""
  # For every file the files that it uses, by the names they have there.
  links:{int:{text:int}}={}
 
@@ -174,7 +176,9 @@ to colored_problem(t:text)->text
 to all_chunks(s:Sources)->[Chunk]
  v:[Chunk]=[]
  each i in 0..s.files.len:v+=file_chunks(s.files[i],i)
- give v
+ if s.added=="":give v
+ v=v.filter(it.line>>20!=0 or not is_start(it.text))
+ give v+chunks_of(s.added).map(Chunk(text:it.text,line:it.line+ADDED_LINES))
 
 # `lib\shapes.kin` is `shapes`.
 to module_name(file:text)->text

@@ -230,7 +230,53 @@ const CODE_IS=0x60000020
 const DATA_IS=0xC0000040
 const READ_IS=0x40000040
 
+# `size` reaches up to the next part: Windows starts no file with a page that belongs to nothing.
 thing ExePart(name:text,at:int,size:int,how:int,bytes:text)
+
+# The functions of two files that are there before anything runs: their names, as a part of the
+# file at `extra` with so many free bytes `behind` them, and the first words of the table.
+thing Looked(look:text,words:text,files:int)
+
+to looked_up(names:[text],extra:int,table_at:int,behind:int)->Looked
+ files:[text]=[]
+ firsts:[int]=[]
+ counts:[int]=[]
+ each i in 0..names.len
+  f=names[i].split("!")
+  if f.len<2 or not is_early("rt_"+names[i]):continue
+  if files.empty or files[files.len-1]!=f[0]
+   files.push(f[0])
+   firsts.push(i)
+   counts.push(0)
+  counts[counts.len-1]+=1
+ # The list of files, for each a list of its functions, then all names.
+ size=20*(files.len+1)
+ lists:[int]=[]
+ size=up_to(size,8)
+ each c in counts
+  lists.push(size)
+  size+=8*(c+1)
+ letters_from=size
+ each f in files:size+=up_to(f.len+1,2)
+ each i in 0..files.len:each j in 0..counts[i]:size+=up_to(3+names[firsts[i]+j].split("!")[1].len,2)
+ size=up_to(size,16)
+ size+=behind
+ look=blank(size)
+ first_words=blank(8*names.len)
+ w=letters_from
+ each i in 0..files.len
+  put4(look,20*i,extra+lists[i])
+  put4(look,20*i+12,extra+w)
+  put4(look,20*i+16,table_at+8*firsts[i])
+  put_all(look,w,files[i])
+  w+=up_to(files[i].len+1,2)
+ each i in 0..files.len:each j in 0..counts[i]
+  t=names[firsts[i]+j].split("!")[1]
+  put8(look,lists[i]+8*j,extra+w)
+  put8(first_words,8*(firsts[i]+j),extra+w)
+  put_all(look,w+2,t)
+  w+=up_to(3+t.len,2)
+ give Looked(look:look,words:first_words,files:files.len)
 
 # A whole .exe: the library, the program, what Windows looks up for it when it starts, and the
 # icon. A program with a window of its own starts without a console.
@@ -262,45 +308,10 @@ to make_exe(lib_:text,program:Image,icon_file:text,windowed:flag)->text
  if n+STEPS_BEHIND>program.table_at:stop_with("cannot build: no room for the steps into the library")
  extra=up_to(own_table+max(8,8*program.table.len),PAGE)
  # ---- what Windows looks up: functions of two files, and the step for threads ----
- files:[text]=[]
- firsts:[int]=[]
- counts:[int]=[]
- each i in 0..names.len
-  f=names[i].split("!")
-  if f.len<2 or not is_early("rt_"+names[i]):continue
-  if files.empty or files[files.len-1]!=f[0]
-   files.push(f[0])
-   firsts.push(i)
-   counts.push(0)
-  counts[counts.len-1]+=1
- # The list of files, for each a list of its functions, then all names.
- size=20*(files.len+1)
- lists:[int]=[]
- size=up_to(size,8)
- each c in counts
-  lists.push(size)
-  size+=8*(c+1)
- letters_from=size
- each f in files:size+=up_to(f.len+1,2)
- each i in 0..files.len:each j in 0..counts[i]:size+=up_to(3+names[firsts[i]+j].split("!")[1].len,2)
- size=up_to(size,16)
- thread_at=size
- size+=64
- look=blank(size)
- first_words=blank(8*names.len)
- w=letters_from
- each i in 0..files.len
-  put4(look,20*i,extra+lists[i])
-  put4(look,20*i+12,extra+w)
-  put4(look,20*i+16,table_at+8*firsts[i])
-  put_all(look,w,files[i])
-  w+=up_to(files[i].len+1,2)
- each i in 0..files.len:each j in 0..counts[i]
-  t=names[firsts[i]+j].split("!")[1]
-  put8(look,lists[i]+8*j,extra+w)
-  put8(first_words,8*(firsts[i]+j),extra+w)
-  put_all(look,w+2,t)
-  w+=up_to(3+t.len,2)
+ found=looked_up(names,extra,table_at,64)
+ look=found.look
+ size=size_in(look)
+ thread_at=size-64
  base=0x140000000
  # Its number goes behind the variables of the library; the list of steps has one.
  put8(look,thread_at+16,base+table_at+table_size-8)
@@ -318,14 +329,14 @@ to make_exe(lib_:text,program:Image,icon_file:text,windowed:flag)->text
  put4(moved,4,16)
  where_=[16,24,40]
  each i in 0..3:put2(moved,8+2*i,10<<12|one+where_[i])
- parts=[ExePart(name:".text",at:lib_at,size:size_in(lib_),how:CODE_IS,bytes:lib_)]
- parts.push(ExePart(name:".data",at:table_at,size:table_size,how:DATA_IS,bytes:first_words))
- parts.push(ExePart(name:".kin",at:at,size:size_in(code),how:CODE_IS,bytes:code))
+ parts=[ExePart(name:".text",at:lib_at,size:table_at-lib_at,how:CODE_IS,bytes:lib_)]
+ parts.push(ExePart(name:".data",at:table_at,size:table_size,how:DATA_IS,bytes:found.words))
+ parts.push(ExePart(name:".kin",at:at,size:own_table-at,how:CODE_IS,bytes:code))
  parts.push(ExePart(name:".kind",at:own_table,size:max(8,8*program.table.len),how:DATA_IS,bytes:""))
  parts.push(ExePart(name:".rdata",at:extra,size:size,how:READ_IS,bytes:look))
  parts.push(ExePart(name:".rsrc",at:icon_at,size:size_in(icons_),how:READ_IS,bytes:icons_))
  parts.push(ExePart(name:".reloc",at:moved_at,size:16,how:0x42000040,bytes:moved))
- give whole_file(parts,at+n,[0,0,extra,20*(files.len+1),icon_at,size_in(icons_),0,0,0,0,moved_at,16,0,0,0,0,0,0,extra+thread_at,40],windowed)
+ give whole_file(parts,at+n,[0,0,extra,20*(found.files+1),icon_at,size_in(icons_),0,0,0,0,moved_at,16,0,0,0,0,0,0,extra+thread_at,40],windowed)
 
 to put1_(t:text,i:int,v:int):mem.put1(byte_at(t,i),0,v)
 
@@ -376,9 +387,9 @@ to make_os(lib_:text,program:Image)->text
  moved=blank(16)
  put4(moved,0,PAGE)
  put4(moved,4,12)
- parts=[ExePart(name:".text",at:lib_at,size:size_in(lib_),how:CODE_IS,bytes:lib_)]
+ parts=[ExePart(name:".text",at:lib_at,size:table_at-lib_at,how:CODE_IS,bytes:lib_)]
  parts.push(ExePart(name:".data",at:table_at,size:table_size,how:DATA_IS,bytes:words))
- parts.push(ExePart(name:".kin",at:at,size:size_in(program.bytes),how:CODE_IS,bytes:program.bytes))
+ parts.push(ExePart(name:".kin",at:at,size:own_table-at,how:CODE_IS,bytes:program.bytes))
  parts.push(ExePart(name:".kind",at:own_table,size:max(8,8*program.table.len),how:DATA_IS,bytes:""))
  parts.push(ExePart(name:".step",at:here,size:size_in(code),how:CODE_IS,bytes:code))
  parts.push(ExePart(name:".reloc",at:last,size:16,how:0x42000040,bytes:moved))

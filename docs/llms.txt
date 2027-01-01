@@ -20,7 +20,7 @@ start
 - `c ? a : b`, `s[2..5]`, `xs.len`, `xs.empty`, `k is "a" or "b"`, `xs.filter(it>2)`, `Point(x,y)` from variables.
 - No `let`, classes, exceptions or null. `x.f(a)` calls your `f(x, a)`.
 - Types: `int uint num flag text byte i32 f32 [T] {K: V} T?`. `none`: empty `T?`.
-- Map: `m[k]` is the value, which must be there; `m.get(k)` is `T?`. Counting: `m[k]=(m.get(k)??0)+1`.
+- Map: `m[k]` is the value, it must exist; `m.get(k)` is `T?`. Counting: `m[k]=(m.get(k)??0)+1`.
 - Optional: `if let x=maybe`, `maybe??0`, only for a `T?`. `f()?` ends with `none`, `f()??error("why")` with a reason: `error()`.
 - Letter: `cs=s.chars`, then `cs[i]`. `const` holds any value.
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.
@@ -224,6 +224,7 @@ Pointer to a struct = a thing with only numbers and flags, which has the layout 
 dll.entry(f) -> uint: a place where the library can call your function f, which has only int, uint and num; a C int needs `n&0xffffffff`
 dll.memory(bytes) -> uint, full of zeros   dll.free(at)   dll.read(at, 1|2|4|8) -> int   dll.write(at, 1|2|4|8, value)   dll.read_text(at, wide) -> text   dll.error() -> int, GetLastError of the last call. The next field: `at + 8`.
 Files are looked for in Windows, then next to the program; also `"lib/x.dll f"`. Only 64-bit ones. Types are not checked against the library: a wrong one gives R14 or damages memory.
+Your own .dll for C, C++, C#, Python...: `kin build shapes.kin --dll` makes `shapes.dll` and `shapes.h`. All functions of this file go in, but not those with `_` in front; `start` stays out. int = int64_t   uint = uint64_t   others as above   text = `const char*` in UTF-8, a given one lives until the next call in this thread   list = address and length   thing = address   `mut` = the caller's memory changes. A list or thing as result goes to `result`; of a list the length comes back, also when only `result_most` fit. `T?` gives bool, `text?` NULL. Any thread may call. An error (R03...) ends the whole program.
 
 # draw: your own svg icons, shapes, curves and text; saves svg and png
 There are no ready icons: make each one as a function. The paths are the text of `d` in SVG, in a square of 24 units; lines are 2 wide with round ends.
@@ -358,10 +359,9 @@ thing Header(id:u32,width:u16,height:u16,scale:f32)
 
 start
  data=bytes.of(Header(id:7,width:640,height:480,scale:1.5))+bytes.of([i16(-1),5])
- if let h:Header=bytes.read(data):say h.width,data.len
  h:Header=bytes.read(data)??error("too short")
  rest:[i16]=bytes.read(data,12)??[]
- say h,rest
+ say h,rest,data.len
 ```
 bytes.of(thing or list) -> [byte]   bytes.read([byte], at=0) -> T?: `none` when there are too few bytes; a list takes all that is left
 

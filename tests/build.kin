@@ -45,12 +45,16 @@ to padded(d:text,sizes:[int])->[text]
  each b in builds:expect done(b).code==0
  give sizes.map(join_path(d,"{it}.exe"))
 
-# The size of the third section, `.kin`, as the header of the file says.
+# How far the third section, `.kin`, is in use: up to its last byte that is not 0.
 to code_size(exe:text)->int
  b=read_bytes(exe)??[]
  pe=b[60]+b[61]*256
  q=pe+24+b[pe+20]+b[pe+21]*256+80+8
- give b[q]+b[q+1]*256+b[q+2]*65536
+ from_=b[q+12]+b[q+13]*256+b[q+14]*65536
+ # So many bytes of it are in the file.
+ n=b[q+8]+b[q+9]*256+b[q+10]*65536
+ while b[from_+n-1]==0:n-=1
+ give n
 
 # The steps behind the program once ran into its table, when it ended just before a new page.
 test "programs of every size start"
@@ -61,6 +65,68 @@ test "programs of every size start"
  each i in 0..14:sizes.push(n-40+6*i)
  exe=padded(d,sizes)
  each i in 0..sizes.len:expect done(begin(d,exe[i],[],"",[]))==Ran(out:"{sizes[i]}\n",err:"",code:0)
+ gone(d)
+
+# A .dll in Kinetica, used by a program in Kinetica the way C would do it.
+test "a dll that others can call"
+ d=scratch("cdll")
+ put(d,"shapes.kin",r"""
+  thing Point(x:num,y:num)
+  to area(w:num,h:num)->num:give w*h
+  to small(a:i32,b:i16,c:byte,f:f32)->i32:give i32(int(a)+int(b)+int(c)+int(f))
+  to hello(name:text)->text:give "Hello {name}, ąę"
+  to middle(a:Point,b:Point)->Point:give Point(x:(a.x+b.x)/2,y:(a.y+b.y)/2)
+  to double_all(mut v:[i32]):each i in 0..v.len:v[i]=i32(int(v[i])*2)
+  to first_n(n:int)->[int]
+   o:[int]=[]
+   each i in 0..n:o.push(i*i)
+   give o
+  to where(v:[int],x:int)->int?:give v.index(x)
+  to squares(n:int)->int:give parallel(one,first_n(n)).sum
+  to one(x:int)->int:give x+1
+  to breaks(i:int)->int:give [1,2,3][i]
+  to _inside(x:int)->int:give x
+  to words(v:{text:int})->int:give v.len
+
+  start
+   say area(2,3)
+  """)
+ expect run_in(d,["build","shapes.kin","--dll"])==Ran(out:"not in it: words: C has nothing like `\{text: int\}`\nOK shapes.dll shapes.h\n",err:"",code:0)
+ h=read_file(join_path(d,"shapes.h"))??""
+ each l in ["typedef struct \{\n    double x;\n    double y;\n\} Point;","double area(double w, double h);","int32_t small(int32_t a, int16_t b, uint8_t c, float f);","const char* hello(const char* name);","void middle(const Point* a, const Point* b, Point* result);","void double_all(int32_t* v, int64_t v_len);","int64_t first_n(int64_t n, int64_t* result, int64_t result_most);","bool where(const int64_t* v, int64_t v_len, int64_t x, int64_t* result);"]:expect h.contains(l)
+ expect not h.contains("_inside") and not h.contains("words")
+ put(d,"main.kin",r"""
+  thing P(x:num,y:num)
+  to area(w:num,h:num)->num from "shapes.dll"
+  to small(a:int,b:int,c:int,f:f32)->int from "shapes.dll"
+  to hello(name:text)->text from "shapes.dll"
+  to middle(a:P,b:P,mut r:P) from "shapes.dll"
+  to double_all(mut v:[i32],n:int) from "shapes.dll"
+  to first_n(n:int,mut r:[int],most:int)->int from "shapes.dll"
+  to where(v:[int],n:int,x:int,mut r:[int])->flag from "shapes.dll"
+  to squares(n:int)->int from "shapes.dll"
+  to breaks(n:int)->int from "shapes.dll"
+
+  to many(k:int)->int
+   each i in 0..200:if hello("n{i}")!="Hello n{i}, ąę":give 0
+   give k
+
+  start
+   say area(2.5,4),small(-7,-3,200,f32(2.9)),hello("Zażółć")
+   p=P(x:0,y:0)
+   middle(P(x:1,y:2),P(x:3,y:8),mut p)
+   v:[i32]=[i32(1),i32(-2)]
+   double_all(mut v,2)
+   o=[0,0,0]
+   n=first_n(9,mut o,3)
+   r=[7]
+   say p,v,o,n,where([5,6],2,6,mut r),r,where([5,6],2,9,mut r)
+   say squares(1000),parallel(many,[1,2,3,4,5,6,7,8]).sum
+   say breaks(3)
+  """)
+ expect run_in(d,["run","main.kin"])==Ran(out:"10.0 192 Hello Zażółć, ąę\nP(x: 2.0, y: 5.0) [2, -4] [0, 1, 4] 9 true [1] false\n332834500 36\n",err:"R03 shapes.kin:14:28 index 3 is outside a list of length 3\n",code:1)
+ put(d,"none.kin","to f(v:\{text:int\})->int:give v.len\n")
+ expect refuses(run_in(d,["build","none.kin","--dll"]),["no function that C can call","f: C has nothing like"])==""
  gone(d)
 
 test "the library gives right answers"
