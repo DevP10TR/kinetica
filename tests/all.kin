@@ -1,6 +1,6 @@
 # All tests of Kinetica: `kin run tests/all.kin`, or only the files with a word: `… all.kin web`.
 # The files run at the same time, each in a program of its own.
-const FILES=["tests/language.kin","tests/build.kin","tests/shell.kin","tests/screen.kin","tests/web.kin","commands/tests.kin","library/tests.kin"]
+const FILES=["tests/language.kin","tests/build.kin","tests/shell.kin","tests/screen.kin","tests/web.kin","commands/tests.kin","library/tests.kin","tests/old.kin"]
 
 start
  files=FILES.filter(args().len==0 or it.contains(args()[0]))

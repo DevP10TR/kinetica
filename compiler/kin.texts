@@ -65,7 +65,7 @@ session session 2576
 hot hot 79429
 editor editor 50946
 site site 13346
-book book 179215
+book book 180175
 icon icon 14257
 version version 6
 
@@ -15106,6 +15106,8 @@ The other pages teach. This one says exactly what is true, for the moments when 
 - **2.3** A name exists once in its file. Only functions may share one, when the types of their first parameters differ.
 - **2.4** A program begins at `start` and ends when `start` ends. `start` and the tests of a file that is used do not run.
 - **2.5** A `const` is a number, a text, a flag, or a list, map or thing of them. Nothing can change it.
+- **2.6** A function, variable or constant of a program cannot be called like one of these: `say abs min max sqrt floor len parallel append_file args ask bits_num bytes_text clock copy_file current_dir delete_file exit file_exists file_size file_time from_url join_path list_dir make_dir num_bits parent_dir parse_int parse_num program_path random read_bytes read_file rename_file sleep write_bytes write_file`. This list never grows.
+- **2.7** All other names of the language are free. What the program defines comes before what the language has: with an own `to upper(s: text)`, `s.upper` means that one, as long as its parameters fit; inside of itself `upper` means the one of the language. So a word that comes with a later version never changes a program that works.
 
 ## 3. Several files
 - **3.1** `use shapes` reads `shapes.kin` from the folder of this file, `use lib/shapes` from `lib`. What stands in it can be called `area` or `shapes.area`.
@@ -15158,7 +15160,7 @@ The other pages teach. This one says exactly what is true, for the moments when 
 - **6.3** Fractions follow IEEE 754: `1.0 / 0.0` is infinite, and a `num` that is no number is not equal to itself.
 - **6.4** `<<` and `>>` move by 0 to 63 bits, others stop with R12. `>>` of an `int` keeps the sign.
 - **6.5** `0xff`, `0b11` and `1_000` are whole numbers; a number with a point is a `num`.
-- **6.6** A `num` as text has as many digits as it needs to be read again without a change, and always a point: `5.0`. `{x:.2}` rounds to two digits. `round` goes away from zero at the half.
+- **6.6** A `num` as text has as many digits as it needs to be read again without a change, and a point, `5.0`, or a power of ten, `1e21`, so that it is never taken for a whole number. `{x:.2}` rounds to two digits. `round` goes away from zero at the half.
 
 ## 7. Operators
 From the strongest to the weakest. In one row they go from left to right.
@@ -15240,7 +15242,7 @@ There are no exceptions.
 - **15.1** `kin run --only files` and the like limit a program before it starts (E127), and its paths while it runs (R17).
 
 ## What stays the same
-From version 0.9 on the words and rules of this page are frozen: new things may come, but a program that works will go on working through all versions 1.x. If a mistake must be corrected in a way that programs notice, `kin convert` rewrites them. Not frozen are the words of messages, how fast something is, and what `kin learn` prints.
+From version 0.9 on the words and rules of this page are frozen: new things may come, but a program that works will go on working through all versions 1.x. If a mistake must be corrected in a way that programs notice, `kin convert` rewrites them. The programs of all versions since 0.9 are tried again with every release (`tests/old.kin`). Not frozen are the words of messages, the exact dots of a picture, how fast something is, and what `kin learn` prints.
 === /os
 # Programs without Windows
 With `--os` a program starts on an empty computer. You can write your own operating system in Kinetica:
