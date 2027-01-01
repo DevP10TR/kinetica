@@ -100,6 +100,12 @@ $ kin fix F1 shop.kin
 OK
 ```
 
+## New in 0.17.1
+
+- **Faster 3D:** what nobody can see is not drawn: outside of the picture, in the fog, behind a large box. A town of 1800 bodies takes 19 ms a picture instead of 93.
+- **Names:** a function of your program goes before a word of the language with the same name, so new words never break old programs.
+- **`kin update`** has a cleaner screen.
+
 ## New in 0.17.0
 
 - **Sound:** `sound.play("square 400>900 120")` needs no file. Also music in a loop from wav, mp3, m4a and flac.

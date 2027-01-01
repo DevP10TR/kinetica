@@ -1,6 +1,5 @@
 topic basics 1055
 topic os 2586
-topic linux 1247
 topic habits 1982
 topic optional 1370
 topic lists 1271
@@ -51,7 +50,7 @@ module stats 1361
 module rooms 3291
 module texts 1989
 module csv 1449
-module folders 1595
+module folders 1231
 module matrix 958
 module big 2354
 terminal main.kin 26269
@@ -66,7 +65,7 @@ session session 2576
 hot hot 79429
 editor editor 50946
 site site 13346
-book book 183253
+book book 180636
 icon icon 14257
 version version 6
 
@@ -114,23 +113,6 @@ Interrupts: `os.on(n,dll.entry(f))` with `to f(n:int)`. It may use everything, a
 Memory: `os.room(bytes)` -> uint, empty, at a whole page   `os.drop(at)`
 Tasks: `os.stack(dll.entry(f),x,bytes)` -> uint: a stack on which `f(x)` begins   `os.switch(keep_at,stack)`: writes the present stack to the address `keep_at` and goes on with the other one. `f` must not return.
 One processor works; `bg` runs its task at once. An error stays on the screen; a good end turns the computer off. Addresses are not checked: a wrong one breaks the program.
-# linux: programs for Linux, built on Windows: `kin build --linux`
-keys: linux ubuntu debian server vps docker raspberry cloud deploy hosting elf port cross compile serwer wdroÅ¼enie chmura
-`kin build main.kin --linux` makes `main`, one file for every Linux on x86-64 that needs nothing else, not even libc. Copy it there, `chmod +x main`, `./main`.
-```kin
-to visit()
- while web.show()
-  web.title("Hello from Linux")
-
-start
- port=parse_int(env("PORT")??"")??8080
- if not web.run(port,visit):say error()
-```
-The same program works on both: text, lists, `json`, files and folders, `bg`, `parallel`, `sleep`, time, `hash`, `net`, `web.run` and `web.next`, `env`, `process.run`, `$`, which use `/bin/sh` there.
-Apps with `kui` and `shell.grid` work in the terminal; `kui.open` and `kui.window` open there too. `delete_folder` puts into the bin of the desktop, `~/.local/share/Trash`.
-Write paths with `/` or `join_path`; big and small letters differ in names of files. `zip_folder` needs the programs `zip` and `unzip`.
-Not there yet, and the program says so when it comes to it: windows and drawing (`draw.window`), pictures, sound, `db`, `web.get` and https, functions from `.dll`.
-For https put a server like caddy or nginx in front of `web.run`.
 # habits: what to write instead of Python, Rust or JavaScript
 keys: habits habit python rust javascript typescript java differences instead migrate translate port nawyki rÃ³Å¼nice przepisz zamiast
 | Write | Not |
@@ -1960,21 +1942,12 @@ to file_kind(path:text)->text
 # By its whole path, for a `tar` of others, which knows no zip, may come first.
 to _tar()->text:give join_path(env("SystemRoot")??"C:\\Windows","System32\\tar.exe")
 
-# For `/bin/sh`, which reads nothing between such marks.
-to _sh(t:text)->text:give "'"+t.replace("'","'\\''")+"'"
-
 to zip_folder(folder:text,zip:text)->flag
- if env("SystemRoot")==none
-  process.run("z=$(realpath -- {_sh(zip)}) && cd -- {_sh(folder)} && zip -qr \"$z\" .")
-  give process.code()==0
  process.run("{_tar()} -a -c -f \"{zip}\" -C \"{folder}\" .")
  give process.code()==0
 
 to unzip(zip:text,folder:text)->flag
  make_dir(folder)
- if env("SystemRoot")==none
-  process.run("unzip -qo {_sh(zip)} -d {_sh(folder)}")
-  give process.code()==0
  process.run("{_tar()} -x -f \"{zip}\" -C \"{folder}\"")
  give process.code()==0
 # Matrices: lists of rows.
@@ -10375,11 +10348,11 @@ bin Eq 34 6 2
 br 34 11 12 0
 block
 bin Add 22 3 6
-int 23 157627159484039196
+int 23 130605561719816220
 int 24 0
 bin Add 25 4 22
 load Raw1 26 25 0
-int 27 157627159484039221
+int 27 130605561719816245
 int 28 0
 bin Add 29 5 6
 load Raw1 30 29 0
@@ -10407,7 +10380,7 @@ bin SLt 39 37 38
 br 39 15 17 0
 block
 mov 8 37
-int 40 157627176663908385
+int 40 130605578899685409
 int 41 0
 bin Add 42 4 8
 load Raw1 43 42 0
@@ -10502,7 +10475,7 @@ bin Sub 24 3 23
 mov 3 24
 jmp 6
 block
-int 27 157627262563254303
+int 27 130605664799031327
 int 28 0
 bin Add 29 1 3
 call 26 29 : *letter_at
@@ -10511,7 +10484,7 @@ int 30 1
 bin Xor 31 25 30
 br 31 11 12 0
 block
-int 15 157627258268287004
+int 15 130605660504064028
 int 16 0
 bin Add 17 1 3
 load Raw1 18 17 0
@@ -10668,7 +10641,7 @@ br 3 3 4 0
 block
 int 5 4456
 call 4 5 : *shared_at
-int 6 184648628399243325
+int 6 157627030635020349
 int 7 0
 bin Add 8 4 0
 int 9 1
@@ -10691,7 +10664,7 @@ ret -
 block
 rt 1 : mem_thread
 load Raw 2 1 1512
-int 3 189151463522435078
+int 3 162129865758212102
 int 4 0
 mov 0 2
 int 5 0
@@ -10829,7 +10802,7 @@ int 4 24
 bin Add 5 3 4
 mov 0 5
 load Raw 6 0 0
-int 7 274720144205283349
+int 7 247698546441060373
 int 8 0
 mov 9 1
 mov 1 6
@@ -10852,7 +10825,7 @@ bin Sub 13 10 11
 store Head 9 0 13
 jmp 7
 block
-int 14 2097246
+int 14 2097242
 rt - 9 14 : release
 jmp 7
 block
@@ -10878,7 +10851,7 @@ bin Sub 24 21 22
 store Head 1 0 24
 jmp 15
 block
-int 25 2097246
+int 25 2097242
 rt - 1 25 : release
 jmp 15
 block
@@ -10905,7 +10878,7 @@ bin Add 8 4 5
 store Head 0 0 8
 jmp 4
 block
-int 9 274720161385152563
+int 9 247698563620929587
 int 10 0
 store Raw 3 0 0
 jmp 1
@@ -10985,7 +10958,7 @@ bin Sub 12 9 10
 store Head 8 0 12
 jmp 11
 block
-int 13 2097246
+int 13 2097242
 rt - 8 13 : release
 jmp 11
 block
@@ -11041,7 +11014,7 @@ bin Sub 34 31 32
 store Head 0 0 34
 jmp 26
 block
-int 35 2097246
+int 35 2097242
 rt - 0 35 : release
 jmp 26
 block
@@ -11078,7 +11051,7 @@ ret 1
 block
 rt 2 : mem_shared
 int 3 344
-int 4 292734285016727577
+int 4 265712687252504601
 int 5 0
 bin Add 6 2 3
 load Raw 7 6 0
@@ -11154,13 +11127,13 @@ block
 mov 11 10
 jmp 4
 block
-int 13 292739756805062693
+int 13 265718159040839717
 un I2F 14 11
 bin FDiv 15 9 14
 rt 16 15 : exp
 bin FMul 17 5 16
 mov 3 17
-int 19 292739761100029959
+int 19 265718163335806983
 un FAbs 20 3
 float 21 4576918229304087675
 bin FLt 22 20 21
@@ -14972,7 +14945,7 @@ Kinetica is young. Not everything that works in Python works here. This list is 
 | tuples as values in lists and maps | a thing |
 | exact decimals | count money in cents, as `int` |
 | the 500,000 packages of Python, such as numpy or pytorch | start a Python program with `process.run` |
-| Linux and Mac | programs for Linux with `kin build --linux`; Mac not yet |
+| Linux and Mac | only Windows for now |
 === /library
 # Library, databases and packages
 Many functions are always there. More of them wait in modules: write `use` at the top.
@@ -15484,37 +15457,6 @@ start
  if let text=net.packet(id,500):say text,net.sender(id)
 ```
 `net.packet(id,500)` waits half a second at most. With `255.255.255.255:7777` as the address everybody in your network gets the message, so programs can find each other.
-=== /linux
-# Programs for Linux
-On Windows you can build a program for Linux:
-```
-kin build main.kin --linux
-```
-It makes one file without an ending, `main`. It works on every Linux with an x86-64 processor and needs nothing else there. Copy it, for example with `scp`, and start it:
-```
-chmod +x main
-./main
-```
-
-## What works
-Everything about values, and also files and folders, time, `bg` and `parallel`, `hash`, `net`, websites and servers with `web.run` and `web.next`, `env`, `args`, `process.run` and `$`. Apps with `kui` and `shell.grid` work in the terminal, with the mouse. Commands are run by `/bin/sh`, so they are those of Linux.
-
-An error names the same line as on Windows.
-
-## What differs
-| | |
-|---|---|
-| paths | `join_path` writes `/`; `\` in a path means the same as `/` |
-| names of files | `A.txt` and `a.txt` are two files |
-| `kui.open`, `kui.window` | open in the terminal |
-| `delete_folder` | into `~/.local/share/Trash`, the bin of the desktop |
-| `zip_folder`, `unzip` | need the programs `zip` and `unzip` |
-| `sin`, `exp`, `pow` and such | the last of 17 digits can differ |
-
-## Not there yet
-Windows of their own (`draw.window`), pictures, sound, databases, `web.get` and https, functions from `.dll`. The program says what is missing when it comes to that line. For https put a server like caddy or nginx in front of your own.
-
-`kin` itself, with its editor and shell, still needs Windows. macOS comes later.
 === /ref/basics
 # basics: program structure, variables, control flow
 ```kin
@@ -16023,23 +15965,6 @@ matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [nu
 rooms: players of an online game who know where the others are: `kin learn net`
 big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
 Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It has only the rights that a person agreed to: `kin learn safety`.
-=== /ref/linux
-# linux: programs for Linux, built on Windows: `kin build --linux`
-`kin build main.kin --linux` makes `main`, one file for every Linux on x86-64 that needs nothing else, not even libc. Copy it there, `chmod +x main`, `./main`.
-```kin
-to visit()
- while web.show()
-  web.title("Hello from Linux")
-
-start
- port=parse_int(env("PORT")??"")??8080
- if not web.run(port,visit):say error()
-```
-The same program works on both: text, lists, `json`, files and folders, `bg`, `parallel`, `sleep`, time, `hash`, `net`, `web.run` and `web.next`, `env`, `process.run`, `$`, which use `/bin/sh` there.
-Apps with `kui` and `shell.grid` work in the terminal; `kui.open` and `kui.window` open there too. `delete_folder` puts into the bin of the desktop, `~/.local/share/Trash`.
-Write paths with `/` or `join_path`; big and small letters differ in names of files. `zip_folder` needs the programs `zip` and `unzip`.
-Not there yet, and the program says so when it comes to it: windows and drawing (`draw.window`), pictures, sound, `db`, `web.get` and https, functions from `.dll`.
-For https put a server like caddy or nginx in front of `web.run`.
 === /ref/lists
 # lists: [T]
 ```kin
@@ -16997,4 +16922,4 @@ t>‚)E³û§„ÈG3ß(²Fÿ¯Èžp ú;ýŒþ>CŸµr¬YY9!¶!:>Ü¸qSèUZ}SðgŸ}.ÊËwˆ²²µ¡%~ïÞ}1¿õ=¼
 {,Ïí7©Š¥Ä pSI¯eU}fK5Ÿ HE à:™‡éõüVK³Ðp.Þå¿D>`“ž§!¢Q°nsþmìžöÚ ôCóÀŽO6Þo ÕˆBmÈpR 8‘º«DyÇ'
 55¬éJŒÖä€ÝqlYY£NwíÒ¥òÊ¤¯À ›á
 Ù.Ù0<9Jñù|A©ÌER©•0,@sT’­’ÍÂsK0¼G¾GMõWÀÐ ÍÎò+È6ÉFá©Ì’””t—Tz-±$PrXµ£®æµ€lžiQB‘Ï—/'¢+Àœ'½¿”lÎÕ	<šÊòÝ«=·HvD‰«dKdSd[dcp3ÛyïŽ‰	äÊ¨]T³BØ-'ò{5`¼¤'Û 	ÙJÙŽ#Ër].wÆÆÆ&ÇÄø
-å„O‘]\=áõÕ¹¡ q°f©WÇ°ý{zUÍÝÁç.¯™ëÒê¹L![ › Ûp›3ü?de’Þ£•@Ã    IEND®B`‚0.17.0
+å„O‘]\=áõÕ¹¡ q°f©WÇ°ý{zUÍÝÁç.¯™ëÒê¹L![ › Ûp›3ü?de’Þ£•@Ã    IEND®B`‚0.17.1
