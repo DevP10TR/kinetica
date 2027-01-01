@@ -89,6 +89,38 @@ to f(a:int)->int:give 1
 to f(a:int)->int:give 2
 start:say 1
 
+= 2.6 E202
+to clock()->int:give 1
+start
+ say clock()
+
+= 2.6 E202
+start
+ random=1
+ say random
+
+= 2.7 prints
+thing Solid(a:int)
+to upper(s:text)->text:give s.upper+"!"
+to first(xs:[int])->int:give 99
+to sum(xs:[int],a:int)->int:give a
+to diff(a:int)->int:give a
+start
+ pad=3
+ say "a".upper,upper("b"),[1,2].first,[1,2].sum,[1,2].sum(7)
+ say Solid(a:1),diff(pad)
+> A! B! 99 3 7
+> Solid(a: 1) 3
+
+= 2.7 prints
+use mine
+thing DirEntry(z:int)
+start
+ each e in (list_dir(".")??[])[..1]:say e.is_dir,"x".title,DirEntry(z:1)
+-- mine.kin
+to title(s:text)->text:give s+"?"
+> false x? DirEntry(z: 1)
+
 = 2.3 prints
 to f(a:int)->text:give "int"
 to f(a:text)->text:give "text"

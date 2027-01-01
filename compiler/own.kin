@@ -121,7 +121,7 @@ to separate(mut env:Names,items_:[Item])->[Item]
  several=false
  each x in items
   n,at=name_and_place(x)
-  if file_of(at)>0:several=true
+  if file_of(at)>0 or THINGS.contains(n):several=true
  if not several:give items
  by:{text:{int:text}}={}
  each x in items
@@ -133,7 +133,7 @@ to separate(mut env:Names,items_:[Item])->[Item]
   # The program itself begins with its own `main`.
   m[i]=n=="main" and i==0?n:"{n}{MARK}{i}"
   by[n]=m
- each n,m in by:if m.len>1 or is_private(n):env.own[n]=m
+ each n,m in by:if m.len>1 or is_private(n) or THINGS.contains(n):env.own[n]=m
  if env.own.len==0:give items
  give items.map(to(x) with_name(x,env.name_there(x)))
 
@@ -154,6 +154,8 @@ to meanings(env:Names,n:text,at:int)->[text]
  if is_private(n):give []
  near:[text]=[]
  each name,file in env.links.get(i)??{}:if let x=m.get(file):if not near.contains(x):near.push(x)
+ # In a file that knows nothing of the other ones it is the thing of the language.
+ if near.empty and THINGS.contains(n):give [n]
  give near.empty?m.values:near
 
 # The name inside of the compiler; a name that is not clear or not to be seen stays as it is.

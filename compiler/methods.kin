@@ -93,6 +93,17 @@ to takes_first(env:Names,n:text,ty:Ty)->flag
 
 to types_in(s:Sig)->[Ty]:give s.params.map(it.ty)
 
+# The function of the program that stands in the place of a method of the language: its first
+# parameter fits, and the number of the others too. Inside of itself it means the one of the language.
+to instead(c:Check,n:text,at:int,ty:Ty,given:int)->text?
+ good=c.env.forms_of(n,at).filter(c.env.takes_first(it,ty))
+ if good.len!=1 or good[0]==c.name:give none
+ most=c.env.fns[good[0]].params.len-1
+ least=most
+ if let ds=c.env.defaults.get(good[0]):least=ds[1..].count(it==none)
+ if given<least or given>most:give none
+ give good[0]
+
 # The text of a value that is written out, or "".
 to letters_in(v:[TE],i:int)->text
  if i<0 or i>=v.len:give ""
@@ -249,6 +260,15 @@ to method(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr)->TE
    own=field_is_fn(c.env.known_fields(s),n)
    able=c.env.builtins.get("{s}.{n}")
   else:own=false
+ # What the program defines comes before what the language has: a method that comes with a later
+ # version must not change what an old program does. A function in a field stays the first.
+ plain=true
+ match recv.ty
+  Thing:plain=false
+  else:plain=true
+ if own and plain:if let f=c.instead(n,n_at,recv.ty,given.len)
+  c.ready=recv
+  give c.call(f,[Arg(changes:c.env.fns[f].params[0].changes,e:b)]+given,Expr(k:NoneLit,at:n_at,end:e.end),none)
  if not own and recv.ty!=Bad
   # Of several files with a function of this name the type of the value tells which one it is.
   good=c.env.forms_of(n,n_at).filter(c.env.takes_first(it,recv.ty))

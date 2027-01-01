@@ -1,0 +1,41 @@
+# The programs of all released versions since 0.9, where the rules of the language were frozen: this
+# version must take each of them, and those that come with what they print must print the same.
+# The old files come from git; where the tags are missing, as on a fresh copy, nothing is tried.
+use help
+
+thing Tried(file:text,wrong:text="")
+
+to try_it(file:text)->Tried
+ r=kin(["check",file],"")
+ if r.code!=0:give Tried(file:file,wrong:r.out)
+ want=read_file(file.replace(".kin",".out"))
+ # Pictures may become smoother: their exact dots are no rule.
+ if want==none or not file.contains("/tests/") or (read_file(file)??"").contains("draw.look"):give Tried(file:file)
+ dir=parent_dir(file)
+ got=run_in(dir,["run",file[dir.len+1..]])
+ give Tried(file:file,wrong:got.out.replace("\r","")==(want??"").replace("\r","")?"":"prints something else")
+
+to programs_in(dir:text)->[text]
+ o:[text]=[]
+ each e in list_dir(dir)??[]
+  p="{dir}/{e.name}"
+  if e.is_dir:if not (e.name is "errors" or "deepseek"):o+=programs_in(p)
+  else if e.name.ends_with(".kin") or e.name.ends_with(".kinx"):o.push(p)
+ give o
+
+test "programs of old versions"
+ d=scratch("old").replace("\\","/")
+ all:[text]=[]
+ # Most files are the same in many versions; once is enough.
+ seen:{text}={}
+ each v in process.run("git tag").lines.map(it.trim)
+  if v.fits(r"v0\.[0-8]\..*") or not v.fits(r"v\d+\.\d+\.\d+"):continue
+  make_dir("{d}/{v}")
+  process.run("git archive -o \"{d}/{v}.tar\" {v} examples tests bench docs")
+  # Without the drive in the names: one of the two `tar` programs takes `C:` for another computer.
+  process.run("cd /d \"{d}/{v}\" && tar -xf ../{v}.tar")
+  each p in programs_in("{d}/{v}")
+   if seen.add((hash.file(p,"sha256")??p)+p["{d}/{v}".len..]):all.push(p)
+ wrong=parallel(try_it,all).filter(it.wrong!="").map(it.file[d.len..]+": "+it.wrong)
+ expect wrong==[] and (all.len>100 or process.run("git tag").trim=="")
+ gone(d)

@@ -67,8 +67,11 @@ const TASK_METHODS=["done","wait","stop"]
 # Those that take a function.
 const EACH=["map","filter","sort","any","all","count","find"]
 const SPECIAL=["say","text","int","uint","num","flag","abs","min","max","sqrt","floor","pow","len","parallel","byte","i16","u16","i32","u32","f32"]
-# Built-in functions whose names a program may use for something else.
-const SOFT={"sin":true,"cos":true,"tan":true,"atan2":true,"exp":true,"log":true,"round":true,"ceil":true,"chr":true,"ord":true,"error":true,"icon":true,"env":true,"set_env":true,"diff":true,"delete_folder":true,"input":true}
+# The built-in functions whose names a program cannot use for something else. This list never grows:
+# a name that comes later must not take away one of an old program.
+const TAKEN={"append_file":true,"args":true,"ask":true,"bits_num":true,"bytes_text":true,"clock":true,"copy_file":true,"current_dir":true,"delete_file":true,"exit":true,"file_exists":true,"file_size":true,"file_time":true,"from_url":true,"join_path":true,"list_dir":true,"make_dir":true,"num_bits":true,"parent_dir":true,"parse_int":true,"parse_num":true,"program_path":true,"random":true,"read_bytes":true,"read_file":true,"rename_file":true,"sleep":true,"write_bytes":true,"write_file":true}
+# The things of the language. A program may have its own ones with these names.
+const THINGS=["DirEntry","WebReply","Solid"]
 # Words that start something, so nothing of a program can be called like this.
 const OURS=["to","give","each","repeat","text","int","uint","num","flag"]
 # What other languages call our types.
@@ -76,7 +79,7 @@ const ALIAS={"integer":"int","Int":"int","i8":"int","isize":"int","unsigned":"ui
 const KEYS_ARE="a key is a text, an int, uint or flag, a thing, a kind, a list, or several like (int, int)"
 
 to known(env:Names,n:text)->flag
- if env.builtins.contains(n):give not SOFT.contains(n)
+ if TAKEN.contains(n):give true
  give SPECIAL.contains(n) and not PLAIN_TYPES.contains(n)
 
 # Edit distance where swapping two neighbors counts as one mistake.
