@@ -1,0 +1,89 @@
+# What a program asks of its system: the same answers on Windows and on Linux.
+to square(n:int)->int
+ sleep(10)
+ give n*n
+
+to count_up(k:int)->int
+ m:{text:int}={}
+ each i in 0..20000:m["k{i%977}"]=(m.get("k{i%977}")??0)+k
+ give m.values.sum
+
+to for_ever()->int
+ n=0
+ while true:n=(n+3)%7
+ give n
+
+to long_sleep()->text?
+ sleep(100000)
+ give "slept"
+
+to answer_one(door:int)->text
+ if let c=net.accept(door)
+  net.send(c,"you said {net.line(c)??"nothing"}\n")
+  net.close(c)
+  give "served"
+ give "nobody"
+
+to files()
+ each p in ["tt/a/zażółć.txt","tt/a/b","tt/a","tt/c.txt","tt/z","tt"]:delete_file(p)
+ make_dir("tt/a/b")
+ say write_file("tt/a/zażółć.txt","ala\nma\n"),append_file("tt/a/zażółć.txt","kota"),read_file("tt/a/zażółć.txt")??error()
+ say read_file("tt/nix")??error(),write_file("no/x","1"),error()
+ say file_exists("tt/a"),file_exists("tt/c"),file_size("tt/a/zażółć.txt")??-1
+ say copy_file("tt/a/zażółć.txt","tt/b.txt"),copy_file("tt/a/zażółć.txt","tt/b.txt"),error()
+ names=(list_dir("tt")??[]).map(it.name)
+ names.sort()
+ say rename_file("tt/b.txt","tt/c.txt"),names,delete_file("tt/a"),error()
+ say write_bytes("tt/z",[0,255,10]),read_bytes("tt/z")??[],abs((file_time("tt/z")??0)-time.now())<5
+ each p in ["tt/a/zażółć.txt","tt/a/b","tt/a","tt/c.txt","tt/z","tt"]:if not delete_file(p):say error()
+ say list_dir("tt")==none,error()
+ big="0123456789".repeat(1000000)
+ say write_file("big",big),(read_file("big")??"")==big,delete_file("big")
+
+to numbers()
+ each x in [0.1,1.0,3.141592653589793,100.0,1e5,12345678.9]:say "{sin(x):.12} {cos(x):.12} {exp(-x):.12} {log(x):.12} {atan2(x,2.0):.12} {pow(x,-1.5):.12} {7.3%x:.12}"
+ say sin(3.141592653589793),pow(10.0,-3.0),pow(2.0,0.5),pow(-8.0,1.0),pow(0.0,-1.0),exp(0.0),log(0.0),exp(1000.0),pow(-8.0,0.5)
+
+start
+ files()
+ numbers()
+ say parallel(square,[1,2,3,4,5,6,7,8,9]),parallel(count_up,[1,2,3,4,5,6,7,8]).sum
+ t=bg square(7)
+ say t.wait
+ e=bg for_ever()
+ say e.wait(30)==none,error()
+ e.stop
+ say e.wait(5000)==none,error()
+ n=bg long_sleep()
+ sleep(20)
+ c=clock()
+ n.stop
+ say n.wait??"stopped",clock()-c<1000.0
+ c=clock()
+ sleep(30)
+ d=clock()-c
+ say d>=29.0 and d<1000.0
+ each k in ["md5","sha1","sha256","sha512","crc32"]:say hash.text("zażółć".repeat(9),k)
+ p=hash.password("secret")
+ say hash.sign("text","key"),hash.check("secret",p),hash.check("other",p),random(1,1000000000)!=random(1,1000000000)
+ set_env("KIN_SYSTEM_TEST","żółw")
+ say env("KIN_SYSTEM_TEST")??"none",env("KIN_NO_SUCH_NAME")==none,args().len
+ say process.run("echo one two").trim,process.code()
+ process.run("exit 7")
+ say process.code()
+ $ echo from a command
+ if let door=net.listen(47113)
+  a=bg answer_one(door)
+  if let s=net.open("localhost",47113)
+   net.send(s,"hi\n")
+   say net.line(s)??error()
+   net.close(s)
+  say a.wait
+  net.close(door)
+ else:say error()
+ # Windows has its zone; Linux takes that of Central Europe here, with both days of the change.
+ set_env("TZ","CET-1CEST,M3.5.0,M10.5.0/3")
+ zone=[0,1700000000,1720000000,1711846799,1711846800,1729990799,1729990800].map(time.text(it,"DD.MM hh:mm")).join(", ")
+ say env("SystemRoot")!=none or zone=="01.01 01:00, 14.11 23:13, 03.07 11:46, 31.03 01:59, 31.03 03:00, 27.10 02:59, 27.10 02:00"?"zone":zone
+ xs=[1,2,3]
+ if let i=parse_int("5"):say xs[i]

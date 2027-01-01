@@ -22,7 +22,7 @@ thing Hit
 const EMPTY_WORDS=["for","if","while","set","with","that","and","the","in","my","to","of","use"]
 
 # Which chapter of `kin doc` tells everything about a topic.
-const CHAPTERS={"maps":"maps","lists":"lists","text":"values","things":"things","type":"things","kinds":"kinds","functions":"functions","optional":"missing","files":"missing","data":"data","test":"tests","parallel":"parallel","bg":"parallel","web":"websites","web.server":"websites","db":"databases","net":"online","draw":"drawing","draw.window":"drawing","sound":"sound","dll":"dll","os":"os","basics":"rules","traps":"rules","safety":"safety","modules":"functions","library":"library","habits":"python"}
+const CHAPTERS={"maps":"maps","lists":"lists","text":"values","things":"things","type":"things","kinds":"kinds","functions":"functions","optional":"missing","files":"missing","data":"data","test":"tests","parallel":"parallel","bg":"parallel","web":"websites","web.server":"websites","db":"databases","net":"online","draw":"drawing","draw.window":"drawing","sound":"sound","dll":"dll","os":"os","linux":"linux","basics":"rules","traps":"rules","safety":"safety","modules":"functions","library":"library","habits":"python"}
 
 to more_about(topic:text)->text
  if let c=CHAPTERS.get(topic):give "All of it: kin doc {c}\n"

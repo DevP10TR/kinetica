@@ -26,7 +26,8 @@ const HELP="""
           kin time FILE [ARGS]     run it, then tell which functions and lines took the time
           kin debug FILE [LINE..]  stop before lines, look at variables, go on step by step
           kin build FILE [-o EXE]  make a fast, standalone .exe; with --os a program that starts
-                                   without Windows: `kin learn os`; with --dll a library for
+                                   without Windows: `kin learn os`; with --linux one for
+                                   Linux: `kin learn linux`; with --dll a library for
                                    programs in C, Python and others: `kin learn dll`
           kin check FILE           check a program; prints OK or errors
           kin fix F1               apply one suggested fix; `kin fix all` applies the safe ones

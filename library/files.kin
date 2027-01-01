@@ -61,6 +61,9 @@ to rt_only(how:int)
  share(S_ONLY_FOLDER,int(mem.give(full_path(".").lower)))
  share(S_ONLY,how)
 
+# What stands between the names of a path.
+to bar()->text:give shared_at(S_LINUX)!=0?"/":"\\"
+
 to full_path(t:text)->text
  p=wide(t)
  q=mem.make(65600)
@@ -76,8 +79,8 @@ to guard_path(t:text)
  if how==0 or t=="":give
  if how==1:mem.fail("R17",0,"this program may use no files, but wanted {t}")
  here:text=mem.look(uint(shared_at(S_ONLY_FOLDER)))
- folder=here.ends_with("\\")?here:here+"\\"
- if not (full_path(t).lower+"\\").starts_with(folder):mem.fail("R17",0,"{t} is outside of the folder of this program, which may use only files in it")
+ folder=here.ends_with(bar())?here:here+bar()
+ if not (full_path(t).lower+bar()).starts_with(folder):mem.fail("R17",0,"{t} is outside of the folder of this program, which may use only files in it")
 
 to wide_path(t:text)->uint
  guard_path(t)
@@ -352,9 +355,9 @@ to rt_delete_folder(name:text)->int
  if not is_folder(full)
   why("{name}: there is no such folder")
   give 0
- while full.len>3 and full.ends_with("\\"):full=full[..full.len-1]
+ while full.len>3 and full.ends_with(bar()):full=full[..full.len-1]
  at=current_folder()
- if parent_of(full)==full or at==full or at.starts_with(full+"\\")
+ if parent_of(full)==full or at==full or at.starts_with(full+bar())
   why("{name}: the program works in this folder")
   give 0
  # Two zeros end the list of files.
@@ -452,7 +455,7 @@ to rt_join_path(a:text,b:text)->text
  if b!="":if is_bar(byte_of(b,0)):give part_of(a,0,k)+b
  # `C:` alone means the folder that one was in on that disk.
  if is_bar(byte_of(a,size_of(a)-1)) or k==2 and size_of(a)==2:give a+b
- give a+"\\"+b
+ give a+bar()+b
 
 # The end of a path without bars and `.` at its end; `floor_` belongs to its beginning.
 to trimmed_end(t:text,from_:int,floor_:int)->int

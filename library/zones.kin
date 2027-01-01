@@ -1,0 +1,163 @@
+# The time zone of a computer with Linux: the file /etc/localtime, or the variable TZ. Windows knows
+# this by itself.
+use base
+use files
+use dates
+use linux
+
+thing Zone(times:[int]=[],gaps:[int]=[],rule:text="")
+
+to big8(t:text,i:int)->int
+ v=0
+ each k in 0..8:v=v<<8|byte_of(t,i+k)
+ give v
+to big_4(t:text,i:int)->int:give byte_of(t,i)<<24|byte_of(t,i+1)<<16|byte_of(t,i+2)<<8|byte_of(t,i+3)
+to with_sign(v:int)->int:give v>0x7fffffff?v-0x100000000:v
+
+to read_zone()->Zone
+ z=Zone()
+ name=variable("TZ")??""
+ t=""
+ if name.starts_with(":"):name=part_of(name,1,size_of(name))
+ if name!=""
+  t=rt_read_file(name.starts_with("/")?name:"/usr/share/zoneinfo/"+name)??""
+  if t==""
+   z.rule=name
+   give z
+ else:t=rt_read_file("/etc/localtime")??""
+ if size_of(t)<88 or not t.starts_with("TZif"):give z
+ # The first part has times of 32 bits; the second one, which is the same in 64, follows it.
+ at=44+5*big_4(t,32)+6*big_4(t,36)+big_4(t,40)+8*big_4(t,28)+big_4(t,24)+big_4(t,20)
+ if byte_of(t,4)<50 or at+44>size_of(t):give z
+ n=big_4(t,at+32)
+ kinds=big_4(t,at+36)
+ from_=at+44
+ types=from_+9*n
+ if types+6*kinds>size_of(t):give z
+ # Before the first change: the first kind.
+ z.times.push(-1<<62)
+ z.gaps.push(with_sign(big_4(t,types)))
+ each i in 0..n
+  z.times.push(big8(t,from_+8*i))
+  z.gaps.push(with_sign(big_4(t,types+6*byte_of(t,from_+8*n+i))))
+ end=types+6*kinds+big_4(t,at+40)+12*big_4(t,at+28)+big_4(t,at+24)+big_4(t,at+20)
+ if end<size_of(t):z.rule=part_of(t,end+1,size_of(t)).trim
+ give z
+
+# One thing after the other from a rule like `CET-1CEST,M3.5.0,M10.5.0/3`.
+thing Rule(t:text,at:int=0)
+
+to next_byte(r:Rule)->int:give r.at<size_of(r.t)?byte_of(r.t,r.at):0
+to skip_name(mut r:Rule)
+ if r.next_byte==60
+  while not (r.next_byte is 62 or 0):r.at+=1
+  r.at+=1
+ else:while r.next_byte>=65:r.at+=1
+to next_number(mut r:Rule)->int
+ v=0
+ while r.next_byte>=48 and r.next_byte<=57
+  v=10*v+r.next_byte-48
+  r.at+=1
+ give v
+to next_span(mut r:Rule)->int
+ sign=1
+ if r.next_byte is 43 or 45
+  if r.next_byte==45:sign=-1
+  r.at+=1
+ v=3600*next_number(mut r)
+ if r.next_byte==58
+  r.at+=1
+  v+=60*next_number(mut r)
+ if r.next_byte==58
+  r.at+=1
+  v+=next_number(mut r)
+ give sign*v
+
+# The second of a year, by the clock on the wall, when it changes.
+to next_change(mut r:Rule,year:int)->int
+ if r.next_byte==44:r.at+=1
+ day=0
+ if r.next_byte==77
+  r.at+=1
+  m=next_number(mut r)
+  r.at+=1
+  w=next_number(mut r)
+  r.at+=1
+  d=next_number(mut r)
+  first=days_of(year,m,1)
+  # 1970 began on a Thursday; 0 is Sunday here.
+  day=first+(d-(first+4)%7+7)%7+7*(w-1)
+  if day>=(m==12?days_of(year+1,1,1):days_of(year,m+1,1)):day-=7
+ else if r.next_byte==74
+  r.at+=1
+  n=next_number(mut r)
+  day=days_of(year,1,1)+n-1
+  # This one never counts the 29th of February.
+  if n>=60 and days_of(year,3,1)-days_of(year,2,1)==29:day+=1
+ else:day=days_of(year,1,1)+next_number(mut r)
+ at=7200
+ if r.next_byte==47
+  r.at+=1
+  at=next_span(mut r)
+ give day*86400+at
+
+# Seconds to add to the time of the world.
+to gap_by_rule(t:text,utc:int)->int
+ r=Rule(t:t)
+ skip_name(mut r)
+ normal=0-next_span(mut r)
+ if r.next_byte==0:give normal
+ skip_name(mut r)
+ summer=normal+3600
+ if not (r.next_byte is 44 or 0):summer=0-next_span(mut r)
+ if r.next_byte==0:give normal
+ year=date_of(floor_div(utc+normal,86400)).y
+ on=next_change(mut r,year)-normal
+ off=next_change(mut r,year)-summer
+ if on<off:give utc>=on and utc<off?summer:normal
+ give utc>=off and utc<on?normal:summer
+
+to gap_at(z:Zone,utc:int)->int
+ n=z.times.len
+ if z.rule!="" and (n<2 or utc>=z.times[n-1]):give gap_by_rule(z.rule,utc)
+ if n==0:give 0
+ a=0
+ b=n
+ while b-a>1
+  m=(a+b)/2
+  if z.times[m]<=utc:a=m
+  else:b=m
+ give z.gaps[a]
+
+# A time of Windows: year, month, day of the week, day, hour, minute, second, in 2 bytes each.
+to clock_at(p:uint)->int:give days_of(mem.get2(p,0),mem.get2(p,2),mem.get2(p,6))*86400+mem.get2(p,8)*3600+mem.get2(p,10)*60+mem.get2(p,12)
+to put_clock(p:uint,t:int)
+ d=floor_div(t,86400)
+ s=t-d*86400
+ a=date_of(d)
+ mem.put2(p,0,a.y)
+ mem.put2(p,2,a.m)
+ mem.put2(p,4,(d%7+11)%7)
+ mem.put2(p,6,a.d)
+ mem.put2(p,8,s/3600)
+ mem.put2(p,10,s/60%60)
+ mem.put2(p,12,s%60)
+ mem.put2(p,14,0)
+
+to l_to_local(zone:uint,a:uint,b:uint)->int
+ t=clock_at(a)
+ put_clock(b,t+gap_at(read_zone(),t))
+ give 1
+
+to l_from_local(zone:uint,a:uint,b:uint)->int
+ t=clock_at(a)
+ z=read_zone()
+ # The gap a day before and a day after; where both fit, the earlier time, as in Windows.
+ x=gap_at(z,t-86400)
+ y=gap_at(z,t+86400)
+ u=t-x
+ if gap_at(z,u)!=x
+  u=t-y
+  if gap_at(z,u)!=y:u=t-x
+ put_clock(b,u)
+ give 1

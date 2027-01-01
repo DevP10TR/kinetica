@@ -69,7 +69,7 @@ kin into [FOLDER]        put the language into a project: AGENTS.md and `.kin` w
 kin install              the command `kin`, icons, a double click, the terminal (`install off` undoes it)
 kin update               the newest release (`update back` undoes it; `update off` hides the mark in the shell)
 kin run FILE             run at once
-kin build FILE           make a fast standalone .exe (`--os`: a program that starts without Windows)
+kin build FILE           make a fast standalone .exe (`--linux`: for Linux, `--os`: without any system)
 kin check FILE           OK, or up to three exact errors
 kin fix F1               apply a suggested fix
 kin live FILE            check on every save
@@ -163,7 +163,7 @@ target/release/kin.exe run tests/all.kin
 ## What is missing
 
 - a signed `kin.exe`
-- Linux and macOS
+- macOS, and on Linux windows, databases and `web.get`
 - programs that run for weeks, tested under load, and a security review of `web`
 - a finished editor
 

@@ -28,11 +28,20 @@ to file_kind(path:text)->text
 # By its whole path, for a `tar` of others, which knows no zip, may come first.
 to _tar()->text:give join_path(env("SystemRoot")??"C:\\Windows","System32\\tar.exe")
 
+# For `/bin/sh`, which reads nothing between such marks.
+to _sh(t:text)->text:give "'"+t.replace("'","'\\''")+"'"
+
 to zip_folder(folder:text,zip:text)->flag
+ if env("SystemRoot")==none
+  process.run("z=$(realpath -- {_sh(zip)}) && cd -- {_sh(folder)} && zip -qr \"$z\" .")
+  give process.code()==0
  process.run("{_tar()} -a -c -f \"{zip}\" -C \"{folder}\" .")
  give process.code()==0
 
 to unzip(zip:text,folder:text)->flag
  make_dir(folder)
+ if env("SystemRoot")==none
+  process.run("unzip -qo {_sh(zip)} -d {_sh(folder)}")
+  give process.code()==0
  process.run("{_tar()} -x -f \"{zip}\" -C \"{folder}\"")
  give process.code()==0

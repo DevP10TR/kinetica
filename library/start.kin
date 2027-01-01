@@ -19,6 +19,7 @@ use motion
 use solids
 use paths
 use canvas
+use linux
 
 to TlsAlloc()->int from "kernel32.dll"
 to TlsGetValue(i:uint)->uint from "kernel32.dll"
@@ -99,10 +100,22 @@ to rt_find_late(at:uint)->uint
  f=function_of(name)
  if f==0
   v=name.split("!")
-  rt_mem_tell(shared_at(S_GROUND)!=0?"{v[1]} is a part of Windows, so a program made with --os cannot use it":"this Windows has no {v[1]} in {v[0]}")
+  rt_mem_tell(shared_at(S_GROUND)!=0?"{v[1]} is a part of Windows, so a program made with --os cannot use it":shared_at(S_LINUX)!=0?"programs for Linux have no {missing_there(v[0])} yet ({v[1]}): `kin learn linux`":"this Windows has no {v[1]} in {v[0]}")
   ExitProcess(2)
  mem.put(at,0,int(f))
  give f
+
+# What a file of Windows is for, in the words of whoever wrote the program.
+to missing_there(file:text)->text
+ match file.replace(".dll","")
+  "user32","gdi32","gdiplus","dwmapi","ole32","d3d11","dxgi","d3dcompiler_47":give "windows and pictures"
+  "winhttp","secur32","crypt32":give "https and `web.get`"
+  "winsqlite3":give "databases"
+  "winmm","mfplat","mfreadwrite":give "sound"
+  "xinput1_4":give "game pads"
+  "shell32":give "recycle bin"
+  "kernel32":give "apps in the terminal"
+  else:give "{file}"
 
 # `file!name`, only from the folder of Windows.
 to function_of(name:text)->uint
@@ -295,6 +308,7 @@ to end_of_program(counting:flag)
 
 # The words after the name of the program, as programs of C read them: a zero behind each.
 to words_given()->text
+ if shared_at(S_LINUX)!=0:give l_words()
  p=GetCommandLineW()
  all=from_wide(p,wide_length(p))
  a=mem.at(all)+16

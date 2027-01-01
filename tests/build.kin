@@ -150,6 +150,21 @@ test "the library gives right answers"
    expect done(begin(d,join_path(d,"all.exe"),[],"",[])).out==want
   gone(d)
 
+# What they say on Linux itself: the job `linux` in .github/workflows/kinetica.yml.
+test "files, time, tasks, other programs and the network; programs for Linux"
+ d=scratch("system")
+ copy_file("tests/system.kin",join_path(d,"system.kin"))
+ r=run_in(d,["run","system.kin"])
+ expect r.out.replace("\r","")==must_have("tests/system.out")
+ expect r.err.contains("R03 system.kin:89:30 index 5")
+ expect run_in(d,["build","system.kin","--linux"]).code==0
+ b=read_bytes(join_path(d,"system"))??[]
+ # A program for x86-64 with five parts and a stack that holds no code.
+ expect b[..4]==[127,69,76,70] and b[18]==62 and b[56]==6
+ put(d,"w.kin","start:say db.open(\"a\")\n")
+ expect run_in(d,["build","w.kin","--linux","-o","other"]).out.contains("OK other (")
+ gone(d)
+
 # What is built has the same library inside of its own code: its tests as a program.
 test "the library works in a built program"
  d=scratch("library")

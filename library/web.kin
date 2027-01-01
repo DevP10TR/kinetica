@@ -125,15 +125,15 @@ to safe_path(p:text)->text
  each x in n.split("/")
   if x=="" or x==".":continue
   if x.starts_with("."):give ""
-  rel+=(rel==""?"":"\\")+x
+  rel+=(rel==""?"":bar())+x
  if rel=="":give ""
  base=real_name(current_folder())
- full=real_name(current_folder()+"\\"+rel)
+ full=real_name(current_folder()+bar()+rel)
  if base=="" or full=="":give ""
- if not base.ends_with("\\"):base+="\\"
+ if not base.ends_with(bar()):base+=bar()
  # Windows also knows `.git` as `GIT~1`, so the real names are looked at once more.
  if not full.starts_with(base):give ""
- each x in part_of(full,size_of(base),size_of(full)).split("\\"):if x.starts_with("."):give ""
+ each x in part_of(full,size_of(base),size_of(full)).split(bar()):if x.starts_with("."):give ""
  give full
 
 to real_name(name:text)->text

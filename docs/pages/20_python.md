@@ -50,4 +50,4 @@ Kinetica is young. Not everything that works in Python works here. This list is 
 | tuples as values in lists and maps | a thing |
 | exact decimals | count money in cents, as `int` |
 | the 500,000 packages of Python, such as numpy or pytorch | start a Python program with `process.run` |
-| Linux and Mac | only Windows for now |
+| Linux and Mac | programs for Linux with `kin build --linux`; Mac not yet |

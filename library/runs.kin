@@ -1,0 +1,158 @@
+# Other programs on Linux: what `library/process.kin` asks of Windows is done here by `/bin/sh`.
+use base
+use files
+use linux
+use objects
+use process
+
+const IS_PROCESS=5
+const IS_JOB=6
+# The number of a process, and how it ended.
+const H_PID=56
+const H_CODE=64
+const OWN_GROUP=0x200
+
+# Starts a command line with three files, or in the terminal `console`. Gives the process, or 0 and
+# the number of the error.
+to l_launch(line:text,files_:[uint],console:uint,flags:uint,mut code:int)->uint
+ g=l_block()
+ h=l_new_handle(IS_PROCESS,96)
+ cmd=line+"\0"
+ words=[int(mem.at("/bin/sh\0")+16),int(mem.at("-c\0")+16),int(mem.at(cmd)+16),0]
+ args_=mem.make(32)
+ each i in 0..4:mem.put(args_,8*i,words[i])
+ # Nobody may change the variables now, or the new program would see half of a change.
+ l_lock(g+uint(L_NAMES_LOCK))
+ pid=l_ask(57,0,0,0)
+ if pid==0:l_new_program(files_,console,flags,args_,words[0],mem.get(g,L_NAMES))
+ l_unlock(g+uint(L_NAMES_LOCK))
+ mem.free(args_)
+ if l_bad(pid)
+  l_free(0,0,h)
+  l_wrong(pid)
+  code=l_error()
+  give 0
+ mem.put(h,H_PID,pid)
+ # Here too, for whoever wants to end the group before the new program came so far.
+ if flags&OWN_GROUP!=0:l_ask(109,pid,pid,0)
+ code=0
+ give h
+
+# This runs in the copy of our program, which has only this thread: no memory may be asked for.
+to l_new_program(files_:[uint],console:uint,flags:uint,args_:uint,shell_:int,names:int)
+ if flags&OWN_GROUP!=0
+  l_ask(109,0,0,0)
+  # It ends with us.
+  l_ask(157,1,9,0)
+ if console!=0
+  l_ask(112,0,0,0)
+  t=l_ask(16,l_file(console),0x5441,2)
+  l_ask(16,t,0x540e,0)
+  each i in 0..3:l_ask(33,t,i,0)
+  if t>2:l_ask(3,t,0,0)
+ else
+  i=0
+  while i<files_.len
+   if files_[i]!=0 and l_file(files_[i])!=i:l_ask(33,l_file(files_[i]),i,0)
+   i+=1
+ # The end of a pipe ends a program again.
+ w=l_me()+uint(X_ROOM)
+ mem.put(w,0,0)
+ mem.put(w,8,0)
+ mem.put(w,16,0)
+ mem.put(w,24,0)
+ l_call(13,13,int(w),0,8,0,0)
+ l_ask(59,shell_,int(args_),names)
+ l_ask(231,127,0,0)
+
+# 0 when it has ended, 258 when that time is over.
+to l_wait_program(h:uint,ms:uint)->int
+ till=l_now(1)+int(ms)*1000000
+ pause_=1000000
+ while mem.get(h,H_ON)==0
+  l_lock(h+uint(H_LOCK))
+  if mem.get(h,H_ON)==0
+   w=l_me()+uint(X_ROOM)
+   mem.put(w,64,0)
+   r=l_call(61,mem.get(h,H_PID),int(w)+64,1,0,0,0)
+   if r!=0 and r!=-4
+    v=mem.get4(w,64)
+    mem.put(h,H_CODE,v&127==0?v>>8&255:128+(v&127))
+    mem.put(h,H_ON,1)
+  l_unlock(h+uint(H_LOCK))
+  if mem.get(h,H_ON)!=0:break
+  if ms==0xffffffff
+   # Waits without taking its end, which the lines above do.
+   l_call(247,1,mem.get(h,H_PID),int(l_me())+X_ROOM+128,0x1000004,0,0)
+  else
+   left=till-l_now(1)
+   if left<=0:give 258
+   l_rest(min(left,pause_))
+   pause_=min(2*pause_,20000000)
+ give 0
+
+to l_code_of(h:uint,p:uint)->int
+ mem.put4(p,0,mem.get(h,H_ON)!=0?mem.get(h,H_CODE):259)
+ give 1
+
+to l_end_program(h:uint,code:uint)->int
+ l_lock(h+uint(H_LOCK))
+ if mem.get(h,H_ON)==0:l_ask(62,mem.get(h,H_PID),9,0)
+ l_unlock(h+uint(H_LOCK))
+ give 1
+
+# A job is the group of a process; closing it ends all of them.
+to l_job(a:uint,name:uint)->uint:give l_new_handle(IS_JOB,96)
+to l_job_rules(j:uint,what:int,p:uint,n:uint)->int:give 1
+to l_into_job(j:uint,h:uint)->int
+ mem.put(j,H_PID,mem.get(h,H_PID))
+ give 1
+to l_resume(h:uint)->int:give 0
+
+to l_pipe(a:uint,b:uint,how:uint,n:uint)->int
+ w=l_me()+uint(X_ROOM)
+ r=l_ask(293,int(w),0x80000,0)
+ if l_bad(r):give l_wrong(r)
+ mem.put(a,0,mem.get4(w,0)+1)
+ mem.put(b,0,mem.get4(w,4)+1)
+ give 1
+
+# The same file once more.
+to l_twice(p:uint,h:uint,q:uint,to_:uint,may:uint,keep_:int,how:uint)->int
+ r=l_ask(72,l_file(h),1030,3)
+ if l_bad(r):give l_wrong(r)
+ mem.put(to_,0,r+1)
+ give 1
+
+# A terminal for another program: our end of it, or 0.
+to l_terminal(cols:int,rows:int)->uint
+ h=l_call(257,-100,int(mem.at("/dev/ptmx\0")+16),0x80102,0,0,0)
+ if l_bad(h):give 0
+ w=l_me()+uint(X_ROOM)
+ mem.put(w,0,0)
+ l_ask(16,h,0x40045431,int(w))
+ l_resize(uint(h+1),uint(rows<<16|cols))
+ give uint(h+1)
+
+to l_resize(h:uint,size:uint)->int
+ w=l_me()+uint(X_ROOM)
+ mem.put(w,0,int(size>>16)|int(size&0xffff)<<16)
+ give l_ask(16,l_file(h),0x5414,int(w))
+
+to l_wait_all(n:uint,p:uint,all:int,ms:uint)->int
+ each i in 0..int(n):l_wait(uint(mem.get(p,8*i)),ms)
+ give 0
+
+to l_runs_for(p:uint,n:int)->uint
+ if g_is_name(p,n,"WaitForMultipleObjects"):give dll.entry(l_wait_all)
+ if g_is_name(p,n,"GetExitCodeProcess"):give dll.entry(l_code_of)
+ if g_is_name(p,n,"TerminateProcess"):give dll.entry(l_end_program)
+ if g_is_name(p,n,"CreateJobObjectW"):give dll.entry(l_job)
+ if g_is_name(p,n,"SetInformationJobObject"):give dll.entry(l_job_rules)
+ if g_is_name(p,n,"AssignProcessToJobObject"):give dll.entry(l_into_job)
+ if g_is_name(p,n,"ResumeThread"):give dll.entry(l_resume)
+ if g_is_name(p,n,"CreatePipe"):give dll.entry(l_pipe)
+ if g_is_name(p,n,"DuplicateHandle"):give dll.entry(l_twice)
+ if g_is_name(p,n,"ResizePseudoConsole"):give dll.entry(l_resize)
+ if g_is_name(p,n,"ClosePseudoConsole"):give dll.entry(l_close)
+ give 0

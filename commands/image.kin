@@ -371,18 +371,7 @@ to make_os(lib_:text,program:Image)->text
  put1_(code,22,0xe8)
  put4(code,23,lib_at+get4(lib_,0)-here-27)
  put1_(code,27,0xcc)
- # Where the late ones go: behind the first of their steps.
- first=get4(lib_,28)
- late_step=lib_at+first+12+signed(get4(lib_,first+8))
- words=blank(8*count)
- each i in 0..early
-  k=32+16*i
-  # lea r10, [entry]; jmp
-  put4(code,k,0x158d4c)
-  put4(code,k+3,table_at+8*i-here-k-7)
-  put1_(code,k+7,0xe9)
-  put4(code,k+8,late_step-here-k-12)
-  put8(words,8*i,here+k-lib_at)
+ words=late_words(lib_,code,early,count,lib_at,table_at,here)
  last=up_to(here+size_in(code),PAGE)
  moved=blank(16)
  put4(moved,0,PAGE)
@@ -397,6 +386,84 @@ to make_os(lib_:text,program:Image)->text
  # A program for UEFI.
  put2(o,0x40+24+68,10)
  give o
+
+# The same as a file for Linux, which needs no other one: `library/linux.kin` asks the kernel.
+to make_linux(lib_:text,program:Image)->text
+ lib_at=PAGE
+ count=get4(lib_,24)
+ late=get4(lib_,32)
+ table_at=lib_at+get4(lib_,20)
+ table_size=8*count+get4(lib_,36)
+ at=up_to(table_at+table_size,PAGE)
+ own_table=at+program.table_at
+ here=up_to(own_table+max(8,8*program.table.len),PAGE)
+ early=count-late
+ code=blank(32+16*early)
+ # lea rax, [program]; push rax; mov rdx, rsp; and rsp, -16; sub rsp, 32; mov ecx, 8; call
+ put2(code,0,0x8d48)
+ put1_(code,2,5)
+ put4(code,3,at-here-7)
+ put4(code,7,0xe2894850)
+ put4(code,11,0xf0e48348)
+ put4(code,15,0x20ec8348)
+ put1_(code,19,0xb9)
+ put4(code,20,8)
+ put1_(code,24,0xe8)
+ put4(code,25,lib_at+get4(lib_,0)-here-29)
+ put1_(code,29,0xcc)
+ words=late_words(lib_,code,early,count,lib_at,table_at,here)
+ parts=[ExePart(name:"",at:lib_at,size:table_at-lib_at,how:5,bytes:lib_)]
+ parts.push(ExePart(name:"",at:table_at,size:table_size,how:6,bytes:words))
+ parts.push(ExePart(name:"",at:at,size:own_table-at,how:5,bytes:program.bytes))
+ parts.push(ExePart(name:"",at:own_table,size:max(8,8*program.table.len),how:6,bytes:""))
+ parts.push(ExePart(name:"",at:here,size:size_in(code),how:5,bytes:code))
+ size=PAGE
+ each p in parts:size+=up_to(size_in(p.bytes),PAGE)
+ o=blank(size)
+ base=0x10000000
+ put4(o,0,0x464c457f)
+ put4(o,4,0x10102)
+ put2(o,16,2)
+ put2(o,18,62)
+ put4(o,20,1)
+ put8(o,24,base+here)
+ put8(o,32,64)
+ put2(o,52,64)
+ put2(o,54,56)
+ put2(o,56,parts.len+1)
+ raw=PAGE
+ each i in 0..parts.len
+  p=parts[i]
+  h=64+56*i
+  put4(o,h,1)
+  put4(o,h+4,p.how)
+  put8(o,h+8,raw)
+  put8(o,h+16,base+p.at)
+  put8(o,h+24,base+p.at)
+  put8(o,h+32,size_in(p.bytes))
+  put8(o,h+40,p.size)
+  put8(o,h+48,PAGE)
+  put_all(o,raw,p.bytes)
+  raw+=up_to(size_in(p.bytes),PAGE)
+ # No code on the stack.
+ put4(o,64+56*parts.len,0x6474e551)
+ put4(o,64+56*parts.len+4,6)
+ give o
+
+# Where the functions go that nobody has looked up: behind the first step of the late ones.
+to late_words(lib_:text,code:text,early:int,count:int,lib_at:int,table_at:int,here:int)->text
+ first=get4(lib_,28)
+ late_step=lib_at+first+12+signed(get4(lib_,first+8))
+ words=blank(8*count)
+ each i in 0..early
+  k=32+16*i
+  # lea r10, [entry]; jmp
+  put4(code,k,0x158d4c)
+  put4(code,k+3,table_at+8*i-here-k-7)
+  put1_(code,k+7,0xe9)
+  put4(code,k+8,late_step-here-k-12)
+  put8(words,8*i,here+k-lib_at)
+ give words
 
 to whole_file(parts:[ExePart],begin:int,places:[int],windowed:flag)->text
  heads=up_to(0x40+24+240+40*parts.len,IN_FILE)

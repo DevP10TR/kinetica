@@ -6,6 +6,7 @@ use image
 const TEXTS="""
         topic basics crates/kin/guide/basics.md
         topic os crates/kin/guide/os.md
+        topic linux crates/kin/guide/linux.md
         topic habits crates/kin/guide/habits.md
         topic optional crates/kin/guide/optional.md
         topic lists crates/kin/guide/lists.md

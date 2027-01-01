@@ -1,0 +1,355 @@
+# The network on Linux: what `library/net.kin` asks of Windows. A socket is a file here, with the
+# number that `library/linux.kin` gives to files.
+use base
+use files
+use linux
+use objects
+
+# ---- errors, with the numbers of Windows ----
+
+const NET_ERRORS={11:10035,115:10035,98:10048,99:10049,101:10051,103:10053,104:10054,107:10057,110:10060,111:10061,113:10065}
+const NET_TEXTS={10013:"no permission, or another program uses it",10035:"try again later",10048:"another program uses this port",10049:"this computer does not have this address",10051:"there is no way to that network",10053:"the connection was given up",10054:"the other side closed the connection",10057:"it is not connected",10060:"the connection timed out",10061:"nobody listens there",10065:"there is no way to that computer",11001:"no such host is known",11002:"no server for names answers"}
+
+to l_net_text(code:int)->text:give NET_TEXTS.get(code)??""
+
+to l_net_error()->int
+ k=l_error()
+ if k==5:give 10013
+ if k>20000:give NET_ERRORS.get(k-20000)??k
+ give k
+
+to l_net_done(r:int)->int
+ if not l_bad(r):give r
+ l_wrong(r)
+ give -1
+
+to l_net_start(v:uint,p:uint)->int:give 0
+
+# ---- sockets ----
+
+to l_socket(family:int,sort:int,kind_:int,a:uint,b:uint,flags:uint)->uint
+ r=l_net_done(l_ask(41,family==23?10:family,sort|0x80000,kind_))
+ give r<0?uint(-1):uint(r+1)
+
+# An address as Linux wants it: only the number of IPv6 differs.
+to l_place(a:uint,n:int)->uint
+ w=l_me()+uint(X_ROOM+128)
+ mem.copy(w,a,min(n,64))
+ if mem.get2(w,0)==23:mem.put2(w,0,10)
+ give w
+to l_place_back(a:uint):if a!=0:if mem.get2(a,0)==10:mem.put2(a,0,23)
+
+to l_connect(s:uint,a:uint,n:int)->int:give l_net_done(l_ask(42,l_file(s),int(l_place(a,n)),n))
+
+# A port that was just used by us may be used at once, as in Windows.
+to l_bind(s:uint,a:uint,n:int)->int
+ if mem.get2(a,2)!=0
+  w=l_me()+uint(X_ROOM)
+  mem.put(w,0,0)
+  mem.put(w,8,4)
+  # 1 is for connections, which have `listen`.
+  if l_call(55,l_file(s),1,3,int(w),int(w)+8,0)==0 and mem.get4(w,0)==1
+   mem.put4(w,0,1)
+   l_call(54,l_file(s),1,2,int(w),4,0)
+ give l_net_done(l_ask(49,l_file(s),int(l_place(a,n)),n))
+
+to l_listen(s:uint,n:int)->int:give l_net_done(l_ask(50,l_file(s),n,0))
+
+to l_accept(s:uint,a:uint,n:uint)->uint
+ r=-4
+ # Somebody who went away while waiting is no error of ours.
+ while r==-4 or r==-103:r=l_call(288,l_file(s),int(a),int(n),0x80000,0,0)
+ l_place_back(a)
+ k=l_net_done(r)
+ give k<0?uint(-1):uint(k+1)
+
+to l_send(s:uint,p:uint,n:int,how:int)->int
+ r=-4
+ while r==-4:r=l_call(44,l_file(s),int(p),n,0x4000,0,0)
+ give l_net_done(r)
+
+to l_receive(s:uint,p:uint,n:int,how:int)->int
+ r=-4
+ while r==-4:r=l_call(45,l_file(s),int(p),n,how&2,0,0)
+ give l_net_late(r)
+
+# A time that is over has the same number as `try again` here.
+to l_net_late(r:int)->int:give l_net_done(r==-11?-110:r)
+
+to l_send_to(s:uint,p:uint,n:int,how:int,a:uint,an:int)->int:give l_net_done(l_call(44,l_file(s),int(p),n,0x4000,int(l_place(a,an)),an))
+
+to l_receive_from(s:uint,p:uint,n:int,how:int,a:uint,an:uint)->int
+ r=l_call(45,l_file(s),int(p),n,0,int(a),int(an))
+ if not l_bad(r):l_place_back(a)
+ give l_net_late(r)
+
+to l_set_option(s:uint,level_:int,what_:int,p:uint,n:int)->int
+ w=l_me()+uint(X_ROOM)
+ v=mem.get4(p,0)
+ level=level_
+ what=what_
+ mem.put(w,0,v)
+ size=4
+ if level==0xffff
+  level=1
+  match what
+   4:what=2
+   8:what=9
+   0x20:what=6
+   0x1005,0x1006
+    what=what==0x1006?20:21
+    mem.put(w,0,v/1000)
+    mem.put(w,8,v%1000*1000)
+    size=16
+   else:give 0
+ else if level==41 and what==27:what=26
+ give l_net_done(l_call(54,l_file(s),level,what,int(w),size,0))
+
+# Only the error of a socket is asked for.
+to l_get_option(s:uint,level:int,what:int,p:uint,n:uint)->int
+ if level!=0xffff or what!=0x1007:give -1
+ w=l_me()+uint(X_ROOM)
+ mem.put(w,0,0)
+ mem.put(w,8,4)
+ r=l_net_done(l_call(55,l_file(s),1,4,int(w),int(w)+8,0))
+ k=mem.get4(w,0)
+ if k!=0
+  l_wrong(0-k)
+  k=l_net_error()
+ mem.put4(p,0,k)
+ give r
+
+to l_shutdown(s:uint,how:int)->int:give l_net_done(l_ask(48,l_file(s),how,0))
+
+# Whoever waits at this socket has to learn of it, so it is shut down first.
+to l_close_socket(s:uint)->int
+ if int(s)<=0:give -1
+ l_ask(48,l_file(s),2,0)
+ give l_net_done(l_ask(3,l_file(s),0,0))
+
+to l_no_waiting(s:uint,what:uint,p:uint)->int:give l_net_done(l_ask(16,l_file(s),0x5421,int(p)))
+to l_control(s:uint,what:uint,p:uint,n:uint,q:uint,m:uint,got:uint,a:uint,b:uint)->int:give 0
+
+# One socket, to read or to write.
+to l_select(n:int,a:uint,b:uint,c:uint,wait_:uint)->int
+ w=l_me()+uint(X_ROOM)
+ from_=a!=0?a:b
+ mem.put4(w,0,l_file(uint(mem.get(from_,8))))
+ mem.put4(w,4,a!=0?1:4)
+ give l_net_done(l_ask(7,int(w),1,mem.get4(wait_,0)*1000+mem.get4(wait_,4)/1000))
+
+# ---- names of computers ----
+
+# The four parts of `1.2.3.4`, in the order of the network, or -1.
+to l_four(t:text)->int
+ v=t.split(".")
+ if v.len!=4:give -1
+ r=0
+ each i in 0..4
+  k=parse_int(v[i])??-1
+  if k<0 or k>255 or v[i].starts_with("+"):give -1
+  r|=k<<(8*i)
+ give r
+
+# The eight groups of an address like `fe80::1`, or none.
+to l_eight(t:text)->[int]
+ if not t.contains(":"):give []
+ halves=t.split("::")
+ if halves.len>2:give []
+ front:[int]=[]
+ back:[int]=[]
+ each h in 0..halves.len
+  if halves[h]!=""
+   each w in halves[h].split(":")
+    k=parse_int("0x"+w)??-1
+    if k<0 or k>0xffff or w.len>4:give []
+    if h==0:front.push(k)
+    else:back.push(k)
+ if halves.len==1:give front.len==8?front:[]
+ if front.len+back.len>7:give []
+ while front.len+back.len<8:front.push(0)
+ give front+back
+
+# One more address in front of `next`, in the form of Windows.
+to l_address(bytes:[int],next:uint)->uint
+ v6=bytes.len==16
+ p=empty_memory(96)
+ mem.put4(p,4,v6?23:2)
+ mem.put4(p,8,1)
+ mem.put(p,16,v6?28:16)
+ mem.put(p,32,int(p)+48)
+ mem.put(p,40,int(next))
+ mem.put2(p,48,v6?23:2)
+ each i in 0..bytes.len:mem.put1(p,48+(v6?8:4)+i,bytes[i])
+ give p
+
+to l_four_bytes(v:int)->[int]:give [v&255,v>>8&255,v>>16&255,v>>24&255]
+
+to l_in_hosts(name:text)->[int]
+ each l in (rt_read_file("/etc/hosts")??"").split("\n")
+  v=(l.split("#").first??"").replace("\t"," ").split(" ")
+  found=false
+  each i in 1..v.len:if v[i].lower==name:found=true
+  if found
+   k=l_four(v[0])
+   if k>=0:give l_four_bytes(k)
+ give []
+
+# Asks the servers for names about one kind: 1 for IPv4, 28 for IPv6. A question is one packet.
+to l_ask_names(name:text,kind_:int,mut code:int)->[[int]]
+ servers:[text]=[]
+ each l in (rt_read_file("/etc/resolv.conf")??"").split("\n")
+  v=l.replace("\t"," ").split(" ")
+  if v.len>1:if v[0]=="nameserver" and l_four(v[1])>=0:servers.push(v[1])
+ if servers.len==0:servers.push("127.0.0.53")
+ b=buffer()
+ b.put_text("\0\0\u{1}\0\0\u{1}\0\0\0\0\0\0")
+ each part in name.split(".")
+  n=size_of(part)
+  if n==0 or n>63:give []
+  b.add_byte(n)
+  b.put_text(part)
+ b.put_text("\0\0")
+ b.add_byte(kind_)
+ b.put_text("\0\u{1}")
+ n=b.n
+ q=b.p
+ # A number that nobody can guess, so that nobody else can answer.
+ l_chance(0,q,2,0)
+ got=mem.make(4096)
+ a=empty_memory(64)
+ r:[[int]]=[]
+ code=11002
+ each turn_ in 0..2
+  each server in servers
+   if code!=11002:continue
+   mem.put(a,0,0)
+   mem.put(a,8,0)
+   mem.put2(a,0,2)
+   mem.put2(a,2,0x3500)
+   mem.put4(a,4,l_four(server))
+   s=l_socket(2,2,17,0,0,0)
+   if no_handle(s):continue
+   # A connected one hears only this server.
+   if l_connect(s,a,16)==0 and l_send(s,q,n,0)==n
+    mem.put4(a,32,1)
+    mem.put(a,40,int(s))
+    mem.put4(a,24,2)
+    mem.put4(a,28,0)
+    if l_select(0,a+32,0,0,a+24)>0
+     k=l_receive(s,got,4096,0)
+     if k>=12
+      if mem.get2(got,0)==mem.get2(q,0) and mem.get1(got,2)&128!=0
+       why_=mem.get1(got,3)&15
+       if why_==0
+        code=0
+        r=l_answers(got,k,kind_)
+       else if why_==3:code=11001
+   l_close_socket(s)
+ mem.free(got)
+ mem.free(a)
+ mem.free(q)
+ give r
+
+# Where a name in an answer ends, or `n`.
+to l_name_end(p:uint,n:int,from_:int)->int
+ i=from_
+ while i<n
+  k=mem.get1(p+uint(i),0)
+  if k==0:give i+1
+  if k>=192:give i+2
+  i+=k+1
+ give n
+
+to l_answers(p:uint,n:int,kind_:int)->[[int]]
+ r:[[int]]=[]
+ at=12
+ repeat mem.get1(p,4)<<8|mem.get1(p,5):at=l_name_end(p,n,at)+4
+ repeat mem.get1(p,6)<<8|mem.get1(p,7)
+  at=l_name_end(p,n,at)
+  if at+10>n:break
+  sort=mem.get1(p+uint(at),0)<<8|mem.get1(p+uint(at),1)
+  size=mem.get1(p+uint(at),8)<<8|mem.get1(p+uint(at),9)
+  at+=10
+  if at+size>n:break
+  if sort==kind_ and size==(kind_==1?4:16)
+   v:[int]=[]
+   each i in 0..size:v.push(mem.get1(p+uint(at+i),0))
+   r.push(v)
+  at+=size
+ give r
+
+to l_find_host(name_:uint,service:uint,hints:uint,out_:uint)->int
+ n=0
+ while mem.get2(name_+uint(2*n),0)!=0:n+=1
+ name=from_wide(name_,n).lower
+ while name.ends_with("."):name=part_of(name,0,size_of(name)-1)
+ mem.put(out_,0,0)
+ k=l_four(name)
+ if k>=0
+  mem.put(out_,0,int(l_address(l_four_bytes(k),0)))
+  give 0
+ v=l_eight(name)
+ if v.len==8
+  b:[int]=[]
+  each x in v
+   b.push(x>>8)
+   b.push(x&255)
+  mem.put(out_,0,int(l_address(b,0)))
+  give 0
+ h=l_in_hosts(name)
+ if h.len==0 and (name=="localhost" or name.ends_with(".localhost")):h=[127,0,0,1]
+ if h.len==4
+  mem.put(out_,0,int(l_address(h,0)))
+  give 0
+ if name=="" or size_of(name)>253:give 11001
+ code=0
+ list=l_ask_names(name,1,mut code)
+ other=0
+ list+=l_ask_names(name,28,mut other)
+ if list.len==0:give code==0?11001:code
+ # The last one first, so that IPv4 is tried before.
+ p:uint=0
+ each i in 0..list.len:p=l_address(list[list.len-1-i],p)
+ mem.put(out_,0,int(p))
+ give 0
+
+to l_drop_host(p_:uint)
+ p=p_
+ while p!=0
+  next=uint(mem.get(p,40))
+  mem.free(p)
+  p=next
+
+# The real name of an open file, without links.
+to l_real_name(h:uint,p:uint,n:uint,how:uint)->int
+ q=l_alloc(0,8,8192)
+ path_="/proc/self/fd/{l_file(h)}\0"
+ r=l_ask(89,int(mem.at(path_)+16),int(q),8190)
+ k=l_bad(r)?l_wrong(r):l_answer(q,p,int(n))
+ l_free(0,0,q)
+ give k
+
+to l_plugs_for(p:uint,n:int)->uint
+ if g_is_name(p,n,"WSAStartup"):give dll.entry(l_net_start)
+ if g_is_name(p,n,"WSAGetLastError"):give dll.entry(l_net_error)
+ if g_is_name(p,n,"WSASocketW"):give dll.entry(l_socket)
+ if g_is_name(p,n,"GetAddrInfoW"):give dll.entry(l_find_host)
+ if g_is_name(p,n,"FreeAddrInfoW"):give dll.entry(l_drop_host)
+ if g_is_name(p,n,"connect"):give dll.entry(l_connect)
+ if g_is_name(p,n,"bind"):give dll.entry(l_bind)
+ if g_is_name(p,n,"listen"):give dll.entry(l_listen)
+ if g_is_name(p,n,"accept"):give dll.entry(l_accept)
+ if g_is_name(p,n,"send"):give dll.entry(l_send)
+ if g_is_name(p,n,"recv"):give dll.entry(l_receive)
+ if g_is_name(p,n,"sendto"):give dll.entry(l_send_to)
+ if g_is_name(p,n,"recvfrom"):give dll.entry(l_receive_from)
+ if g_is_name(p,n,"setsockopt"):give dll.entry(l_set_option)
+ if g_is_name(p,n,"getsockopt"):give dll.entry(l_get_option)
+ if g_is_name(p,n,"shutdown"):give dll.entry(l_shutdown)
+ if g_is_name(p,n,"closesocket"):give dll.entry(l_close_socket)
+ if g_is_name(p,n,"ioctlsocket"):give dll.entry(l_no_waiting)
+ if g_is_name(p,n,"select"):give dll.entry(l_select)
+ if g_is_name(p,n,"WSAIoctl"):give dll.entry(l_control)
+ if g_is_name(p,n,"GetFinalPathNameByHandleW"):give dll.entry(l_real_name)
+ give 0

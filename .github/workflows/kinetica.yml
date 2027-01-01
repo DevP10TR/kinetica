@@ -71,6 +71,10 @@ jobs:
           ./kin.exe run p.kin count 4 > run.txt
           ./kin.exe build p.kin && ./p.exe count 4 > built.txt
           cmp run.txt built.txt && grep 197281 run.txt
+      - name: Programs for Linux, which the next job tries
+        run: |
+          mkdir linux
+          for t in any bytes last notation values system; do target/release/kin.exe build tests/$t.kin --linux -o linux/$t; cp tests/$t.out linux/; done
       - name: Files of the release
         run: |
           v=$(target/release/kin.exe version | cut -d' ' -f2)
@@ -93,11 +97,29 @@ jobs:
           name: kinetica
           path: |
             out
+            linux
             notes.md
           retention-days: 14
+  linux:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kinetica
+      - name: Each program says the same as on Windows
+        run: |
+          cd linux
+          chmod +x any bytes last notation values system
+          for t in any bytes last notation values system; do
+            timeout 120 ./$t > $t.got 2> $t.err || echo "$t ended with $?"
+            tr -d '\r' < $t.out | diff - $t.got || { cat $t.err; exit 1; }
+          done
+          grep -q "R03 .*system.kin:89" system.err
   release:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write

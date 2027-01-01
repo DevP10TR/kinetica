@@ -4,6 +4,8 @@ use base
 use files
 use tables
 use work
+use linux
+use runs
 
 to CreateProcessW(name:uint,line:uint,a:uint,b:uint,inherit:int,flags:uint,env_:uint,dir:uint,start_:uint,info:uint)->int from "kernel32.dll"
 to CreatePipe(r:uint,w:uint,a:uint,n:uint)->int from "kernel32.dll"
@@ -48,6 +50,9 @@ to nothing_to_read()->uint
 # Starts `line` with three files, or in a console. Gives the process and the thread, which must be
 # closed, or 0 and the number of the error. The new program gets these files and no others.
 to launch(app:text,line:text,files_:[uint],console:uint,flags:uint,mut thread_:uint,mut code:int)->uint
+ if shared_at(S_LINUX)!=0
+  thread_=0
+  give l_launch(line,files_,console,flags,mut code)
  size=mem.make(8)
  InitializeProcThreadAttributeList(0,1,0,size)
  list=empty_memory(mem.get(size,0))
@@ -82,7 +87,11 @@ to launch(app:text,line:text,files_:[uint],console:uint,flags:uint,mut thread_:u
  each p in [a,l,info,set,s,list]:if p!=0:mem.free(p)
  give r
 
+# What runs a command line: `cmd`, or nothing where `l_launch` asks `/bin/sh` by itself.
+to shell_line(cmd:text)->text:give shared_at(S_LINUX)!=0?cmd:"\"cmd\" /D /S /C \"{cmd}\""
+
 to shell_place()->text
+ if shared_at(S_LINUX)!=0:give ""
  p=mem.make(1040)
  n=GetSystemDirectoryW(p,520)
  t=from_wide(p,n)
@@ -118,7 +127,7 @@ to run_into(w:uint,cmd:text,job:flag)->int
  no=nothing_to_read()
  thread_:uint=0
  code=0
- h=launch(shell_place(),"\"cmd\" /D /S /C \"{cmd}\"",[no,ends[1],ends[1]],0,HIDDEN|SUSPENDED,mut thread_,mut code)
+ h=launch(shell_place(),shell_line(cmd),[no,ends[1],ends[1]],0,HIDDEN|SUSPENDED|(job and shared_at(S_LINUX)!=0?uint(OWN_GROUP):0),mut thread_,mut code)
  CloseHandle(no)
  # Our end for writing keeps the pipe open.
  CloseHandle(ends[1])
@@ -217,7 +226,7 @@ to rt_command(line:text,pos:int)
  thread_:uint=0
  code=0
  ours=[GetStdHandle(uint(-10)&FOREVER),GetStdHandle(uint(-11)&FOREVER),GetStdHandle(uint(-12)&FOREVER)]
- h=launch(shell_place(),"\"cmd\" /d /s /c \"{cmd}\"",ours,0,0,mut thread_,mut code)
+ h=launch(shell_place(),shell_line(cmd),ours,0,0,mut thread_,mut code)
  n=-1
  if h!=0
   CloseHandle(thread_)
@@ -230,6 +239,7 @@ to rt_command(line:text,pos:int)
 to console_size(cols:int,rows:int)->uint:give uint(max(1,min(rows,1000))<<16|max(1,min(cols,1000)))
 
 to rt_process_start(cmd:text,cols:int,rows:int)->int?
+ if shared_at(S_LINUX)!=0:give start_in_terminal(cmd,max(1,min(cols,1000)),max(1,min(rows,1000)))
  a=new_pipe()
  b=new_pipe()
  if a.len==0 or b.len==0
@@ -253,12 +263,26 @@ to rt_process_start(cmd:text,cols:int,rows:int)->int?
   CloseHandle(b[0])
   give none
  CloseHandle(thread_)
+ give started(h,console,a[1],b[0])
+
+# On Linux one file is the terminal, for all that goes both ways.
+to start_in_terminal(cmd:text,cols:int,rows:int)->int?
+ console=l_terminal(cols,rows)
+ if console==0:give none
+ code=0
+ h=l_launch(cmd,[],console,0,mut code)
+ if h==0
+  CloseHandle(console)
+  give none
+ give started(h,console,heir(console),heir(console))
+
+to started(h:uint,console:uint,input:uint,from_:uint)->int
  # A program that writes faster than we read has to wait.
  w=new_work(4194304,true)
  mem.put(w,W_CONSOLE,int(console))
- mem.put(w,W_INPUT,int(a[1]))
+ mem.put(w,W_INPUT,int(input))
  mem.put(w,W_PROCESS,int(h))
- mem.put(w,W_FROM,int(b[0]))
+ mem.put(w,W_FROM,int(from_))
  mem.put(w,0,2)
  id=table_add(S_PROGRAMS,w)
  if not on_thread(dll.entry(reads_program),w):work_done(S_PROGRAMS,w)

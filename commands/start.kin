@@ -395,6 +395,7 @@ to build_word(env_:Names,a:[text])->int
  file=""
  out=""
  for_os=false
+ for_linux=false
  for_c=false
  i=0
  while i<a.len
@@ -402,6 +403,7 @@ to build_word(env_:Names,a:[text])->int
    i+=1
    if i<a.len:out=a[i]
   else if a[i]=="--os":for_os=true
+  else if a[i]=="--linux":for_linux=true
   else if a[i]=="--dll":for_c=true
   # Built programs are always optimized.
   else if a[i]!="--release":file=a[i]
@@ -411,7 +413,7 @@ to build_word(env_:Names,a:[text])->int
  r=ready_program(env_,load_program(file),false)
  if out==""
   name=last_name(file)
-  out=file[..file.len-name.len]+(name.find_last(".")==none?name:name[..name.find_last(".")??0])+(for_os?".efi":".exe")
+  out=file[..file.len-name.len]+(name.find_last(".")==none?name:name[..name.find_last(".")??0])+(for_os?".efi":(for_linux?"":".exe"))
  image=make_image(object_of(llvm_text(r)),kin.host("types",r.types),names_of(r.sources).join("\t"),false,library_numbers())
  if for_os
   file_=make_os(kin.host("bytes","library"),image)
@@ -419,6 +421,10 @@ to build_word(env_:Names,a:[text])->int
   disk=other_end(out,"img")
   if not write_file(disk,make_disk(file_)):stop_with("cannot build: cannot write {error()}")
   say_done("OK {out} {last_name(disk)}","Built {out} and {disk}: a disk that starts it, for a stick or a virtual machine with UEFI")
+  give 0
+ if for_linux
+  if not write_file(out,make_linux(kin.host("bytes","library"),image)):stop_with("cannot build: cannot write {error()}")
+  say_done("OK {out} ({(file_size(out)??0)/1024} KB)","Built {out} for Linux; there: chmod +x {last_name(out)}")
   give 0
  if not write_file(out,make_exe(kin.host("bytes","library"),image,kin.host("bytes","icon"),has_only_window(r))):stop_with("cannot build: cannot write {error()}")
  kb=(file_size(out)??0)/1024

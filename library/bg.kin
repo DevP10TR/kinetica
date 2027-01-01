@@ -176,7 +176,7 @@ to nobody_wrote(n:text)->flag:give n is ".git" or "node_modules" or "__pycache__
 
 to search_folder(h:uint,w:uint,folder:text,word:text)->int
  last_=byte_of(folder,size_of(folder)-1)
- before=folder.replace("/","\\")+(is_bar(last_) or last_==58 and size_of(folder)==2?"":"\\")
+ before=(bar()=="/"?folder:folder.replace("/","\\"))+(is_bar(last_) or last_==58 and size_of(folder)==2?"":bar())
  q=wide_path(before+"*")
  p=mem.make(600)
  f=FindFirstFileExW(q,1,p,0,0,2)

@@ -6495,11 +6495,11 @@ bin Eq 34 6 2
 br 34 11 12 0
 block
 bin Add 22 3 6
-int 23 126101962092445724
+int 23 148619960229298204
 int 24 0
 bin Add 25 4 22
 load Raw1 26 25 0
-int 27 126101962092445749
+int 27 148619960229298229
 int 28 0
 bin Add 29 5 6
 load Raw1 30 29 0
@@ -6527,7 +6527,7 @@ bin SLt 39 37 38
 br 39 15 17 0
 block
 mov 8 37
-int 40 126101979272314913
+int 40 148619977409167393
 int 41 0
 bin Add 42 4 8
 load Raw1 43 42 0
@@ -6622,7 +6622,7 @@ bin Sub 24 3 23
 mov 3 24
 jmp 6
 block
-int 27 126102065171660831
+int 27 148620063308513311
 int 28 0
 bin Add 29 1 3
 call 26 29 : *letter_at
@@ -6631,7 +6631,7 @@ int 30 1
 bin Xor 31 25 30
 br 31 11 12 0
 block
-int 15 126102060876693532
+int 15 148620059013546012
 int 16 0
 bin Add 17 1 3
 load Raw1 18 17 0
@@ -6788,7 +6788,7 @@ br 3 3 4 0
 block
 int 5 4456
 call 4 5 : *shared_at
-int 6 153123431007649853
+int 6 175641429144502333
 int 7 0
 bin Add 8 4 0
 int 9 1
@@ -6811,7 +6811,7 @@ ret -
 block
 rt 1 : mem_thread
 load Raw 2 1 1512
-int 3 157626266130841606
+int 3 180144264267694086
 int 4 0
 mov 0 2
 int 5 0
@@ -6949,7 +6949,7 @@ int 4 24
 bin Add 5 3 4
 mov 0 5
 load Raw 6 0 0
-int 7 243194946813689877
+int 7 265712944950542357
 int 8 0
 mov 9 1
 mov 1 6
@@ -6972,7 +6972,7 @@ bin Sub 13 10 11
 store Head 9 0 13
 jmp 7
 block
-int 14 2097241
+int 14 2097245
 rt - 9 14 : release
 jmp 7
 block
@@ -6998,7 +6998,7 @@ bin Sub 24 21 22
 store Head 1 0 24
 jmp 15
 block
-int 25 2097241
+int 25 2097245
 rt - 1 25 : release
 jmp 15
 block
@@ -7025,7 +7025,7 @@ bin Add 8 4 5
 store Head 0 0 8
 jmp 4
 block
-int 9 243194963993559091
+int 9 265712962130411571
 int 10 0
 store Raw 3 0 0
 jmp 1
@@ -7105,7 +7105,7 @@ bin Sub 12 9 10
 store Head 8 0 12
 jmp 11
 block
-int 13 2097241
+int 13 2097245
 rt - 8 13 : release
 jmp 11
 block
@@ -7161,7 +7161,7 @@ bin Sub 34 31 32
 store Head 0 0 34
 jmp 26
 block
-int 35 2097241
+int 35 2097245
 rt - 0 35 : release
 jmp 26
 block
@@ -7198,7 +7198,7 @@ ret 1
 block
 rt 2 : mem_shared
 int 3 344
-int 4 261209087625134105
+int 4 283727085761986585
 int 5 0
 bin Add 6 2 3
 load Raw 7 6 0
@@ -7274,13 +7274,13 @@ block
 mov 11 10
 jmp 4
 block
-int 13 261214559413469221
+int 13 283732557550321701
 un I2F 14 11
 bin FDiv 15 9 14
 rt 16 15 : exp
 bin FMul 17 5 16
 mov 3 17
-int 19 261214563708436487
+int 19 283732561845288967
 un FAbs 20 3
 float 21 4576918229304087675
 bin FLt 22 20 21

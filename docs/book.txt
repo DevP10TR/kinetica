@@ -1868,7 +1868,7 @@ Kinetica is young. Not everything that works in Python works here. This list is 
 | tuples as values in lists and maps | a thing |
 | exact decimals | count money in cents, as `int` |
 | the 500,000 packages of Python, such as numpy or pytorch | start a Python program with `process.run` |
-| Linux and Mac | only Windows for now |
+| Linux and Mac | programs for Linux with `kin build --linux`; Mac not yet |
 === /library
 # Library, databases and packages
 Many functions are always there. More of them wait in modules: write `use` at the top.
@@ -2380,6 +2380,35 @@ start
  if let text=net.packet(id,500):say text,net.sender(id)
 ```
 `net.packet(id,500)` waits half a second at most. With `255.255.255.255:7777` as the address everybody in your network gets the message, so programs can find each other.
+=== /linux
+# Programs for Linux
+On Windows you can build a program for Linux:
+```
+kin build main.kin --linux
+```
+It makes one file without an ending, `main`. It works on every Linux with an x86-64 processor and needs nothing else there. Copy it, for example with `scp`, and start it:
+```
+chmod +x main
+./main
+```
+
+## What works
+Everything about values, and also files and folders, time, `bg` and `parallel`, `hash`, `net`, websites and servers with `web.run` and `web.next`, `env`, `args`, `process.run` and `$`. Commands are run by `/bin/sh`, so they are those of Linux.
+
+An error names the same line as on Windows.
+
+## What differs
+| | |
+|---|---|
+| paths | `join_path` writes `/`; `\` in a path means the same as `/` |
+| names of files | `A.txt` and `a.txt` are two files |
+| `zip_folder`, `unzip` | need the programs `zip` and `unzip` |
+| `sin`, `exp`, `pow` and such | the last of 17 digits can differ |
+
+## Not there yet
+Windows, apps in the terminal with `kui`, pictures, sound, databases, `web.get` and https, `delete_folder`, functions from `.dll`. The program says what is missing when it comes to that line. For https put a server like caddy or nginx in front of your own.
+
+`kin` itself, with its editor and shell, still needs Windows. macOS comes later.
 === /ref/basics
 # basics: program structure, variables, control flow
 ```kin
@@ -2888,6 +2917,22 @@ matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [nu
 rooms: players of an online game who know where the others are: `kin learn net`
 big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
 Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It has only the rights that a person agreed to: `kin learn safety`.
+=== /ref/linux
+# linux: programs for Linux, built on Windows: `kin build --linux`
+`kin build main.kin --linux` makes `main`, one file for every Linux on x86-64 that needs nothing else, not even libc. Copy it there, `chmod +x main`, `./main`.
+```kin
+to visit()
+ while web.show()
+  web.title("Hello from Linux")
+
+start
+ port=parse_int(env("PORT")??"")??8080
+ if not web.run(port,visit):say error()
+```
+The same program works on both: text, lists, `json`, files and folders, `bg`, `parallel`, `sleep`, time, `hash`, `net`, `web.run` and `web.next`, `env`, `process.run`, `$`, which use `/bin/sh` there.
+Write paths with `/` or `join_path`; big and small letters differ in names of files. `zip_folder` needs the programs `zip` and `unzip`.
+Not there yet, and the program says so when it comes to it: windows (`kui.window`, `draw.window`), apps in the terminal (`kui`), pictures, sound, `db`, `web.get` and https, `delete_folder`, functions from `.dll`.
+For https put a server like caddy or nginx in front of `web.run`.
 === /ref/lists
 # lists: [T]
 ```kin

@@ -1,0 +1,1151 @@
+# What the library stands on when there is no Windows but Linux: programs of `kin build --linux`.
+#
+# The library calls the same functions of kernel32.dll as always, but their table is filled with the
+# ones of this file, which ask the kernel of Linux directly. Such a program is one file that needs no
+# other: no libc either. What is missing here says so when a program needs it.
+#
+# A thread has a page of its own, where the library finds its places as in Windows (gs). Nothing may
+# use `mem.thread` before `rt_thread_changes`, so these functions work with addresses only.
+use base
+use objects
+use output
+use start
+use ground
+use plugs
+use runs
+use sums
+use zones
+
+# Where our own block is; 0 elsewhere.
+const S_LINUX=4640
+# The steps that only machine code can do; see STEPS in compiler/llvm.kin.
+const STEP_CALL=26
+const STEP_ME=27
+const STEP_SWAP_IF=28
+const STEP_SWAP=29
+const STEP_MORE=30
+const STEP_THREAD=31
+const STEP_LEAVE=32
+const STEP_MATH=33
+const STEP_SIGNAL=34
+const STEP_RETURN=35
+const STEP_START=36
+const STEP_PAUSE=37
+
+# In the page of a thread: itself, the values for a call, the last error, the thread as a handle,
+# what it runs, its memory, some room for small answers.
+const X_SELF=0x30
+const X_GIVEN=0x1000
+const X_WHY=0x1040
+const X_HANDLE=0x1048
+const X_RUNS=0x1050
+const X_WITH=0x1058
+const X_BASE=0x1060
+const X_SIZE=0x1068
+const X_GUARD=0x1070
+const X_ROOM=0x1100
+const X_PAGE=8192
+
+# Our own block: the lock and the rest of the memory that is cut into blocks, what stood on the
+# stack at the beginning, the variables, then the lists of free blocks.
+const L_LOCK=0
+const L_AT=8
+const L_END=16
+const L_STACK=24
+const L_NAMES=32
+const L_NAMES_N=40
+const L_NAMES_LOCK=48
+const L_SHOWN=56
+const L_FREE=1024
+const L_SIZE=8192
+
+to l_block()->uint:give uint(shared_at(S_LINUX))
+to l_me()->uint:give uint(mem.step(STEP_ME,0,0,0))
+
+# ---- the kernel ----
+
+# An answer from -4095 to -1 is an error.
+to l_call(n:int,a:int,b:int,c:int,d:int,e:int,f:int)->int
+ p=l_me()+uint(X_GIVEN)
+ mem.put(p,0,a)
+ mem.put(p,8,b)
+ mem.put(p,16,c)
+ mem.put(p,24,d)
+ mem.put(p,32,e)
+ mem.put(p,40,f)
+ give mem.step(STEP_CALL,n,int(p),0)
+
+to l_ask(n:int,a:int,b:int,c:int)->int:give l_call(n,a,b,c,0,0,0)
+
+to l_bad(r:int)->flag:give r<0 and r>-4096
+
+# Our numbers of errors are those of Windows, which the rest of the library knows.
+to l_why(code:int)->int
+ mem.put(l_me(),X_WHY,code)
+ give 0
+
+to l_wrong(r:int)->int
+ code=20000-r
+ match 0-r
+  2:code=2
+  20:code=3
+  1,13,16,21,26,30:code=5
+  17:code=183
+  39:code=145
+  32:code=109
+  28:code=112
+  9:code=6
+  12:code=8
+  else:code=20000-r
+ give l_why(code)
+
+# 1, or 0 after keeping why not.
+to l_done(r:int)->int:give l_bad(r)?l_wrong(r):1
+
+to l_error()->int:give mem.get(l_me(),X_WHY)
+
+const L_TEXTS={4:"interrupted",5:"the device does not answer",11:"try again later",18:"it lies on another disk",19:"there is no such device",22:"this cannot be done here",23:"too many files are open",24:"too many files are open",27:"the file is too large",36:"the name is too long",40:"links that lead to themselves"}
+
+to l_error_text(how:uint,from_:uint,code:uint,lang:uint,p:uint,n:uint,more_:uint)->int
+ k=int(code&0xffffffff)
+ t=""
+ if k==112:t="the disk is full"
+ else if k==8:t="there is not enough memory"
+ else if k==6:t="it is closed"
+ else if k==109:t="the other end is closed"
+ else if k>10000 and k<12000:t=l_net_text(k)
+ else if k>20000:t=L_TEXTS.get(k-20000)??""
+ if t=="":give 0
+ give l_to_wide(0,0,mem.at(t)+16,size_of(t),p,int(n))
+
+# ---- memory ----
+
+to l_map(n:int)->uint
+ # Read and write; our own, no file, no room reserved on the disk.
+ r=l_call(9,0,n,3,0x4022,-1,0)
+ give l_bad(r)?0:uint(r)
+
+# Blocks have 32, 40, 48, 56, 64, 80 ... bytes, with 16 before each that say which list it is for.
+# Large ones come from the kernel, with their size below zero.
+const L_LARGE=262144
+
+to l_class(n:int)->int
+ s=3
+ while n>>s>7:s+=1
+ m=(n+(1<<s)-1)>>s
+ if m<4:m=4
+ if m==8
+  s+=1
+  m=4
+ give 4*s+m-4
+
+to l_alloc(h:uint,how:uint,n_:uint)->uint
+ if n_>1<<46
+  l_why(8)
+  give 0
+ n=int(n_)+16
+ if n>=L_LARGE
+  size=(n+4095)&~4095
+  b=l_map(size)
+  if b==0
+   l_why(8)
+   give 0
+  mem.put(b,0,0-size)
+  give b+16
+ k=l_class(n)
+ size=(4+(k&3))<<(k>>2)
+ g=l_block()
+ list=g+uint(L_FREE+8*k)
+ l_lock(g)
+ p=uint(mem.get(list,0))
+ if p!=0:mem.put(list,0,mem.get(p,0))
+ else
+  # Every block at a multiple of 16.
+  size=(size+15)&~15
+  p=uint(mem.get(g,L_AT))
+  if int(p)+size>mem.get(g,L_END)
+   # What is left of the old piece is too little to care about.
+   p=l_map(1<<24)
+   if p!=0:mem.put(g,L_END,int(p)+(1<<24))
+  if p!=0:mem.put(g,L_AT,int(p)+size)
+ l_unlock(g)
+ if p==0
+  l_why(8)
+  give 0
+ mem.put(p,0,k)
+ if how&8!=0:mem.step(STEP_FILL,int(p)+16,0,n-16)
+ give p+16
+
+to l_free(h:uint,how:uint,p:uint)->int
+ if p==0:give 1
+ k=mem.get(p,-16)
+ if k<0
+  l_ask(11,int(p)-16,0-k,0)
+  give 1
+ g=l_block()
+ list=g+uint(L_FREE+8*k)
+ l_lock(g)
+ mem.put(p-16,0,mem.get(list,0))
+ mem.put(list,0,int(p)-16)
+ l_unlock(g)
+ give 1
+
+to l_again(h:uint,how:uint,p:uint,n:uint)->uint
+ if p==0:give l_alloc(h,how,n)
+ k=mem.get(p,-16)
+ if k<0 and int(n)>=L_LARGE and n<=1<<46
+  # The kernel moves large ones without copying them.
+  size=(int(n)+16+4095)&~4095
+  r=l_call(25,int(p)-16,0-k,size,1,0,0)
+  if l_bad(r)
+   l_why(8)
+   give 0
+  mem.put(uint(r),0,0-size)
+  give uint(r)+16
+ room=(k<0?0-k:(4+(k&3))<<(k>>2))-16
+ if k>=0 and int(n)<=room and n<=1<<46:give p
+ q=l_alloc(h,0,n)
+ if q==0:give 0
+ mem.step(STEP_COPY,int(q),int(p),min(room,int(n)))
+ l_free(h,0,p)
+ give q
+
+# Whole pages. The one before them says how many they are.
+to l_pages(at:uint,n:uint,how:uint,access:uint)->uint
+ if n>1<<46
+  l_why(8)
+  give 0
+ size=(int(n)+4095)&~4095
+ b=l_map(size+4096)
+ if b==0
+  l_why(8)
+  give 0
+ mem.put(b,0,size+4096)
+ give b+4096
+
+to l_pages_back(at:uint,n:uint,how:uint)->int
+ if at!=0:l_ask(11,int(at)-4096,mem.get(at,-4096),0)
+ give 1
+
+to l_protect(at:uint,size:uint,access:uint,old:uint)->int
+ from_=int(at)&~4095
+ n=(int(at)+int(size)-from_+4095)&~4095
+ mem.put4(old,0,4)
+ give l_done(l_ask(10,from_,n,(access is 0x20 or 0x10)?5:(access==2?1:(access==0x40?7:3))))
+
+# ---- one at a time: 0 is free, 1 taken, 2 taken and somebody waits ----
+
+to l_lock(p:uint)
+ if mem.step(STEP_SWAP_IF,int(p),0,1)==0:give
+ # Most are free again in a moment.
+ repeat 60
+  mem.step(STEP_PAUSE,0,0,0)
+  if mem.step(STEP_SWAP_IF,int(p),0,1)==0:give
+ while mem.step(STEP_SWAP,int(p),2,0)!=0:l_call(202,int(p),128,2,0,0,0)
+
+to l_unlock(p:uint):if mem.step(STEP_SWAP,int(p),0,0)==2:l_ask(202,int(p),129,1)
+
+to l_try_lock(p:uint)->int:give int(mem.step(STEP_SWAP_IF,int(p),0,1)==0)
+
+# Waits until somebody wakes those at `c`, and for `ms` at most. 0: that time is over.
+to l_nap(c:uint,p:uint,ms:uint,how:uint)->int
+ seen=mem.step(STEP_MORE,int(c),0,0)
+ l_unlock(p)
+ ok=l_wait_at(c,seen,ms&0xffffffff)
+ l_lock(p)
+ if ok:give 1
+ give l_why(1460)
+
+to l_wait_at(c:uint,seen:int,ms:uint)->flag
+ at=0
+ if ms!=0xffffffff
+  w=l_me()+uint(X_ROOM)
+  mem.put(w,0,int(ms)/1000)
+  mem.put(w,8,int(ms)%1000*1000000)
+  at=int(w)
+ # 110: the time is over.
+ give l_call(202,int(c),128,seen,at,0,0)!=-110
+
+to l_wake(c:uint)
+ mem.step(STEP_MORE,int(c),1,0)
+ l_ask(202,int(c),129,1)
+to l_wake_all(c:uint)
+ mem.step(STEP_MORE,int(c),1,0)
+ l_ask(202,int(c),129,0x7fffffff)
+
+# ---- handles: a file is its number and one more; all others are blocks ----
+
+const H_KIND=0
+const H_LOCK=8
+const H_ON=16
+const H_CHANGES=24
+const H_MANUAL=32
+const H_DUE=40
+const H_USERS=48
+const H_FILE=56
+const H_AT=64
+const H_HAVE=72
+const H_ROOM=80
+const IS_EVENT=1
+const IS_THREAD=2
+const IS_TIMER=3
+const IS_FOLDER=4
+const FOLDER_ROOM=32768
+
+to l_new_handle(kind_:int,room:int)->uint
+ h=l_alloc(0,8,uint(room))
+ if h!=0
+  mem.put(h,H_KIND,kind_)
+  mem.put(h,H_USERS,1)
+ give h
+
+to l_is_file(h:uint)->flag:give h<1<<20
+to l_file(h:uint)->int:give int(h)-1
+
+to l_close(h:uint)->int
+ if h==0 or h==uint(-1):give l_why(6)
+ if l_is_file(h):give l_done(l_ask(3,l_file(h),0,0))
+ if mem.get(h,H_KIND)==IS_FOLDER:l_ask(3,mem.get(h,H_FILE),0,0)
+ # The group of a job ends with it.
+ if mem.get(h,H_KIND)==IS_JOB and mem.get(h,H_PID)>1:l_ask(62,0-mem.get(h,H_PID),9,0)
+ # A thread itself uses its handle too.
+ if mem.step(STEP_MORE,int(h)+H_USERS,-1,0)==1:l_free(0,0,h)
+ give 1
+
+to l_event(a:uint,manual:int,on:int,name:uint)->uint
+ h=l_new_handle(IS_EVENT,96)
+ if h!=0
+  mem.put(h,H_MANUAL,manual&0xffffffff)
+  mem.put(h,H_ON,on&0xffffffff)
+ give h
+
+to l_set(h:uint)->int
+ l_lock(h+uint(H_LOCK))
+ mem.put(h,H_ON,1)
+ l_unlock(h+uint(H_LOCK))
+ l_wake_all(h+uint(H_CHANGES))
+ give 1
+
+to l_timer(a:uint,n:uint,how:uint,may:uint)->uint:give l_new_handle(IS_TIMER,96)
+# Only times from now on, in 100 ns below zero.
+to l_timer_set(h:uint,due:uint,every:int,f:uint,x:uint,wake:int)->int
+ mem.put(h,H_DUE,l_now(1)-mem.get(due,0)*100)
+ give 1
+
+# Nanoseconds: 0 since 1970, 1 since the computer runs.
+to l_now(which:int)->int
+ w=l_me()+uint(X_ROOM)
+ l_ask(228,which,int(w),0)
+ give mem.get(w,0)*1000000000+mem.get(w,8)
+
+to l_wait(h:uint,ms_:uint)->int
+ ms=ms_&0xffffffff
+ if l_is_file(h):give 0
+ if mem.get(h,H_KIND)==IS_PROCESS:give l_wait_program(h,ms)
+ if mem.get(h,H_KIND)==IS_TIMER
+  while true
+   left=mem.get(h,H_DUE)-l_now(1)
+   if left<=0:give 0
+   l_rest(left)
+ end=ms==0xffffffff?0:l_now(1)+int(ms)*1000000
+ p=h+uint(H_LOCK)
+ r=0
+ l_lock(p)
+ while mem.get(h,H_ON)==0
+  left:uint=0xffffffff
+  if ms!=0xffffffff
+   ns=end-l_now(1)
+   if ns<=0
+    r=258
+    break
+   left=uint((ns+999999)/1000000)
+  l_nap(h+uint(H_CHANGES),p,left,0)
+ if r==0 and mem.get(h,H_KIND)==IS_EVENT and mem.get(h,H_MANUAL)==0:mem.put(h,H_ON,0)
+ l_unlock(p)
+ give r
+
+to l_rest(ns:int)
+ w=l_me()+uint(X_ROOM)
+ mem.put(w,0,ns/1000000000)
+ mem.put(w,8,ns%1000000000)
+ l_ask(35,int(w),0,0)
+
+to l_sleep(ms_:uint)
+ ms=ms_&0xffffffff
+ if ms==0xffffffff:while true:l_rest(1000000000000)
+ if ms==0:l_ask(24,0,0,0)
+ else:l_rest(int(ms)*1000000)
+
+# ---- threads ----
+
+const ALT_ROOM=327680
+const GUARD_ROOM=65536
+
+to l_slot()->uint:give l_me()+uint(TLS_AT)
+to l_slot_new()->int:give 0
+to l_slot_put(i:uint,v:uint)->int
+ mem.put(l_slot()+i*8,0,int(v))
+ give 1
+to l_slot_get(i:uint)->uint:give uint(mem.get(l_slot()+i*8,0))
+
+# Its memory from below: room for the end of a stack that is full, a page that nobody may touch, the
+# stack, and the page of the thread.
+to l_thread(a:uint,room_:uint,f:uint,x:uint,how:uint,id:uint)->uint
+ stack=(max(1<<20,int(room_&0xffffffffff))+4095)&~4095
+ size=ALT_ROOM+GUARD_ROOM+stack+X_PAGE
+ b=l_map(size)
+ if b==0:give 0
+ h=l_new_handle(IS_THREAD,96)
+ if h==0:give 0
+ mem.put(h,H_USERS,2)
+ l_ask(10,int(b)+ALT_ROOM,GUARD_ROOM,0)
+ me=b+uint(size-X_PAGE)
+ mem.put(me,X_SELF,int(me))
+ mem.put(me,X_HANDLE,int(h))
+ mem.put(me,X_RUNS,int(f))
+ mem.put(me,X_WITH,int(x))
+ mem.put(me,X_BASE,int(b))
+ mem.put(me,X_SIZE,size)
+ mem.put(me,X_GUARD,int(b)+ALT_ROOM)
+ mem.put(me-64,0,int(me))
+ mem.put(me-64,8,int(dll.entry(l_runs)))
+ w=l_me()+uint(X_ROOM)
+ # Everything is shared: memory, files, signals.
+ mem.put(w,0,0x50f00)
+ mem.put(w,8,int(me)-64)
+ if l_bad(mem.step(STEP_THREAD,int(w),0,0))
+  l_ask(11,int(b),size,0)
+  l_free(0,0,h)
+  give 0
+ give h
+
+to l_runs(me:uint)->int
+ w=me+uint(X_ROOM)
+ mem.put(w,0,mem.get(me,X_BASE))
+ mem.put(w,8,0)
+ mem.put(w,16,ALT_ROOM)
+ l_ask(131,int(w),0,0)
+ rt_thread_changes(2)
+ mem.dll(uint(mem.get(me,X_RUNS)),me+uint(X_WITH),1)
+ l_thread_over(0)
+ give 0
+
+to l_thread_over(code:uint)
+ rt_thread_changes(3)
+ me=l_me()
+ h=uint(mem.get(me,X_HANDLE))
+ if h==0:l_ask(60,0,0,0)
+ l_set(h)
+ l_close(h)
+ mem.step(STEP_LEAVE,mem.get(me,X_BASE),mem.get(me,X_SIZE),0)
+
+to l_thread_id()->int:give l_ask(186,0,0,0)
+to l_process_id()->int:give l_ask(39,0,0,0)
+
+to l_processors(group_:uint)->int
+ w=l_me()+uint(X_ROOM)
+ n=l_ask(204,0,128,int(w))
+ k=0
+ each i in 0..max(0,n)
+  b=mem.get1(w,i)
+  while b!=0
+   k+=b&1
+   b>>=1
+ give max(1,k)
+
+to l_end(code:int)
+ l_ask(231,code&255,0,0)
+
+# ---- what the processor stops ----
+
+# The stack of a thread is full, or the program went somewhere it must not.
+to rt_linux_signal(n:int,about:uint)->int
+ at=mem.get(about,16)
+ guard=mem.get(l_me(),X_GUARD)
+ if n==11 and guard!=0 and at>=guard-4096 and at<guard+GUARD_ROOM+4096 and mem.thread()!=0:mem.fail("R05",0,"recursion is too deep")
+ rt_mem_flush()
+ rt_mem_tell("the processor stopped the program: {n==11?"memory that is not there":"signal {n}"}")
+ l_end(128+n)
+ give 0
+
+to l_watch(first:uint,f:uint)->uint
+ each n in [4,7,8,11]
+  w=l_me()+uint(X_ROOM)
+  mem.put(w,0,mem.step(STEP_PLACE,STEP_SIGNAL,0,0))
+  # With what happened, on the other stack, and the way back.
+  mem.put(w,8,0x0c000004)
+  mem.put(w,16,mem.step(STEP_PLACE,STEP_RETURN,0,0))
+  mem.put(w,24,0)
+  l_call(13,n,int(w),0,8,0,0)
+ give 1
+
+# ---- texts of 16 bits ----
+
+to l_to_wide(page:uint,how:uint,p:uint,n:int,o:uint,most:int)->int:give g_to_wide(page,how,p,n,o,most)
+
+# A path as Linux wants it; give it back with `l_free`.
+to l_path(w_:uint)->uint
+ w=w_
+ # `\\?\` only tells Windows that a path is long.
+ if mem.get2(w,0)==92 and mem.get2(w,2)==92 and mem.get2(w,4)==63:w+=8
+ n=g_from_wide(0,0,w,-1,0,0,0,0)
+ p=l_alloc(0,0,uint(n+2))
+ g_from_wide(0,0,w,-1,p,n,0,0)
+ i=0
+ while mem.get1(p,i)!=0
+  if mem.get1(p,i)==92:mem.put1(p,i,47)
+  i+=1
+ if i==0
+  mem.put1(p,0,46)
+  mem.put1(p,1,0)
+ give p
+
+to l_length(p:uint)->int
+ n=0
+ while mem.get1(p+uint(n),0)!=0:n+=1
+ give n
+
+# Puts a text for Linux at `o` with a zero; its length, or the room that it needs.
+to l_answer(p:uint,o:uint,most:int)->int
+ n=l_length(p)
+ k=g_to_wide(0,0,p,n,0,0)
+ if o==0 or k+1>most:give k+1
+ g_to_wide(0,0,p,n,o,most)
+ mem.put2(o+uint(2*k),0,0)
+ give k
+
+# ---- files ----
+
+to l_open(name:uint,access_:uint,shared_:uint,a:uint,how:uint,flags:uint,b:uint)->uint
+ access=int(access_&0xffffffff)
+ reads=access&0x80000000!=0 or access==0
+ writes=access&0x40000000!=0 or access&4!=0
+ # Close it in programs that are started from here.
+ f=0x80000|(writes?(reads?2:1):0)
+ if access&4!=0 and access&0x40000000==0:f|=0x400
+ match int(how&0xffffffff)
+  1:f|=0xc0
+  2:f|=0x240
+  4:f|=0x40
+  else:f|=0
+ p=l_path(name)
+ r=0
+ if l_is_nothing(name):r=l_call(257,-100,int(mem.at("/dev/null\0")+16),0x80002,0,0,0)
+ else if l_is_console(p):r=l_call(257,-100,int(mem.at("/dev/tty\0")+16),f&~0x240,0,0,0)
+ else:r=l_call(257,-100,int(p),f,0x1b6,0,0)
+ l_free(0,0,p)
+ if l_bad(r)
+  l_wrong(r)
+  give uint(-1)
+ l_why(0)
+ give uint(r+1)
+
+to l_is_nothing(w:uint)->flag:give mem.get(w,0)==0x4c0055004e
+to l_is_console(p:uint)->flag:give mem.get(p,0)==0x2454554f4e4f43 or mem.get(p,0)&0xffffffffffffff==0x24544e4f43
+
+to l_read(h:uint,p:uint,n:uint,got:uint,o:uint)->int
+ r=-4
+ while r==-4:r=l_ask(0,l_file(h),int(p),int(n&0xffffffff))
+ if got!=0:mem.put4(got,0,l_bad(r)?0:r)
+ give l_done(r)
+
+to l_write(h:uint,p:uint,n:uint,got:uint,o:uint)->int
+ r=-4
+ while r==-4:r=l_ask(1,l_file(h),int(p),int(n&0xffffffff))
+ if got!=0:mem.put4(got,0,l_bad(r)?0:r)
+ give l_done(r)
+
+to l_seek(h:uint,at:int,new:uint,how:uint)->int
+ r=l_ask(8,l_file(h),at,int(how&3))
+ if new!=0 and not l_bad(r):mem.put(new,0,r)
+ give l_done(r)
+
+to l_cut(h:uint)->int
+ at=l_ask(8,l_file(h),0,1)
+ if l_bad(at):give l_wrong(at)
+ give l_done(l_ask(77,l_file(h),at,0))
+
+# Time as Windows counts it: 100 ns since 1601.
+to l_time(sec:int,ns:int)->int:give sec*10000000+ns/100+116444736000000000
+
+# A `stat` at `s` as Windows tells it: what it is, three times, the size in two halves. `gap` bytes
+# lie between the times and the size.
+to l_facts(s:uint,p:uint,gap:int)
+ mode=mem.get4(s,24)
+ what=mode&0xf000==0x4000?16:0x80
+ if mode&0x92==0:what|=1
+ mem.put4(p,0,what)
+ t=l_time(mem.get(s,88),mem.get(s,96))
+ each i in 0..3
+  mem.put4(p,4+8*i,t&0xffffffff)
+  mem.put4(p,8+8*i,t>>32)
+ size=mem.get(s,48)
+ mem.put4(p,28+gap,size>>32)
+ mem.put4(p,32+gap,size&0xffffffff)
+
+to l_about(name:uint,level:uint,p:uint)->int
+ q=l_path(name)
+ s=l_alloc(0,0,256)
+ r=l_ask(4,int(q),int(s),0)
+ if not l_bad(r):l_facts(s,p,0)
+ l_free(0,0,q)
+ l_free(0,0,s)
+ give l_done(r)
+
+to l_about_open(h:uint,p:uint)->int
+ s=l_alloc(0,0,256)
+ r=l_ask(5,l_file(h),int(s),0)
+ if not l_bad(r):l_facts(s,p,4)
+ l_free(0,0,s)
+ give l_done(r)
+
+to l_file_size(h:uint,n:uint)->int
+ s=l_alloc(0,0,256)
+ r=l_ask(5,l_file(h),int(s),0)
+ if not l_bad(r):mem.put(n,0,mem.get(s,48))
+ l_free(0,0,s)
+ give l_done(r)
+
+# What can be done with one name.
+to l_name_call(n:int,name:uint,a:int)->int
+ p=l_path(name)
+ r=l_ask(n,int(p),a,0)
+ l_free(0,0,p)
+ give l_done(r)
+
+to l_make_folder(name:uint,a:uint)->int:give l_name_call(83,name,0x1ff)
+to l_drop_folder(name:uint)->int:give l_name_call(84,name,0)
+to l_drop_file(name:uint)->int:give l_name_call(87,name,0)
+to l_go(name:uint)->int:give l_name_call(80,name,0)
+# Only whether it may be written.
+to l_set_facts(name:uint,a:uint)->int:give l_name_call(90,name,a&1!=0?0x124:0x1a4)
+
+to l_copy(a:uint,b:uint,c:uint,d:uint,e:uint,flags:uint)->int
+ x=l_open(a,0x80000000,0,0,3,0,0)
+ if x==uint(-1):give 0
+ y=l_open(b,0x40000000,0,0,flags&1!=0?1:2,0,0)
+ if y==uint(-1)
+  why_=l_error()
+  l_close(x)
+  give l_why(why_)
+ r=1
+ while r>0:r=l_call(40,l_file(y),l_file(x),0,1<<30,0,0)
+ s=l_alloc(0,0,256)
+ # It may be run if the first one may.
+ if r==0 and l_ask(5,l_file(x),int(s),0)==0:l_ask(91,l_file(y),mem.get4(s,24)&0x1ff,0)
+ l_free(0,0,s)
+ l_close(x)
+ l_close(y)
+ give l_done(r)
+
+to l_move(a:uint,b:uint,flags:uint)->int
+ x=l_path(a)
+ y=l_path(b)
+ r=l_ask(82,int(x),int(y),0)
+ l_free(0,0,x)
+ l_free(0,0,y)
+ give l_done(r)
+
+# ---- folders: only all of one, as `folder\*` ----
+
+to l_first(name:uint,p:uint)->uint
+ q=l_path(name)
+ n=l_length(q)
+ if n>0:if mem.get1(q,n-1)==42:mem.put1(q,n-1,0)
+ if mem.get1(q,0)==0:mem.put2(q,0,46)
+ r=l_call(257,-100,int(q),0x90000,0,0,0)
+ l_free(0,0,q)
+ if l_bad(r)
+  # Nothing in the folder is 2, no such folder is 3.
+  if r==-2:l_why(3)
+  else:l_wrong(r)
+  give uint(-1)
+ h=l_new_handle(IS_FOLDER,H_ROOM+FOLDER_ROOM)
+ mem.put(h,H_FILE,r)
+ if l_next(h,p)==0
+  l_close(h)
+  l_why(2)
+  give uint(-1)
+ give h
+
+to l_first_of(name:uint,how:int,p:uint,which:int,z:uint,flags:uint)->uint:give l_first(name,p)
+
+to l_next(h:uint,p:uint)->int
+ b=h+uint(H_ROOM)
+ f=mem.get(h,H_FILE)
+ if mem.get(h,H_AT)>=mem.get(h,H_HAVE)
+  n=l_ask(217,f,int(b),FOLDER_ROOM)
+  if l_bad(n):give l_wrong(n)
+  if n==0:give l_why(18)
+  mem.put(h,H_AT,0)
+  mem.put(h,H_HAVE,n)
+ e=b+uint(mem.get(h,H_AT))
+ mem.put(h,H_AT,mem.get(h,H_AT)+mem.get2(e,16))
+ s=l_alloc(0,8,256)
+ # A link that leads nowhere is told as it is.
+ if l_call(262,f,int(e)+19,int(s),0,0,0)!=0:l_call(262,f,int(e)+19,int(s),0x100,0,0)
+ l_facts(s,p,0)
+ l_free(0,0,s)
+ l_answer(e+19,p+44,260)
+ give 1
+
+to l_folder_end(h:uint)->int:give l_close(h)
+
+to l_here(n:uint,p:uint)->int
+ q=l_alloc(0,8,8192)
+ l_ask(79,int(q),8190,0)
+ r=l_answer(q,p,int(n))
+ l_free(0,0,q)
+ give r
+
+# A whole path, without `.` and `..`.
+to l_whole(name:uint,n:uint,p:uint,part:uint)->int
+ a=l_path(name)
+ q=l_alloc(0,8,uint(8192+2*l_length(a)))
+ k=0
+ if mem.get1(a,0)!=47
+  l_ask(79,int(q),8190,0)
+  k=l_length(q)
+  if k==1:k=0
+ i=0
+ while mem.get1(a+uint(i),0)!=0
+  while mem.get1(a+uint(i),0)==47:i+=1
+  z=i
+  while not (mem.get1(a+uint(z),0) is 0 or 47):z+=1
+  first=mem.get1(a+uint(i),0)
+  if z-i==2 and first==46 and mem.get1(a+uint(i),1)==46
+   while k>0 and mem.get1(q+uint(k-1),0)!=47:k-=1
+   if k>0:k-=1
+  else if z>i and not (z-i==1 and first==46)
+   mem.put1(q+uint(k),0,47)
+   mem.step(STEP_COPY,int(q)+k+1,int(a)+i,z-i)
+   k+=z-i+1
+  i=z
+ if k==0
+  mem.put1(q,0,47)
+  k=1
+ mem.put1(q+uint(k),0,0)
+ r=l_answer(q,p,int(n))
+ l_free(0,0,q)
+ l_free(0,0,a)
+ give r
+
+to l_own_name(m:uint,p:uint,n:uint)->int
+ q=l_alloc(0,8,8192)
+ l_ask(89,int(mem.at("/proc/self/exe\0")+16),int(q),8190)
+ r=l_answer(q,p,int(n))
+ l_free(0,0,q)
+ give r
+
+# ---- the terminal ----
+
+to l_own_handle(n:uint)->uint
+ match int(n&0xffffffff)
+  0xfffffff6:give 1
+  0xfffffff5:give 2
+  0xfffffff4:give 3
+  else:give 0
+
+to l_modes(h:uint,w:uint)->flag:give not l_bad(l_ask(16,l_file(h),0x5401,int(w)))
+
+# 2: whole lines, 4: letters are shown, as in Windows; a terminal knows the codes for colors.
+to l_mode(h:uint,p:uint)->int
+ if not l_is_file(h) or h==0:give l_why(6)
+ w=l_me()+uint(X_ROOM)
+ if not l_modes(h,w):give l_why(6)
+ mem.put4(p,0,mem.get4(w,12)&2!=0?7:4)
+ give 1
+
+to l_set_mode(h:uint,m:uint)->int
+ w=l_me()+uint(X_ROOM)
+ if not l_modes(h,w):give l_why(6)
+ now=mem.get4(w,12)
+ if h==1:mem.put4(w,12,m&2!=0?now|10:now&~10)
+ give l_done(l_ask(16,l_file(h),0x5402,int(w)))
+
+to l_screen(h:uint,p:uint)->int
+ w=l_me()+uint(X_ROOM)
+ mem.put(w,0,0)
+ r=l_ask(16,l_file(h),0x5413,int(w))
+ if l_bad(r):give l_wrong(r)
+ mem.put2(p,10,0)
+ mem.put2(p,12,0)
+ mem.put2(p,14,max(1,mem.get2(w,2))-1)
+ mem.put2(p,16,max(1,mem.get2(w,0))-1)
+ give 1
+
+to l_write_wide(h:uint,p:uint,n:uint,got:uint,o:uint)->int
+ size=g_from_wide(0,0,p,int(n),0,0,0,0)
+ q=l_alloc(0,0,uint(size+8))
+ g_from_wide(0,0,p,int(n),q,size,0,0)
+ at=0
+ ok=1
+ while at<size and ok==1
+  ok=l_write(h,q+uint(at),uint(size-at),got,0)
+  at+=mem.get4(got,0)
+ l_free(0,0,q)
+ mem.put4(got,0,int(n))
+ give ok
+
+to l_read_wide(h:uint,p:uint,n:uint,got:uint,how:uint)->int
+ q=l_alloc(0,0,n+8)
+ ok=l_read(h,q,n,got,0)
+ k=mem.get4(got,0)
+ mem.put4(got,0,k==0?0:g_to_wide(0,0,q,k,p,int(n)))
+ l_free(0,0,q)
+ give ok
+
+# 1 a file, 2 a terminal, 3 a pipe.
+to l_kind(h:uint)->int
+ if h==0 or not l_is_file(h):give 0
+ s=l_alloc(0,8,256)
+ l_ask(5,l_file(h),int(s),0)
+ mode=mem.get4(s,24)&0xf000
+ l_free(0,0,s)
+ give (mode is 0x1000 or 0xc000)?3:(mode==0x2000?2:1)
+
+# ---- time and chance ----
+
+to l_count(p:uint)->int
+ mem.put(p,0,l_now(1))
+ give 1
+to l_speed(p:uint)->int
+ mem.put(p,0,1000000000)
+ give 1
+to l_milliseconds()->int:give l_now(1)/1000000
+to l_today(p:uint):mem.put(p,0,l_now(0)/100+116444736000000000)
+
+to l_chance(id:uint,p:uint,n:int,how:int)->int
+ at=0
+ while at<n
+  r=l_ask(318,int(p)+at,n-at,0)
+  if l_bad(r) and r!=-4:give -1
+  if r>0:at+=r
+ give 0
+
+# ---- words and variables ----
+
+# The words behind the name of the program, with a zero behind each.
+to l_words()->text
+ p=uint(mem.get(l_block(),L_STACK))
+ b=buffer()
+ each i in 1..mem.get(p,0)
+  a=uint(mem.get(p,8+8*i))
+  b.put_text(piece(a,l_length(a)))
+  b.add_byte(0)
+ give b.finish
+
+# The names and values are kept as addresses of `NAME=value`, with room for new ones.
+to l_find_name(p:uint)->int
+ g=l_block()
+ n=l_length(p)
+ each i in 0..mem.get(g,L_NAMES_N)
+  a=uint(mem.get(uint(mem.get(g,L_NAMES)),8*i))
+  k=0
+  while k<n and mem.get1(a+uint(k),0)==mem.get1(p+uint(k),0):k+=1
+  if k==n and mem.get1(a+uint(n),0)==61:give i
+ give -1
+
+to l_narrow(w:uint)->uint
+ n=g_from_wide(0,0,w,-1,0,0,0,0)
+ p=l_alloc(0,0,uint(n+8))
+ g_from_wide(0,0,w,-1,p,n,0,0)
+ give p
+
+to l_get_name(name:uint,p:uint,n:uint)->int
+ q=l_narrow(name)
+ g=l_block()
+ l_lock(g+uint(L_NAMES_LOCK))
+ i=l_find_name(q)
+ r=0
+ if i<0:l_why(203)
+ else
+  r=l_answer(uint(mem.get(uint(mem.get(g,L_NAMES)),8*i))+uint(l_length(q)+1),p,int(n))
+  l_why(0)
+ l_unlock(g+uint(L_NAMES_LOCK))
+ l_free(0,0,q)
+ give r
+
+to l_set_name(name:uint,v:uint)->int
+ q=l_narrow(name)
+ n=l_length(q)
+ new:uint=0
+ if v!=0
+  x=l_narrow(v)
+  m=l_length(x)
+  # An old value stays where it is: another thread may still read it.
+  new=l_alloc(0,0,uint(n+m+2))
+  mem.step(STEP_COPY,int(new),int(q),n)
+  mem.put1(new+uint(n),0,61)
+  mem.step(STEP_COPY,int(new)+n+1,int(x),m+1)
+  l_free(0,0,x)
+ g=l_block()
+ l_lock(g+uint(L_NAMES_LOCK))
+ i=l_find_name(q)
+ k=mem.get(g,L_NAMES_N)
+ all=uint(mem.get(g,L_NAMES))
+ if i>=0
+  if new!=0:mem.put(all,8*i,int(new))
+  else
+   mem.put(all,8*i,mem.get(all,8*(k-1)))
+   mem.put(all,8*(k-1),0)
+   mem.put(g,L_NAMES_N,k-1)
+ else if new!=0
+  all=l_again(0,0,all,uint(8*(k+2)))
+  mem.put(all,8*k,int(new))
+  mem.put(all,8*k+8,0)
+  mem.put(g,L_NAMES,int(all))
+  mem.put(g,L_NAMES_N,k+1)
+ l_unlock(g+uint(L_NAMES_LOCK))
+ l_free(0,0,q)
+ give 1
+
+# ---- mathematics: the steps of the processor with 64 exact bits, rounded to 53 ----
+
+to l_step2(n:int,x:num,y:num)->num:give bits_num(uint(mem.step(STEP_MATH,n,int(num_bits(x)),int(num_bits(y)))))
+to l_ends(x:num)->flag:give x-x==0.0
+
+# The exact product of two numbers as a sum of two.
+to l_times(x:num,y:num)->(num,num)
+ p=x*y
+ c=134217729.0*x
+ a=c-(c-x)
+ b=x-a
+ d=134217729.0*y
+ e=d-(d-y)
+ f=y-e
+ give p,((a*e-p)+a*f+b*e)+b*f
+# And the exact sum.
+to l_plus(x:num,y:num)->(num,num)
+ s=x+y
+ v=s-x
+ give s,(x-(s-v))+(y-v)
+
+# The processor knows pi with too few digits. So the quarters of a turn are taken away here, with
+# 160 bits of it, and what is left comes as two numbers. Kind 0 is the sine, 1 the cosine.
+to l_turned(x:num,kind_:int)->num
+ if not l_ends(x):give x-x
+ if abs(x)<0.785:give l_step2(kind_,x,0.0)
+ # Beyond this the numbers themselves lie further apart than one turn has digits.
+ if abs(x)>1e15:give l_turned(l_fmod(x,6.283185307179586),kind_)
+ n=floor(x*0.6366197723675814+0.5)
+ p,e=l_times(n,1.5707963267948966)
+ q,f=l_times(n,6.123233995736766e-17)
+ r,g=l_plus(x-p,0.0-e)
+ a,h=l_plus(r,0.0-q)
+ b=(h+g)-f+n*1.4973849048591833e-33
+ k=int(n)&3
+ if kind_==2:give l_step2(k&1==0?2:8,a,b)
+ v=l_step2((k+kind_)&1,a,b)
+ give (k+kind_)&2!=0?-v:v
+
+to l_sin(x:num)->num:give x==0.0?x:l_turned(x,0)
+to l_cos(x:num)->num:give l_turned(x,1)
+to l_tan(x:num)->num:give x==0.0?x:l_turned(x,2)
+to l_atan2(x:num,y:num)->num:give l_step2(3,x,y)
+to l_exp(x:num)->num
+ if x!=x:give x
+ if x>709.79:give 1.0/0.0
+ if x<-745.2:give 0.0
+ n=floor(x*1.4426950408889634+0.5)
+ r=l_step2(4,x-n*0.6931471803691238,0.0-n*1.9082149292705877e-10)
+ k=int(n)
+ half=k>>1
+ give r*l_two_to(half)*l_two_to(k-half)
+
+to l_two_to(n:int)->num:give bits_num(uint(n+1023)<<52)
+
+to l_log(x:num)->num
+ if x==0.0:give -1.0/0.0
+ if x<0.0:give (x-x)/(x-x)
+ give l_ends(x)?l_step2(5,x,0.0):x
+to l_fmod(x:num,y:num)->num
+ if not l_ends(x) or y==0.0:give (x-x)/(x-x)
+ if not l_ends(y):give y!=y?y:x
+ give l_step2(7,x,y)
+
+to l_pow(x:num,y:num)->num
+ if y==0.0 or x==1.0:give 1.0
+ if x!=x or y!=y:give x+y
+ whole=floor(y)==y
+ odd=whole and abs(y)<9007199254740992.0 and int(y)&1==1
+ if not l_ends(y)
+  a=abs(x)
+  if a==1.0:give 1.0
+  give (a>1.0)==(y>0.0)?1.0/0.0:0.0
+ if x==0.0 or not l_ends(x)
+  big=(x==0.0)==(y<0.0)
+  r=big?1.0/0.0:0.0
+  give (x<0.0 or x==0.0 and num_bits(x)!=0) and odd?-r:r
+ if x<0.0 and not whole:give (x-x)/(x-x)
+ # Small whole powers are exact as long as the result is.
+ if whole and abs(y)<=64.0
+  r=1.0
+  b=x
+  n=int(abs(y))
+  while n>0
+   if n&1==1:r*=b
+   n>>=1
+   if n>0:b*=b
+  if l_ends(r) and r!=0.0 and abs(r)<9007199254740992.0:give y<0.0?1.0/r:r
+ r=l_step2(6,abs(x),y)
+ give x<0.0 and odd?-r:r
+
+# ---- the table ----
+
+# One test for each name; no list, for nothing can take memory yet.
+to l_linux_for(p:uint,n:int)->uint
+ if g_is_name(p,n,"HeapAlloc"):give dll.entry(l_alloc)
+ if g_is_name(p,n,"HeapFree"):give dll.entry(l_free)
+ if g_is_name(p,n,"HeapReAlloc"):give dll.entry(l_again)
+ if g_is_name(p,n,"VirtualAlloc"):give dll.entry(l_pages)
+ if g_is_name(p,n,"VirtualFree"):give dll.entry(l_pages_back)
+ if g_is_name(p,n,"VirtualProtect"):give dll.entry(l_protect)
+ if g_is_name(p,n,"TlsAlloc"):give dll.entry(l_slot_new)
+ if g_is_name(p,n,"TlsSetValue"):give dll.entry(l_slot_put)
+ if g_is_name(p,n,"TlsGetValue"):give dll.entry(l_slot_get)
+ if g_is_name(p,n,"AcquireSRWLockExclusive"):give dll.entry(l_lock)
+ if g_is_name(p,n,"ReleaseSRWLockExclusive"):give dll.entry(l_unlock)
+ if g_is_name(p,n,"TryAcquireSRWLockExclusive"):give dll.entry(l_try_lock)
+ if g_is_name(p,n,"SleepConditionVariableSRW"):give dll.entry(l_nap)
+ if g_is_name(p,n,"WakeConditionVariable"):give dll.entry(l_wake)
+ if g_is_name(p,n,"WakeAllConditionVariable"):give dll.entry(l_wake_all)
+ if g_is_name(p,n,"CreateThread"):give dll.entry(l_thread)
+ if g_is_name(p,n,"ExitThread"):give dll.entry(l_thread_over)
+ if g_is_name(p,n,"GetCurrentThreadId"):give dll.entry(l_thread_id)
+ if g_is_name(p,n,"GetCurrentProcessId"):give dll.entry(l_process_id)
+ if g_is_name(p,n,"GetActiveProcessorCount"):give dll.entry(l_processors)
+ if g_is_name(p,n,"ExitProcess"):give dll.entry(l_end)
+ if g_is_name(p,n,"AddVectoredExceptionHandler"):give dll.entry(l_watch)
+ if g_is_name(p,n,"CloseHandle"):give dll.entry(l_close)
+ if g_is_name(p,n,"CreateEventW"):give dll.entry(l_event)
+ if g_is_name(p,n,"SetEvent"):give dll.entry(l_set)
+ if g_is_name(p,n,"CreateWaitableTimerExW"):give dll.entry(l_timer)
+ if g_is_name(p,n,"SetWaitableTimer"):give dll.entry(l_timer_set)
+ if g_is_name(p,n,"WaitForSingleObject"):give dll.entry(l_wait)
+ if g_is_name(p,n,"Sleep"):give dll.entry(l_sleep)
+ if g_is_name(p,n,"GetLastError"):give dll.entry(l_error)
+ if g_is_name(p,n,"FormatMessageW"):give dll.entry(l_error_text)
+ if g_is_name(p,n,"QueryPerformanceCounter"):give dll.entry(l_count)
+ if g_is_name(p,n,"QueryPerformanceFrequency"):give dll.entry(l_speed)
+ if g_is_name(p,n,"GetTickCount64"):give dll.entry(l_milliseconds)
+ if g_is_name(p,n,"GetSystemTimePreciseAsFileTime") or g_is_name(p,n,"GetSystemTimeAsFileTime"):give dll.entry(l_today)
+ if g_is_name(p,n,"BCryptGenRandom"):give dll.entry(l_chance)
+ f=l_files_for(p,n)
+ if f==0:f=l_runs_for(p,n)
+ if f==0:f=l_plugs_for(p,n)
+ give f
+
+to l_files_for(p:uint,n:int)->uint
+ if g_is_name(p,n,"CreateFileW"):give dll.entry(l_open)
+ if g_is_name(p,n,"ReadFile"):give dll.entry(l_read)
+ if g_is_name(p,n,"WriteFile"):give dll.entry(l_write)
+ if g_is_name(p,n,"SetFilePointerEx"):give dll.entry(l_seek)
+ if g_is_name(p,n,"SetEndOfFile"):give dll.entry(l_cut)
+ if g_is_name(p,n,"GetFileSizeEx"):give dll.entry(l_file_size)
+ if g_is_name(p,n,"GetFileAttributesExW"):give dll.entry(l_about)
+ if g_is_name(p,n,"GetFileInformationByHandle"):give dll.entry(l_about_open)
+ if g_is_name(p,n,"SetFileAttributesW"):give dll.entry(l_set_facts)
+ if g_is_name(p,n,"CopyFileExW"):give dll.entry(l_copy)
+ if g_is_name(p,n,"MoveFileExW"):give dll.entry(l_move)
+ if g_is_name(p,n,"DeleteFileW"):give dll.entry(l_drop_file)
+ if g_is_name(p,n,"CreateDirectoryW"):give dll.entry(l_make_folder)
+ if g_is_name(p,n,"RemoveDirectoryW"):give dll.entry(l_drop_folder)
+ if g_is_name(p,n,"SetCurrentDirectoryW"):give dll.entry(l_go)
+ if g_is_name(p,n,"GetCurrentDirectoryW"):give dll.entry(l_here)
+ if g_is_name(p,n,"GetFullPathNameW"):give dll.entry(l_whole)
+ if g_is_name(p,n,"GetModuleFileNameW"):give dll.entry(l_own_name)
+ if g_is_name(p,n,"FindFirstFileW"):give dll.entry(l_first)
+ if g_is_name(p,n,"FindFirstFileExW"):give dll.entry(l_first_of)
+ if g_is_name(p,n,"FindNextFileW"):give dll.entry(l_next)
+ if g_is_name(p,n,"FindClose"):give dll.entry(l_folder_end)
+ if g_is_name(p,n,"GetStdHandle"):give dll.entry(l_own_handle)
+ if g_is_name(p,n,"GetConsoleMode"):give dll.entry(l_mode)
+ if g_is_name(p,n,"SetConsoleMode"):give dll.entry(l_set_mode)
+ if g_is_name(p,n,"GetConsoleScreenBufferInfo"):give dll.entry(l_screen)
+ if g_is_name(p,n,"WriteConsoleW"):give dll.entry(l_write_wide)
+ if g_is_name(p,n,"ReadConsoleW"):give dll.entry(l_read_wide)
+ if g_is_name(p,n,"GetFileType"):give dll.entry(l_kind)
+ if g_is_name(p,n,"GetEnvironmentVariableW"):give dll.entry(l_get_name)
+ if g_is_name(p,n,"SetEnvironmentVariableW"):give dll.entry(l_set_name)
+ if g_is_name(p,n,"BCryptHash"):give dll.entry(l_hash)
+ if g_is_name(p,n,"BCryptDeriveKeyPBKDF2"):give dll.entry(l_stretch)
+ if g_is_name(p,n,"SystemTimeToTzSpecificLocalTime"):give dll.entry(l_to_local)
+ if g_is_name(p,n,"TzSpecificLocalTimeToSystemTime"):give dll.entry(l_from_local)
+ if g_is_name(p,n,"sin"):give dll.entry(l_sin)
+ if g_is_name(p,n,"cos"):give dll.entry(l_cos)
+ if g_is_name(p,n,"tan"):give dll.entry(l_tan)
+ if g_is_name(p,n,"atan2"):give dll.entry(l_atan2)
+ if g_is_name(p,n,"exp"):give dll.entry(l_exp)
+ if g_is_name(p,n,"log"):give dll.entry(l_log)
+ if g_is_name(p,n,"pow"):give dll.entry(l_pow)
+ if g_is_name(p,n,"fmod"):give dll.entry(l_fmod)
+ if g_is_name(p,n,"GetProcAddress"):give dll.entry(l_look_up)
+ if g_is_name(p,n,"GetFileInformationByHandleEx") or g_is_name(p,n,"SetConsoleCtrlHandler") or g_is_name(p,n,"AttachConsole"):give dll.entry(g_no)
+ # The same as without any system: memory, letters, and what only says yes.
+ if g_is_name(p,n,"memcpy") or g_is_name(p,n,"memmove") or g_is_name(p,n,"memset") or g_is_name(p,n,"memcmp") or g_is_name(p,n,"__chkstk") or g_is_name(p,n,"GetProcessHeap") or g_is_name(p,n,"MultiByteToWideChar") or g_is_name(p,n,"WideCharToMultiByte") or g_is_name(p,n,"LoadLibraryExW") or g_is_name(p,n,"SetThreadStackGuarantee"):give g_ground_for(p,n)
+ give 0
+
+to l_look_up(h:uint,p:uint)->uint:give l_linux_for(p,l_length(p))
+
+# ---- the beginning ----
+
+# `w` has where the program lies, then what the kernel put on the stack: how many words, the words,
+# a zero, the variables, a zero.
+to rt_begin_linux(w:uint)
+ b=mem.image()
+ t=b+names_table(b)
+ n=mem.get4(b,24)
+ p=b+uint(mem.get4(b,12))
+ end=p+uint(mem.get4(b,16))
+ while mem.get1(p,0)!=10:p+=1
+ p+=1
+ i=0
+ while i<n-mem.get4(b,32)
+  dot=p
+  while p<end and mem.get1(p,0)!=10
+   if mem.get1(p,0)==33:dot=p+1
+   p+=1
+  f=i<2?0:l_linux_for(dot,int(p-dot))
+  # The late ones find their own way; those before them that are missing go the same way.
+  mem.put(t+uint(8*i),0,f==0?mem.get(t+uint(8*i),0)+int(b):int(f))
+  p+=1
+  i+=1
+ # `mem.shared` works from here on, but the code generator reads it as early as it likes: the rest
+ # is behind a step that it cannot see through.
+ v=t+uint(8*n)
+ mem.put(t,8,int(v))
+ mem.put(v,S_GIVEN,int(w))
+ mem.dll(dll.entry(l_second),v+uint(S_GIVEN),1)
+
+to l_second(w:uint)->int
+ # The first page of a thread, before there is a place for the values of a call.
+ me=uint(mem.step(STEP_START,X_PAGE+L_SIZE,0,0))
+ mem.put(me,X_SELF,int(me))
+ g=me+uint(X_PAGE)
+ share(S_LINUX,int(g))
+ stack=w+8
+ mem.put(g,L_STACK,int(stack))
+ from_=stack+uint(8*mem.get(stack,0)+16)
+ k=0
+ while mem.get(from_,8*k)!=0:k+=1
+ all=l_alloc(0,0,uint(8*k+64))
+ each i in 0..=k:mem.put(all,8*i,mem.get(from_,8*i))
+ mem.put(g,L_NAMES,int(all))
+ mem.put(g,L_NAMES_N,k)
+ # Writing to somebody who is gone is an error, not the end.
+ r=l_me()+uint(X_ROOM)
+ mem.put(r,0,1)
+ mem.put(r,8,0)
+ mem.put(r,16,0)
+ mem.put(r,24,0)
+ l_call(13,13,int(r),0,8,0,0)
+ rt_thread_changes(1)
+ # The stack of the kernel is small; the program gets one as large as in Windows.
+ on_own_thread(dll.entry(l_begin_program),uint(mem.get(w,0)))
+ l_end(0)
+ give 0
+
+to l_begin_program(p:uint)->int
+ rt_begin(p)
+ give 0
