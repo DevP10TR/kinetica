@@ -455,7 +455,7 @@ test "an update is checked and can be undone"
  # On a whole screen: the same work under the logo.
  expect copy_file(program_path(),exe)
  r=done(begin(d,exe,["update"],"",[mine,from_+"good","KIN_SCREEN=80x24 wait900 print enter wait900 enter"]))
- expect lacks(all_of(r),["K i n e t i c a","9.9.9","Undo: kin update back"])==""
+ expect lacks(all_of(r),["kinetica","9.9.9","Undo: kin update back"])==""
  expect all_of(done(begin(d,exe,["version"],"",[]))).trim=="kin 9.9.9"
  # The look that the shell begins only writes down what is there.
  notes=join_path(d,".kinetica\\update.txt")
