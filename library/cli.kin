@@ -37,6 +37,7 @@ to rt_program_ends()
  if shared_at(S_SOLIDS_AT)!=0:drop_solids()
  if shared_at(S_SPACE_AT)!=0 or shared_at(S_MODELS)!=0:drop_worlds()
  if shared_at(S_PICTURES_AT)!=0:drop_pictures()
+ if shared_at(S_SOUNDS)!=0:drop_sounds()
  if shared_at(S_OWN_FONT)!=0:use_font("")
  if shared_at(S_SHAPES)>0
   mem.flush()

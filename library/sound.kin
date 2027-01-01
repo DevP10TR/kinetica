@@ -1,0 +1,741 @@
+# Sound: files and short recipes such as `square 400>900 120`, mixed by a thread of its own into
+# what Windows plays (WASAPI). That thread makes no objects, so nothing of it is left at the end.
+use base
+use card
+use files
+use objects
+use output
+use tables
+
+to CoInitializeEx(x:uint,how:uint)->int from "ole32.dll"
+to CoCreateInstance(what:uint,outer:uint,how:uint,as_:uint,out:uint)->int from "ole32.dll"
+to CoTaskMemFree(p:uint) from "ole32.dll"
+to MFStartup(version:uint,how:uint)->int from "mfplat.dll"
+to MFCreateMediaType(out:uint)->int from "mfplat.dll"
+to MFCreateSourceReaderFromURL(name:uint,how:uint,out:uint)->int from "mfreadwrite.dll"
+
+# The lock of all that sounds; what there is; the sounds that were read, by name.
+const S_SOUND=4552
+const S_SOUND_AT=4560
+const S_SOUNDS=4568
+
+# What there is: the first voice, the last number, the volume of everything, the event of the
+# player, the objects of Windows, room for what they give, and the ids that they are asked with.
+const A_VOICES=0
+const A_LAST=8
+const A_VOLUME=16
+const A_EVENT=24
+const A_LISTER=32
+const A_CLIENT=40
+const A_RENDER=48
+const A_NAME=56
+const A_MOST=64
+const A_FILE=72
+const A_WRITTEN=80
+const A_ROOM=96
+const A_ARGS=224
+const A_IDS=320
+const A_MIX=512
+const RATE=48000
+const MIX_MOST=4800
+const A_SIZE=77312
+
+# A voice: the next one, its number, the sound, where it is in it and how far it goes with every
+# step, volume, place from left to right, whether it begins again, whether it ends, and how loud
+# the left and the right side are now.
+const V_ID=8
+const V_CLIP=16
+const V_AT=24
+const V_SPEED=32
+const V_VOLUME=40
+const V_PAN=48
+const V_LOOP=56
+const V_ENDS=64
+const V_LEFT=72
+const V_RIGHT=80
+const V_SIZE=88
+const MOST_VOICES=64
+
+# A sound: how many voices have it, how many steps, how many of them in a second, how long ago it
+# was asked for; then 2 bytes for the left and 2 for the right side.
+const CLIP_N=8
+const CLIP_RATE=16
+const CLIP_HEAD=32
+
+thing Sounds(known:{text:int}={})
+
+# ---- reading ----
+
+to blank_clip(n:int,rate:int)->uint
+ p=mem.make(CLIP_HEAD+4*n+8)
+ mem.put(p,0,0)
+ mem.put(p,CLIP_N,n)
+ mem.put(p,CLIP_RATE,rate)
+ give p
+
+to put_step(p:uint,i:int,l:int,r:int)
+ at=p+uint(CLIP_HEAD+4*i)
+ mem.put2(at,0,max(-32768,min(32767,l)))
+ mem.put2(at,2,max(-32768,min(32767,r)))
+
+# A value of a .wav file as one of 16 bits.
+to wav_value(p:uint,bits:int,real:flag)->int
+ if real:give int(max(-1.0,min(1.0,mem.num4(p,0)))*32767.0)
+ match bits
+  8:give (mem.get1(p,0)-128)*256
+  16:give mem.get2(p,0)<<48>>48
+  24:give mem.get2(p,1)<<48>>48
+  else:give mem.get2(p,2)<<48>>48
+
+# 0 if this is not a plain .wav.
+to wav_clip(d:Data)->uint
+ if d.n<44 or mem.get4(d.p,0)!=0x46464952 or mem.get4(d.p,8)!=0x45564157:give 0
+ at=12
+ sort=0
+ sides=0
+ rate=0
+ bits=0
+ while at+8<=d.n
+  name=mem.get4(d.p,at)
+  n=mem.get4(d.p,at+4)
+  q=d.p+uint(at+8)
+  if name==0x20746d66 and n>=16 and at+24<=d.n
+   sort=mem.get2(q,0)
+   sides=mem.get2(q,2)
+   rate=mem.get4(q,4)
+   bits=mem.get2(q,14)
+   if sort==0xfffe and n>=26 and at+34<=d.n:sort=mem.get2(q,24)
+  if name==0x61746164
+   if rate<100 or rate>1000000 or sides<1 or sides>32:give 0
+   if not (sort==1 and (bits is 8 or 16 or 24 or 32) or sort==3 and bits==32):give 0
+   each_=sides*bits/8
+   k=min(n,d.n-at-8)/each_
+   p=blank_clip(k,rate)
+   each i in 0..k
+    v=q+uint(i*each_)
+    l=wav_value(v,bits,sort==3)
+    put_step(p,i,l,sides>1?wav_value(v+uint(bits/8),bits,sort==3):l)
+   give p
+  at+=8+n+(n&1)
+ give 0
+
+const ID_TYPE="48eba18e-f8c9-4687-bf11-0a74c9f96a8f"
+const ID_SUBTYPE="f7e34c9a-42e8-4714-b74b-cb29d72c35e5"
+const ID_AUDIO="73647561-0000-0010-8000-00aa00389b71"
+const ID_PCM="00000001-0000-0010-8000-00aa00389b71"
+const ID_BITS="f2deb57f-40fa-4764-aa33-ed4f2d1ff669"
+const ID_SIDES="37e48bf5-645e-4c5b-89de-ada9e29b696a"
+const ID_RATE="5faeeae7-0290-4c31-9e8a-c534f68d9dba"
+
+to id_part(t:text)->int
+ n=0
+ each c in t.chars:n=n*16+("0123456789abcdef".find(c)??0)
+ give n
+
+to put_id(p:uint,at:int,t:text)
+ v=t.split("-")
+ mem.put4(p,at,id_part(v[0]))
+ mem.put2(p,at+4,id_part(v[1]))
+ mem.put2(p,at+6,id_part(v[2]))
+ w=v[3]+v[4]
+ each i in 0..8:mem.put1(p,at+8+i,id_part(w[2*i..2*i+2]))
+
+# What Windows can read: mp3, m4a, flac and others.
+to other_clip(name:text)->uint
+ CoInitializeEx(0,0)
+ if not went_well(MFStartup(0x20070,1)):give 0
+ w=wide_path(name)
+ m=empty_memory(128)
+ r:uint=0
+ if went_well(MFCreateSourceReaderFromURL(w,0,m)):r=uint(mem.get(m,0))
+ mem.free(w)
+ p:uint=0
+ if r!=0
+  p=decoded(r,m)
+  card_let_go(m,0)
+ mem.free(m)
+ give p
+
+# `m`: room, the reader first. 0xfffffffd is the first stream with sound.
+to decoded(r:uint,m:uint)->uint
+ first_=0xfffffffd
+ MFCreateMediaType(m+8)
+ t=uint(mem.get(m,8))
+ a=int(m)+64
+ b=int(m)+80
+ put_id(m,64,ID_TYPE)
+ put_id(m,80,ID_AUDIO)
+ card_call(t,24,[a,b])
+ put_id(m,64,ID_SUBTYPE)
+ put_id(m,80,ID_PCM)
+ card_call(t,24,[a,b])
+ ok=went_well(card_call(r,7,[first_,0,int(t)]))
+ card_let_go(m,8)
+ if not ok or not went_well(card_call(r,6,[first_,int(m)+8])):give 0
+ t=uint(mem.get(m,8))
+ facts=[0,0,0]
+ ids=[ID_BITS,ID_SIDES,ID_RATE]
+ each i in 0..3
+  put_id(m,64,ids[i])
+  mem.put(m,96,0)
+  card_call(t,7,[a,int(m)+96])
+  facts[i]=mem.get4(m,96)
+ card_let_go(m,8)
+ bits=facts[0]
+ sides=facts[1]
+ if not (bits is 8 or 16 or 24 or 32) or sides<1 or facts[2]<100:give 0
+ each_=sides*bits/8
+ most=facts[2]*8
+ n=0
+ p=blank_clip(most,facts[2])
+ while true
+  mem.put(m,24,0)
+  mem.put(m,32,0)
+  if not went_well(card_call(r,9,[first_,0,int(m)+16,int(m)+24,int(m)+40,int(m)+32])):break
+  s=uint(mem.get(m,32))
+  if s!=0
+   if went_well(card_call(s,41,[int(m)+8]))
+    q=uint(mem.get(m,8))
+    if went_well(card_call(q,3,[int(m)+48,0,int(m)+56]))
+     from_=uint(mem.get(m,48))
+     k=mem.get4(m,56)/each_
+     if n+k>most
+      most=(n+k)*2
+      big=blank_clip(most,facts[2])
+      copy_bytes(big+CLIP_HEAD,p+CLIP_HEAD,4*n)
+      mem.free(p)
+      p=big
+     each i in 0..k
+      v=from_+uint(i*each_)
+      l=wav_value(v,bits,false)
+      put_step(p,n+i,l,sides>1?wav_value(v+uint(bits/8),bits,false):l)
+     n+=k
+     card_call(q,4,[])
+    card_let_go(m,8)
+   card_let_go(m,32)
+  # The end, or an error in the file.
+  if mem.get4(m,24)&3!=0:break
+ mem.put(p,CLIP_N,n)
+ if n>0:give p
+ mem.free(p)
+ give 0
+
+# ---- recipes ----
+
+const SHAPES=["sine","square","triangle","saw","noise"]
+const NOTES={"c":0,"d":2,"e":4,"f":5,"g":7,"a":9,"b":11}
+
+to is_recipe(t:text)->flag:give SHAPES.contains(t.trim.split(" ")[0])
+
+# `440` or `a4`, `c#5`, `eb3`; `-` is silence. -1 when it is none of these.
+to pitch_of(t:text)->num
+ if t=="-":give 0.0
+ if let x=parse_num(t):give x>=20.0 and x<=20000.0?x:-1.0
+ if t=="":give -1.0
+ if let n=NOTES.get(t[..1].lower)
+  rest_=t[1..]
+  up=0
+  if rest_.starts_with("#"):up=1
+  else if rest_.starts_with("b"):up=-1
+  if up!=0:rest_=rest_[1..]
+  if let o=parse_int(rest_)
+   if o>=0 and o<=9:give 440.0*exp(num(n+up+12*o-57)*0.05776226504666211)
+ give -1.0
+
+thing Tone(shape:int,from:num,till:num,ms:int)
+
+# The tones of a recipe, or why it is wrong.
+to tones_of(t:text,mut why_:text)->[Tone]
+ o:[Tone]=[]
+ shape=0
+ each part in t.split(",")
+  v=part.split(" ").filter(it!="")
+  if let i=SHAPES.index(v.first??"")
+   shape=i
+   v.remove(0)
+  if v.len!=2
+   why_="`{part.trim}`: write a pitch and a time, like `square 440 120` or `c4 200`"
+   give []
+  ends=v[0].split(">")
+  a=pitch_of(ends[0])
+  b=ends.len>1?pitch_of(ends[1]):a
+  if a<0.0 or b<0.0 or ends.len>2
+   why_="`{v[0]}` is no pitch; write 20 to 20000, `400>900`, a note like `c4`, `f#5` or `eb3`, or `-` for silence"
+   give []
+  ms=parse_int(v[1])??0
+  if ms<1 or ms>60000
+   why_="`{v[1]}` is no time; write 1 to 60000 milliseconds"
+   give []
+  o.push(Tone(shape:shape,from:a,till:b,ms:ms))
+ give o
+
+to rt_sound_wrong(t:text)->text
+ if not is_recipe(t):give ""
+ w=""
+ tones_of(t,mut w)
+ give w
+
+# Every tone begins at once and becomes quiet until its end, as a string does.
+to recipe_clip(v:[Tone])->uint
+ n=0
+ each x in v:n+=x.ms*RATE/1000
+ p=blank_clip(n,RATE)
+ at=0
+ dice=22695477
+ each x in v
+  k=x.ms*RATE/1000
+  turn=0.0
+  held=0.0
+  each i in 0..k
+   part=num(i)/num(k)
+   hz=x.from+(x.till-x.from)*part
+   turn+=hz/num(RATE)
+   if turn>=1.0
+    turn-=1.0
+    dice=(dice*1103515245+12345)&0x7fffffff
+    held=num(dice>>8&0xffff)/32768.0-1.0
+   y=0.0
+   match x.shape
+    0:y=sin(turn*6.283185307179586)
+    1:y=turn<0.5?0.5:-0.5
+    2:y=abs(turn*4.0-2.0)-1.0
+    3:y=turn-0.5
+    else:y=held*0.6
+   if x.from==0.0 or x.till==0.0:y=0.0
+   y*=min(1.0,num(i)/96.0)*(1.0-part)
+   s=int(y*26000.0)
+   put_step(p,at+i,s,s)
+  at+=k
+ give p
+
+# ---- what was read ----
+
+# With the lock. Reads a sound once, and again when the file changes; 0 when it cannot.
+to clip_of(name:text)->uint
+ key_=name
+ if not is_recipe(name)
+  f=facts(name)
+  if f.what<0
+   blame_file(name,2)
+   give 0
+  key_="{name}|{f.time}|{f.size}"
+ old=uint(shared_at(S_SOUNDS))
+ v=Sounds()
+ if old!=0:v=mem.take(old)
+ share(S_SOUNDS,0)
+ p=uint(v.known.get(key_)??0)
+ if p==0
+  if is_recipe(name)
+   w=""
+   tones=tones_of(name,mut w)
+   if w=="":p=recipe_clip(tones)
+  else
+   d=read_all(name)
+   if d.p!=0
+    p=wav_clip(d)
+    mem.free(d.p)
+    if p==0:p=other_clip(name)
+   if p==0:why("{name} is no sound that Windows can read")
+  if p!=0
+   if v.known.len>=300:forget_sounds(mut v)
+   v.known[own(key_)]=int(p)
+ share(S_SOUNDS,int(mem.give(v)))
+ give p
+
+# Those that nobody plays now.
+to forget_sounds(mut v:Sounds)
+ kept:{text:int}={}
+ each k,p in v.known
+  if mem.get(uint(p),0)>0:kept[k]=p
+  else:mem.free(uint(p))
+ v.known=kept
+
+to drop_sounds()
+ lock(S_SOUND)
+ old=uint(shared_at(S_SOUNDS))
+ share(S_SOUNDS,0)
+ unlock(S_SOUND)
+ if old!=0:_v:Sounds=mem.take(old)
+
+# ---- what a program calls ----
+
+to rt_sound_load(name:text)->int
+ if not is_recipe(name):guard_path(name)
+ lock(S_SOUND)
+ ok=clip_of(name)!=0
+ unlock(S_SOUND)
+ give int(ok)
+
+to begin_voice(name:text,again:int,pos:int)->int
+ w=rt_sound_wrong(name)
+ if w!="":mem.fail("R09",pos,"wrong sound: {w}")
+ if not is_recipe(name):guard_path(name)
+ lock(S_SOUND)
+ p=clip_of(name)
+ if p==0
+  unlock(S_SOUND)
+  mem.fail("R09",pos,"no sound: {rt_error()}")
+ a=uint(shared_at(S_SOUND_AT))
+ if a==0:a=begin_sound()
+ id=mem.get(a,A_LAST)+1
+ mem.put(a,A_LAST,id)
+ v=mem.make(V_SIZE)
+ mem.put(v,V_ID,id)
+ mem.put(v,V_CLIP,int(p))
+ mem.put(p,0,mem.get(p,0)+1)
+ mem.put_num(v,V_AT,0.0)
+ mem.put_num(v,V_SPEED,1.0)
+ mem.put_num(v,V_VOLUME,1.0)
+ mem.put_num(v,V_PAN,0.0)
+ mem.put(v,V_LOOP,again)
+ mem.put(v,V_ENDS,0)
+ # The first mixing takes the loudness that is asked for then.
+ mem.put_num(v,V_LEFT,-1.0)
+ mem.put_num(v,V_RIGHT,-1.0)
+ mem.put(v,0,mem.get(a,A_VOICES))
+ mem.put(a,A_VOICES,int(v))
+ # Too many at once: the oldest that does not repeat ends.
+ n=0
+ oldest:uint=0
+ while v!=0
+  if mem.get(v,V_ENDS)==0
+   n+=1
+   if mem.get(v,V_LOOP)==0:oldest=v
+  v=uint(mem.get(v,0))
+ if n>MOST_VOICES and oldest!=0:mem.put(oldest,V_ENDS,1)
+ unlock(S_SOUND)
+ give id
+
+to rt_sound_play(name:text,pos:int)->int:give begin_voice(name,0,pos)
+to rt_sound_loop(name:text,pos:int)->int:give begin_voice(name,1,pos)
+
+# The voice with this number; 0 when it has ended. With the lock.
+to voice_of(id:int)->uint
+ a=uint(shared_at(S_SOUND_AT))
+ if a==0:give 0
+ v=uint(mem.get(a,A_VOICES))
+ while v!=0
+  if mem.get(v,V_ID)==id and mem.get(v,V_ENDS)==0:give v
+  v=uint(mem.get(v,0))
+ give 0
+
+to set_voice(id:int,at:int,x:num)
+ lock(S_SOUND)
+ v=voice_of(id)
+ if v!=0:mem.put_num(v,at,x)
+ unlock(S_SOUND)
+
+to rt_sound_volume(id:int,x:num)
+ y=max(0.0,min(4.0,x))
+ if id!=0
+  set_voice(id,V_VOLUME,y)
+  give
+ lock(S_SOUND)
+ a=uint(shared_at(S_SOUND_AT))
+ if a==0:a=begin_sound()
+ mem.put_num(a,A_VOLUME,y)
+ unlock(S_SOUND)
+
+to rt_sound_pan(id:int,x:num):set_voice(id,V_PAN,max(-1.0,min(1.0,x)))
+to rt_sound_speed(id:int,x:num):set_voice(id,V_SPEED,max(0.05,min(20.0,x)))
+
+to rt_sound_stop(id:int)
+ lock(S_SOUND)
+ a=uint(shared_at(S_SOUND_AT))
+ v:uint=0
+ if a!=0:v=uint(mem.get(a,A_VOICES))
+ while v!=0
+  if id==0 or mem.get(v,V_ID)==id:mem.put(v,V_ENDS,1)
+  v=uint(mem.get(v,0))
+ unlock(S_SOUND)
+
+to rt_sound_playing(id:int)->int
+ lock(S_SOUND)
+ r=voice_of(id)!=0
+ unlock(S_SOUND)
+ give int(r)
+
+# Until all has ended that does not repeat.
+to rt_sound_wait()
+ a:uint=0
+ while true
+  busy=false
+  lock(S_SOUND)
+  a=uint(shared_at(S_SOUND_AT))
+  v:uint=0
+  if a!=0:v=uint(mem.get(a,A_VOICES))
+  while v!=0
+   if mem.get(v,V_LOOP)==0:busy=true
+   v=uint(mem.get(v,0))
+  unlock(S_SOUND)
+  if not busy:break
+  rt_sleep(10)
+ # What was mixed last is still on its way.
+ if a!=0:rt_sleep(60)
+
+# ---- the player ----
+
+const I_LISTER_CLASS=0
+const I_LISTER=16
+const I_CLIENT=32
+const I_RENDER=48
+const I_FORMAT=64
+
+# With the lock.
+to begin_sound()->uint
+ a=empty_memory(A_SIZE)
+ mem.put_num(a,A_VOLUME,1.0)
+ i=A_IDS
+ put_id(a,i+I_LISTER_CLASS,"bcde0395-e52f-467c-8e3d-c4579291692e")
+ put_id(a,i+I_LISTER,"a95664d2-9614-4f35-a746-de8db63617e6")
+ put_id(a,i+I_CLIENT,"1cb9ad4c-dbfa-4c32-b178-c2f568a703b2")
+ put_id(a,i+I_RENDER,"f294acfc-3146-4483-a7bf-addca7c260e2")
+ # Fractions of 4 bytes, two sides.
+ mem.put2(a,i+I_FORMAT,3)
+ mem.put2(a,i+I_FORMAT+2,2)
+ mem.put4(a,i+I_FORMAT+4,RATE)
+ mem.put4(a,i+I_FORMAT+8,RATE*8)
+ mem.put2(a,i+I_FORMAT+12,8)
+ mem.put2(a,i+I_FORMAT+14,32)
+ mem.put(a,A_EVENT,int(CreateEventW(0,0,0,0)))
+ # Tests: `KIN_SOUND=off`, or `KIN_SOUND=save:a.wav` for a file instead of the ears.
+ how=variable("KIN_SOUND")??""
+ mem.put(a,A_FILE,how=="off"?-1:0)
+ if how.starts_with("save:")
+  w=wide_path(how[5..])
+  h=CreateFileW(w,0x40000000,3,0,2,0x80,0)
+  mem.free(w)
+  mem.put(a,A_FILE,int(h))
+ share(S_SOUND_AT,int(a))
+ on_thread(dll.entry(sound_plays),a)
+ give a
+
+# Function `i` of an object, with the `n` values that `sound_args` wrote.
+to sound_call(a:uint,o:uint,i:int,n:int)->flag
+ mem.put(a,A_ARGS,int(o))
+ give mem.dll(uint(mem.get(uint(mem.get(o,0)),8*i)),a+A_ARGS,n+1)&0x80000000==0
+
+to sound_args(a:uint,x:int,y:int,z:int,u:int)
+ mem.put(a,A_ARGS+8,x)
+ mem.put(a,A_ARGS+16,y)
+ mem.put(a,A_ARGS+24,z)
+ mem.put(a,A_ARGS+32,u)
+
+to sound_let_go(a:uint,at:int)
+ o=uint(mem.get(a,at))
+ mem.put(a,at,0)
+ if o!=0:sound_call(a,o,2,0)
+
+# The device that Windows plays on now, at A_ROOM.
+to default_device(a:uint)->flag
+ if mem.get(a,A_LISTER)==0
+  if not went_well(CoCreateInstance(a+A_IDS+I_LISTER_CLASS,0,23,a+A_IDS+I_LISTER,a+A_LISTER)):give false
+ mem.put(a,A_ROOM,0)
+ sound_args(a,0,0,int(a)+A_ROOM,0)
+ give sound_call(a,uint(mem.get(a,A_LISTER)),4,3)
+
+# Its name as Windows gives it, which `CoTaskMemFree` takes back; 0 if it has none.
+to device_name(a:uint)->uint
+ mem.put(a,A_ROOM+8,0)
+ sound_args(a,int(a)+A_ROOM+8,0,0,0)
+ sound_call(a,uint(mem.get(a,A_ROOM)),5,1)
+ give uint(mem.get(a,A_ROOM+8))
+
+to close_sound_device(a:uint)
+ sound_let_go(a,A_RENDER)
+ sound_let_go(a,A_CLIENT)
+ CoTaskMemFree(uint(mem.get(a,A_NAME)))
+ mem.put(a,A_NAME,0)
+
+to open_sound_device(a:uint)->flag
+ if not default_device(a):give false
+ mem.put(a,A_NAME,int(device_name(a)))
+ i=int(a)+A_IDS
+ sound_args(a,i+I_CLIENT,23,0,int(a)+A_CLIENT)
+ ok=sound_call(a,uint(mem.get(a,A_ROOM)),3,4)
+ sound_let_go(a,A_ROOM)
+ c=uint(mem.get(a,A_CLIENT))
+ if ok
+  # It tells when it wants more, and turns what we give into what the device takes.
+  sound_args(a,0,0x88040000,200000,0)
+  mem.put(a,A_ARGS+40,i+I_FORMAT)
+  mem.put(a,A_ARGS+48,0)
+  ok=sound_call(a,c,3,6)
+ if ok
+  sound_args(a,mem.get(a,A_EVENT),0,0,0)
+  ok=sound_call(a,c,13,1)
+ if ok
+  mem.put(a,A_ROOM,0)
+  sound_args(a,int(a)+A_ROOM,0,0,0)
+  ok=sound_call(a,c,4,1)
+  mem.put(a,A_MOST,mem.get4(a,A_ROOM))
+ if ok
+  sound_args(a,i+I_RENDER,int(a)+A_RENDER,0,0)
+  ok=sound_call(a,c,14,2)
+ if ok:ok=sound_call(a,c,10,0)
+ if not ok:close_sound_device(a)
+ give ok
+
+to same_name(p:uint,q:uint)->flag
+ if p==0 or q==0:give p==q
+ i=0
+ while mem.get2(p,i)==mem.get2(q,i)
+  if mem.get2(p,i)==0:give true
+  i+=2
+ give false
+
+# Somebody plugged in something else, and Windows plays there now.
+to device_changed(a:uint)->flag
+ if not default_device(a):give true
+ q=device_name(a)
+ sound_let_go(a,A_ROOM)
+ same=same_name(uint(mem.get(a,A_NAME)),q)
+ CoTaskMemFree(q)
+ give not same
+
+# What fits into the device; false when it is gone.
+to feed_device(a:uint)->flag
+ mem.put(a,A_ROOM,0)
+ sound_args(a,int(a)+A_ROOM,0,0,0)
+ if not sound_call(a,uint(mem.get(a,A_CLIENT)),6,1):give false
+ n=min(MIX_MOST,mem.get(a,A_MOST)-mem.get4(a,A_ROOM))
+ if n<=0:give true
+ r=uint(mem.get(a,A_RENDER))
+ sound_args(a,n,int(a)+A_ROOM+8,0,0)
+ if not sound_call(a,r,3,2):give false
+ mix_all(a,n)
+ to_=uint(mem.get(a,A_ROOM+8))
+ each i in 0..2*n:mem.put_num4(to_,4*i,mem.num(a,A_MIX+8*i))
+ sound_args(a,n,0,0,0)
+ give sound_call(a,r,4,2)
+
+to sound_plays(a:uint)->int
+ mem.prepare()
+ CoInitializeEx(0,0)
+ if mem.get(a,A_FILE)!=0:plays_to_file(a)
+ is_open=false
+ rounds=0
+ while true
+  if not is_open:is_open=open_sound_device(a)
+  if is_open
+   WaitForSingleObject(uint(mem.get(a,A_EVENT)),100)
+   rounds+=1
+   is_open=feed_device(a) and not (rounds%200==0 and device_changed(a))
+   if not is_open:close_sound_device(a)
+  else
+   # No device: what plays goes on, and nobody hears it. Looks again after a second.
+   repeat 50
+    Sleep(20)
+    mix_all(a,RATE/50)
+ give 0
+
+# A .wav of 16 bits that is right at every moment; -1 is no file at all.
+to plays_to_file(a:uint)
+ h=uint(mem.get(a,A_FILE))
+ real=int(h)!=-1
+ from_=real_time()
+ done=0
+ while true
+  Sleep(10)
+  n=min(MIX_MOST,int((real_time()-from_)*48.0)-done)
+  if n<1:continue
+  done+=n
+  mix_all(a,n)
+  if not real:continue
+  q=a+A_MIX
+  each i in 0..2*n:mem.put2(q,2*i,int(mem.num(q,8*i)*32767.0))
+  if mem.get(a,A_WRITTEN)==0:WriteFile(h,a+A_IDS,44,a+A_ROOM,0)
+  WriteFile(h,q,uint(4*n),a+A_ROOM,0)
+  size=mem.get(a,A_WRITTEN)+4*n
+  mem.put(a,A_WRITTEN,size)
+  w=a+A_ROOM+16
+  mem.put4(w,0,0x46464952)
+  mem.put4(w,4,36+size)
+  mem.put4(w,8,0x45564157)
+  mem.put4(w,12,0x20746d66)
+  mem.put4(w,16,16)
+  mem.put2(w,20,1)
+  mem.put2(w,22,2)
+  mem.put4(w,24,RATE)
+  mem.put4(w,28,RATE*4)
+  mem.put2(w,32,4)
+  mem.put2(w,34,16)
+  mem.put4(w,36,0x61746164)
+  mem.put4(w,40,size)
+  SetFilePointerEx(h,0,0,0)
+  WriteFile(h,w,44,a+A_ROOM,0)
+  SetFilePointerEx(h,0,0,2)
+
+# ---- mixing ----
+
+# The next `n` steps of everything, at A_MIX.
+to mix_all(a:uint,n:int)
+ m=a+A_MIX
+ mem.fill(m,0,16*n)
+ lock(S_SOUND)
+ all_=mem.num(a,A_VOLUME)
+ before=a+A_VOICES
+ v=uint(mem.get(before,0))
+ while v!=0
+  after_=uint(mem.get(v,0))
+  if mix_voice(v,m,n,all_):before=v
+  else
+   mem.put(before,0,int(after_))
+   p=uint(mem.get(v,V_CLIP))
+   mem.put(p,0,mem.get(p,0)-1)
+   mem.free(v)
+  v=after_
+ unlock(S_SOUND)
+ # Loud places bend instead of breaking.
+ each i in 0..2*n
+  x=mem.num(m,8*i)
+  if x>0.8:mem.put_num(m,8*i,1.0-0.04/(x-0.6))
+  else if x<-0.8:mem.put_num(m,8*i,0.04/(-0.6-x)-1.0)
+
+to side(p:uint,i:int,at:int)->num:give num(mem.get2(p,CLIP_HEAD+4*i+at)<<48>>48)
+
+# False when it has ended.
+to mix_voice(v:uint,m:uint,n:int,all_:num)->flag
+ p=uint(mem.get(v,V_CLIP))
+ k=mem.get(p,CLIP_N)
+ if k<1:give false
+ ends=mem.get(v,V_ENDS)!=0
+ again=mem.get(v,V_LOOP)!=0
+ loud=ends?0.0:mem.num(v,V_VOLUME)*all_/32768.0
+ pan=mem.num(v,V_PAN)
+ l2=loud*min(1.0,1.0-pan)
+ r2=loud*min(1.0,1.0+pan)
+ l=mem.num(v,V_LEFT)
+ r=mem.num(v,V_RIGHT)
+ if l<0.0
+  if ends:give false
+  l=l2
+  r=r2
+ # Changes of loudness glide over this piece, so nothing clicks.
+ dl=(l2-l)/num(n)
+ dr=(r2-r)/num(n)
+ at=mem.num(v,V_AT)
+ by=mem.num(v,V_SPEED)*num(mem.get(p,CLIP_RATE))/num(RATE)
+ whole=num(k)
+ alive=true
+ each i in 0..n
+  if at>=whole
+   if not again
+    alive=false
+    break
+   while at>=whole:at-=whole
+  j=int(at)
+  f=at-num(j)
+  j2=j+1<k?j+1:(again?0:j)
+  a=side(p,j,0)
+  b=side(p,j,2)
+  q=m+uint(16*i)
+  mem.put_num(q,0,mem.num(q,0)+(a+(side(p,j2,0)-a)*f)*l)
+  mem.put_num(q,8,mem.num(q,8)+(b+(side(p,j2,2)-b)*f)*r)
+  l+=dl
+  r+=dr
+  at+=by
+ mem.put_num(v,V_AT,at)
+ mem.put_num(v,V_LEFT,l2)
+ mem.put_num(v,V_RIGHT,r2)
+ give alive and not ends

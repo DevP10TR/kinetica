@@ -26,13 +26,13 @@ start
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.
 - `use lib/shapes` reads `lib/shapes.kin`.
 - `and or not`, `each i in 0..n`, `repeat 3`, `while`, `ask "Name? "`. `kind` and `match`: `kin learn kinds`.
-- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `net` (online), `data` (JSON), `pattern`, `test`.
+- Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `sound`, `net` (online), `data` (JSON), `pattern`, `test`.
 - `random(1,6)`, `clock()`, `min max abs sqrt floor`, `s.lines`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`.
 
 Work loop:
 1. `kin learn "what you build"` once.
 2. Write, then `kin check main.kin`.
-3. On an error, `kin fix F1` applies the fix.
+3. On an error: `kin fix F1`.
 4. Change one function: `kin edit main.kin`, the new one as input.
 5. `kin run main.kin`; code of others: `kin run --only files x.kin`
 
@@ -888,6 +888,43 @@ Test without a terminal: set KIN_SCREEN to a size and keys, one per frame:
 KIN_SCREEN="80x24 down down wait20 print q" kin run main.kin
 `save:a.png` makes a picture of the screen, `print` writes the frame as text, `colors` also shows colored empty cells as letters, `waitN` lets N frames pass, `space` is the space key, `@10,5` clicks.
 
+# sound: effects, music, game pads
+No files needed: a recipe is a shape, a pitch and milliseconds. Every tone fades by itself.
+```kin
+const JUMP="square 300>700 120"
+const COIN="square b5 70, e6 250"
+const BOOM="noise 2000>100 500"
+
+start
+ music=sound.loop("triangle c3 250, g3 250, a3 250, f3 250") # or "music.mp3"
+ sound.volume(music,0.3)
+ draw.open("Game",640,400)
+ x=100.0
+ while draw.show()
+  if draw.key()==" " or pad.key(0)=="a":sound.play(JUMP)
+  x+=pad.x(0)*5
+  if x>600
+   x=0
+   sound.play(COIN)
+   pad.shake(0,0.8,0.3,200)
+  draw.clear("black")
+  draw.circle(x,200,20,"yellow")
+ sound.play(BOOM)
+ sound.wait() # without it the end of the program cuts the sound off
+```
+Shapes: sine square triangle saw noise (the next tones keep it). Pitch: 20 to 20000, `c4` `f#5` `eb3`, `400>900` glides, `-` is silence. Files: wav mp3 m4a flac.
+sound.play(text) -> int, starts at once, many at the same time   sound.loop(text) -> int, again and again. The number is for:
+sound.volume(id, 0..1)   0 as id: everything   sound.pan(id, -1 left..1 right)   sound.speed(id, 2: twice as fast and high)   sound.stop(id)   0: all   sound.playing(id) -> flag
+sound.load(text) -> flag   reads a long file before it is needed; false: `error()` tells why
+sound.wait()   until all but loops has ended
+
+Pads, players 0 to 3:
+pad.x(n) y(n) -> num   left stick -1..1, down and right are positive   pad.x2(n) y2(n)   right stick   pad.lt(n) rt(n)   triggers 0..1
+pad.key(n) -> text   a button that was pressed, like `draw.key()`; "" when none   pad.held(n, "a") -> flag   as long as it is down
+Buttons: a b x y up down left right start back lb rb lt rt ls rs. On PlayStation pads a is the cross, b the circle, x the square, y the triangle.
+pad.on(n) -> flag   is there one   pad.shake(n, strong, soft, ms)   0..1; only Xbox pads
+Test: `KIN_SOUND=off` or `KIN_SOUND=save:a.wav`; `KIN_WINDOW="640x400 pad:a pad:x=0.5 wait10 q"` (`pad:lb=1` holds).
+
 # style: colors, round corners, borders and sizes of the parts of kui
 The parts look good without any style. The same words work in the terminal and in a window.
 ```kin
@@ -1361,6 +1398,7 @@ Functions:
 | `E236` | `f()?` ends the function with `none` when there is no value, so the function gives `T?` (or `flag`, then it gives `false`). In `start` it stops the program with the reason. Elsewhere: `??` or `if let`. |
 | `E237` | A name that begins with `_` can only be used in its own file. Call it without the `_` to share it. |
 | `E238` | Two files that you `use` have this name. Say which one: `shapes.area(x)`, `shapes.Box`. A name of your own file comes first. |
+| `E240` | A sound is a file, or a recipe such as `square 400>900 120, c5 200`: `kin learn sound`. |
 | `E239` | A thing or kind for any type needs its types: `Stack(int)`. Other types take none. |
 | `E301` | Parameters, loop variables and `if let` names are read-only. Copy the value, or mark the parameter `mut`. |
 | `E302` | Only a variable, a field or a list element can be changed. |

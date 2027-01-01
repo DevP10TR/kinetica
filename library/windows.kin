@@ -395,6 +395,7 @@ to next_window_step()
    leave_input()
   else if k=="close":set_input(I_CLOSED,1)
   else if k.starts_with("hold:"):hold_key(k[5..].replace("space"," "),true)
+  else if k.starts_with("pad:"):pad_step(k[4..])
   else if k.starts_with("release:"):hold_key(k[8..].replace("space"," "),false)
   else:add_key(k=="space"?" ":k)
   break

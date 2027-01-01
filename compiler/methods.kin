@@ -14,7 +14,7 @@ const EACH_USE={"sort":"xs.sort(to(x) x.price)","map":"xs.map(to(x) x * 2)","fin
 # Functions of `draw` that end with a text which is no color.
 const NO_COLOR={"save":true,"path":true,"picture":true,"open":true,"open_bare":true,"title":true,"held":true,"pointer":true}
 
-const LOOSE={"draw":true,"shell":true,"kui":true,"world":true}
+const LOOSE={"draw":true,"shell":true,"kui":true,"world":true,"sound":true,"pad":true}
 
 to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?)->TE
  at=e.at
@@ -60,6 +60,9 @@ to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)
   v=c.call_args(b.name,types_of(b.takes),given,at)
   if c.out.len==mark
    if m=="kui" or m=="web" or m=="world":c.check_look(m,n,v,given)
+   if m=="sound" and v.len>0 and v[0].is_written
+    wrong=kin.host("sound",letters_in(v,0))
+    if wrong!="":c.err("E240",given[0].e.at,wrong)
    if m=="draw" or m=="shell" and n=="icon":c.check_drawing(m,n,b,v,given)
   give runtime(b.symbol,v,type_of(b.gives),at)
  start_=m+"."

@@ -118,6 +118,25 @@ const NAMES_OURS=r"""
   draw.focused||flag|window_focused
   clipboard.get||text|clipboard_get
   clipboard.set|text|flag|clipboard_set
+  sound.play|text|int|sound_play!
+  sound.loop|text|int|sound_loop!
+  sound.load|text|flag|sound_load
+  sound.volume|int,num||sound_volume
+  sound.pan|int,num||sound_pan
+  sound.speed|int,num||sound_speed
+  sound.stop|int||sound_stop
+  sound.playing|int|flag|sound_playing
+  sound.wait|||sound_wait
+  pad.on|int|flag|pad_on!
+  pad.held|int,text|flag|pad_held!
+  pad.key|int|text|pad_key!
+  pad.x|int|num|pad_x!
+  pad.y|int|num|pad_y!
+  pad.x2|int|num|pad_x2!
+  pad.y2|int|num|pad_y2!
+  pad.lt|int|num|pad_lt!
+  pad.rt|int|num|pad_rt!
+  pad.shake|int,num,num,int||pad_shake!
   draw.canvas|num,num,num||draw_canvas
   draw.clear|text||draw_clear
   draw.rect|num,num,num,num,text||draw_rect

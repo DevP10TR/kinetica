@@ -29,6 +29,7 @@ const TEXTS="""
         topic shell.grid.more crates/kin/guide/shell_grid_more.md
         topic draw crates/kin/guide/draw.md
         topic draw.window crates/kin/guide/draw_window.md
+        topic sound crates/kin/guide/sound.md
         topic kui crates/kin/guide/kui.md
         topic world crates/kin/guide/world.md
         topic world.frames crates/kin/guide/world_frames.md

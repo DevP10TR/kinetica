@@ -774,6 +774,7 @@ to rt_host(what:text,t:text)->text
   "color":give rt_wrong_color(t)
   "colors":give rt_color_names()
   "path":give rt_path_wrong(t)
+  "sound":give rt_sound_wrong(t)
   "pattern":give rt_pattern_error(t)
   "flush":rt_mem_flush()
   # Text without a new line after it.

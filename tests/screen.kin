@@ -567,3 +567,66 @@ test "pictures lie on bodies and fog hides what is far"
  e=done(begin(d,program_path(),["check","c.kin"],"",[]))
  expect "{e.out}{e.err}".contains("E234 c.kin:2:12 `tile` needs a size above 0")
  gone(d)
+
+# The loudest of both sides in the steps from `a` to `b` of a .wav that `KIN_SOUND` saved.
+to loudest(v:[int],a:int,b:int)->(int,int)
+ o=[0,0]
+ each i in a..b
+  each k in 0..2
+   at=44+4*i+2*k
+   x=v[at]+256*v[at+1]
+   o[k]=max(o[k],x>32767?65536-x:x)
+ give (o[0],o[1])
+
+test "sound is mixed"
+ d=scratch("sound")
+ put(d,"main.kin",r"""
+  start
+   say sound.load("nofile.wav"),error(),sound.load("old.wav")
+   a=sound.play("sine a4 300")
+   sound.pan(a,-1)
+   say sound.playing(a)
+   sound.wait()
+   say sound.playing(a)
+   b=sound.loop("saw 200 50, - 20")
+   sleep(200)
+   say sound.playing(b)
+   sound.stop(0)
+   sleep(60)
+   say sound.playing(b)
+   sound.play("old.wav")
+   sound.wait()
+   sound.play("nofile.wav")
+  """)
+ # A .wav with one side, 8 bits and 8000 steps in a second.
+ b:[int]=[]
+ each x in [0x46464952,36+800,0x45564157,0x20746d66,16,0x00010001,8000,8000,0x00080001,0x61746164,800]:each k in 0..4:b.push(x>>8*k&255)
+ each i in 0..800:b.push(i%20<10?28:228)
+ write_bytes(join_path(d,"old.wav"),b)
+ r=run_with(d,["run","main.kin"],["KIN_SOUND=save:o.wav"])
+ expect r.out=="false nofile.wav: there is no such file or folder true\ntrue\nfalse\ntrue\nfalse\n"
+ expect r.code==1 and r.err.starts_with("R09 main.kin:16:2 no sound: nofile.wav")
+ v=read_bytes(join_path(d,"o.wav"))??[]
+ expect v.len>40000 and v[24]+256*v[25]==48000
+ l,q=loudest(v,0,9600)
+ expect l>20000 and q==0
+ l,q=loudest(v,15000,20000)
+ expect l>9000 and l==q
+ put(d,"bad.kin","start\n sound.play(\"square 5 100\")\n")
+ expect refuses(run_in(d,["check","bad.kin"]),["E240 bad.kin:2:13 `5` is no pitch"])==""
+ gone(d)
+
+test "game pads"
+ d=scratch("pad")
+ put(d,"main.kin",r"""
+  start
+   draw.open("",100,100)
+   while draw.show()
+    k=pad.key(0)
+    if k!="":say k,pad.held(0,"lb"),pad.x(0),pad.lt(0)
+   say pad.on(0),pad.on(1),pad.held(0,"q")
+  """)
+ r=run_with(d,["run","main.kin"],["KIN_WINDOW=100x100 pad:a pad:x=-0.5 pad:lb=1 wait2 pad:lb=0 pad:lt=1 wait2 close"])
+ expect r.out=="a false 0.0 0.0\nlb true -0.5 0.0\nlt false -0.5 1.0\n"
+ expect r.err.contains("no button `q`")
+ gone(d)

@@ -35,6 +35,8 @@ use quick
 use dates
 use pretend
 use times
+use sound
+use pads
 use files
 use tables
 use db

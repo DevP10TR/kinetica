@@ -1,0 +1,224 @@
+# Game pads: XInput of Windows for those made for it, and its older way for those of Sony.
+use base
+use objects
+use output
+use tables
+
+to XInputGetState(i:uint,p:uint)->int from "xinput1_4.dll"
+to XInputSetState(i:uint,p:uint)->int from "xinput1_4.dll"
+to joyGetPosEx(i:uint,p:uint)->int from "winmm.dll"
+to joyGetDevCapsW(i:uint,p:uint,n:uint)->int from "winmm.dll"
+
+# The lock, and four places of PAD_SIZE bytes, for one player each.
+const S_PAD=4576
+const S_PAD_AT=4584
+const PAD_SIZE=256
+const PAD_HOW=0
+const PAD_NEXT=8
+const PAD_DOWN=16
+const PAD_SHAKES=24
+const PAD_FROM=32
+const PAD_TO=40
+const PAD_AXES=48
+const PAD_KEYS=80
+const PAD_MOST=16
+
+# How a place is played: nobody, XInput, a script of a test, or the number of a Sony pad and 16.
+const PAD_NONE=0
+const PAD_X=1
+const PAD_SCRIPT=2
+const PAD_SONY=16
+
+const BUTTONS=["up","down","left","right","start","back","ls","rs","lb","rb","lt","rt","a","b","x","y"]
+# The same order in the button numbers of Sony: options, share, L3, R3, L1, R1, L2, R2, cross, circle, square, triangle.
+const OF_SONY=[9,8,10,11,4,5,6,7,1,2,0,3]
+
+# With the lock.
+to pad_place(n:int)->uint
+ p=uint(shared_at(S_PAD_AT))
+ if p==0
+  p=empty_memory(4*PAD_SIZE)
+  share(S_PAD_AT,int(p))
+ give p+uint(n*PAD_SIZE)
+
+# What is down now; what was not before is remembered for `pad.key`.
+to pad_is(p:uint,down:int)
+ new=down&(0xffff-mem.get(p,PAD_DOWN))
+ mem.put(p,PAD_DOWN,down)
+ each i in 0..16
+  if new>>i&1==0:continue
+  at=mem.get(p,PAD_TO)
+  if at-mem.get(p,PAD_FROM)<PAD_MOST
+   mem.put(p,PAD_KEYS+8*(at%PAD_MOST),i)
+   mem.put(p,PAD_TO,at+1)
+
+# A stick rests a little beside its middle, so that much counts as the middle.
+to stick(x:num)->num
+ y=abs(x)
+ if y<0.2:give 0.0
+ y=min(1.0,(y-0.2)/0.78)
+ give x<0.0?-y:y
+
+to signed2(p:uint,at:int)->num:give num(mem.get2(p,at)<<48>>48)/32767.0
+
+to look_x(p:uint,n:int)->flag
+ m=mem.make(24)
+ ok=XInputGetState(uint(n),m)==0
+ if ok
+  b=mem.get2(m,4)
+  lt=mem.get1(m,6)
+  rt=mem.get1(m,7)
+  # Bits 10 and 11 are empty there: the triggers take them.
+  pad_is(p,b&0xf3ff|int(lt>100)<<10|int(rt>100)<<11)
+  mem.put_num4(p,PAD_AXES,stick(signed2(m,8)))
+  mem.put_num4(p,PAD_AXES+4,stick(-signed2(m,10)))
+  mem.put_num4(p,PAD_AXES+8,stick(signed2(m,12)))
+  mem.put_num4(p,PAD_AXES+12,stick(-signed2(m,14)))
+  mem.put_num4(p,PAD_AXES+16,num(lt)/255.0)
+  mem.put_num4(p,PAD_AXES+20,num(rt)/255.0)
+ mem.free(m)
+ give ok
+
+to look_sony(p:uint,id:int)->flag
+ m=empty_memory(56)
+ mem.put4(m,0,52)
+ mem.put4(m,4,255)
+ ok=joyGetPosEx(uint(id),m)==0
+ if ok
+  b=mem.get4(m,32)
+  down=0
+  each i in 0..12:down=down|(b>>OF_SONY[i]&1)<<(i+4)
+  # Hundredths of a degree from the top; 65535 is none.
+  way=mem.get4(m,40)
+  if way<36000
+   if way>=31500 or way<=4500:down=down|1
+   if way>=13500 and way<=22500:down=down|2
+   if way>=22500 and way<=31500:down=down|4
+   if way>=4500 and way<=13500:down=down|8
+  pad_is(p,down)
+  each i in 0..4:mem.put_num4(p,PAD_AXES+4*i,stick(num(mem.get4(m,8+4*i))/32767.5-1.0))
+  each i in 0..2:mem.put_num4(p,PAD_AXES+16+4*i,num(mem.get4(m,24+4*i))/65535.0)
+ mem.free(m)
+ give ok
+
+# The number of a Sony pad that no place has yet, or -1.
+to free_sony()->int
+ m=mem.make(736)
+ r=-1
+ each id in 0..16
+  if r>=0 or joyGetDevCapsW(uint(id),m,728)!=0 or mem.get2(m,0)!=0x54c:continue
+  used=false
+  each k in 0..4:if mem.get(pad_place(k),PAD_HOW)==PAD_SONY+id:used=true
+  if used:continue
+  q=empty_memory(56)
+  mem.put4(q,0,52)
+  mem.put4(q,4,255)
+  if joyGetPosEx(uint(id),q)==0:r=id
+  mem.free(q)
+ mem.free(m)
+ give r
+
+# Looks at the pad of player `n`. Windows needs long to say that there is none, so then it is
+# asked only once in a second.
+to look_pad(n:int)->uint
+ p=pad_place(n)
+ how=mem.get(p,PAD_HOW)
+ now_=int(real_time())
+ if how==PAD_SCRIPT:give p
+ if how==PAD_NONE
+  if now_<mem.get(p,PAD_NEXT) or variable("KIN_WINDOW")!=none:give p
+  mem.put(p,PAD_NEXT,now_+1000+37*n)
+  if look_x(p,n):mem.put(p,PAD_HOW,PAD_X)
+  else
+   id=free_sony()
+   if id>=0:mem.put(p,PAD_HOW,PAD_SONY+id)
+  how=mem.get(p,PAD_HOW)
+  if how==PAD_NONE:give p
+ if not (how==PAD_X?look_x(p,n):look_sony(p,how-PAD_SONY))
+  # It is gone: nothing stays pressed.
+  mem.fill(p,0,PAD_KEYS)
+  mem.put(p,PAD_NEXT,now_+1000)
+  give p
+ end_=mem.get(p,PAD_SHAKES)
+ if end_!=0 and now_>=end_:shake_now(p,n,0.0,0.0,0)
+ give p
+
+to shake_now(p:uint,n:int,strong:num,soft:num,till:int)
+ mem.put(p,PAD_SHAKES,till)
+ if mem.get(p,PAD_HOW)!=PAD_X:give
+ m=mem.make(8)
+ mem.put2(m,0,int(max(0.0,min(1.0,strong))*65535.0))
+ mem.put2(m,2,int(max(0.0,min(1.0,soft))*65535.0))
+ XInputSetState(uint(n),m)
+ mem.free(m)
+
+to good_player(n:int,pos:int)
+ if n<0 or n>3:mem.fail("R09",pos,"no pad {n}: they are 0 to 3, for four players")
+
+to rt_pad_on(n:int,pos:int)->int
+ good_player(n,pos)
+ lock(S_PAD)
+ r=mem.get(look_pad(n),PAD_HOW)
+ unlock(S_PAD)
+ give int(r!=PAD_NONE)
+
+to rt_pad_held(n:int,t:text,pos:int)->int
+ good_player(n,pos)
+ i=BUTTONS.index(t)??-1
+ if i<0:mem.fail("R09",pos,"no button `{t}`; there are {BUTTONS.join(" ")}")
+ lock(S_PAD)
+ r=mem.get(look_pad(n),PAD_DOWN)>>i&1
+ unlock(S_PAD)
+ give r
+
+to rt_pad_key(n:int,pos:int)->text
+ good_player(n,pos)
+ lock(S_PAD)
+ p=look_pad(n)
+ at=mem.get(p,PAD_FROM)
+ i=-1
+ if at<mem.get(p,PAD_TO)
+  i=mem.get(p,PAD_KEYS+8*(at%PAD_MOST))
+  mem.put(p,PAD_FROM,at+1)
+ unlock(S_PAD)
+ give i<0?"":BUTTONS[i]
+
+to pad_axis(n:int,i:int,pos:int)->num
+ good_player(n,pos)
+ lock(S_PAD)
+ x=mem.num4(look_pad(n),PAD_AXES+4*i)
+ unlock(S_PAD)
+ give x
+
+to rt_pad_x(n:int,pos:int)->num:give pad_axis(n,0,pos)
+to rt_pad_y(n:int,pos:int)->num:give pad_axis(n,1,pos)
+to rt_pad_x2(n:int,pos:int)->num:give pad_axis(n,2,pos)
+to rt_pad_y2(n:int,pos:int)->num:give pad_axis(n,3,pos)
+to rt_pad_lt(n:int,pos:int)->num:give pad_axis(n,4,pos)
+to rt_pad_rt(n:int,pos:int)->num:give pad_axis(n,5,pos)
+
+to rt_pad_shake(n:int,strong:num,soft:num,ms:int,pos:int)
+ good_player(n,pos)
+ lock(S_PAD)
+ p=look_pad(n)
+ shake_now(p,n,strong,soft,int(real_time())+max(0,min(ms,10000)))
+ unlock(S_PAD)
+
+const STICKS=["x","y","x2","y2","lt","rt"]
+
+# A step of `KIN_WINDOW`: `a` is pressed once, `a=1` stays down, `a=0` is let go, `x=-0.5` moves
+# a stick. All of player 0.
+to pad_step(t:text)
+ v=t.split("=")
+ lock(S_PAD)
+ p=pad_place(0)
+ mem.put(p,PAD_HOW,PAD_SCRIPT)
+ x=v.len>1?parse_num(v[1])??0.0:1.0
+ down=mem.get(p,PAD_DOWN)
+ if let i=STICKS.index(v[0]):if v.len>1:mem.put_num4(p,PAD_AXES+4*i,x)
+ if let i=BUTTONS.index(v[0])
+  if not STICKS.contains(v[0]) or i is 10 or 11 or v.len==1
+   off=down&(0xffff-(1<<i))
+   pad_is(p,x>0.4?off|1<<i:off)
+   if v.len==1:pad_is(p,off)
+ unlock(S_PAD)
