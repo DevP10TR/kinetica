@@ -414,8 +414,6 @@ to task_thread(x:uint)->int
 
 to run_task(b:uint)
  mem.put(mem.thread(),T_RUN,mem.get(b,B_RUN))
- # The reason of the task before is not of this one.
- if rt_error()!="":why("")
  c=uint(mem.get(b,B_WITH))
  if mem.get(b,B_STOP)!=0
   why_stopped(b)
@@ -446,6 +444,8 @@ to task_ended(b:uint,stays:flag)
   s.put_text(reason)
   mem.put(b,B_WHY,int(s.p))
   mem.put(b,B_WHY_N,s.n)
+  # The next task of this thread begins without it.
+  if stays:drop_why()
  # This thread is free from here on; whoever waits often has the next task at once.
  if stays
   lock(S_IDLE)

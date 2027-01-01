@@ -1,0 +1,324 @@
+# Encrypted connections, for servers and for clients, through what Windows brings (SChannel).
+# Such a connection goes around like a socket: the address of its memory, with a bit that no
+# socket has.
+use base
+use files
+use net
+use output
+use tables
+
+to AcquireCredentialsHandleW(who:uint,name:uint,way:uint,id:uint,data:uint,f:uint,x:uint,out:uint,till:uint)->int from "secur32.dll"
+to AcceptSecurityContext(cred:uint,old:uint,in_:uint,how:uint,data:uint,new:uint,out:uint,got:uint,till:uint)->int from "secur32.dll"
+to InitializeSecurityContextW(cred:uint,old:uint,name:uint,how:uint,a:uint,data:uint,in_:uint,b:uint,new:uint,out:uint,got:uint,till:uint)->int from "secur32.dll"
+to QueryContextAttributesW(c:uint,what:uint,p:uint)->int from "secur32.dll"
+to EncryptMessage(c:uint,how:uint,d:uint,n:uint)->int from "secur32.dll"
+to DecryptMessage(c:uint,d:uint,n:uint,how:uint)->int from "secur32.dll"
+to ApplyControlToken(c:uint,d:uint)->int from "secur32.dll"
+to DeleteSecurityContext(c:uint)->int from "secur32.dll"
+to FreeCredentialsHandle(c:uint)->int from "secur32.dll"
+to FreeContextBuffer(p:uint)->int from "secur32.dll"
+to PFXImportCertStore(blob:uint,password:uint,how:uint)->uint from "crypt32.dll"
+to CertFindCertificateInStore(store:uint,coded:uint,how:uint,what:uint,x:uint,old:uint)->uint from "crypt32.dll"
+to CertCloseStore(s:uint,how:uint)->int from "crypt32.dll"
+to CertFreeCertificateContext(c:uint)->int from "crypt32.dll"
+to CertStrToNameW(coded:uint,t:uint,how:uint,x:uint,out:uint,n:uint,wrong:uint)->int from "crypt32.dll"
+to CertCreateSelfSignCertificate(key_:uint,name:uint,how:uint,about:uint,sort:uint,from_:uint,till:uint,more_:uint)->uint from "crypt32.dll"
+to CertGetCertificateContextProperty(c:uint,what:uint,p:uint,n:uint)->int from "crypt32.dll"
+to CryptAcquireContextW(out:uint,box_:uint,maker:uint,sort:uint,how:uint)->int from "advapi32.dll"
+
+# The certificate that `web.secure` gave, ready for use: the lock, then 16 bytes of Windows.
+const S_SECURE=4592
+const S_SECURE_AT=4600
+# The same for clients that ask.
+const S_ASKING=4608
+
+const IS_TLS=4611686018427387904
+const T_SOCKET=0
+const T_CONTEXT=8
+# What came and is not read yet, still encrypted: where, how much; then what is plain: from, to.
+const T_RAW=24
+const T_RAW_N=32
+const T_PLAIN=40
+const T_PLAIN_N=48
+const T_HEAD=56
+const T_TAIL=64
+const T_MOST=72
+const T_OVER=80
+# Room for what Windows is asked: a list of four pieces and its description, two small answers.
+const T_IN=96
+const T_OUT=176
+const T_GOT=256
+const T_SEND=272
+const T_SEND_AT=352
+const T_SIZE=368
+const RAW_ROOM=65536
+
+to tls_of(s:uint)->uint:give int(s)>0 and int(s)&IS_TLS!=0?uint(int(s)&(IS_TLS-1)):0
+
+to real_socket(s:uint)->uint
+ t=tls_of(s)
+ give t==0?s:uint(mem.get(t,T_SOCKET))
+
+# `n` pieces at `at`, and behind them what describes them: 4 pieces of 16 bytes, then 16.
+to piece_is(t:uint,at:int,i:int,sort:int,p:int,n:int)
+ mem.put4(t,at+16*i,n)
+ mem.put4(t,at+16*i+4,sort)
+ mem.put(t,at+16*i+8,p)
+
+to pieces(t:uint,at:int,n:int)->uint
+ mem.put4(t,at+64,0)
+ mem.put4(t,at+68,n)
+ mem.put(t,at+72,int(t)+at)
+ give t+uint(at+64)
+
+to plain_send(s:uint,p:uint,n:int)->flag
+ at=0
+ while at<n
+  k=send(s,p+uint(at),min(n-at,1<<30),0)
+  if k<=0:give false
+  at+=k
+ give true
+
+to drop_tls(t:uint)
+ if mem.get(t,T_CONTEXT)!=0 or mem.get(t,T_CONTEXT+8)!=0:DeleteSecurityContext(t+T_CONTEXT)
+ mem.free(uint(mem.get(t,T_RAW)))
+ mem.free(uint(mem.get(t,T_SEND_AT)))
+ mem.free(t)
+
+const MORE_TO_DO=0x90312
+const NOT_ALL_THERE=0x80090318
+
+# Agrees on keys with the other side. `name`: whom a client wants to reach, 0 for a server. The
+# connection, or 0 after saying why; the socket stays open.
+to begin_tls(s:uint,cred:uint,name:uint,here:flag)->uint
+ t=empty_memory(T_SIZE)
+ mem.put(t,T_SOCKET,int(s))
+ mem.put(t,T_RAW,int(mem.make(RAW_ROOM)))
+ raw=uint(mem.get(t,T_RAW))
+ first=true
+ code=MORE_TO_DO
+ need=name==0
+ while code==MORE_TO_DO or code==NOT_ALL_THERE
+  if need
+   n=mem.get(t,T_RAW_N)
+   k=n<RAW_ROOM?recv(s,raw+uint(n),RAW_ROOM-n,0):0
+   if k<=0
+    code=-1
+    break
+   mem.put(t,T_RAW_N,n+k)
+  n=mem.get(t,T_RAW_N)
+  piece_is(t,T_IN,0,2,int(raw),n)
+  piece_is(t,T_IN,1,0,0,0)
+  in_=pieces(t,T_IN,2)
+  piece_is(t,T_OUT,0,2,0,0)
+  piece_is(t,T_OUT,1,0,0,0)
+  out=pieces(t,T_OUT,2)
+  c=t+T_CONTEXT
+  if name==0:code=AcceptSecurityContext(cred,first?0:c,in_,0x1811c,0,c,out,t+T_GOT,t+T_GOT+8)
+  # For a server on this computer itself a certificate of its own is enough.
+  else:code=InitializeSecurityContextW(cred,first?0:c,name,here?0x8c11c:0xc11c,0,0,first?0:in_,0,c,out,t+T_GOT,t+T_GOT+8)
+  code=code&0xffffffff
+  need=true
+  if code==NOT_ALL_THERE:continue
+  if code==0 or code==MORE_TO_DO:first=false
+  k=mem.get4(t,T_OUT)
+  p=uint(mem.get(t,T_OUT+8))
+  if p!=0
+   sent=k==0 or plain_send(s,p,k)
+   FreeContextBuffer(p)
+   if not sent:code=-1
+  # What was too much belongs to the next message.
+  left=0
+  if mem.get4(t,T_IN+20)==5:left=mem.get4(t,T_IN+16)
+  if n>0
+   mem.move(raw,raw+uint(n-left),left)
+   mem.put(t,T_RAW_N,left)
+   need=left==0
+ if code==0
+  QueryContextAttributesW(t+T_CONTEXT,4,t+T_OUT)
+  mem.put(t,T_HEAD,mem.get4(t,T_OUT))
+  mem.put(t,T_TAIL,mem.get4(t,T_OUT+4))
+  mem.put(t,T_MOST,min(16384,mem.get4(t,T_OUT+8)))
+  mem.put(t,T_SEND_AT,int(mem.make(mem.get(t,T_HEAD)+mem.get(t,T_TAIL)+16384+16)))
+  give uint(int(t)|IS_TLS)
+ why(code==-1?"the other side ended the connection":windows_text(code))
+ drop_tls(t)
+ give 0
+
+# ---- reading and writing, with or without encryption ----
+
+# As `recv`: how many bytes, 0 at the end, less than 0 when it is broken.
+to read_from(s:uint,p:uint,n:int)->int
+ t=tls_of(s)
+ if t==0:give recv(s,p,n,0)
+ raw=uint(mem.get(t,T_RAW))
+ while mem.get(t,T_PLAIN_N)==0
+  if mem.get(t,T_OVER)!=0:give 0
+  have=mem.get(t,T_RAW_N)
+  code=NOT_ALL_THERE
+  if have>0
+   piece_is(t,T_IN,0,1,int(raw),have)
+   each i in 1..4:piece_is(t,T_IN,i,0,0,0)
+   code=DecryptMessage(t+T_CONTEXT,pieces(t,T_IN,4),0,0)&0xffffffff
+  if code==NOT_ALL_THERE
+   if have>=RAW_ROOM:give -1
+   k=recv(uint(mem.get(t,T_SOCKET)),raw+uint(have),RAW_ROOM-have,0)
+   if k<=0:give k
+   mem.put(t,T_RAW_N,have+k)
+   continue
+  if code!=0
+   mem.put(t,T_OVER,1)
+   # 0x90317: the other side says that it has ended.
+   give code==0x90317?0:-1
+  mem.put(t,T_RAW_N,0)
+  each i in 0..4
+   sort=mem.get4(t,T_IN+16*i+4)
+   k=mem.get4(t,T_IN+16*i)
+   at=mem.get(t,T_IN+16*i+8)
+   if sort==1
+    mem.put(t,T_PLAIN,at)
+    mem.put(t,T_PLAIN_N,k)
+   if sort==5
+    # It stays where it is until the plain part has been read.
+    mem.put(t,T_GOT,int(raw)+have-k)
+    mem.put(t,T_RAW_N,k)
+  if mem.get(t,T_PLAIN_N)==0:close_up(t)
+ k=min(n,mem.get(t,T_PLAIN_N))
+ copy_bytes(p,uint(mem.get(t,T_PLAIN)),k)
+ mem.put(t,T_PLAIN,mem.get(t,T_PLAIN)+k)
+ mem.put(t,T_PLAIN_N,mem.get(t,T_PLAIN_N)-k)
+ if mem.get(t,T_PLAIN_N)==0:close_up(t)
+ give k
+
+to close_up(t:uint)
+ k=mem.get(t,T_RAW_N)
+ if k>0:mem.move(uint(mem.get(t,T_RAW)),uint(mem.get(t,T_GOT)),k)
+
+# One at a time.
+to send_through(s:uint,p:uint,n:int)->flag
+ t=tls_of(s)
+ if t==0:give plain_send(s,p,n)
+ head=mem.get(t,T_HEAD)
+ tail=mem.get(t,T_TAIL)
+ b=uint(mem.get(t,T_SEND_AT))
+ at=0
+ while at<n
+  k=min(n-at,mem.get(t,T_MOST))
+  copy_bytes(b+uint(head),p+uint(at),k)
+  piece_is(t,T_SEND,0,7,int(b),head)
+  piece_is(t,T_SEND,1,1,int(b)+head,k)
+  piece_is(t,T_SEND,2,6,int(b)+head+k,tail)
+  piece_is(t,T_SEND,3,0,0,0)
+  if EncryptMessage(t+T_CONTEXT,0,pieces(t,T_SEND,4),0)!=0:give false
+  whole=mem.get4(t,T_SEND)+mem.get4(t,T_SEND+16)+mem.get4(t,T_SEND+32)
+  if not plain_send(uint(mem.get(t,T_SOCKET)),b,whole):give false
+  at+=k
+ give true
+
+to end_socket(s:uint)
+ t=tls_of(s)
+ if t==0
+  closesocket(s)
+  give
+ closesocket(uint(mem.get(t,T_SOCKET)))
+ drop_tls(t)
+
+# Nothing more will be sent: says so, as both TLS and TCP want it.
+to last_sent(s:uint)
+ t=tls_of(s)
+ if t!=0
+  mem.put4(t,T_GOT,1)
+  piece_is(t,T_SEND,0,2,int(t)+T_GOT,4)
+  ApplyControlToken(t+T_CONTEXT,pieces(t,T_SEND,1))
+ shutdown(real_socket(s),1)
+
+# ---- certificates ----
+
+# `way` 1 for a server with the certificate `c`, 2 for a client.
+to credentials(c:uint,way:int)->uint
+ p=empty_memory(112)
+ mem.put4(p,0,4)
+ if c!=0
+  mem.put4(p,4,1)
+  mem.put(p,96,int(c))
+  mem.put(p,8,int(p)+96)
+ # TLS 1.2; a client sends no certificate of its own and checks that of the server.
+ mem.put4(p,56,way==1?0x400:0x800)
+ if way==2:mem.put4(p,72,0x30)
+ name=wide("Microsoft Unified Security Protocol Provider")
+ o=empty_memory(24)
+ r=AcquireCredentialsHandleW(0,name,uint(way),0,p,0,0,o,o+16)
+ mem.free(name)
+ mem.free(p)
+ if r==0:give o
+ why(windows_text(r&0xffffffff))
+ mem.free(o)
+ give 0
+
+to asking_credentials()->uint
+ lock(S_SECURE)
+ p=uint(shared_at(S_ASKING))
+ if p==0
+  p=credentials(0,2)
+  share(S_ASKING,int(p))
+ unlock(S_SECURE)
+ give p
+
+# One that we make ourselves, for tests and games: browsers warn of it.
+to own_certificate()->uint
+ w=wide("CN=localhost")
+ b=empty_memory(1100)
+ mem.put4(b,0,1024)
+ c:uint=0
+ if CertStrToNameW(1,w,3,0,b+64,b,0)!=0
+  sort=buffer()
+  sort.put_text("1.2.840.113549.1.1.11")
+  sort.add_byte(0)
+  mem.put(b,8,int(b)+64)
+  mem.put(b,16,int(sort.p))
+  c=CertCreateSelfSignCertificate(0,b,0,0,b+16,0,0,0)
+  if c==0:why(windows_text(GetLastError()))
+  mem.free(sort.p)
+ mem.free(w)
+ mem.free(b)
+ give c
+
+to file_certificate(name:text,password:text)->uint
+ d=read_all(name)
+ if d.p==0:give 0
+ b=mem.make(16)
+ mem.put(b,0,d.n)
+ mem.put(b,8,int(d.p))
+ w=wide(password)
+ store=PFXImportCertStore(b,w,0x1000)
+ code=GetLastError()
+ c:uint=0
+ if store!=0
+  # One that has its key.
+  c=CertFindCertificateInStore(store,0x10001,0,0x150000,0,0)
+  CertCloseStore(store,0)
+ if c==0:why(store==0?"{name}: {code==86?"the password is wrong":"this is no .pfx file"}":"{name}: there is no certificate with a key in it")
+ mem.free(w)
+ mem.free(b)
+ mem.free(d.p)
+ give c
+
+# Windows wrote the key to the disk of this user. It has read it by now, so it can go.
+to forget_key(c:uint)
+ b=empty_memory(4104)
+ mem.put4(b,0,4096)
+ # Where the key is: the name of its box, who made it, and of what sort.
+ if CertGetCertificateContextProperty(c,2,b+8,b)!=0:CryptAcquireContextW(b,uint(mem.get(b,8)),uint(mem.get(b,16)),uint(mem.get4(b,24)),0x10)
+ mem.free(b)
+
+to rt_web_secure(name:text,password:text)->int
+ c=name==""?own_certificate():file_certificate(name,password)
+ if c==0:give 0
+ p=credentials(c,1)
+ forget_key(c)
+ CertFreeCertificateContext(c)
+ if p==0:give 0
+ lock(S_SECURE)
+ share(S_SECURE_AT,int(p))
+ unlock(S_SECURE)
+ give 1

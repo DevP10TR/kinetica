@@ -17,5 +17,6 @@ texts: capital title_case wrapped(s, width) -> [text] centered(s, width) indente
 csv: read_csv(text, ",") -> [[text]] write_csv(rows, ",") read_ini(text) -> {text: {text: text}}
 folders: all_files(folder) -> [text] files_ending(folder, ".kin") folder_size file_name file_kind zip_folder(folder, zip) unzip(zip, folder)
 matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [num]?
+rooms: players of an online game who know where the others are: `kin learn net`
 big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
 Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It has only the rights that a person agreed to: `kin learn safety`.

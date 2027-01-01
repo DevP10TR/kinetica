@@ -53,6 +53,7 @@ const TEXTS="""
         module lists crates/kin/lib/lists.kin
         module maths crates/kin/lib/maths.kin
         module stats crates/kin/lib/stats.kin
+        module rooms crates/kin/lib/rooms.kin
         module texts crates/kin/lib/texts.kin
         module csv crates/kin/lib/csv.kin
         module folders crates/kin/lib/folders.kin

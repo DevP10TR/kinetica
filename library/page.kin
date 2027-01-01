@@ -484,7 +484,7 @@ to run_pages(port:int,f:to(),all:flag)->int
  mem.put(s,V_MOST,MOST_EVENT)
  mem.put(s,V_PAGES,1)
  mem.put(s,V_VISIT,int(visit))
- say "http://127.0.0.1:{port}"
+ say "{shared_at(S_SECURE_AT)==0?"http":"https"}://127.0.0.1:{port}"
  mem.flush()
  use_server(s)
  if not on_thread(dll.entry(accepts),s):leave_server(s)

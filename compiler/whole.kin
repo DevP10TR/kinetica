@@ -160,7 +160,11 @@ to check_body(env:Names,f:Function,name:text)->Body
 
 thing Started(name:text,at:int,how:text)
 
+# These belong to no server: every task may use them.
+const ASKS_OTHERS={"web_get":true,"web_ask":true,"web_save":true,"web_escape":true,"web_url":true}
+
 to not_alone(symbol:text)->text
+ if ASKS_OTHERS.contains(symbol):give ""
  each p in ["screen_","draw_","window_","app_","scene_"]:if symbol.starts_with(p):give "draws on the screen"
  if symbol.starts_with("web_") or symbol.starts_with("page_"):give "runs a web server"
  if symbol is "input" or "typed_all":give "reads input"

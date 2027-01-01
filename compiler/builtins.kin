@@ -83,6 +83,11 @@ const NAMES_OURS=r"""
   net.accept|int|int?|net_accept
   net.send|int,text|flag|net_send
   net.line|int|text?|net_line
+  net.web|text|int?|net_web
+  net.udp|int|int?|net_udp
+  net.to|int,text,text|flag|net_to
+  net.packet|int,int|text?|net_packet
+  net.sender|int|text|net_sender
   net.close|int||net_close
   num_bits|num|uint|num_bits
   bits_num|uint|num|bits_num
@@ -412,6 +417,8 @@ const NAMES_OURS=r"""
   shell.row_at|text,int,int|int|screen_row_at
   web.open|int|flag|web_open
   web.open_all|int|flag|web_open_all
+  web.secure|text,text|flag|web_secure
+  web.socket||int?|web_socket
   web.next||flag|web_next
   web.method||text|web_method
   web.query|text|text|web_query

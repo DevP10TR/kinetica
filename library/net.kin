@@ -1,7 +1,9 @@
 # Plain network connections.
 use base
 use files
+use socket
 use tables
+use tls
 
 to WSAStartup(v:uint,p:uint)->int from "ws2_32.dll"
 to WSAGetLastError()->int from "ws2_32.dll"
@@ -14,6 +16,7 @@ to listen(s:uint,n:int)->int from "ws2_32.dll"
 to accept(s:uint,a:uint,n:uint)->uint from "ws2_32.dll"
 to send(s:uint,p:uint,n:int,how:int)->int from "ws2_32.dll"
 to recv(s:uint,p:uint,n:int,how:int)->int from "ws2_32.dll"
+to setsockopt(s:uint,level:int,what:int,p:uint,n:int)->int from "ws2_32.dll"
 to shutdown(s:uint,how:int)->int from "ws2_32.dll"
 to closesocket(s:uint)->int from "ws2_32.dll"
 to ioctlsocket(s:uint,what:uint,p:uint)->int from "ws2_32.dll"
@@ -37,15 +40,28 @@ const L_LEFT=24
 const L_FROM=32
 const L_TO=40
 const L_ROOM=65536
+# What it speaks, the lock of whoever sends, and for UDP who sent last.
+const L_SORT=48
+const L_LOCK=56
+const L_SENDER=64
+const LINK_LINES=0
+const LINK_ASKS=1
+const LINK_ANSWERS=2
+const LINK_UDP=3
 
-to new_link(s:uint,waits:flag)->int
- p=mem.make(48)
+to lock_link(p:uint):AcquireSRWLockExclusive(p+L_LOCK)
+to unlock_link(p:uint):ReleaseSRWLockExclusive(p+L_LOCK)
+
+to new_link(s:uint,waits:flag,sort:int=0)->int
+ p=empty_memory(80)
+ mem.put(p,L_SORT,sort)
+ # A short message goes at once; games cannot wait for more of them.
+ if not waits and sort!=LINK_UDP
+  mem.put(p,0,1)
+  setsockopt(real_socket(s),6,1,p,4)
  mem.put(p,L_SOCKET,int(s))
  mem.put(p,L_WAITS,int(waits))
  mem.put(p,0,1)
- mem.put(p,L_LEFT,0)
- mem.put(p,L_FROM,0)
- mem.put(p,L_TO,0)
  give table_add(S_LINKS,p)
 
 to use_link(id:int,waits:flag)->uint
@@ -58,7 +74,7 @@ to use_link(id:int,waits:flag)->uint
 
 to end_link(p:uint)
  if not let_go(S_LINKS,p):give
- if mem.get(p,L_SOCKET)!=-1:closesocket(uint(mem.get(p,L_SOCKET)))
+ if mem.get(p,L_SOCKET)!=-1:end_socket(uint(mem.get(p,L_SOCKET)))
  mem.free(uint(mem.get(p,L_LEFT)))
  mem.free(p)
 
@@ -97,6 +113,10 @@ to connect_to(s:uint,a:uint,n:int)->int
 to blame_net(name:text,code:int):why("{name}: {code==10060?"connection timed out":(code==10013?"no permission, or another program uses it":windows_text(code))}")
 
 to rt_net_open(host:text,port:int)->int?
+ if let s=open_socket(host,port):give new_link(s,false)
+ give none
+
+to open_socket(host:text,port:int)->uint?
  net_ready()
  name="{host}:{port}"
  hints=empty_memory(48)
@@ -114,19 +134,19 @@ to rt_net_open(host:text,port:int)->int?
   give none
  a=first_
  last_=0
- good=-1
- while a!=0 and good<0
+ good:uint=0
+ while a!=0 and good==0
   at=uint(mem.get(a,32))
   # The port, with its bytes the other way round.
   mem.put1(at,2,port>>8&255)
   mem.put1(at,3,port&255)
   s=new_socket(mem.get4(a,4))
   last_=no_handle(s)?WSAGetLastError():connect_to(s,at,mem.get4(a,16))
-  if last_==0:good=new_link(s,false)
+  if last_==0:good=s
   else if not no_handle(s):closesocket(s)
   a=uint(mem.get(a,40))
  FreeAddrInfoW(first_)
- if good>=0:give good
+ if good!=0:give good
  if last_==0:why("{name}: this address is not known")
  else:blame_net(name,last_)
  give none
@@ -166,14 +186,23 @@ to rt_net_accept(id:int)->int?
 to rt_net_send(id:int,t:text)->int
  p=use_link(id,false)
  if p==0:give 0
+ sort=mem.get(p,L_SORT)
+ if sort!=LINK_LINES
+  ok=sort!=LINK_UDP and send_frame(p,1,mem.at(t)+16,size_of(t))
+  if sort==LINK_UDP:why("say to whom: net.to(id, \"192.168.1.5:7777\", text)")
+  else if not ok:why("the connection has ended")
+  end_link(p)
+  give int(ok)
  at=0
  ok=true
+ lock_link(p)
  while at<size_of(t) and ok
   k=send(uint(mem.get(p,L_SOCKET)),mem.at(t)+16+uint(at),min(size_of(t)-at,1<<30),0)
   if k<=0
    blame_net("the connection",WSAGetLastError())
    ok=false
   at+=k
+ unlock_link(p)
  end_link(p)
  give int(ok)
 
@@ -181,6 +210,12 @@ to rt_net_send(id:int,t:text)->int
 to rt_net_line(id:int)->text?
  p=use_link(id,false)
  if p==0:give none
+ if mem.get(p,L_SORT)!=LINK_LINES
+  m:text?=none
+  if mem.get(p,L_SORT)==LINK_UDP:why("read messages of `net.udp` with net.packet(id, ms)")
+  else:m=socket_message(p)
+  end_link(p)
+  give m
  if mem.get(p,L_LEFT)==0:mem.put(p,L_LEFT,int(mem.make(L_ROOM)))
  room_=uint(mem.get(p,L_LEFT))
  b=buffer()
@@ -210,7 +245,18 @@ to rt_net_close(id:int)
  if p==0:give
  s=uint(mem.get(p,L_SOCKET))
  # Whoever waits for this connection wakes up.
- if mem.get(p,L_WAITS)==0:shutdown(s,2)
+ if mem.get(p,L_WAITS)==0
+  sort=mem.get(p,L_SORT)
+  # 1000: all is well.
+  if (sort==LINK_ASKS or sort==LINK_ANSWERS)
+   q=empty_memory(8)
+   mem.put2(q,0,0xe803)
+   send_frame(p,8,q,2)
+   mem.free(q)
+   lock_link(p)
+   last_sent(s)
+   unlock_link(p)
+  shutdown(real_socket(s),(sort==LINK_ASKS or sort==LINK_ANSWERS)?0:2)
  else
   # Only a closed door ends `accept`, which still holds it.
   mem.put(p,L_SOCKET,-1)

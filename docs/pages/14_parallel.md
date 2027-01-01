@@ -129,7 +129,7 @@ start
         net.send(id, "hello\n")
         say net.line(id) ?? "gone"
 ```
-`net.listen` lets in only programs of this computer, `net.listen_all` those of others too. `kin learn net` has a small game for several players. Nothing is encrypted, so send no passwords.
+`net.listen` lets in only programs of this computer, `net.listen_all` those of others too. [Online games](26_online.md) and `kin learn net` have a small game for several players. Nothing is encrypted, so send no passwords.
 
 ## What it costs
 Starting a task and waiting for it costs a few thousandths of a millisecond. Lists and maps are not copied when a task begins, only when somebody changes them.

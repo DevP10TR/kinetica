@@ -94,6 +94,18 @@ start
 - `web.status(code)` stands before the answer.
 - What comes from outside goes into HTML only through `web.escape(text)`, and into SQL only through `?`.
 
+## Encrypted, with https
+Give the server a certificate before it opens, and every connection is encrypted.
+```kin
+start
+ if not web.secure("site.pfx",env("SITE_PASSWORD")??""):say error()
+ else if web.open_all(443):while web.next():web.send("<h1>Hello</h1>")
+```
+- It works the same before `web.run`.
+- A certificate for your name comes for example from Let's Encrypt. `openssl pkcs12 -export -inkey key.pem -in cert.pem -out site.pfx` turns its files into one.
+- `web.secure("","")` makes a certificate by itself, only for trying: browsers warn of it.
+- Keep the password out of your code, as above.
+
 ## Trying it without a browser
 `KIN_WEB` holds steps, and the program prints the pages as text:
 ```

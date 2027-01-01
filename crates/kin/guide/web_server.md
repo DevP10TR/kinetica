@@ -1,5 +1,5 @@
 # web.server: APIs, answers in your own HTML, asking other sites (websites from ready parts: `web`)
-keys: web server http html json cookie serve api request header rest endpoint serwer ciasteczko sieć
+keys: web server http html json cookie serve api request header rest endpoint https ssl tls certificate certyfikat websocket serwer ciasteczko sieć
 Call `web.next()` in a loop: it waits for one request and makes it the current one; false means the server was closed. Answer it with one `web.send` `web.send_text` `web.send_json` `web.send_file` or `web.redirect`. A request left without an answer gets 404.
 ```kin
 start
@@ -21,6 +21,8 @@ start
  web.close()
 ```
 web.open(port) -> flag   web.open_all(port) -> flag   web.close()
+web.secure("site.pfx", password) -> flag   before open or run: https; "" "" makes a certificate for trying
+web.socket() -> int?   WebSocket: `kin learn net`
 web.next() -> flag   web.method() path() body() -> text   web.query(name) form(name) cookie(name) header(name) -> text
 web.match("/item/:id") -> flag, then web.part("id") -> text   web.status(code) before answering
 web.send(text)   web.send_text(text)   web.send_json(text)   web.redirect(path)   web.set_cookie(name, value) (HttpOnly)

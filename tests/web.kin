@@ -1,5 +1,6 @@
 # Websites and servers: `kin test tests/web.kin`.
 use help
+use rooms
 
 # KIN_WEB drives the web server with no sockets at all.
 test "scripted requests work"
@@ -354,4 +355,116 @@ test "pages have a bar, contents and tiles"
  r=run_in(d,["run","a.kin"])
  expect r.code==0 and r.out.starts_with("true\n")
  expect lacks(must_have(join_path(d,"a.html")),["<header><div class=row><a href=\"/\"","</div></header>","<h2 id=\"h:0\">One <code>a</code></h2>","<h2>In a tile</h2></a>","<button data-h=\"h:0\">One a</button><button data-h=\"h:1\">Two</button></nav>","background-clip:text","clamp(41.76px,6.55vw,72px)","0 0 90px -20px #2563eb","font-family:'Cascadia Mono','Cascadia Code',Consolas,monospace;font-variant-ligatures:none","background:light-dark(#ffffff,#0b0d12)","#k\{--ink:light-dark(#111111,#eeeeee);color:light-dark(#111111,#eeeeee);--bg:#222222;}","data-p=\"/two\""])==""
+ gone(d)
+
+test "websockets, with and without encryption"
+ d=scratch("live")
+ put(d,"main.kin",r"""
+  to talk(id:int)
+   while let t=net.line(id):net.send(id,"{t.len} {t[..5]}")
+   net.close(id)
+
+  to ask_all(way:text,port:int)->text
+   o=""
+   each size in [5,200,70000]
+    id=net.web("{way}://localhost:{port}/live")??-1
+    if id<0:give error()
+    each i in 0..3
+     net.send(id,"ż".repeat(size+i))
+     if (net.line(id)??error())!="{size+i} żżżżż":o+="wrong {size} {i} {error()}"
+    net.close(id)
+   if net.web("{way}://localhost:{port}/other")==none:o+=error().contains("200")?"refused ":error()
+   if way=="ws":if let r=web.ask("GET","http://localhost:{port}/live",["Connection: close"],""):o+=r.text
+   # It is the last one.
+   if let id=net.web("{way}://localhost:{port}/end"):net.close(id)
+   give o
+
+  start
+   way=args()[0]
+   port=parse_int(args()[1])??0
+   if way=="wss":if not web.secure("",""):say error()
+   if not web.open(port):give
+   t=bg ask_all(way,port)
+   while web.next()
+    if web.path()=="/live"
+     if let id=web.socket():bg talk(id)
+     else:web.send_text(error())
+    else if web.path()=="/end"
+     web.send_text("end")
+     break
+    else:web.send_text("plain")
+   web.close()
+   say t.wait
+  """)
+ a=run_with(d,["run","main.kin","ws","{free_port()}"],["KIN_LEAKS=1"])
+ expect a==Ran(out:"refused this request is not for a websocket\n",err:"live objects: 0\n",code:0)
+ expect run_with(d,["run","main.kin","wss","{free_port()}"],["KIN_LEAKS=1"])==Ran(out:"refused \n",err:"live objects: 0\n",code:0)
+ gone(d)
+
+test "another website gets no websocket"
+ d=scratch("origin")
+ put(d,"main.kin",r"""
+  start
+   if web.open(parse_int(args()[0])??0):while web.next()
+    if let id=web.socket():net.close(id)
+    else:web.send_text(error())
+  """)
+ port=free_port()
+ j=begin(d,program_path(),["run","main.kin","{port}"],"",[])
+ begin_="GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+ expect answer_of(port,begin_+"Origin: http://evil.example\r\n\r\n").contains("another website asked")
+ # The key and its answer are from the description of WebSocket.
+ expect answer_of(port,begin_+"Origin: http://localhost\r\n\r\n").contains("101 Switching")
+ stopped(j)
+ gone(d)
+
+test "udp"
+ d=scratch("udp")
+ put(d,"main.kin",r"""
+  start
+   a=net.udp(parse_int(args()[0])??0)?
+   b=net.udp(0)?
+   say net.packet(a,0),net.to(b,"localhost:{args()[0]}","ż1"),net.packet(a,2000),net.to(a,net.sender(a),"back"),net.packet(b,2000)
+   say net.to(a,"nix","x"),net.send(a,"x"),net.line(a)
+   net.close(a)
+   net.close(b)
+  """)
+ expect run_with(d,["run","main.kin","{free_port()}"],["KIN_LEAKS=1"])==Ran(out:"none true ż1 true back\nfalse false none\n",err:"live objects: 0\n",code:0)
+ gone(d)
+
+# Waits until it is so, two seconds at most.
+to soon(f:to()->flag)->flag
+ repeat 200
+  if f():give true
+  sleep(10)
+ give false
+
+test "players in a room"
+ port=free_port()
+ h=host(port,3)?
+ a=join("127.0.0.1",port)?
+ b=join("127.0.0.1",port)?
+ expect h.me==0 and a.me+b.me==3
+ expect join("127.0.0.1",port)==none and error()=="the room is full"
+ h.tell("host \"x\"\n")
+ a.tell("A")
+ b.tell("B")
+ expect soon(to() h.others.len==2 and a.others.len==2 and b.others.len==2)
+ expect h.others=={a.me:"A",b.me:"B"} and a.others=={0:"host \"x\"\n",b.me:"B"}
+ a.tell("A2")
+ expect soon(to() b.others.get(a.me)=="A2")
+ a.leave
+ expect soon(to() h.others=={b.me:"B"} and b.others=={0:"host \"x\"\n"})
+ h.leave
+ expect soon(to() not b.is_open) and b.others.empty
+
+test "a task asks another website"
+ d=scratch("bgget")
+ put(d,"main.kin",r"""
+  to f()->text:give web.get("http://localhost:1/")??"nobody there"
+  start
+   t=bg f()
+   say t.wait
+  """)
+ expect run_with(d,["run","main.kin"],["KIN_LEAKS=1"])==Ran(out:"nobody there\n",err:"live objects: 0\n",code:0)
  gone(d)

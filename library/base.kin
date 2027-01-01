@@ -247,6 +247,12 @@ to add_letter(mut b:Buffer,c:int)
 
 # ---- why something did not work ----
 
+to drop_why()
+ at=mem.thread()+T_WHY
+ p=uint(mem.get(at,0))
+ mem.put(at,0,0)
+ if p!=0:drop_text(p)
+
 to why(t:text)
  at=mem.thread()+T_WHY
  old=uint(mem.get(at,0))

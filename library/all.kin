@@ -37,6 +37,8 @@ use pretend
 use times
 use sound
 use pads
+use tls
+use socket
 use files
 use tables
 use db

@@ -14,6 +14,7 @@ start
 | `lists` | groups, counting, pieces, shuffling, combinations, a queue by importance |
 | `maths` | primes, factors, angles, numbers in other bases |
 | `stats` | mean, median, deviation, correlation |
+| `rooms` | players of an online game |
 | `texts` | wrapping, tables, slugs, how different two texts are |
 | `csv` | tables of spreadsheets, settings files |
 | `folders` | all files in a folder, zip |

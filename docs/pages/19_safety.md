@@ -53,10 +53,10 @@ start
 ## Websites
 - Pages made with KUI escape every text, so nobody can put a script into a name.
 - With `web.send` you write the HTML yourself: put texts of others through `web.escape`.
-- Cookies are `HttpOnly` and `SameSite=Lax`; behind a server with https also `Secure`.
+- Cookies are `HttpOnly` and `SameSite=Lax`; with https also `Secure`.
 - A request may have 10 MB, its header 32 KB; more is refused.
 - Keys of maps fall on other places in every run, so that a visitor cannot easily choose keys that make a map slow.
-- `web.open` and `web.run` speak http. On the internet put a server with https before it, such as Caddy or nginx.
+- `web.open` and `web.run` speak http. On the internet call `web.secure` first, or put a server with https before it, such as Caddy or nginx.
 
 ## Code that hides something
 Letters can be invisible, turn the direction of a line around, or look like a Latin letter and be another one. Code with them can show one thing and do another, to people and to AI models alike. Kinetica does not take them, not even in comments: the error is `E126`, and `kin fix` removes them. Letters of every language stay fine in names and texts, and emoji too. When a text needs such a letter, write `\u{200b}`, so that everybody sees it.

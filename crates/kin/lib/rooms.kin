@@ -1,0 +1,116 @@
+# Rooms: several players who all know where the others are. One hosts, the others join. Everybody
+# tells their own state as a text, and has those of the others, in every frame and without waiting.
+
+# `me`: the number of this player; 0 is the host. `name`: where its state is kept.
+thing Room(me:int,name:text,link:int,most:int)
+
+const MOST_STATE=65536
+
+to new_name()->text:give "room {hash.secret(6)}"
+
+# Opens a room for at most `most` players with the host; `none` when the port is taken.
+to host(port:int,most:int=8)->Room?
+ door=net.listen_all(port)?
+ r=Room(me:0,name:new_name(),link:door,most:most)
+ shared.set("{r.name} on","1")
+ who=""
+ each n in 0..most:who+="{n} "
+ shared.set("{r.name} who",who)
+ bg _let_in(r)
+ give r
+
+# Joins the room at this address; `none` when there is none or it is full.
+to join(address:text,port:int)->Room?
+ id=net.open(address,port)?
+ n=parse_int(net.line(id)??"")??0
+ if n<1
+  net.close(id)
+  give error("the room is full")
+ r=Room(me:n,name:new_name(),link:id,most:0)
+ shared.set("{r.name} on","1")
+ bg _listen(r)
+ bg _send_own(r)
+ give r
+
+# What the others shall know of this player; only a change travels.
+to tell(r:Room,state:text)
+ if state.len<=MOST_STATE:shared.set("{r.name} {r.me}",state)
+
+# The last state of everybody else, by number. Who has left is not in it.
+to others(r:Room)->{int:text}
+ o:{int:text}={}
+ each w in shared.get("{r.name} who").split(" ")
+  if let n=parse_int(w)
+   t=shared.get("{r.name} {n}")
+   if n!=r.me and t!="":o[n]=t
+ give o
+
+# False when the host is gone. The room of a host is open until `leave`.
+to is_open(r:Room)->flag:give shared.get("{r.name} on")=="1"
+
+to leave(r:Room)
+ shared.set("{r.name} on","")
+ net.close(r.link)
+ if r.me==0:each n in 1..r.most:if let id=_link_of(r,n):net.close(id)
+
+# ---- the host ----
+
+to _link_of(r:Room,n:int)->int?:give parse_int(shared.get("{r.name} link {n}"))
+
+to _let_in(r:Room)
+ while let id=net.accept(r.link)
+  n=1
+  while n<r.most and _link_of(r,n)!=none:n+=1
+  if n>=r.most
+   net.send(id,"0\n")
+   net.close(id)
+   continue
+  shared.set("{r.name} link {n}","{id}")
+  net.send(id,"{n}\n")
+  bg _serve(r,n,id)
+
+to _serve(r:Room,n:int,id:int)
+ bg _send_all(r,n,id)
+ while let line=net.line(id)
+  state:text=json.read(line)??""
+  if state.len>MOST_STATE:break
+  shared.set("{r.name} {n}",state)
+ net.close(id)
+ shared.set("{r.name} {n}","")
+ shared.set("{r.name} link {n}","")
+
+# A player with a slow connection gets fewer states, and nobody waits for it.
+to _send_all(r:Room,n:int,id:int)
+ sent=[""; r.most]
+ while _link_of(r,n)==id
+  each k in 0..r.most
+   t=shared.get("{r.name} {k}")
+   if k==n or t==sent[k]:continue
+   if not net.send(id,"{k} {json.write(t)}\n"):give
+   sent[k]=t
+  sleep(8)
+
+# ---- those who joined ----
+
+to _listen(r:Room)
+ who:[int]=[]
+ while let line=net.line(r.link)
+  cut=line.find(" ")??0
+  n=parse_int(line[..cut])??-1
+  state:text=json.read(line[cut+1..])??""
+  if n<0:continue
+  if not who.contains(n)
+   who.push(n)
+   shared.set("{r.name} who",who.map("{it}").join(" "))
+  shared.set("{r.name} {n}",state)
+ shared.set("{r.name} on","")
+ shared.set("{r.name} who","")
+
+to _send_own(r:Room)
+ sent=""
+ while r.is_open
+  t=shared.get("{r.name} {r.me}")
+  if t!=sent
+   if not net.send(r.link,json.write(t)+"\n"):give
+   sent=t
+  sleep(8)
