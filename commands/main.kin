@@ -5,6 +5,7 @@ use live
 use start
 use prompt
 use debugger
+use helper
 use learn
 use packages
 use setup
@@ -45,7 +46,9 @@ const HELP="""
           kin doc [TOPIC]          the documentation, in the browser; as text for a program
           kin test [FILE] [WORD]   runs the tests in a file, tells only failures
                                    --lines: which code no test runs; --rounds 5000: more random values
+          kin packages [WORD]      the packages that others share; `kin add NAME` takes one
           kin add NAME/PROJECT     a package from GitHub, or from a folder; `kin remove NAME`
+          kin lsp                  hints, errors and repairs for any editor (Language Server Protocol)
           kin explain E204         more about one error
           kin do COMMAND           run any command of cmd, PowerShell or Kinetica: short output, the exit
                                    code, never stuck; `kin bg`, `wait`, `out`, `stop` for long ones
@@ -141,6 +144,7 @@ to run_kin_word(w:text,a:[text],version:text)->int
   "hook":give hook_word(language_names())
   "parts":give parts_word(language_names(),a)
   "add":give only_error(add_packages(a))
+  "packages":give only_error(show_packages(a))
   "remove":give only_error(remove_package(word_or_stop(a,0,"which package? for example: kin remove shapes")))
   "into":give only_error(into_project(a.first??"",version,inside_file("agents")))
   "install"
@@ -168,6 +172,7 @@ to run_kin_word(w:text,a:[text],version:text)->int
   "job":give job_process(parse_int(a.first??"")??0,version)
   "doc":give doc_word(a)
   "debug-server":give serve_editor()
+  "lsp":give serve_helper(language_names(),all_guides(),version)
   "help":say HELP
   "--help":say HELP
   "-h":say HELP

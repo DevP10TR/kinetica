@@ -32,6 +32,34 @@ to c_bytes(t:text)->uint
  mem.put1(p,n,0)
  give p
 
+# A database on a server is a block of memory, kept in the table with 1 added. All commands go to the
+# function at BASE_RUN, as `f(block, way, io)`.
+const BASE_RUN=80
+const BASE_CHANGES=88
+const BASE_ID=96
+const BASE_CLOSE=1
+const BASE_ROWS=2
+const BASE_VALUE=3
+const BASE_JSON=4
+const BASE_COLUMNS=5
+
+# 0 for SQLite.
+to far_base(id:int)->uint
+ h=table_get(S_BASES,id)
+ give (h&1)==1?h-1:0
+
+# Whether it went well, and the address of what came out, 0 for nothing.
+to ask_far(c:uint,way:int,sql:text,values_:[text])->(flag,uint)
+ io=empty_memory(32)
+ mem.put(io,0,int(mem.give(sql)))
+ mem.put(io,8,int(mem.give(values_)))
+ mem.call(uint(mem.get(c,BASE_RUN)),c,way,io)
+ gone:text=mem.take(uint(mem.get(io,0)))
+ ok=mem.get(io,24)!=0
+ o=uint(mem.get(io,16))
+ mem.free(io)
+ give ok,o
+
 to blame_base(h:uint):why(c_text(sqlite3_errmsg(h)))
 
 to rt_db_open(name:text)->int?
@@ -62,6 +90,10 @@ to base_of(id:int)->uint
  give h
 
 to rt_db_close(id:int)
+ far=far_base(id)
+ if far!=0
+  if table_take(S_BASES,id)!=0:ask_far(far,BASE_CLOSE,"",[])
+  give
  if base_of(id)==0:give
  h=table_take(S_BASES,id)
  if h!=0:sqlite3_close_v2(h)
@@ -76,6 +108,10 @@ to only_ends(p:uint)->flag
 
 # Runs all statements; the values go into the `?` in order. `row` sees every row.
 to run_sql(id:int,sql:text,values_:[text],row_:to(uint))->flag
+ far=far_base(id)
+ if far!=0
+  ok,_=ask_far(far,0,sql,values_)
+  give ok
  h=base_of(id)
  if h==0 or has_zero(sql):give false
  c=c_bytes(sql)
@@ -131,6 +167,13 @@ to no_row(s:uint):give
 const T_ROWS=16
 
 to rt_db_rows(id:int,sql:text,values_:[text])->[[text]]?
+ far=far_base(id)
+ if far!=0
+  ok,p=ask_far(far,BASE_ROWS,sql,values_)
+  if p==0:give none
+  v:[[text]]=mem.take(p)
+  if not ok:give none
+  give v
  at=mem.thread()+T_ROWS
  all:[[text]]=[]
  mem.put(at,0,int(mem.give(all)))
@@ -148,6 +191,13 @@ to keep_row(s:uint)
  mem.put(at,0,int(mem.give(all)))
 
 to rt_db_value(id:int,sql:text,values_:[text])->text?
+ far=far_base(id)
+ if far!=0
+  ok,p=ask_far(far,BASE_VALUE,sql,values_)
+  if p==0:give none
+  t:text=mem.take(p)
+  if not ok:give none
+  give t
  at=mem.thread()+T_ROWS
  mem.put(at,0,0)
  run_sql(id,sql,values_,to(s:uint) keep_first(s))
@@ -163,6 +213,12 @@ to keep_first(s:uint)
 # Rows as JSON, for `json.read` into things. A column of the type `flag` or `boolean` gives true
 # and false.
 to rt_db_json(id:int,sql:text,values_:[text])->text
+ far=far_base(id)
+ if far!=0
+  ok,p=ask_far(far,BASE_JSON,sql,values_)
+  if p==0:give ""
+  t:text=mem.take(p)
+  give ok?t:""
  at=mem.thread()+T_ROWS
  b=buffer()
  b.add_byte(91)
@@ -195,8 +251,13 @@ to keep_json(s:uint)
  mem.put(at,0,int(mem.give(b)))
 
 to rt_db_columns(id:int,sql:text)->[text]
- h=base_of(id)
  v:[text]=[]
+ far=far_base(id)
+ if far!=0
+  _,p=ask_far(far,BASE_COLUMNS,sql,[])
+  if p!=0:v=mem.take(p)
+  give v
+ h=base_of(id)
  if h==0 or has_zero(sql):give v
  c=c_bytes(sql)
  p=mem.make(16)
@@ -211,9 +272,13 @@ to rt_db_columns(id:int,sql:text)->[text]
  give v
 
 to rt_db_last_id(id:int)->int
+ far=far_base(id)
+ if far!=0:give mem.get(far,BASE_ID)
  h=base_of(id)
  give h==0?0:int(sqlite3_last_insert_rowid(h))
 
 to rt_db_changes(id:int)->int
+ far=far_base(id)
+ if far!=0:give mem.get(far,BASE_CHANGES)
  h=base_of(id)
  give h==0?0:sqlite3_total_changes(h)

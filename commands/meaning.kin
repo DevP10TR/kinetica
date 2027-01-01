@@ -3,7 +3,7 @@ use start
 use links
 
 # Commands of `kin` that need no `kin` in front.
-const KIN_WORDS=["run","time","debug","check","fix","build","live","learn","explain","into","install","update","version","doc","test","short","nice"]
+const KIN_WORDS=["run","time","debug","check","fix","build","live","learn","explain","into","install","update","version","packages","lsp","doc","test","short","nice"]
 # Our own words: files, the background, the computer.
 const FIRST_WORDS=["go","up","show","add","copy","bin","bg","jobs","wait","out","stop"]
 const MORE_WORDS=["move","name","find","files","open","size","programs","end","net","get","now","info","set"]

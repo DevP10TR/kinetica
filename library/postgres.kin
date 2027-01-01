@@ -1,0 +1,646 @@
+# PostgreSQL over the network, protocol 3. The functions of `db` that take a command reach it by an
+# address, so a program that only uses SQLite carries nothing of this.
+use base
+use more
+use net
+use socket
+use tables
+use tls
+use web
+
+# What is known of a connection. It stays in memory after the end: another thread may be looking.
+const PG_LOCK=0
+# 0 when there is none at the moment.
+const PG_SOCKET=8
+const PG_IN=16
+const PG_AT=24
+const PG_N=32
+const PG_BODY=40
+const PG_MOST=48
+const PG_URL=56
+# The state after the last answer: I idle, T in a transaction, E in one that failed.
+const PG_STATE=64
+const PG_ENDED=72
+const PG_SIZE=128
+const PG_ROOM=65536
+
+thing PgPlace(user:text,word:text,host:text,port:int,base:text,plain:flag)
+
+# ---- reading and writing ----
+
+to big4(p:uint)->int:give mem.get1(p,0)<<24|mem.get1(p,1)<<16|mem.get1(p,2)<<8|mem.get1(p,3)
+to big2(p:uint)->int:give mem.get1(p,0)<<8|mem.get1(p,1)
+
+to add_big4(mut b:Buffer,x:int):each i in 0..4:b.add_byte(x>>(24-8*i)&255)
+to add_big2(mut b:Buffer,x:int)
+ b.add_byte(x>>8&255)
+ b.add_byte(x&255)
+
+to add_ended(mut b:Buffer,t:text)
+ b.put_text(t)
+ b.add_byte(0)
+
+# A message: its letter, 0 for the first one which has none. `pg_close` fills in the length.
+to pg_message(mut b:Buffer,letter:int)->int
+ if letter!=0:b.add_byte(letter)
+ at=b.n
+ b.add_big4(0)
+ give at
+
+to pg_close(b:Buffer,at:int)
+ n=b.n-at
+ each i in 0..4:mem.put1(b.p+uint(at+i),0,n>>(24-8*i)&255)
+
+to pg_send(c:uint,mut b:Buffer)->flag
+ ok=send_through(uint(mem.get(c,PG_SOCKET)),b.p,b.n)
+ b.n=0
+ if not ok:pg_drop(c,"the connection to the database ended")
+ give ok
+
+# The connection is gone; the next command makes a new one.
+to pg_drop(c:uint,t:text)
+ s=uint(mem.get(c,PG_SOCKET))
+ if s!=0:end_socket(s)
+ mem.put(c,PG_SOCKET,0)
+ mem.put(c,PG_AT,0)
+ mem.put(c,PG_N,0)
+ if t!="":why(t)
+
+to pg_take(c:uint,to_:uint,n:int)->flag
+ done=0
+ while done<n
+  at=mem.get(c,PG_AT)
+  have=mem.get(c,PG_N)-at
+  if have<=0
+   k=read_from(uint(mem.get(c,PG_SOCKET)),uint(mem.get(c,PG_IN)),PG_ROOM)
+   if k<=0:give false
+   mem.put(c,PG_AT,0)
+   mem.put(c,PG_N,k)
+   continue
+  k=min(have,n-done)
+  copy_bytes(to_+uint(done),uint(mem.get(c,PG_IN))+uint(at),k)
+  mem.put(c,PG_AT,at+k)
+  done+=k
+ give true
+
+# The next message: its letter, with what is in it at PG_BODY, and its length. 0 when it is broken.
+to pg_next(c:uint)->(int,int)
+ h=mem.make(8)
+ ok=pg_take(c,h,5)
+ letter=mem.get1(h,0)
+ n=big4(h+1)-4
+ mem.free(h)
+ if not ok or n<0 or n>0x3fffffff
+  pg_drop(c,"the connection to the database ended")
+  give 0,0
+ if n+1>mem.get(c,PG_MOST)
+  mem.free(uint(mem.get(c,PG_BODY)))
+  mem.put(c,PG_MOST,n*2+64)
+  mem.put(c,PG_BODY,int(mem.make(n*2+64)))
+ body=uint(mem.get(c,PG_BODY))
+ if not pg_take(c,body,n)
+  pg_drop(c,"the connection to the database ended")
+  give 0,0
+ # So that a text in it always has an end.
+ mem.put1(body+uint(n),0,0)
+ give letter,n
+
+# What an error message says.
+to pg_blame(c:uint,n:int)->text
+ p=uint(mem.get(c,PG_BODY))
+ at=0
+ what=""
+ more=""
+ while at<n and mem.get1(p+uint(at),0)!=0
+  letter=mem.get1(p+uint(at),0)
+  t=c_text(p+uint(at+1))
+  if letter==77:what=t
+  if letter==68:more=t
+  at+=size_of(t)+2
+ give more==""?what:"{what}: {more}"
+
+# Something to read is there, or the end.
+to pg_waits(c:uint)->flag
+ if mem.get(c,PG_AT)<mem.get(c,PG_N):give true
+ s=real_socket(uint(mem.get(c,PG_SOCKET)))
+ p=empty_memory(40)
+ mem.put4(p,0,1)
+ mem.put(p,8,int(s))
+ n=select(0,p,0,0,p+16)
+ mem.free(p)
+ give n!=0
+
+# ---- the address ----
+
+to pg_place(url:text)->PgPlace?
+ wrong="write `postgres://user:password@host:5432/name`"
+ rest_=url.starts_with("postgres://")?url[11..]:(url.starts_with("postgresql://")?url[13..]:"")
+ if rest_==""
+  why(wrong)
+  give none
+ asks=""
+ if let i=rest_.find("?")
+  asks=rest_[i+1..]
+  rest_=rest_[..i]
+ who=""
+ if let i=rest_.find_last("@")
+  who=rest_[..i]
+  rest_=rest_[i+1..]
+ base=""
+ if let i=rest_.find("/")
+  base=rt_from_url(rest_[i+1..])
+  rest_=rest_[..i]
+ port=5432
+ if let i=rest_.find(":")
+  port=parse_int(rest_[i+1..])??0
+  rest_=rest_[..i]
+ word=""
+ if let i=who.find(":")
+  word=rt_from_url(who[i+1..])
+  who=who[..i]
+ user=rt_from_url(who)
+ if user=="" or rest_=="" or port<1 or port>65535 or has_zero(user) or has_zero(word) or has_zero(base) or has_zero(rest_)
+  why(wrong)
+  give none
+ here=rest_ is "localhost" or "127.0.0.1"
+ plain=here
+ each one in asks.split("&")
+  if one=="sslmode=disable":plain=true
+  if one is "sslmode=require" or "sslmode=verify-full" or "sslmode=verify-ca":plain=false
+ give PgPlace(user:user,word:word,host:rest_,port:port,base:base==""?user:base,plain:plain)
+
+# ---- signing in ----
+
+to hmac_raw(key:uint,t:text)->uint
+ o=mem.make(32)
+ if BCryptHash(0xb1,key,32,mem.at(t)+16,size_of(t),o,32)!=0:mem.fill(o,0,32)
+ give o
+
+to base64_raw(p:uint,n:int)->text
+ v:[int]=[]
+ each i in 0..n:v.push(mem.get1(p+uint(i),0))
+ give base64(v)
+
+# SCRAM-SHA-256: the password is never sent, and the server has to show that it knows it too.
+to pg_scram(c:uint,word:text,names:text)->flag
+ if not names.contains("SCRAM-SHA-256")
+  why("the database asks for a way to sign in that is not known here")
+  give false
+ mine=rt_hash_secret(18)
+ first="n=,r={mine}"
+ b=buffer()
+ at=b.pg_message(112)
+ b.add_ended("SCRAM-SHA-256")
+ b.add_big4(size_of(first)+3)
+ b.put_text("n,,"+first)
+ pg_close(b,at)
+ if not pg_send(c,mut b):give false
+ said=pg_answer(c,11)??""
+ if said=="":give false
+ both=""
+ salt_=""
+ rounds=0
+ each one in said.split(",")
+  if one.starts_with("r="):both=one[2..]
+  if one.starts_with("s="):salt_=one[2..]
+  if one.starts_with("i="):rounds=parse_int(one[2..])??0
+ salt=from_base64(salt_)??[]
+ if not both.starts_with(mine) or size_of(both)<=size_of(mine) or salt.empty or rounds<1 or rounds>10000000
+  why("the database answers the sign-in wrongly")
+  give false
+ q=mem.make(salt.len)
+ each i in 0..salt.len:mem.put1(q+uint(i),0,salt[i])
+ k=mem.make(32)
+ r=BCryptDeriveKeyPBKDF2(0xb1,mem.at(word)+16,size_of(word),q,salt.len,rounds,k,32,0)
+ mem.free(q)
+ if r!=0
+  mem.free(k)
+  why("Windows cannot protect a password")
+  give false
+ last_="c=biws,r={both}"
+ all="{first},{said},{last_}"
+ key_=hmac_raw(k,"Client Key")
+ kept=mem.make(32)
+ BCryptHash(0x41,0,0,key_,32,kept,32)
+ sign_=hmac_raw(kept,all)
+ each i in 0..32:mem.put1(key_+uint(i),0,mem.get1(key_+uint(i),0)^mem.get1(sign_+uint(i),0))
+ proof=base64_raw(key_,32)
+ theirs=hmac_raw(k,"Server Key")
+ good=hmac_raw(theirs,all)
+ expected="v="+base64_raw(good,32)
+ mem.fill(k,0,32)
+ each p in [k,key_,kept,sign_,theirs,good]:mem.free(p)
+ at=b.pg_message(112)
+ b.put_text("{last_},p={proof}")
+ pg_close(b,at)
+ ok=pg_send(c,mut b)
+ mem.free(b.p)
+ if not ok:give false
+ end_=pg_answer(c,12)??""
+ if end_=="":give false
+ if end_!=expected:why("this is not the database that knows the password")
+ give end_==expected
+
+# What the server says in the step `code` of a sign-in.
+to pg_answer(c:uint,code:int)->text?
+ letter,n=pg_next(c)
+ p=uint(mem.get(c,PG_BODY))
+ if letter==69:why(pg_blame(c,n))
+ else if letter==82 and n>=4 and big4(p)==code:give text_at(p+4,n-4)
+ else if letter!=0:why("the database answers the sign-in wrongly")
+ give none
+
+to pg_password(c:uint,t:text)->flag
+ b=buffer()
+ at=b.pg_message(112)
+ b.add_ended(t)
+ pg_close(b,at)
+ ok=pg_send(c,mut b)
+ mem.free(b.p)
+ give ok
+
+# Asks for encryption, which the server answers with one letter.
+to pg_encrypt(s:uint,host:text)->uint
+ b=buffer()
+ b.add_big4(8)
+ b.add_big4(80877103)
+ ok=plain_send(s,b.p,8) and recv(s,b.p,1,0)==1
+ yes=ok and mem.get1(b.p,0)==83
+ mem.free(b.p)
+ if not yes
+  why(ok?"the database does not encrypt; `?sslmode=disable` at the end of the address allows that":"no answer")
+  give 0
+ cred=asking_credentials()
+ if cred==0:give 0
+ w=wide(host)
+ q=begin_tls(s,cred,w,host is "localhost" or "127.0.0.1")
+ mem.free(w)
+ give q
+
+# Connects and signs in.
+to pg_enter(c:uint)->flag
+ url=c_text(uint(mem.get(c,PG_URL)))
+ if let a=pg_place(url)
+  s=open_socket(a.host,a.port)??uint(0)
+  if s==0:give false
+  timeout(s,0x1006,15000)
+  timeout(s,8,1)
+  if not a.plain
+   q=pg_encrypt(s,a.host)
+   if q==0
+    why("{a.host}: {rt_error()}")
+    closesocket(s)
+    give false
+   s=q
+  mem.put(c,PG_SOCKET,int(s))
+  ok=pg_sign_in(c,a)
+  if ok:timeout(real_socket(s),0x1006,0)
+  else:pg_drop(c,"{a.host}: {rt_error()}")
+  give ok
+ give false
+
+to pg_sign_in(c:uint,a:PgPlace)->flag
+ b=buffer()
+ at=b.pg_message(0)
+ b.add_big4(196608)
+ each t in ["user",a.user,"database",a.base,"client_encoding","UTF8","application_name","kinetica",""]:b.add_ended(t)
+ pg_close(b,at)
+ ok=pg_send(c,mut b)
+ mem.free(b.p)
+ if not ok:give false
+ while true
+  letter,n=pg_next(c)
+  p=uint(mem.get(c,PG_BODY))
+  if letter==0:give false
+  if letter==69
+   why(pg_blame(c,n))
+   give false
+  if letter==90
+   mem.put(c,PG_STATE,73)
+   give true
+  if letter==82 and n>=4
+   way=big4(p)
+   if way==10
+    names=text_at(p+4,n-4).split("\0").join(" ")
+    if not pg_scram(c,a.word,names):give false
+   else if way==3
+    # Only ever through encryption, or on this computer.
+    if a.plain and not (a.host is "localhost" or "127.0.0.1")
+     why("the database wants the password without protection")
+     give false
+    if not pg_password(c,a.word):give false
+   else if way==5 and n>=8
+    inner=checksum("md5","",mem.at(a.word+a.user)+16,size_of(a.word+a.user))
+    m=buffer()
+    m.put_text(inner)
+    m.add_bytes(p+4,4)
+    t=checksum("md5","",m.p,m.n)
+    mem.free(m.p)
+    if not pg_password(c,"md5"+t):give false
+   else if way!=0
+    why("the database asks for a way to sign in that is not known here")
+    give false
+ give false
+
+to rt_db_connect(url:text)->int?
+ c=empty_memory(PG_SIZE)
+ mem.put(c,PG_URL,int(c_bytes(url)))
+ mem.put(c,PG_IN,int(mem.make(PG_ROOM)))
+ mem.put(c,PG_BODY,int(mem.make(1024)))
+ mem.put(c,PG_MOST,1024)
+ mem.put(c,PG_STATE,73)
+ mem.put(c,BASE_RUN,int(dll.entry(pg_run)))
+ if not pg_enter(c)
+  pg_free(c)
+  mem.free(c)
+  give none
+ # SQLite's addresses are even.
+ give table_add(S_BASES,c+1)
+
+to pg_free(c:uint)
+ mem.free(uint(mem.get(c,PG_IN)))
+ mem.free(uint(mem.get(c,PG_BODY)))
+ url=uint(mem.get(c,PG_URL))
+ # A password was in it.
+ mem.fill(url,0,size_of(c_text(url)))
+ mem.free(url)
+ mem.put(c,PG_ENDED,1)
+
+# ---- commands ----
+
+to is_name_byte(c:int)->flag:give c>=97 and c<=122 or c>=65 and c<=90 or c>=48 and c<=57 or c==95 or c>127
+
+# The commands between `;`, each with how many values it takes. A `?` becomes $1, $2 and so on, but
+# not in a text, a name or a note; `??` is a plain question mark, which some operators have.
+to pg_parts(sql:text)->[(text,int)]
+ o:[(text,int)]=[]
+ p=mem.at(sql)+16
+ n=size_of(sql)
+ b=buffer()
+ i=0
+ count=0
+ real=false
+ while i<n
+  c=mem.get1(p+uint(i),0)
+  d=mem.get1(p+uint(i+1),0)
+  from_=i
+  if c==39 or c==34
+   real=true
+   # Only in E'...' a backslash keeps the quote after it.
+   back=c==39 and i>0 and mem.get1(p+uint(i-1),0)|32==101 and (i<2 or not is_name_byte(mem.get1(p+uint(i-2),0)))
+   i+=1
+   while i<n and mem.get1(p+uint(i),0)!=c:i+=back and mem.get1(p+uint(i),0)==92?2:1
+   i=min(i+1,n)
+  else if c==45 and d==45
+   while i<n and mem.get1(p+uint(i),0)!=10:i+=1
+  else if c==47 and d==42
+   deep=1
+   i+=2
+   while i<n and deep>0
+    c=mem.get1(p+uint(i),0)
+    d=mem.get1(p+uint(i+1),0)
+    if c==47 and d==42 or c==42 and d==47
+     deep+=c==47?1:-1
+     i+=2
+    else:i+=1
+   i=min(i,n)
+  else if c==36 and d>=48 and d<=57
+   real=true
+   i+=1
+   k=0
+   while i<n and mem.get1(p+uint(i),0)>=48 and mem.get1(p+uint(i),0)<=57
+    k=min(k*10+mem.get1(p+uint(i),0)-48,100000)
+    i+=1
+   count=max(count,k)
+  else if c==36 and (i==0 or not is_name_byte(mem.get1(p+uint(i-1),0)))
+   # $tag$ ... $tag$
+   real=true
+   k=i+1
+   while k<n and is_name_byte(mem.get1(p+uint(k),0)):k+=1
+   i+=1
+   if k<n and mem.get1(p+uint(k),0)==36
+    size=k+1-from_
+    i=k+1
+    while i<n and not (i+size<=n and mem.compare(p+uint(i),p+uint(from_),size)==0):i+=1
+    i=min(i+size,n)
+  else if c==63
+   real=true
+   if d==63
+    b.add_byte(63)
+    i+=2
+   else
+    count+=1
+    b.put_text("${count}")
+    i+=1
+   continue
+  else if c==59
+   if real:o.push((text_at(b.p,b.n),count))
+   b.n=0
+   count=0
+   real=false
+   i+=1
+   continue
+  else
+   if c>32:real=true
+   i+=1
+  b.add_bytes(p+uint(from_),i-from_)
+ if real:o.push((text_at(b.p,b.n),count))
+ mem.free(b.p)
+ give o
+
+# Called from db.kin. `io`: the command, the values, what comes out, and whether it went well.
+to pg_run(c:uint,way:int,io:uint)
+ AcquireSRWLockExclusive(c+PG_LOCK)
+ sql:text=mem.look(uint(mem.get(io,0)))
+ values_:[text]=mem.take(uint(mem.get(io,8)))
+ ok=pg_all(c,way,sql,values_,io)
+ mem.put(io,24,int(ok))
+ ReleaseSRWLockExclusive(c+PG_LOCK)
+
+to pg_all(c:uint,way:int,sql:text,values_:[text],io:uint)->flag
+ if mem.get(c,PG_ENDED)!=0
+  why("this database is not open")
+  give false
+ if way==BASE_CLOSE
+  if mem.get(c,PG_SOCKET)!=0
+   b=buffer()
+   at=b.pg_message(88)
+   pg_close(b,at)
+   pg_send(c,mut b)
+   mem.free(b.p)
+  pg_drop(c,"")
+  pg_free(c)
+  give true
+ if has_zero(sql):give false
+ # The server may have ended the connection while nobody asked for anything.
+ while mem.get(c,PG_SOCKET)!=0 and pg_waits(c)
+  letter,_=pg_next(c)
+  if letter==0:break
+ if mem.get(c,PG_SOCKET)==0
+  inside=mem.get(c,PG_STATE)!=73
+  mem.put(c,PG_STATE,73)
+  if inside
+   why("the connection ended inside of a transaction, which the database took back")
+   give false
+  if not pg_enter(c):give false
+  drop_why()
+ parts=pg_parts(sql)
+ need=0
+ each _,k in parts:need+=k
+ if way!=BASE_COLUMNS and need!=values_.len
+  why(need>values_.len?"the command has more `?` than the {values_.len} values":"{values_.len} values for {need} `?`")
+  give false
+ out=PgOut(b:buffer())
+ if way==BASE_JSON:out.b.add_byte(91)
+ used=0
+ ok=true
+ each t,k in parts
+  if k>65535
+   why("a command takes at most 65535 values")
+   ok=false
+  if ok:ok=pg_one(c,way,t,way==BASE_COLUMNS?[]:values_[used..used+k],mut out)
+  used+=k
+ if way==BASE_JSON:out.b.add_byte(93)
+ if way==BASE_ROWS:mem.put(io,16,int(mem.give(out.rows)))
+ if way==BASE_COLUMNS:mem.put(io,16,int(mem.give(out.names)))
+ if way==BASE_VALUE:if let t=out.first:mem.put(io,16,int(mem.give(t)))
+ if way==BASE_JSON:mem.put(io,16,int(mem.give(text_at(out.b.p,out.b.n))))
+ mem.free(out.b.p)
+ mem.put(c,BASE_CHANGES,mem.get(c,BASE_CHANGES)+out.changed)
+ if out.id!=none:mem.put(c,BASE_ID,out.id??0)
+ give ok
+
+thing PgOut
+ rows:[[text]]=[]
+ names:[text]=[]
+ sorts:[int]=[]
+ first:text?=none
+ b:Buffer
+ changed:int=0
+ id:int?=none
+
+# One command: all its messages go at once, so it takes one trip to the server.
+to pg_one(c:uint,way:int,sql:text,values_:[text],mut out:PgOut)->flag
+ b=buffer()
+ at=b.pg_message(80)
+ b.add_byte(0)
+ b.add_ended(sql)
+ b.add_big2(0)
+ pg_close(b,at)
+ if way==BASE_COLUMNS
+  at=b.pg_message(68)
+  b.add_byte(83)
+  b.add_byte(0)
+  pg_close(b,at)
+ else
+  at=b.pg_message(66)
+  b.add_byte(0)
+  b.add_byte(0)
+  # All values and answers are text.
+  b.add_big2(0)
+  b.add_big2(values_.len)
+  each v in values_
+   b.add_big4(size_of(v))
+   b.put_text(v)
+  b.add_big2(0)
+  pg_close(b,at)
+  at=b.pg_message(68)
+  b.add_byte(80)
+  b.add_byte(0)
+  pg_close(b,at)
+  at=b.pg_message(69)
+  b.add_byte(0)
+  b.add_big4(0)
+  pg_close(b,at)
+ at=b.pg_message(83)
+ pg_close(b,at)
+ ok=pg_send(c,mut b)
+ if not ok:mem.free(b.p)
+ if not ok:give false
+ out.names=[]
+ out.sorts=[]
+ adds=sql.trim_start.lower.starts_with("insert")
+ while true
+  letter,n=pg_next(c)
+  if letter==0
+   ok=false
+   break
+  p=uint(mem.get(c,PG_BODY))
+  match letter
+   # Z: ready for the next command.
+   90
+    mem.put(c,PG_STATE,mem.get1(p,0))
+    break
+   69
+    if ok:why(pg_blame(c,n))
+    ok=false
+   # T: the names and types of the columns.
+   84
+    at=2
+    repeat big2(p)
+     name=c_text(p+uint(at))
+     at+=size_of(name)+1
+     if at+18>n:break
+     out.names.push(name)
+     out.sorts.push(big4(p+uint(at+6)))
+     at+=18
+   68:if not pg_row(p,n,way,adds,mut out):ok=false
+   # C: "INSERT 0 3", "UPDATE 2"; `SELECT 5` changes nothing.
+   67
+    v=c_text(p).split(" ")
+    if v[0] is "INSERT" or "UPDATE" or "DELETE" or "MERGE":out.changed+=parse_int(v.last??"")??0
+   # G: `copy ... from stdin` waits for lines that nobody sends.
+   71
+    at=b.pg_message(102)
+    b.add_ended("`copy from stdin` does not work here")
+    pg_close(b,at)
+    at=b.pg_message(83)
+    pg_close(b,at)
+    if not pg_send(c,mut b)
+     ok=false
+     break
+   else:at=0
+ mem.free(b.p)
+ give ok
+
+const PG_BOOL=16
+
+to pg_row(p:uint,n:int,way:int,adds:flag,mut out:PgOut)->flag
+ count=big2(p)
+ at=2
+ row_:[text]=[]
+ if way==BASE_JSON
+  if out.b.n>1:out.b.add_byte(44)
+  out.b.add_byte(123)
+ each i in 0..count
+  if at+4>n or i>=out.sorts.len:give false
+  size=big4(p+uint(at))
+  at+=4
+  none_here=size==0xffffffff
+  if none_here:size=0
+  if at+size>n:give false
+  t=text_at(p+uint(at),size)
+  at+=size
+  sort_=out.sorts[i]
+  # As SQLite says it.
+  if sort_==PG_BOOL and not none_here and way!=BASE_JSON:t=t=="t"?"1":"0"
+  if i==0
+   if adds:if let x=parse_int(t):out.id=x
+   if way==BASE_VALUE and out.first==none:out.first=t
+  if way==BASE_ROWS:row_.push(t)
+  if way==BASE_JSON
+   if i>0:out.b.add_byte(44)
+   out.b.add_quoted_text(out.names[i])
+   out.b.add_byte(58)
+   if none_here:out.b.put_text("null")
+   else
+    match sort_
+     16:out.b.put_text(t=="t"?"true":"false")
+     # int8 int2 int4 oid json jsonb
+     20,21,23,26,114,3802:out.b.put_text(t)
+     # float4 float8 numeric; `NaN` and `Infinity` are no numbers in JSON.
+     700,701,1700:out.b.put_text(t.ends_with("N") or t.ends_with("y")?"null":t)
+     else:out.b.add_quoted_text(t)
+ if way==BASE_JSON:out.b.add_byte(125)
+ if way==BASE_ROWS:out.rows.push(row_)
+ give true

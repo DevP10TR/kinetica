@@ -19,6 +19,7 @@ const TEXTS="""
         topic data crates/kin/guide/data.md
         topic library crates/kin/guide/library.md
         topic db crates/kin/guide/db.md
+        topic gpu crates/kin/guide/gpu.md
         topic net crates/kin/guide/net.md
         topic pattern crates/kin/guide/pattern.md
         topic test crates/kin/guide/test.md

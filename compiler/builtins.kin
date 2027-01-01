@@ -59,7 +59,9 @@ const NAMES_OURS=r"""
   shell.icon|int,int,int,text,[text],text||screen_icon
   chr|int|text|chr
   ord|text|int|ord
+  gpu.run|text,[[num]],int|[num]?|gpu_run
   db.open|text|int?|db_open
+  db.connect|text|int?|db_connect
   db.close|int||db_close
   db.run|int,text,[text]|flag|db_run
   db.rows|int,text,[text]|[[text]]?|db_rows

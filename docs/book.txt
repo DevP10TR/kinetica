@@ -1493,6 +1493,19 @@ start
 | `db.last_id(d)`, `db.changes(d)` | the number of the new row, how many rows were changed |
 | `db.close(d)` | |
 
+## PostgreSQL
+A database on a server is opened with `db.connect`; everything else stays the same:
+```kin
+start
+    d = db.connect(env("DATABASE_URL") ?? "") ?? -1
+    if d < 0
+        say error()
+        exit(1)
+    id = db.value(d, "insert into people (name) values (?) returning id", ["Ann"]) ?? ""
+    say id, db.rows(d, "select name from people where id = ?::int", [id]) ?? []
+```
+The address is `postgres://user:password@host:5432/name`. Keep it in a variable of the system, never in the program. To another computer the connection is always encrypted and the name of the server is checked; `?sslmode=disable` at the end turns that off, for a network of your own. When the server ends the connection, the next command makes a new one. Inside of a transaction it gives an error instead.
+
 ## Many changes
 Between `begin` and `commit` they are about 100 times faster, and all of them happen or none:
 ```kin
@@ -1922,6 +1935,8 @@ A package is a folder with Kinetica files that somebody else can use:
 kin add ../shapes
 kin add https://github.com/NAME/PROJECT
 ```
+`kin packages` shows the catalog of packages that others share, `kin packages chart` those about charts, and `kin add NAME` takes one. To put yours in, open a pull request with one line in [packages/catalog.txt](https://github.com/DevP10TR/kinetica/blob/main/packages/catalog.txt). A company can have a list of its own: `KIN_CATALOG` names a file or an address.
+
 Then write `use shapes`. The files lie in the folder `packages`, and `packages.txt` remembers where they came from, the exact version and a sum of all files. `kin remove shapes` takes one away.
 
 | Write | It does |
@@ -2506,7 +2521,7 @@ time.add(t, n, unit) -> int: seconds minutes hours days weeks months years; n ma
 time.part(t, what) -> int: year month day hour minute second weekday (Monday is 1) yearday
 error() -> text: why the last built-in function gave `none` or false (files, web, json, time).
 === /ref/db
-# db: databases (SQLite), checksums, codes
+# db: databases (SQLite, PostgreSQL), checksums, codes
 ```kin
 thing Person(id:int,name:text,age:int,member:flag)
 
@@ -2526,6 +2541,7 @@ start
 Values always go in through `?`, never into the text of the command: so nobody can break it. They are given as text; the column makes numbers of them.
 db.open(path) -> int?   db.run(id, sql, values) -> flag; several commands with `;` are fine   db.rows(id, sql, values) -> [[text]]?   db.value(...) -> text?: the first one
 db.json(id, sql, values) -> text for json.read into things; `flag` columns give true and false   db.columns(id, sql) -> [text]   db.last_id(id)   db.changes(id)   db.close(id)
+PostgreSQL: `db.connect(env("DATABASE_URL")??"")` -> int? instead of `db.open`, with `postgres://user:password@host:5432/name`; all other functions are the same. The id of a new row: `db.value(d,"insert into t (name) values (?) returning id",["Ann"])`. A `?` whose type is not clear: `?::int`. Several threads may use one connection; they take turns.
 Many changes are 100 times faster between `begin` and `commit`.
 hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens (never `random`)
 Passwords: keep `hash.password(word) -> text`, never the password; at sign in `hash.check(word, kept) -> flag`
@@ -2739,6 +2755,25 @@ Default values and names: `to box(w: int, h: int = 1)`, then `box(3)` or `box(h:
 Methods: `x.f(a)` is `f(x, a)` for any function of yours whose first parameter has the type of x; with `mut` it changes x.
 Several results: `to f() -> (int, text)`, `give 1, "a"`, `n, s = f()`; `_` leaves one out. A value too: `p=(1,"a")`, `each x,y in [(1,2),(3,4)]`, the type `(int,text)`. Swap: `a, b = b, a`.
 Files: `kin learn files`. Text and list methods: `kin learn text`, `kin learn lists`.
+=== /ref/gpu
+# gpu: calculations on the graphics card
+```kin
+start
+ xs:[num]=[]
+ each i in 0..100000:xs.push(num(i)/1000.0)
+ r=gpu.run("sin(a[i])*b[0]+b[1]",[xs,[2.0,1.0]],xs.len) # [num]?
+ if r==none:say error()
+ say (r??[]).len
+ steps="float s=0; for(uint k=0;k<100;k++) s+=cos(a[i]*k); return s;"
+ say (gpu.run(steps,[xs],xs.len)??[]).len
+```
+gpu.run(formula, lists, n) -> [num]?: calculates the formula for every `i` from 0 to n-1, all at the same time. The lists are `a` to `h` in it, `len_a` to `len_h` how long they are; `n`, `PI`.
+The formula is HLSL, like C: one expression, or several lines with `return`. Types `float int uint`, `float s = 0;`, `for`, `if`, `x ? y : z`, `(float)i`; functions sin cos tan exp log sqrt pow abs min max floor frac clamp lerp. A wrong one gives none, and `error()` has the line and place.
+- 32 bits for each number: 7 digits. For exact results stay with `parallel`.
+- Worth it from some 100,000 places with long formulas: the lists travel to the card and back. Otherwise `parallel(f, xs)`: `kin learn parallel`.
+- One place cannot see the result of another. Several steps: several calls, each with the list of the one before.
+- A matrix is one list: `a[row*len_b+k]`. Windows stops a formula after about two seconds: take a smaller n.
+- Without a card the processor calculates the same, only slower.
 === /ref/habits
 # habits: what to write instead of Python, Rust or JavaScript
 | Write | Not |
@@ -2891,7 +2926,7 @@ folders: all_files(folder) -> [text] files_ending(folder, ".kin") folder_size fi
 matrix, for [[num]]: identity(n) transposed multiplied(a, b) solved(a, b) -> [num]?
 rooms: players of an online game who know where the others are: `kin learn net`
 big, numbers of any size: big("123") plus minus times to_power(n) divided(n) -> (Big, int) less negated shown -> text
-Packages: `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It has only the rights that a person agreed to: `kin learn safety`.
+Packages: `kin packages [WORD]` shows the catalog, `kin add NAME` takes one of it; `kin add FOLDER`, `kin add NAME/PROJECT` (GitHub), `kin add NAME/PROJECT@1.2.0` or `kin add https://...`, then `use project`. They lie in `packages`; `packages.txt` keeps the exact version and a checksum. `kin add` alone brings back what is missing and tells what was changed, `kin remove NAME`. A package is a folder with NAME.kin. It has only the rights that a person agreed to: `kin learn safety`.
 === /ref/lists
 # lists: [T]
 ```kin

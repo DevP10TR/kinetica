@@ -271,8 +271,55 @@ to one_more(a:uint,z:uint)->flag
   mem.put1(p,0,48)
  give true
 
+# The common case, at once: below 2^53 and few digits. The part behind the point times 10^places
+# fits into 128 bits, so this is as exact as the long way.
+to few_places(bits:int,be:int,places:int)->uint
+ c=bits&0xfffffffffffff
+ if be>0:c|=1<<52
+ s=1075-max(be,1)
+ whole_=s>60?0:c>>s
+ f=uint(s>60?c:c&((1<<s)-1))
+ ten:uint=1
+ each _ in 0..places:ten*=10
+ lo=f*ten
+ hi=mem.high(f,ten)
+ d:uint=0
+ half=-1
+ if s>0 and s<128
+  # Cuts the lowest s bits off; the highest of them tells whether it is a half or more.
+  t=s-1
+  a=uint(t&63)
+  d=t>=64?hi>>a:(a==0?lo:hi<<(64-a)|lo>>a)
+  under=t>=64?(hi&((uint(1)<<a)-1))|lo:lo&((uint(1)<<a)-1)
+  if d&1!=0:half=under!=0?1:0
+  d>>=1
+  if t<64 and a==0:d|=hi<<63
+ odd=places==0?whole_&1!=0:d&1!=0
+ if half>0 or half==0 and odd
+  d+=1
+  if d==ten
+   d=0
+   whole_+=1
+ o=mem.thread()+T_WRITE
+ p=o
+ if bits<0
+  mem.put1(p,0,45)
+  p+=1
+ k=digits_of(whole_)
+ put_digits(p,whole_,k)
+ p+=uint(k)
+ if places>0
+  mem.put1(p,0,46)
+  each i in 1..=places:mem.put1(p+uint(i),0,48)
+  k=digits_of(int(d))
+  put_digits(p+uint(places+1-k),int(d),k)
+  p+=uint(places+1)
+ give part_at(o,int(p-o))
+
 to rt_f64_str(x:num,places:int)->uint
  bits=int(num_bits(x))
+ size=bits>>52&0x7ff
+ if places>=0 and places<=17 and size<=1075:give few_places(bits,size,places)
  minus=bits<0
  c=bits&0xfffffffffffff
  be=bits>>52&0x7ff

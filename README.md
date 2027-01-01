@@ -100,6 +100,15 @@ $ kin fix F1 shop.kin
 OK
 ```
 
+## New in 0.18.0
+
+- **Words of other languages:** whoever writes `xs.size()`, `s.strip()`, `now()` or `json.dumps(x)` is told at once what it is called here, and often `kin fix` repairs it. About 190 habits from Python, JavaScript and Rust.
+- **Every editor:** `kin lsp` gives errors, hints, help and repairs to Neovim, Helix, Zed, Sublime Text and others: [how to connect them](docs/EDITORS.md).
+- **PostgreSQL:** `db.connect("postgres://...")`, then the same functions as for SQLite. Encrypted, without a driver.
+- **Graphics card:** `gpu.run("sin(a[i])*b[i]", [xs, ys], n)` calculates a formula for a whole list at once.
+- **Packages:** `kin packages` shows what others share, `kin add NAME` takes it. The list is new and still empty.
+- **Faster:** `"{x:.2}"` takes a third of the time.
+
 ## New in 0.17.1
 
 - **Faster 3D:** what nobody can see is not drawn: outside of the picture, in the fog, behind a large box. A town of 1800 bodies takes 19 ms a picture instead of 93.
@@ -164,9 +173,11 @@ target/release/kin.exe run tests/all.kin
 
 ## VS Code
 
-`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Other editors can use `kin check FILE --editor` and `kin debug-server` (Debug Adapter Protocol).
+`kinetica.vsix` is part of every [release](https://github.com/DevP10TR/kinetica/releases): colors, errors while you write, repairs, help over a word, formatting and a debugger. In VS Code open Extensions, `...`, "Install from VSIX". Every other editor with the Language Server Protocol (Neovim, Helix, Zed, Sublime Text, Emacs, JetBrains) gets the same from `kin lsp`, and the debugger from `kin debug-server` (Debug Adapter Protocol): [how to connect them](docs/EDITORS.md).
 
 ## What is missing
+
+What stays the same between versions, and what 1.0 waits for: [docs/STABILITY.md](docs/STABILITY.md).
 
 - a signed `kin.exe`
 - Linux and macOS

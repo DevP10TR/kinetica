@@ -1,0 +1,185 @@
+# Calculations on the graphics card: a formula for every place of a list, through the Direct3D 11
+# that Windows has. Without a card Windows calculates the same on the processor.
+use base
+use card
+use db
+use tables
+
+const S_GPU=4616
+const S_GPU_LOCK=4624
+
+const G_DEVICE=0
+const G_CONTEXT=8
+# The formulas of the last time: text and shader, 16 of them, and which comes next.
+const G_NEXT=16
+const G_KEPT=24
+# Room for calls, and for the objects of one calculation.
+const G_ROOM=320
+const G_HERE=512
+const G_SIZE=1024
+const GPU_LISTS=8
+
+const GPU_BEFORE=r"""
+  StructuredBuffer<float> a:register(t0),b:register(t1),c:register(t2),d:register(t3),e:register(t4),f:register(t5),g:register(t6),h:register(t7);
+  RWStructuredBuffer<float> out_:register(u0);
+  cbuffer N:register(b0){uint n,w_,x_,y_,len_a,len_b,len_c,len_d,len_e,len_f,len_g,len_h;}
+  static const float PI=3.14159265;
+  float one_(uint i){
+  #line 1
+  """
+const GPU_AFTER=r"""
+  }
+  [numthreads(64,1,1)] void main(uint3 p_:SV_DispatchThreadID){uint i=p_.x+p_.y*w_;if(i<n)out_[i]=one_(i);}
+  """
+
+to gpu_at(g:uint,a:[int])->int
+ each i in 0..a.len:mem.put4(g+uint(G_ROOM),4*i,a[i])
+ give int(g)+G_ROOM
+
+to make_gpu()->uint
+ create=function_of("d3d11.dll!D3D11CreateDevice")
+ if create==0
+  why("this Windows has no Direct3D 11")
+  give 0
+ g=empty_memory(G_SIZE)
+ level=gpu_at(g,[0xb000])
+ # 1: a card; 5: the part of Windows that calculates as a card does.
+ each sort_ in [1,5]
+  if went_well(card_plain(create,[0,sort_,0,0,level,1,7,int(g)+G_DEVICE,0,int(g)+G_CONTEXT])):give g
+ mem.free(g)
+ why("Windows opens no graphics card")
+ give 0
+
+# After an error the card may be gone: the next calculation opens it again.
+to drop_gpu(g:uint)
+ share(S_GPU,0)
+ each i in 0..16
+  card_let_go(g,G_KEPT+16*i+8)
+  if mem.get(g,G_KEPT+16*i)!=0:mem.free(uint(mem.get(g,G_KEPT+16*i)))
+ card_let_go(g,G_CONTEXT)
+ card_let_go(g,G_DEVICE)
+ mem.free(g)
+
+to gpu_shader(g:uint,code:text)->int
+ each i in 0..16
+  if mem.get(g,G_KEPT+16*i)!=0
+   if c_text(uint(mem.get(g,G_KEPT+16*i)))==code:give mem.get(g,G_KEPT+16*i+8)
+ compile=function_of("d3dcompiler_47.dll!D3DCompile")
+ if compile==0
+  why("this Windows cannot compile for a graphics card")
+  give 0
+ whole_=GPU_BEFORE+"\n"+(code.contains("return")?code:"return {code};")+GPU_AFTER
+ names=buffer()
+ names.put_text("main")
+ names.add_byte(0)
+ names.put_text("cs_5_0")
+ names.add_byte(0)
+ out=empty_memory(24)
+ ok=went_well(card_plain(compile,[int(mem.at(whole_)+16),size_of(whole_),0,0,0,int(names.p),int(names.p)+5,0x8000,0,int(out),int(out)+8]))
+ mem.free(names.p)
+ if not ok
+  t="the formula does not fit"
+  if mem.get(out,8)!=0:t=c_text(uint(card_call(uint(mem.get(out,8)),3,[])))
+  # "C:\...\Shader@0x0(1,8-10): error X3004: undeclared identifier 'q'"
+  l=t.lines.find(it.contains("error"))??t
+  if let k=l.find("): ")
+   from_=l.find_last("(")??0
+   if let q=l[..k].find_last("("):from_=q
+   l="line "+l[from_+1..k].replace(","," place ")+": "+l[k+3..]
+  why(l)
+ blob=uint(mem.get(out,0))
+ if ok
+  ok=went_well(card_call(uint(mem.get(g,G_DEVICE)),18,[card_call(blob,3,[]),card_call(blob,4,[]),0,int(out)+16]))
+  if not ok:why("the graphics card does not take the formula")
+ shader=mem.get(out,16)
+ card_let_go(out,0)
+ card_let_go(out,8)
+ mem.free(out)
+ if not ok:give 0
+ i=mem.get(g,G_NEXT)
+ mem.put(g,G_NEXT,(i+1)%16)
+ card_let_go(g,G_KEPT+16*i+8)
+ if mem.get(g,G_KEPT+16*i)!=0:mem.free(uint(mem.get(g,G_KEPT+16*i)))
+ mem.put(g,G_KEPT+16*i,int(c_bytes(code)))
+ mem.put(g,G_KEPT+16*i+8,shader)
+ give shader
+
+# A buffer with these numbers; an empty list still gets one, for the formula may ask for its length.
+to gpu_list(g:uint,xs:[num],at:int)->flag
+ k=max(xs.len,1)
+ p=mem.make(4*k)
+ mem.put4(p,0,0)
+ each i in 0..xs.len:mem.put_num4(p,4*i,xs[i])
+ from_=mem.make(24)
+ mem.put(from_,0,int(p))
+ mem.put(from_,8,0)
+ mem.put(from_,16,0)
+ dev=uint(mem.get(g,G_DEVICE))
+ ok=went_well(card_call(dev,3,[gpu_at(g,[4*k,0,8,0,0x40,4]),int(from_),int(g)+at]))
+ mem.free(from_)
+ mem.free(p)
+ if ok:ok=went_well(card_call(dev,7,[mem.get(g,at),0,int(g)+at+8]))
+ give ok
+
+to rt_gpu_run(code:text,lists_:[[num]],n:int)->[num]?
+ if n<1:give []
+ if lists_.len>GPU_LISTS or n>268435456 or lists_.any(it.len>268435456)
+  why(lists_.len>GPU_LISTS?"a formula takes at most 8 lists, `a` to `h`":"at most 268435456 numbers at once")
+  give none
+ if has_zero(code):give none
+ lock(S_GPU_LOCK)
+ g=uint(shared_at(S_GPU))
+ if g==0
+  g=make_gpu()
+  share(S_GPU,int(g))
+ o:[num]?=none
+ if g!=0
+  shader=gpu_shader(g,code)
+  if shader!=0
+   mem.fill(g+uint(G_HERE),0,256)
+   o=gpu_one(g,shader,lists_,n)
+   each i in 0..32:card_let_go(g,G_HERE+8*(31-i))
+   if o==none
+    why("the graphics card gave up: too much memory, or longer than two seconds for one formula")
+    drop_gpu(g)
+ unlock(S_GPU_LOCK)
+ give o
+
+# At G_HERE: a list and its view for each, then the result, its view, where it is read, and the sizes.
+to gpu_one(g:uint,shader:int,lists_:[[num]],n:int)->[num]?
+ dev=uint(mem.get(g,G_DEVICE))
+ x=uint(mem.get(g,G_CONTEXT))
+ each i in 0..lists_.len:if not gpu_list(g,lists_[i],G_HERE+16*i):give none
+ result=G_HERE+160
+ wide_=65535*64
+ sizes=[n,wide_,0,0]
+ each i in 0..GPU_LISTS:sizes.push(i<lists_.len?lists_[i].len:0)
+ numbers=mem.make(48)
+ each i in 0..12:mem.put4(numbers,4*i,sizes[i])
+ from_=empty_memory(24)
+ mem.put(from_,0,int(numbers))
+ ok=went_well(card_call(dev,3,[gpu_at(g,[48,0,4,0,0,0]),int(from_),int(g)+result+24]))
+ mem.free(from_)
+ mem.free(numbers)
+ if ok:ok=went_well(card_call(dev,3,[gpu_at(g,[4*n,0,0x80,0,0x40,4]),0,int(g)+result]))
+ if ok:ok=went_well(card_call(dev,8,[mem.get(g,result),0,int(g)+result+8]))
+ if ok:ok=went_well(card_call(dev,3,[gpu_at(g,[4*n,3,0,0x20000,0,0]),0,int(g)+result+16]))
+ if not ok:give none
+ views=g+uint(G_ROOM)
+ each i in 0..GPU_LISTS:mem.put(views,8*i,mem.get(g,G_HERE+16*i+8))
+ card_call(x,67,[0,GPU_LISTS,int(views)])
+ card_call(x,68,[0,1,int(g)+result+8,0])
+ card_call(x,71,[0,1,int(g)+result+24])
+ card_call(x,69,[shader,0,0])
+ groups=(n+63)/64
+ card_call(x,41,[min(groups,65535),(groups+65534)/65535,1])
+ mem.fill(views,0,64)
+ card_call(x,67,[0,GPU_LISTS,int(views)])
+ card_call(x,68,[0,1,int(views),0])
+ card_call(x,47,[mem.get(g,result+16),mem.get(g,result)])
+ if not went_well(card_call(x,14,[mem.get(g,result+16),0,1,0,int(views)])):give none
+ p=uint(mem.get(views,0))
+ o=[0.0;n]
+ each i in 0..n:o[i]=mem.num4(p,4*i)
+ card_call(x,15,[mem.get(g,result+16),0])
+ give o

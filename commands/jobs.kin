@@ -328,7 +328,10 @@ to stop_word(n:int)->int
  # meanwhile; what counts is whether it still runs.
  process.run("taskkill /T /F /PID {id}")
  each i in 0..40
-  if not job_runs(n):give 0
+  if not job_runs(n)
+   # A part that ended a moment before the rest may have left its code.
+   delete_file(job_file(n,"end"))
+   give 0
   sleep(50)
  say "cannot stop bg {n}"
  give 1

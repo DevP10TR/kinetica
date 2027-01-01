@@ -322,6 +322,7 @@ to method(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr)->TE
    Thing(s):hint="a method is a function: `to {n}(x: {s})`"
    else:hint=""
  c.err("E222",n_at,"{recv.ty.show} has no method `{n}`",hint)
+ if not recv.ty.is_opt or n.starts_with("is_") or n.starts_with("unwrap"):with_habit(mut c.out[c.out.len-1],"V",n,n_at)
  give bad(at)
 
 to text_method(mut c:Check,recv:TE,n:text,n_at:int,given:[Arg],at:int)->TE

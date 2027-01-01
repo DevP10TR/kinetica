@@ -536,7 +536,9 @@ to field_value(mut c:Check,b:Expr,n:text,n_at:int,e:Expr,expect:Ty?)->TE
    give t
   else:fs=[]
  if (x.ty.is_list or x.ty==Text) and (n=="length" or n=="size"):c.err_fix("E218",n_at,"`{n}` is a method",n_at,e.end,"len")
- else:c.err("E218",n_at,"{x.ty.show} has no field `{n}`",x.ty.is_opt?"unwrap it: `if let x = ...`":"")
+ else
+  c.err("E218",n_at,"{x.ty.show} has no field `{n}`",x.ty.is_opt?"unwrap it: `if let x = ...`":"")
+  if not x.ty.is_opt or n.starts_with("is_") or n.starts_with("unwrap"):with_habit(mut c.out[c.out.len-1],x.ty.is_list?"L":(x.ty==Text?"T":(x.ty.is_map?"M":"V")),n,n_at)
  give bad(at)
 
 # ---- cases of a kind ----

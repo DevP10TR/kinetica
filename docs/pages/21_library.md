@@ -46,6 +46,8 @@ A package is a folder with Kinetica files that somebody else can use:
 kin add ../shapes
 kin add https://github.com/NAME/PROJECT
 ```
+`kin packages` shows the catalog of packages that others share, `kin packages chart` those about charts, and `kin add NAME` takes one. To put yours in, open a pull request with one line in [packages/catalog.txt](https://github.com/DevP10TR/kinetica/blob/main/packages/catalog.txt). A company can have a list of its own: `KIN_CATALOG` names a file or an address.
+
 Then write `use shapes`. The files lie in the folder `packages`, and `packages.txt` remembers where they came from, the exact version and a sum of all files. `kin remove shapes` takes one away.
 
 | Write | It does |

@@ -1,0 +1,3 @@
+# The packages that `kin packages` shows and `kin add NAME` takes.
+# One on a line: name, NAME/PROJECT on GitHub, what it is for; with a tab between.
+# To add yours, open a pull request with one line. It is a program of its author: nobody checks it for you.

@@ -17,6 +17,7 @@ use paths
 use pictures
 use canvas
 use card
+use gpu
 use skins
 use windows
 use helpers
@@ -43,6 +44,7 @@ use socket
 use files
 use tables
 use db
+use postgres
 use net
 use work
 use process

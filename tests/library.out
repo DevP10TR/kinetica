@@ -29,3 +29,6 @@ false the command has more `?` than the 0 values
 true 1 values for 0 `?`
 false this database is not open
 ["served", "you said hi, closed"]
+[{"id":7,"ok":true}] 7 1 false no such table ended
+true write `postgres://user:password@host:5432/name`
+[2.5, 4.5] true line 1 place 15: error X3004: undeclared identifier 'q'

@@ -1,0 +1,259 @@
+# `kin lsp`: errors, repairs, help over a word, completion, places of names and formatting for every
+# editor that speaks the Language Server Protocol, through input and output.
+use debugger
+use learn
+
+thing Page(path:text,text_:text,fresh:flag=true,fixes:[Repair]=[])
+thing Repair(line:int,name:text,edits:text,told:text)
+# What a line declares: `to`, `thing`, `kind`, `const`, `test` or `start`.
+thing Declared(what:text,name:text,line:int,row:text)
+
+to send_answer(body:text)
+ t="\{\"jsonrpc\":\"2.0\",{body}\}"
+ kin.host("write","Content-Length: {t.bytes.len}\r\n\r\n{t}")
+ kin.host("flush","")
+
+# ---- places: an editor counts from 0, and a letter above 0xffff as two ----
+
+to units_before(row:text,col:int)->int:give row.chars[..max(0,col-1)].map(ord(it)>0xffff?2:1).sum
+to letters_before(row:text,units:int)->int
+ n=0
+ k=0
+ each c in row.chars
+  if k>=units:break
+  k+=ord(c)>0xffff?2:1
+  n+=1
+ give n
+to rows_of(t:text)->[text]:give t.replace("\r","").split("\n")
+to spot(rows:[text],line:int,col:int)->text
+ l=max(0,min(line-1,rows.len-1))
+ give "\{\"line\":{l},\"character\":{units_before(rows[l],col)}\}"
+to range_of(rows:[text],line:int,a:int,b:int)->text:give "\{\"start\":{spot(rows,line,a)},\"end\":{spot(rows,line,b)}\}"
+
+to path_of(uri:text)->text
+ p=from_url(uri.replace("+","%2B"))
+ if p.starts_with("file:///"):p=p[8..]
+ else if p.starts_with("file://"):p="//"+p[7..]
+ give p.replace("/","\\")
+
+to uri_of(path:text)->text
+ out="file:///"
+ each b in full_path(path).replace("\\","/").bytes
+  c=int(b)
+  plain_=c>=48 and c<=57 or c>=65 and c<=90 or c>=97 and c<=122 or c is 45 or 46 or 47 or 95 or 126
+  out+=plain_?chr(c):"%"+"0123456789ABCDEF".chars[c/16]+"0123456789ABCDEF".chars[c%16]
+ give out
+
+to is_name_letter(c:text)->flag:give c.is_letters or c.is_digits or c=="_"
+
+# ---- what a page declares ----
+
+to declared_in(t:text)->[Declared]
+ out:[Declared]=[]
+ rows=rows_of(t)
+ each i in 0..rows.len
+  l=rows[i]
+  if l=="start":out.push(Declared(what: "start",name: "start",line: i,row: l))
+  each w in ["to","thing","kind","const","test"]
+   if not l.starts_with(w+" "):continue
+   name=""
+   rest=l[w.len+1..].trim
+   if w=="test":name=rest.replace("\"","")
+   else:each c in rest.chars
+    if not is_name_letter(c):break
+    name+=c
+   if name!="":out.push(Declared(what: w,name,line: i,row: l))
+ give out
+
+# Where a name is declared: the page itself, then the files it uses. The number of the file is there too.
+to find_declared(s:Sources,name:text)->(int,Declared?)
+ each i in 0..s.files.len
+  if let d=declared_in(s.files[i].text).find(it.name==name and it.what!="test"):give i,d
+ give 0,none
+
+to word_at(row:text,at:int,dots:flag)->(text,int)
+ c=row.chars
+ a=min(at,c.len)
+ b=a
+ while a>0 and (is_name_letter(c[a-1]) or dots and c[a-1]=="."):a-=1
+ while b<c.len and is_name_letter(c[b]):b+=1
+ give c[a..b].join(""),a
+
+# ---- answers ----
+
+to check_page(env_:Names,uri:text,mut p:Page)
+ p.fresh=false
+ s=sources_of(p.path,p.text_)
+ names=names_of(s)
+ rows=rows_of(p.text_)
+ out:[text]=[]
+ p.fixes=[]
+ each d in problems_of(p.path,checked(env_,s))
+  i=file_at(d.at)
+  why=d.hint==""?d.cause:d.hint
+  told=d.msg+(why==""?"":"\n"+why)
+  line=row_at(d.at)
+  where_=""
+  if i==0
+   _,a=word_at(rows[max(0,min(line-1,rows.len-1))],col_of(d.at)-1,false)
+   word,_=word_at(rows[max(0,min(line-1,rows.len-1))],col_of(d.at)-1,false)
+   where_=word==""?range_of(rows,line,col_of(d.at),col_of(d.at)+1):range_of(rows,line,a+1,a+1+word.len)
+  else
+   told="{i<names.len?names[i]:""}:{line}: {told}"
+   where_=range_of(rows,1,1,2)
+  one="\{\"range\":{where_},\"severity\":{d.code.starts_with("W")?2:1},\"code\":\"{d.code}\",\"source\":\"kinetica\",\"message\":{json.write(told)}\}"
+  out.push(one)
+  if i==0 and not d.fix.empty
+   edits=d.fix.map("\{\"range\":\{\"start\":{spot(rows,row_at(it.at),col_of(it.at))},\"end\":{spot(rows,row_at(it.end),col_of(it.end))}\},\"newText\":{json.write(it.text)}\}").join(",")
+   p.fixes.push(Repair(line:line-1,name:label_of(d).lines.first??"repair",edits:edits,told:one))
+ send_answer("\"method\":\"textDocument/publishDiagnostics\",\"params\":\{\"uri\":{json.write(uri)},\"diagnostics\":[{out.join(",")}]\}")
+
+to item(name:text,sort_:int,about:text)->text:give "\{\"label\":{json.write(name)},\"kind\":{sort_}"+(about==""?"":",\"detail\":{json.write(about)}")+"\}"
+
+to completion(g:Guide,p:Page,line:int,units:int)->text
+ rows=rows_of(p.text_)
+ row=line<rows.len?rows[line]:""
+ at=letters_before(row,units)
+ word,a=word_at(row[..at],at,true)
+ out:[text]=[]
+ if let i=word.find_last(".")
+  front=word[..i]
+  if MODULES.contains(front)
+   each n,b in g.names:if n.starts_with(front+"."):out.push(item(n[i+1..],3,shown_types(b)))
+  else
+   seen:{text}={}
+   each n,b in g.texts
+    seen.add(n)
+    out.push(item(n,2,"text.{n}{shown_types(b)}"))
+   each n in LIST_METHODS+MAP_METHODS:if not seen.contains(n)
+    seen.add(n)
+    out.push(item(n,2,"list, map"))
+   # The fields of the things of this page.
+   inside=false
+   each l in rows
+    if l.starts_with("thing "):inside=true
+    else if l!="" and not l.starts_with(" "):inside=false
+    if not inside:continue
+    fields=l.starts_with("thing ")?l[(l.find("(")??l.len)..]:l
+    each f in fields.replace("(",",").replace(")","").split(",")
+     n=f.split(":")[0].trim
+     if f.contains(":") and n!="" and n.chars.all(is_name_letter(it)) and not seen.contains(n)
+      seen.add(n)
+      out.push(item(n,5,f.trim))
+  give "["+out.join(",")+"]"
+ if a>0 and row.chars[a-1]=="\"":give "[]"
+ seen:{text}={}
+ each d in declared_in(p.text_):if not (d.what is "test" or "start")
+  seen.add(d.name)
+  out.push(item(d.name,d.what=="to"?3:(d.what=="const"?21:22),d.row))
+ each n,b in g.names:if not n.contains(".") and not seen.contains(n)
+  seen.add(n)
+  out.push(item(n,3,shown_types(b)))
+ each n in SPECIAL:if not seen.contains(n):out.push(item(n,3,""))
+ each n in MODULES.keys:out.push(item(n,9,""))
+ each n in ["if","else","each","while","repeat","match","give","break","continue","and","or","not","true","false","none","let","mut","to","thing","kind","const","test","start","use"]:out.push(item(n,14,""))
+ # Other words of the page: variables.
+ each l in rows
+  w=""
+  each c in (l+" ").chars
+   if is_name_letter(c):w+=c
+   else
+    if w.len>1 and not w.chars[0].is_digits and not seen.contains(w)
+     seen.add(w)
+     out.push(item(w,6,""))
+    w=""
+   if c=="#":break
+ give "["+out.join(",")+"]"
+
+to hover(g:Guide,p:Page,line:int,units:int)->text
+ rows=rows_of(p.text_)
+ if line>=rows.len:give "null"
+ word,_=word_at(rows[line],letters_before(rows[line],units),true)
+ if word=="":give "null"
+ last_=word.split(".").last??word
+ told=""
+ _,d=find_declared(sources_of(p.path,p.text_),last_)
+ if let x=d:told=x.row
+ else:told=learn_name(g,word)??(learn_name(g,last_)??"")
+ if told=="":give "null"
+ give "\{\"contents\":\{\"kind\":\"markdown\",\"value\":{json.write("```kinetica\n{told.trim}\n```")}\}\}"
+
+# Answers one message; false when the editor says goodbye.
+to answer_helper(env_:Names,g:Guide,mut pages:{text:Page},version:text,m:text)->flag
+ what=json.get(m,"method")??""
+ id=json.get(m,"id")??""
+ uri=json.get(m,"params.textDocument.uri")??""
+ line=parse_int(json.get(m,"params.position.line")??"")??0
+ units=parse_int(json.get(m,"params.position.character")??"")??0
+ r="null"
+ match what
+  "initialize":r="\{\"capabilities\":\{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":true,\"completionProvider\":\{\"triggerCharacters\":[\".\"]\}\},\"serverInfo\":\{\"name\":\"kinetica\",\"version\":{json.write(version)}\}\}"
+  "exit":give false
+  "textDocument/didOpen":pages[uri]=Page(path:path_of(uri),text_:json.get(m,"params.textDocument.text")??"")
+  "textDocument/didChange"
+   # All of the text comes with every change.
+   each c in json.items(m,"params.contentChanges"):pages[uri]=Page(path:path_of(uri),text_:json.get(c,"text")??"")
+  "textDocument/didSave"
+   # Another page may use this file.
+   each k in pages.keys:if let p=pages.get(k)
+    q=p
+    q.fresh=true
+    pages[k]=q
+  "textDocument/didClose"
+   pages.remove(uri)
+   send_answer("\"method\":\"textDocument/publishDiagnostics\",\"params\":\{\"uri\":{json.write(uri)},\"diagnostics\":[]\}")
+  else
+   if let p=pages.get(uri)
+    rows=rows_of(p.text_)
+    match what
+     "textDocument/hover":r=hover(g,p,line,units)
+     "textDocument/completion":r=completion(g,p,line,units)
+     "textDocument/definition"
+      if line<rows.len
+       word,_=word_at(rows[line],letters_before(rows[line],units),false)
+       s=sources_of(p.path,p.text_)
+       i,d=find_declared(s,word)
+       if let x=d:r="\{\"uri\":{json.write(i==0?uri:uri_of(s.files[i].name))},\"range\":\{\"start\":\{\"line\":{x.line},\"character\":0\},\"end\":\{\"line\":{x.line},\"character\":0\}\}\}"
+     "textDocument/documentSymbol"
+      r="["+declared_in(p.text_).map("\{\"name\":{json.write(it.name)},\"kind\":{it.what is "to" or "start"?12:(it.what=="thing"?23:(it.what=="kind"?10:(it.what=="test"?24:14)))},\"range\":{range_of(rows,it.line+1,1,it.row.len+1)},\"selectionRange\":{range_of(rows,it.line+1,1,it.row.len+1)}\}").join(",")+"]"
+     "textDocument/formatting"
+      f=other_form(p.text_,false,false)
+      if f.bad==none and f.out!=p.text_:r="[\{\"range\":\{\"start\":\{\"line\":0,\"character\":0\},\"end\":\{\"line\":{rows.len},\"character\":0\}\},\"newText\":{json.write(f.out)}\}]"
+      else:r="[]"
+     "textDocument/codeAction"
+      a=parse_int(json.get(m,"params.range.start.line")??"")??0
+      b=parse_int(json.get(m,"params.range.end.line")??"")??0
+      q=p
+      # Repairs belong to the page as it is now.
+      if q.fresh
+       check_page(env_,uri,mut q)
+       pages[uri]=q
+      r="["+q.fixes.filter(it.line>=a and it.line<=b).map("\{\"title\":{json.write(it.name==""?"repair":it.name)},\"kind\":\"quickfix\",\"isPreferred\":true,\"diagnostics\":[{it.told}],\"edit\":\{\"changes\":\{{json.write(uri)}:[{it.edits}]\}\}\}").join(",")+"]"
+     else
+      if id!=""
+       send_answer("\"id\":{parse_int(id)==none?json.write(id):id},\"error\":\{\"code\":-32601,\"message\":\"not known here\"\}")
+       give true
+ if id!="" and what!="":send_answer("\"id\":{parse_int(id)==none?json.write(id):id},\"result\":{r}")
+ give true
+
+to serve_helper(env_:Names,g:Guide,version:text)->int
+ pages:{text:Page}={}
+ input=GetStdHandle(-10)
+ quiet=0
+ while true
+  m=next_message(input)
+  if m==none:break
+  if m!=""
+   quiet=0
+   if not answer_helper(env_,g,mut pages,version,m??""):break
+   continue
+  # Nothing more has come: now the pages that are new are checked, once for many letters.
+  each k in pages.keys:if let p=pages.get(k):if p.fresh
+   q=p
+   check_page(env_,k,mut q)
+   pages[k]=q
+   quiet=0
+   break
+  quiet+=1
+  sleep(quiet<200?1:10)
+ give 0

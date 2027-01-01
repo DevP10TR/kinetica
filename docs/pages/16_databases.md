@@ -37,6 +37,19 @@ start
 | `db.last_id(d)`, `db.changes(d)` | the number of the new row, how many rows were changed |
 | `db.close(d)` | |
 
+## PostgreSQL
+A database on a server is opened with `db.connect`; everything else stays the same:
+```kin
+start
+    d = db.connect(env("DATABASE_URL") ?? "") ?? -1
+    if d < 0
+        say error()
+        exit(1)
+    id = db.value(d, "insert into people (name) values (?) returning id", ["Ann"]) ?? ""
+    say id, db.rows(d, "select name from people where id = ?::int", [id]) ?? []
+```
+The address is `postgres://user:password@host:5432/name`. Keep it in a variable of the system, never in the program. To another computer the connection is always encrypted and the name of the server is checked; `?sslmode=disable` at the end turns that off, for a network of your own. When the server ends the connection, the next command makes a new one. Inside of a transaction it gives an error instead.
+
 ## Many changes
 Between `begin` and `commit` they are about 100 times faster, and all of them happen or none:
 ```kin

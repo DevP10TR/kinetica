@@ -5,6 +5,7 @@ use types
 use typed
 use names
 use made
+use habits
 
 thing Used(name:text,i:int)
 
@@ -57,7 +58,7 @@ to err_fix(mut c:Check,code:text,at:int,msg:text,from:int,till:int,new:text):c.o
 # The value is missing: the last error gets another hint, unless it knows a fix.
 to better_hint(mut c:Check,hint:text)
  i=c.out.len-1
- if c.out[i].fix.empty:c.out[i].hint=hint
+ if c.out[i].fix.empty and not c.out[i].hint.starts_with("write "):c.out[i].hint=hint
 
 to new_var(mut c:Check,name:text,ty:Ty)->int
  id=c.vars.len
@@ -126,6 +127,11 @@ to unknown(mut c:Check,code:text,what:text,n:text,at:int,all:[text])->TE
    c.out.push(d)
    give bad(at)
  d=Problem(code:code,at:at,msg:"unknown {what} `{n}`")
+ # What is missing in another language's words is known better than what only looks alike.
+ sort_=what.ends_with(" method")?what[..1].upper:(what=="function"?"F":(what=="name"?"N":(what.ends_with(" function")?what[..what.len-9]:"")))
+ if sort_!="":if with_habit(mut d,sort_,n,at)
+  c.out.push(d)
+  give bad(at)
  near=closest(n,all)
  if near!="":d=d.repaired(at,at+n.len,near)
  else if what=="function"

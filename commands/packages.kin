@@ -185,6 +185,38 @@ to add_missing()->text
    else:say "{p.name} was changed here; remove packages/{p.name} and write `kin add` to get it back"
  give changed?save_packages(v):""
 
+# ---- the catalog: names of packages that anybody may use ----
+
+# One package on a line: its name, NAME/PROJECT on GitHub or an address, and what it is for, with a
+# tab between. A company can have a list of its own in KIN_CATALOG: a file or an address.
+const CATALOG="https://raw.githubusercontent.com/DevP10TR/kinetica/main/packages/catalog.txt"
+
+thing Listed(name:text,source:text,about:text)
+
+to catalog_lines(t:text)->[Listed]
+ o:[Listed]=[]
+ each l in t.lines
+  v=l.split("\t")
+  if not l.starts_with("#") and v.len>=3:if is_package_name(v[0].trim):o.push(Listed(name:v[0].trim,source:v[1].trim,about:v[2].trim))
+ give o
+
+to read_catalog()->[Listed]?
+ at=env("KIN_CATALOG")??CATALOG
+ if at.starts_with("http://"):give none
+ t=at.starts_with("https://")?web.get(at)?:read_file(at)?
+ give catalog_lines(t)
+
+# `kin packages [WORDS]`
+to show_packages(words:[text])->text
+ all=read_catalog()
+ if all==none:give "cannot read the catalog: "+error()
+ v=(all??[]).filter(to(x) words.all("{x.name} {x.about}".lower.contains(it.lower)))
+ if v.empty:say words.empty?"the catalog is empty so far; `kin add NAME/PROJECT` takes any project of GitHub":"no package for {words.join(" ")}; `kin packages` shows all"
+ wide=(v.map(it.name.len).max()??0)+2
+ each x in v:say x.name.pad_right(wide)+x.about
+ if not v.empty:say "kin add NAME"
+ give ""
+
 # What somebody wrote: a folder, NAME/PROJECT, both with @VERSION, or an address.
 to read_source(s:text)->Wanted
  w=Wanted(source:s,asked:true)
@@ -229,7 +261,22 @@ to add_packages(words:[text])->text
   sources=words[..i]+words[i+2..]
  each s in sources:if s.starts_with("-"):give "{s} is not a source"
  v=packages_in(".")
- todo=sources.map(read_source(it))
+ todo:[Wanted]=[]
+ each s in sources
+  name=s
+  version=""
+  if let i=s.find("@")
+   name=s[..i]
+   version=s[i..]
+  # A name alone is one of the catalog, unless there is such a folder.
+  if is_package_name(name) and not is_folder(s)
+   all=read_catalog()
+   if all==none:give "cannot read the catalog: "+error()
+   if let x=(all??[]).find(it.name==name)
+    say "{x.name}: {x.source}"
+    todo.push(read_source(x.source+version))
+   else:give "no package `{name}` in the catalog, and no folder; `kin packages` shows all"
+  else:todo.push(read_source(s))
  at=0
  while at<todo.len
   w=todo[at]

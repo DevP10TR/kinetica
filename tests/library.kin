@@ -19,6 +19,32 @@ to side(l: int) -> text
         give "served"
     give talk()
 
+# A server that speaks as PostgreSQL does; a command ends with a line here, so that it knows when.
+to message(letter: text, t: text) -> text
+    give letter + "\0\0\0" + chr(t.bytes.len + 4) + t
+
+to like_postgres(l: int) -> text
+    if let c = net.accept(l)
+        ready = message("Z", "I")
+        net.send(c, message("R", "\0\0\0\0") + ready)
+        net.line(c)
+        column = "\0\0\0\0\0\0\0\0\0\0"
+        rest = "\0\0\0\0\0\0\0\0"
+        row = message("D", "\0\u{2}\0\0\0\u{1}7\0\0\0\u{1}t")
+        rows = message("T", "\0\u{2}id\0\0\0\0\0\0\0\0\0\0\u{17}" + rest + "ok" + column + "\u{10}" + rest) + row + message("C", "INSERT 0 1\0") + ready
+        net.send(c, rows)
+        net.line(c)
+        net.send(c, message("E", "SERROR\0Mno such table\0\0") + ready)
+        net.close(c)
+    give "ended"
+
+to ask_postgres(port: int) -> text
+    if let d = db.connect("postgres://ann@127.0.0.1:{port}/shop")
+        a = db.json(d, "insert into t values (?)\n", ["x"])
+        b = db.run(d, "select\n", [])
+        give "{a} {db.last_id(d)} {db.changes(d)} {b} {error()}"
+    give error()
+
 to serve(l: int)
     if let c = net.accept(l)
         got = net.line(c) ?? "?"
@@ -71,6 +97,11 @@ start
     say db.run(b, "select 1", []), error()
     l = net.listen(48731) ?? -1
     say parallel(side, [l, -1])
+    other = net.listen(48732) ?? -1
+    server = bg like_postgres(other)
+    say ask_postgres(48732), server.wait
+    say db.connect("mysql://x") == none, error()
+    say gpu.run("a[i] * 2 + b[0]", [[1.0, 2.0], [0.5]], 2) ?? [], gpu.run("a[i] + q", [[1.0]], 1) == none, error()
 
 to talk() -> text
     if let c = net.open("127.0.0.1", 48731)

@@ -2,6 +2,7 @@
 # After the first error the parser stands on the last token, so that everything ends by itself.
 use tokens
 use old
+use habits
 use tree
 
 thing Parser
@@ -57,7 +58,14 @@ to begins(p:Parser,w:text)->flag
 # ---- errors ----
 
 to stop_at(mut p:Parser,d:Problem)
- if p.bad==none:p.bad=d
+ if p.bad==none
+  e=d
+  if d.code=="E110" and d.hint=="" and d.fix.empty and p.i>0
+   a=p.i
+   while a>0 and p.t[a-1].sort!=Line and p.t[a-1].sort!=In and p.t[a-1].sort!=Out:a-=1
+   h=odd_line(p.t[a].s,p.t[p.i-1].s,p.t[p.i].s)
+   if h!="":e.hint="write "+h
+  p.bad=e
  p.i=p.t.len-1
 
 to words_for(t:Token)->text
@@ -932,7 +940,7 @@ to sign_atom(mut p:Parser,t:Token)->Expr
   p.need("\}")
   k=MapLit(items:v)
  else if t.s=="+":p.refuse("E110",t.at,"expected a value, got `+`","there is no `++`; use `x += 1`")
- else:p.refuse("E110",t.at,"expected a value, got `{t.s}`","")
+ else:p.refuse("E110",t.at,"expected a value, got `{t.s}`",t.s=="*"?"a power is `pow(x, y)`":(t.s=="/"?"a note begins with `#`; `a / b` of two int is an int":""))
  give Expr(k:k,at:t.at,end:p.end_before())
 
 to text_parts(mut p:Parser,t:Token)->Ex

@@ -1,0 +1,277 @@
+# What people and AI models write out of habit from Python, JavaScript, Rust and others, and how it
+# is written here. The list comes from trying 150 such lines: `closest` alone said nothing, or
+# something wrong like `pow` for `now`.
+
+use tokens
+
+# The first letter: L list, T text, M map, V another value, F function, N name, then the name without
+# `_` and capitals. After `=` another name that takes the same; else what to write.
+const HABITS=r"""
+  L.size =len
+  L.length =len
+  L.count =len
+  L.indexof =index
+  L.includes =contains
+  L.has =contains
+  L.containsall `ys.all(to(y) xs.contains(y))`
+  L.fold `use lists` at the top, then `xs.reduce(0, to(a, b) a + b)`
+  L.foldl `use lists` at the top, then `xs.reduce(0, to(a, b) a + b)`
+  L.foreach `each x in xs: say x`
+  L.flatmap `use lists` at the top, then `flat(xs.map(f))`
+  L.flatten `use lists` at the top, then `flat(xs)`
+  L.enumerate `each i in 0..xs.len`, then `xs[i]`
+  L.zip `each i in 0..xs.len`, then `xs[i], ys[i]`
+  L.average `num(xs.sum) / num(xs.len)`
+  L.avg `num(xs.sum) / num(xs.len)`
+  L.mean `num(xs.sum) / num(xs.len)`
+  L.isempty `xs.empty`
+  L.extend `xs += ys`
+  L.addall `xs += ys`
+  L.concat `xs + ys`
+  L.take `xs[..n]`
+  L.skip `xs[n..]`
+  L.slicefrom `xs[n..]`
+  L.minby `use lists` at the top, then `xs.smallest(it.price)`
+  L.maxby `use lists` at the top, then `xs.largest(it.price)`
+  L.groupby `use lists` at the top, then `xs.group(it.sort)`
+  L.sortby `xs.sort(it.price)`, which changes the list
+  L.sorted `use lists` at the top, then `xs.sorted(it)`; `xs.sort()` changes the list
+  L.reversed `use lists` at the top, then `xs.reversed()`; `xs.reverse()` changes the list
+  L.copy `ys = xs` is a copy already
+  L.clone `ys = xs` is a copy already
+  L.delete `xs.remove(i)` by its place
+  L.findindex `xs.index(x)`
+  L.some =any
+  L.every =all
+  L.get `xs[i]`; the first and the last: `xs.first`, `xs.last`
+  L.shift `xs.remove(0)`
+  L.unshift `xs.insert(0, x)`
+  L.distinct =unique
+  L.toset `set: {int} = {}`, then `set.add(x)`
+  T.toupper =upper
+  T.touppercase =upper
+  T.uppercase =upper
+  T.tolower =lower
+  T.tolowercase =lower
+  T.lowercase =lower
+  T.strip =trim
+  T.lstrip =trim_start
+  T.rstrip =trim_end
+  T.trimstart =trim_start
+  T.trimend =trim_end
+  T.trimleft =trim_start
+  T.trimright =trim_end
+  T.substring `s[a..b]`
+  T.substr `s[a..a + n]`
+  T.index `s.find("a")`, which gives int?
+  T.indexof =find
+  T.rfind =find_last
+  T.lastindexof =find_last
+  T.includes =contains
+  T.has =contains
+  T.charat `cs = s.chars`, then `cs[i]`
+  T.at `cs = s.chars`, then `cs[i]`
+  T.charcodeat `ord(s.chars[i])`
+  T.padstart =pad_left
+  T.padend =pad_right
+  T.rjust =pad_left
+  T.ljust =pad_right
+  T.zfill `s.pad_left(5, "0")`
+  T.center `use texts` at the top, then `centered(s, width)`
+  T.capitalize `use texts` at the top, then `capital(s)`
+  T.title `use texts` at the top, then `title_case(s)`
+  T.toint `parse_int(s)`, which gives int?
+  T.tonum `parse_num(s)`, which gives num?
+  T.tofloat `parse_num(s)`, which gives num?
+  T.parse `parse_int(s)` or `parse_num(s)`, which can give none
+  T.isdigit =is_digits
+  T.isnumeric =is_digits
+  T.isalpha =is_letters
+  T.isletter =is_letters
+  T.isempty `s.empty`
+  T.splitwhitespace `s.split(" ").filter(it != "")`
+  T.splitlines =lines
+  T.reverse `s.chars` is a list: reverse it, then `cs.join("")`
+  T.reversed `s.chars` is a list: reverse it, then `cs.join("")`
+  T.format `"{name}: {price:.2}"`
+  T.concat `s + t` or `"{s}{t}"`
+  T.join `parts.join(", ")`: the list stands in front
+  T.encode =bytes
+  T.replaceall =replace
+  T.match `kin learn pattern`: `s.groups(r"...")`, `s.fits(r"...")`
+  T.append `s += "more"`
+  T.push `s += "more"`
+  M.has =contains
+  M.haskey =contains
+  M.containskey =contains
+  M.exists =contains
+  M.delete =remove
+  M.size =len
+  M.length =len
+  M.isempty `m.empty`
+  M.getordefault `m.get(key) ?? 0`
+  M.setdefault `if not m.contains(key): m[key] = []`
+  M.set `m[key] = value`
+  M.insert `m[key] = value`
+  M.push `m[key] = value`
+  M.put `m[key] = value`
+  M.update `each k, v in other: m[k] = v`
+  M.entries `each k, v in m` gives both
+  M.copy `n = m` is a copy already
+  V.tostring `text(n)` or `"{n}"`
+  V.tostr `text(n)` or `"{n}"`
+  V.hex `use maths` at the top, then `in_base(n, 16)`
+  V.abs `abs(n)`
+  V.sqrt `sqrt(x)`
+  V.pow `pow(x, y)`
+  V.round `round(x)`; for a text `"{x:.2}"`
+  V.floor `floor(x)`
+  V.toint `int(x)`
+  V.tofixed `"{x:.2}"`
+  V.unwrap `x ?? default` or `if let y = x`
+  V.unwrapor `x ?? default`
+  V.issome `x != none`
+  V.isnone `x == none`
+  F.sum `xs.sum`
+  F.sorted `xs.sort()`, which changes the list; `use lists` has `sorted`
+  F.reversed `xs.reverse()`, which changes the list; `use lists` has `reversed`
+  F.enumerate `each i in 0..xs.len`, then `xs[i]`
+  F.zip `each i in 0..xs.len`, then `xs[i], ys[i]`
+  F.map `xs.map(f)`
+  F.filter `xs.filter(it > 2)`
+  F.any `xs.any(it > 2)`
+  F.all `xs.all(it > 2)`
+  F.type `kin check` tells every type; `match x` tells the case of a kind
+  F.typeof `kin check` tells every type; `match x` tells the case of a kind
+  F.hex `use maths` at the top, then `in_base(n, 16)`
+  F.bin `use maths` at the top, then `in_base(n, 2)`
+  F.list `[1, 2]`, empty: `xs: [int] = []`
+  F.dict `{"a": 1}`, empty: `m: {text: int} = {}`
+  F.set `{1, 2}`, empty: `s: {int} = {}`
+  F.lines `(read_file(path) ?? "").lines`
+  F.readlines `(read_file(path) ?? "").lines`
+  F.readtext =read_file
+  F.writetext =write_file
+  F.exists =file_exists
+  F.isfile =file_exists
+  F.cwd =current_dir
+  F.getcwd =current_dir
+  F.mkdir =make_dir
+  F.makedirs =make_dir
+  F.remove `delete_file(path)`, or `xs.remove(i)` for a list
+  F.unlink `delete_file(path)`
+  F.rmdir `delete_folder(path)`, into the bin
+  F.rmtree `delete_folder(path)`, into the bin
+  F.ls =list_dir
+  F.readdir =list_dir
+  F.cd `join_path(folder, name)`: a program stays in its folder
+  F.chdir `join_path(folder, name)`: a program stays in its folder
+  F.getenv =env
+  F.now `time.now()` for dates, `clock()` in ms for how long
+  F.time `time.now()` for dates, `clock()` in ms for how long
+  F.rand `random(0, 99)`
+  F.randint =random
+  F.fetch =web.get
+  F.exec =process.run
+  F.system =process.run
+  F.shell =process.run
+  F.md5 `hash.text(s, "md5")`
+  F.sha256 `hash.text(s, "sha256")`
+  F.uuid `hash.secret(16)`
+  F.fopen =read_file
+  F.assert `expect x == 1` in a `test`; else `if x != 1: exit(1)`
+  F.panic `say "why"`, then `exit(1)`
+  F.defaultdict `m[key] = (m.get(key) ?? 0) + 1`
+  N.math without a name in front: `sqrt(x)`, `sin(x)`, `floor(x)`, `pow(x, y)`
+  N.console `say x`
+  N.system `say x`; `exit(1)`
+  N.json `json.write(x)`, `x: [int]? = json.read(s)`, in small letters
+  N.fs `read_file(path)`, `write_file(path, s)`, `kin learn files`
+  N.file `read_file(path)`, `write_file(path, s)`, `kin learn files`
+  N.path `join_path(a, b)`, `kin learn files`
+  N.env `env("NAME") ?? ""`
+  N.http `web.get(url)`
+  N.requests `web.get(url)`
+  N.axios `web.get(url)`
+  N.urllib `web.get(url)`
+  N.subprocess `process.run("command")`
+  N.sys `args()`, `exit(1)`, `input()`
+  N.argv `args()`, without the name of the program
+  N.sqlite `db.open(path)`, `kin learn db`
+  N.sqlite3 `db.open(path)`, `kin learn db`
+  N.datetime `time.now()`, `kin learn data`
+  N.date `time.now()`, `kin learn data`
+  N.re `s.groups(r"...")`, `kin learn pattern`
+  N.regex `s.groups(r"...")`, `kin learn pattern`
+  N.pass an empty block is not needed: leave the line out, or `x = x`
+  N.self the first parameter: `to move(mut p: Point)`
+  N.this the first parameter: `to move(mut p: Point)`
+  N.int `say` shows every value; `match` tells the case of a kind
+  N.str `say` shows every value; `match` tells the case of a kind
+  json.parse =read
+  json.loads =read
+  json.load =read
+  json.decode =read
+  json.stringify =write
+  json.dumps =write
+  json.encode =write
+  time.time =now
+  time.sleep `sleep(ms)`, without `time.`
+  time.format =text
+  time.parse =read
+  time.strftime =text
+  process.exec =run
+  process.system =run
+  process.spawn =start
+  web.fetch =get
+  web.post `kin learn web`: `web.get(url, body: ...)`
+  os.listdir `list_dir(path)`, without `os.`
+  os.getenv `env("NAME")`, without `os.`
+  os.environ `env("NAME")`, without `os.`
+  os.mkdir `make_dir(path)`, without `os.`
+  os.remove `delete_file(path)`, without `os.`
+  os.system `process.run("command")`
+  os.getcwd `current_dir()`, without `os.`
+  os.path `join_path(a, b)`, `file_exists(path)`
+  db.query =rows
+  db.execute =run
+  db.exec =run
+  """
+
+# What to write for `name`: `=NAME`, a hint, or "". `sort_` is a letter of above or a module.
+to habit(sort_:text,name:text)->text
+ k="{sort_}.{name.replace("_","").lower} "
+ if let l=HABITS.lines.find(it.starts_with(k)):give l[k.len..]
+ give ""
+
+# The same as a part of an error; true when there was something.
+to with_habit(mut d:Problem,sort_:text,name:text,at:int)->flag
+ w=habit(sort_,name)
+ if w=="":give false
+ if w.starts_with("="):d=d.repaired(at,at+name.len,w[1..])
+ else:d.hint="write "+w
+ give true
+
+# What a line meant that the parser could not read: its first word, the one before the place, and the one there.
+to odd_line(first:text,before:text,here:text)->text
+ if here=="as":give "`num(x)`, `int(x)`, `text(x)`"
+ if here=="in":give "`m.contains(key)`, `s.contains(\"a\")`, or `x is 1 or 2 or 3`"
+ match first
+  "assert":give "`expect x == 1` in a `test`; else `if x != 1: exit(1)`"
+  "raise","throw","panic":give "give `none` or a text that says why; to end the program: `say \"why\"`, then `exit(1)`"
+  "try","except","catch":give "nothing is thrown here: functions that can fail give `none`; `x ?? default`, `if let y = x`"
+  "del","delete":give "`m.remove(key)`, `xs.remove(i)`"
+  "switch","case","when":give "`match x`, then a line for each case and `else`"
+  "unless":give "`if not x`"
+  "until":give "`while not x`"
+  "foreach","forall":give "`each x in xs`"
+  "loop":give "`while true`, or `repeat 5`"
+  "do":give "`while true`, and `break` at the end"
+  "const":give "a `const` stands outside of functions; inside write `x = 5`"
+  "class":give "`thing Point(x: num, y: num)`, and functions `to move(mut p: Point)`"
+  "new":give "`Point(x: 1.0, y: 2.0)`, without `new`"
+  "lambda":give "`to(x) x * 2`"
+  "async","await":give "`t = bg f(x)`, then `t.wait`"
+  "with":give "`read_file(path)`: nothing has to be closed"
+  "print":give "`say x`"
+  else:give ""

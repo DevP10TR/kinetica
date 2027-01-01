@@ -580,6 +580,40 @@ test "editors can debug"
  expect lacks(answers[6],["bill 6.0","\"exitCode\":0"])==""
  gone(d)
 
+test "every editor gets hints"
+ d=scratch("lsp")
+ page="thing Cat(name:text)\\nto hello(c:Cat)->text:give c.name\\nstart\\n c=Cat(name:\\\"A\\\")\\n say hello(c)\\n xs=[1]\\n xs.append(2)\\n"
+ at="\"textDocument\":\{\"uri\":\"file:///C%3A/x%20y/a.kin\"\}"
+ all=""
+ each m in ["\"id\":1,\"method\":\"initialize\",\"params\":\{\}","\"method\":\"textDocument/didOpen\",\"params\":\{\"textDocument\":\{\"uri\":\"file:///C%3A/x%20y/a.kin\",\"text\":\"{page}\"\}\}","\"id\":2,\"method\":\"textDocument/hover\",\"params\":\{{at},\"position\":\{\"line\":4,\"character\":7\}\}","\"id\":3,\"method\":\"textDocument/definition\",\"params\":\{{at},\"position\":\{\"line\":4,\"character\":7\}\}","\"id\":4,\"method\":\"textDocument/completion\",\"params\":\{{at},\"position\":\{\"line\":6,\"character\":4\}\}","\"id\":6,\"method\":\"textDocument/codeAction\",\"params\":\{{at},\"range\":\{\"start\":\{\"line\":6,\"character\":0\},\"end\":\{\"line\":6,\"character\":0\}\}\}","\"id\":5,\"method\":\"shutdown\"","\"method\":\"exit\""]
+  one="\{\"jsonrpc\":\"2.0\",{m}\}"
+  all+="Content-Length: {one.bytes.len}\r\n\r\n{one}"
+ put(d,"asks.txt",all)
+ process.run("cd /d \"{d}\" & type asks.txt | \"{program_path()}\" lsp > told.txt")
+ expect process.code()==0
+ expect lacks(read_file(join_path(d,"told.txt"))??"",["hoverProvider","unknown list method `append`","to hello(c:Cat)->text","\"line\":1","\"label\":\"len\"","\"quickfix\"","\"newText\":\"push\""])==""
+ gone(d)
+
+test "habits of other languages"
+ d=scratch("habits")
+ put(d,"a.kin","start\n xs=[1,2]\n say xs.size(),xs.isEmpty(),sum(xs),json.dumps(xs)\n m={{\"a\":1}}\n m.insert(\"b\",2)\n s=\"a\"\n say s.toUpperCase(),s.charAt(0),now()\n")
+ expect lacks(all_of(run_in(d,["check","a.kin","--all"])),["fix F1: len","write `xs.empty`","write `xs.sum`","write `m[key] = value`","upper","write `cs = s.chars`, then `cs[i]`","write `time.now()` for dates"])==""
+ gone(d)
+
+test "packages have a catalog"
+ d=scratch("catalog")
+ make_dir(join_path(d,"shapes"))
+ make_dir(join_path(d,"app"))
+ put(d,"shapes/shapes.kin","to area(w: int) -> int\n    give w\n")
+ put(d,"list.txt","# name\nshapes\t../shapes\tareas of things\nbars\tann/bars\tcharts\nbad name\tx/y\tz\n")
+ with=["KIN_CATALOG="+join_path(d,"list.txt")]
+ app=join_path(d,"app")
+ expect all_of(run_with(app,["packages"],with))=="shapes  areas of things\nbars    charts\nkin add NAME\n"
+ expect all_of(run_with(app,["packages","CHART"],with))=="bars  charts\nkin add NAME\n"
+ expect lacks(all_of(run_with(app,["add","shapes"],with)),["shapes: ../shapes","shapes added"])==""
+ expect lacks(all_of(run_with(app,["add","nothing"],with)),["no package `nothing`"])==""
+ gone(d)
+
 test "packages have only their rights"
  d=scratch("package_rights")
  app=join_path(d,"app")
