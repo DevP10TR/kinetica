@@ -100,12 +100,12 @@ $ kin fix F1 shop.kin
 OK
 ```
 
-## New in 0.15.0
+## New in 0.16.0
 
-- **Rights:** `kin run --only files,web app.kin` lets a program use only what you name. Packages get only what you agreed to when you added them.
-- **Better tests:** `test "sorted"(v:[int])` tries 100 random values and shows small ones that fail, `test.time` and `test.web` make up the time and the internet, and `kin test main.kin --lines` tells what no test runs.
-- **Warnings:** `kin check` tells about code that does nothing, and hidden letters in code are an error.
-- **Online:** `kin learn net` has a small game for several players.
+- **Libraries for others:** `kin build shapes.kin --dll` makes a `.dll` and a header for programs in C, Python and other languages. Numbers of 2 and 4 bytes (`i32`, `f32` and more) lie in memory as in C.
+- **Types with a condition:** `type Month=int if it>=1 and it<=12`. A wrong value is an error with its exact place.
+- **What takes the time:** `kin time main.kin` tells which functions and lines are slow.
+- **Written rules:** every rule of the language has a number, and every number a test.
 
 ## Speed
 
