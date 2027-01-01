@@ -1,0 +1,51 @@
+type Month=int if it>=1 and it<=12
+type Share = num if it >= 0 and it <= 1   # a part of a whole
+type Mail=text if it.contains("@") and it.len<100
+type Count=uint if it<10
+thing Date(year:int,month:Month)
+thing Person(name:text,mail:Mail,born:Date?,months:[Month]=[],share:Share=0.5)
+kind Event(Meet(when:Date),Call(to_:Mail),Off)
+
+to next(m:Month)->Month:give m==12?1:m+1
+to add(mut m:Month):m+=1
+to twice_(v:[int])->int:give v.sum*2
+
+start
+ d=Date(year:2026,month:12)
+ say d,d.month,next(d.month),next(3)+1
+ d.month=5
+ d.month+=2
+ say d
+ x=9
+ d.month=x
+ m:Month=x
+ add(mut m)
+ say m,x is Month,13 is Month,x+4 is not Month
+ v:[Month]=[1,2,x]
+ v.push(12)
+ say v,v.sum,v.map(it+1),twice_(v)
+ w=[3,4]
+ v=w
+ say v,v.contains(3)
+ p=Person(name:"A",mail:"a@b",born:d)
+ p.mail+=".pl"
+ say p,p.mail.len,p.mail+"!"
+ if let b=p.born:say b.month+1
+ u:{text:Month}={"a":1}
+ u["a"]+=3
+ u["b"]=Month(x)
+ say u,u.get("a")??0
+ q:Person?=json.read(json.write(p))
+ say q
+ q=json.read("\{\"name\":\"B\",\"mail\":\"b@c\",\"born\":\{\"year\":1,\"month\":13\},\"months\":[1,2],\"share\":1\}")
+ say q,error()
+ q=json.read("\{\"name\":\"B\",\"mail\":\"bc\",\"born\":none,\"months\":[1,2],\"share\":1\}")
+ say q,error()
+ l:[Month]?=json.read("[1,2,0]")
+ say l,error()
+ e:[Event]=[Meet(d),Call("x@y"),Off]
+ say e
+ f:[Event]?=json.read(json.write(e))
+ say f
+ c:Count=3
+ say c,Share(0.25)*2,"x@y" is Mail,"xy" is Mail

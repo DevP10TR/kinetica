@@ -18,9 +18,13 @@ thing Limit(only:text,package:text="")
 # A variable of the shell.
 thing Shared(slot:int,ty:Ty)
 
+# `type Month=int if ...`: what its values are made of, and the condition.
+thing Condition(of:Ty,test:Expr,why:text)
+
 thing Names
  things:{text:[Slot]}={}
  kinds:{text:[Choice]}={}
+ checked:{text:Condition}={}
  fns:{text:Sig}={}
  # Functions with a letter for a type, like `to first(xs: [T]) -> T?`.
  any:{text:Function}={}
@@ -139,7 +143,7 @@ to letters_of(env:Names,f:Function)->[text]
  each p in f.params:add_letters(p.of,mut o)
  give env.only_letters(o)
 
-to only_letters(env:Names,o:[text])->[text]:give o.filter(not (env.things.contains(it) or env.kinds.contains(it) or env.own.contains(it)))
+to only_letters(env:Names,o:[text])->[text]:give o.filter(not (env.things.contains(it) or env.kinds.contains(it) or env.checked.contains(it) or env.own.contains(it)))
 
 to tuple_name(v:[Ty])->text:give made_name("(",v)
 
@@ -194,18 +198,19 @@ to resolve(env:Names,t:Type,mut out:[Problem])->Ty
    give Map(key,env.resolve(v,mut out))
   Plain(written,at,end)
    n=env.resolve_name(written,at)
-   if let x=plain_type(written):if not x.is_little or not (env.things.contains(n) or env.kinds.contains(n)):give x
+   if let x=plain_type(written):if not x.is_little or not (env.things.contains(n) or env.kinds.contains(n) or env.checked.contains(n)):give x
    if let ls=env.letters_in_things.get(n)
     out.push(Problem(code:"E239",at:at,msg:"`{written}` needs its types",hint:"for example `{written}({ls.map(to(x) "int").join(", ")})`"))
     give Bad
    if env.things.contains(n):give Ty.Thing(n)
    if env.kinds.contains(n):give Ty.Kind(n)
+   if let k=env.checked.get(n):give Checked(n,k.of)
    if let x=env.letters.get(n):give x
    if let d=env.unclear(n,at)
     out.push(d)
     give Bad
    d=Problem(code:"E201",at:at,msg:"unknown type `{n}`")
-   near=ALIAS.get(n)??closest(n,env.things.keys+env.kinds.keys+["int","uint","num","flag","text","byte"])
+   near=ALIAS.get(n)??closest(n,env.things.keys+env.kinds.keys+env.checked.keys+["int","uint","num","flag","text","byte"])
    if near!="":d=d.repaired(at,end,near)
    else if is_type_letter(n):d.hint="a letter for any type stands in the parameters of a function: `to first(xs: [T]) -> T?`"
    else

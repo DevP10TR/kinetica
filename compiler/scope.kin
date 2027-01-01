@@ -185,15 +185,16 @@ to mismatch(got:Ty,ty:Ty,e:Expr)->Problem
  give d
 
 # A byte as an int, an f32 as a num: the same 64 bits.
-to plain_byte(t:TE)->TE:give te(Inline("b2i",[t]),t.ty.wide,t.at)
+to plain_byte(t:TE)->TE:give t.ty.is_checked?same(t,t.ty.wide):te(Inline("b2i",[t]),t.ty.wide,t.at)
 
 # A number for a place that has less room; the program stops when it does not fit. An f32 is
 # rounded.
 to to_little(mut c:Check,t:TE,ty:Ty)->TE
  of=ty.show
  match t.k
-  Inline(n,v):if n=="b2i" and v[0].ty==ty:give v[0]
+  Inline(n,v):if (n=="b2i" or n=="same") and v[0].ty==ty:give v[0]
   else:_=0
+ if ty.is_checked:give c.as_checked(t,ty)
  if ty.wide==Num:give te(Inline("f32",[t]),ty,t.at)
  low=BOUNDS[of][0]
  high_=BOUNDS[of][1]
@@ -227,6 +228,7 @@ to fit(mut c:Check,t:TE,ty:Ty,e:Expr)->TE
  else if t.ty.is_little and of==t.ty.wide:x=plain_byte(t)
  else if of==List(Byte) and t.ty==List(Int):x=other_list(t,"bytes_small","bytes_wide",of)
  else if of==List(Int) and t.ty==List(Byte):x=other_list(t,"bytes_wide","bytes_small",of)
+ else if other_size(of,t.ty) and (of.inside.is_checked or t.ty.inside.is_checked):x=c.checked_list(t,of,e)
  else if other_size(of,t.ty):x=te(Inline("list_as",[t]),of,t.at)
  if x.ty!=t.ty:give ty.is_opt?te(KSome(x),ty,t.at):x
  if ty.is_opt and t.ty==ty.inside:give te(KSome(t),ty,t.at)

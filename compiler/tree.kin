@@ -92,5 +92,7 @@ kind Item
  IsThing(r:Record)
  IsKind(name:text,at:int,cases:[Variant])
  IsConst(name:text,at:int,e:Expr)
+ # `type Month=int if it>=1`; `why` is the condition as it was written.
+ IsType(name:text,at:int,of:Type,test:Expr,why:text)
  IsUse(name:text,at:int)
  Broken

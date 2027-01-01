@@ -1,0 +1,402 @@
+# Types with a condition: `type Month=int if it>=1 and it<=12`.
+#
+# A place of such a type holds only values that fit; what is read from it is an ordinary int. So
+# there is one moment to look at a value: when it is put into a place. That is a call of `as
+# Month`, a function that the compiler writes. What comes from outside, such as JSON, is made of
+# the ordinary types first and then looked through, by functions that are written for each type as
+# they are needed (see `written`). Before code is made, `bare` takes these types out again.
+use types
+use typed
+use names
+use scope
+use made
+
+# ---- where such types are ----
+
+to is_checked(t:Ty)->flag
+ match t
+  Checked:give true
+  else:give false
+
+to has_checked(env:Names,t:Ty)->flag
+ if env.checked.len==0:give false
+ seen:{text}={}
+ give env.finds(t,"",mut seen)
+
+# Whether a type with a condition is somewhere in `t`, or the thing or kind `name`.
+to finds(env:Names,t:Ty,name:text,mut seen:{text})->flag
+ match t
+  Checked:give name==""
+  List(of):give env.finds(of,name,mut seen)
+  Opt(of):give env.finds(of,name,mut seen)
+  Map(k,v):give env.finds(k,name,mut seen) or env.finds(v,name,mut seen)
+  Thing(n)
+   if n==name:give true
+   if seen.contains(n):give false
+   seen.add(n)
+   each s in env.known_fields(n):if env.finds(s.ty,name,mut seen):give true
+   give false
+  Kind(n)
+   if n==name:give true
+   if seen.contains(n):give false
+   seen.add(n)
+   each x in env.known_cases(n):each s in x.slots:if env.finds(s.ty,name,mut seen):give true
+   give false
+  else:give false
+
+# Whether the thing `n` is somewhere in `t`.
+to leads_to(env:Names,t:Ty,n:text)->flag
+ seen:{text}={}
+ give env.finds(t,n,mut seen)
+
+# The type with a condition that `n` stands for at this place.
+to checked_called(c:Check,n:text,at:int)->Ty?
+ if c.env.checked.len==0:give none
+ if let t=c.env.letters.get(n):give t.is_checked?t:none
+ m=c.env.mine(n,at)
+ if let k=c.env.checked.get(m):give Checked(m,k.of)
+ give none
+
+# ---- a value for a place ----
+
+to need_made(mut c:Check,what:text,t:Ty,at:int)->text
+ n="{what} {t.code_of}"
+ if not c.needs.any(it.name==n):c.needs.push(Need(name:n,of:n,types:{"T":t},at:at))
+ give n
+
+to same(t:TE,ty:Ty)->TE:give te(Inline("same",[t]),ty,t.at)
+
+to as_checked(mut c:Check,t:TE,ty:Ty)->TE
+ k=c.env.checked.get(name_of_checked(ty))??Condition(of:Int,test:Expr(k:NoneLit,at:0,end:0),why:"")
+ if let x=number_in(t)
+  if let ok=worth(k.test,x)
+   if ok==0.0:c.err("E214",t.at,"{x==floor(x) and ty.wide!=Num?text(int(x)):text(x)} is no {ty.show}","{ty.show} is {ty.wide.show} if {k.why}")
+   give te(t.k,ty,t.at)
+ give te(Call(c.need_made("as",ty,t.at),[t,te(KInt(t.at),Int,t.at)]),ty,t.at)
+
+to name_of_checked(t:Ty)->text
+ match t
+  Checked(n,of):give n
+  else:give ""
+
+# A number that stands in the program.
+to number_in(t:TE)->num?
+ match t.k
+  KInt(n):if t.ty==Int and n<1<<53 and n>-(1<<53):give num(n)
+  KNum(x):give x
+  Neg(x)
+   if let n=number_in(x):give -n
+  else:give none
+ give none
+
+# What a condition gives for a number, as far as that is easy to say: 1 for true and 0 for false.
+to worth(e:Expr,it_:num)->num?
+ match e.k
+  IntLit(n):give num(n)
+  NumLit(x):give x
+  FlagLit(v):give v?1.0:0.0
+  Name(n)
+   if n=="it":give it_
+   give none
+  Neg(x):give -worth(x,it_)?
+  Not(x):give 1.0-worth(x,it_)?
+  Bin(op,x,y)
+   a=worth(x,it_)?
+   b=worth(y,it_)?
+   match op
+    "and":give a*b
+    "or":give max(a,b)
+    "+":give a+b
+    "-":give a-b
+    "*":give a*b
+    "==":give a==b?1.0:0.0
+    "!=":give a!=b?1.0:0.0
+    "<":give a<b?1.0:0.0
+    "<=":give a<=b?1.0:0.0
+    ">":give a>b?1.0:0.0
+    ">=":give a>=b?1.0:0.0
+    else:give none
+  else:give none
+
+# `x is Month`
+to fits_type(mut c:Check,a:Expr,t:Ty,at:int)->TE
+ x=c.want(a,t.wide)
+ give te(Call(c.need_made("is",t,at),[x]),Flag,at)
+
+# A value that came from outside, of the type `T?`: none when something in it does not fit.
+to read_checked(mut c:Check,t:TE)->TE
+ if not has_checked(c.env,t.ty):give t
+ give te(Call(c.need_made("read",t.ty,t.at),[t]),t.ty,t.at)
+
+# A list with other elements than the place wants.
+to checked_list(mut c:Check,t:TE,ty:Ty,e:Expr)->TE
+ of=List(ty.inside.wide)
+ if ty.inside.is_checked:give te(Call(c.need_made("sure",ty,t.at),[same(c.fit(t,of,e),ty),te(KInt(t.at),Int,t.at)]),ty,t.at)
+ give c.fit(same(t,List(t.ty.inside.wide)),ty,e)
+
+to made_up(mut c:Check,t:Ty,at:int)->TE
+ of=t.is_opt?t.inside:t
+ give te(Call(c.need_made("any",of,at),[te(KInt(at),Int,at)]),Opt(of),at)
+
+# After `d.month+=1` the place is looked at again.
+to check_again(mut c:Check,t:TE,mut v:[TS])
+ all:[TE]=[]
+ flat(t,mut all)
+ each x in all
+  match x.k
+   Call,CallPtr,Rt,ListOp,Parallel
+    c.err("E204",t.at,"this place has a type with a condition, and finding it calls a function","keep what the function gives in a variable first")
+    give
+   else:continue
+ v.push(Do(te(Call(c.need_made("as",t.ty,t.at),[same(t,t.ty.wide),te(KInt(t.at),Int,t.at)]),t.ty.wide,t.at)))
+
+# ---- the functions ----
+
+thing Written(src:text,gives:Ty,params:[Ty],letters:{text:Ty})
+
+to check_made(mut env:Names,n:Need)->Body
+ t=n.types["T"]
+ what=n.of[..n.of.find(" ")??0]
+ at=n.at
+ k=env.checked.get(name_of_checked(t))??Condition(of:Int,test:Expr(k:NoneLit,at:0,end:0),why:"")
+ if what=="is"
+  f=Function(name:n.name,at:k.test.at,params:[Param(name:"it",at:k.test.at,changes:false,of:Plain("int",0,0))],gives:Plain("flag",0,0),body:[Stmt(k:St.Give(k.test),at:k.test.at)])
+  env.fns[n.name]=Sig(params:[Slot(name:"it",ty:k.of,changes:false)],gives:Flag)
+  give check_body(env,f,n.name)
+ if what=="as"
+  x=te(Local(0),k.of,at)
+  sign=te(KText(k.of==Text?"\"":""),Text,at)
+  said=te(Concat([sign,k.of==Text?x:te(ToStr(x,-1,false),Text,at),sign,te(KText(" is no {t.show}: {k.why}"),Text,at)]),Text,at)
+  fits_=te(Call("is {t.code_of}",[x]),Flag,at)
+  body=[TS.If(fits_,[TS.Return(te(Local(0),t,at))],[]),TS.Do(te(Rt("mem_fail",[te(KText("R18"),Text,at),te(Local(1),Int,at),said]),Nothing,at)),TS.Return(te(Local(0),t,at))]
+  give Body(f:TFunc(name:n.name,vars:[Var(name:"it",ty:k.of,param:true),Var(name:"at",ty:Int,param:true)],params:2,gives:t,body:body,needs:[Need(name:"is {t.code_of}",of:"is {t.code_of}",types:{"T":t},at:at)]))
+ w=written(env,what,t,k)
+ r=parse_chunk(Chunk(text:"to x({["v","at"][..w.params.len].map("{it}:int").join(",")})->int\n"+w.src,line:line_of(at)))
+ if let d=r.bad:give Body(out:[d])
+ match r.item
+  IsFunction(f)
+   g=f
+   g.name=n.name
+   names=what=="any"?["at"]:["v","at"]
+   each i in 0..w.params.len:g.params[i].name=names[i]
+   env.fns[n.name]=Sig(params:range_of(w.params.len).map(to(i:int) Slot(name:names[i],ty:w.params[i],changes:false)),gives:w.gives)
+   env.letters=w.letters
+   b=check_body(env,g,n.name)
+   env.letters={}
+   give b
+  else:give Body()
+
+to range_of(n:int)->[int]
+ o:[int]=[]
+ each i in 0..n:o.push(i)
+ give o
+
+# What a function for the type `t` does, in Kinetica. Letters stand for the types in it.
+to written(env:Names,what:text,t:Ty,k:Condition)->Written
+ m={"T":t}
+ if what=="sure":give Written(src:" e=test.valid_(\"T\",v)\n if e!=\"\":test.stop_(e[(e.starts_with(\"[\")?0:(e.starts_with(\".\")?1:2))..],at)\n give v\n",gives:t,params:[t,Int],letters:m)
+ if what=="read"
+  m["U"]=t.inside
+  give Written(src:" if let y=v\n  e=test.valid_(\"U\",y)\n  if e!=\"\"\n   test.why_(e[(e.starts_with(\"[\")?0:(e.starts_with(\".\")?1:2))..])\n   give none\n give v\n",gives:t,params:[t],letters:m)
+ if what=="valid":give written_valid(env,t,mut m)
+ give written_any(env,t,k,mut m)
+
+# The first part that does not fit, as `.month: 13 is no Month`, or "".
+to written_valid(env:Names,t:Ty,mut m:{text:Ty})->Written
+ s=""
+ match t
+  List(of)
+   m["U"]=of
+   s=" i=0\n each y in v\n  e=test.valid_(\"U\",y)\n  if e!=\"\":give \"[\{i\}]\{e\}\"\n  i+=1\n"
+  Opt(of)
+   m["U"]=of
+   s=" if let y=v:give test.valid_(\"U\",y)\n"
+  Map(a,of)
+   m["U"]=of
+   s=" each a,y in v\n  e=test.valid_(\"U\",y)\n  if e!=\"\":give \".\{a\}\{e\}\"\n"
+  Thing(n)
+   fs=env.known_fields(n)
+   if is_tuple(n):s=" {range_of(fs.len).map("a{it}").join(",")}=v\n"
+   each i in 0..fs.len
+    if not has_checked(env,fs[i].ty):continue
+    m["F{i}"]=fs[i].ty
+    s+=" e{i}=test.valid_(\"F{i}\",{is_tuple(n)?"a{i}":"v."+fs[i].name})\n if e{i}!=\"\":give \".{fs[i].name}\{e{i}\}\"\n"
+  Kind(n)
+   s=" match v\n"
+   cs=env.known_cases(n)
+   each i in 0..cs.len
+    fs=cs[i].slots
+    s+="  {cs[i].name}{fs.empty?"":"({range_of(fs.len).map("a{it}").join(",")})"}\n"
+    each j in 0..fs.len
+     if not has_checked(env,fs[j].ty):continue
+     m["C{i}x{j}"]=fs[j].ty
+     s+="   e{j}=test.valid_(\"C{i}x{j}\",a{j})\n   if e{j}!=\"\":give \".{fs[j].name}\{e{j}\}\"\n"
+    s+="   give \"\"\n"
+  else:s=""
+ give Written(src:s+" give \"\"\n",gives:Text,params:[t],letters:m)
+
+# A value by chance that fits. Near the numbers of the condition it is found sooner. What a thing
+# holds of its own type stays empty.
+to written_any(env:Names,t:Ty,k:Condition,mut m:{text:Ty})->Written
+ gives_=t.is_opt?t:Opt(t)
+ w=Written(src:"",gives:gives_,params:[Int],letters:m)
+ match t
+  Checked(n,of)
+   w.letters["B"]=of
+   tries=["v"]
+   all=[k.test]
+   while let e=all.pop()
+    all+=e.within
+    match e.k
+     IntLit(x):if of!=Text:tries+=of==Int?["{x}+v%100","-{x}+v%100","{x}+random(-50,50)"]:(of==Uint?["{x}+v%100","{x}+uint(random(0,50))"]:["{x}.0+v","{x}.0+v-floor(v)","{x}.0-v+floor(v)"])
+     NumLit(x):if of==Num:tries+=["{x}+v","{x}+v-floor(v)","{x}-v+floor(v)"]
+     else:continue
+   if of==Text
+    each p in texts_in(k.test)
+     tries.push("v+{p}+v")
+    tries.push("v+\"a\"")
+    if texts_in(k.test).len>1:tries.push("v"+texts_in(k.test).map("+{it}+v").join(""))
+   w.src=" repeat 2000\n  v:B=test.any_()?\n"
+   each i in 0..tries.len:w.src+="  x{i}={tries[i]}\n  if x{i} is T:give x{i}\n"
+   w.src+=" test.none_(at)\n give none\n"
+   give w
+  List(of):w.src=" b:[byte]=test.any_()?\n o:T=[]\n each _ in b:o.push(test.any_()?)\n give o\n"
+  Thing(n)
+   fs=env.known_fields(n)
+   if not is_tuple(n)
+    each i in 0..fs.len
+     w.letters["F{i}"]=fs[i].ty
+     if env.leads_to(fs[i].ty,n)
+      w.src+=" f{i}:F{i}={fs[i].ty.is_opt?"none":(fs[i].ty.is_list?"[]":"\{\}")}\n"
+      continue
+     w.src+=fs[i].ty.is_opt?" b{i}:int=test.any_()?\n f{i}:F{i}=none\n if b{i}%4!=0:f{i}=test.any_()\n":" f{i}:F{i}=test.any_()?\n"
+    w.src+=" give T({range_of(fs.len).map("{fs[it].name}:f{it}").join(",")})\n"
+  else:w.src=""
+ if w.src=="":w.src=" repeat 500\n  v=test.plain_()\n  if test.valid_(\"R\",v)==\"\":give v\n test.none_(at)\n give none\n"
+ w.letters["R"]=gives_
+ give w
+
+# The values that a value is made of.
+to within(e:Expr)->[Expr]
+ match e.k
+  Bin(op,a,b):give [a,b]
+  Not(a):give [a]
+  Neg(a):give [a]
+  Method(b,n,at,given):give [b]+given.map(it.e)
+  Call(n,given):give given.map(it.e)
+  ListLit(v):give v
+  else:give []
+
+# The texts of a condition, as a program writes them.
+to texts_in(e:Expr)->[text]
+ o:[text]=[]
+ match e.k
+  TextLit(ps):if ps.len==1 and ps[0].e==none:o.push(quoted(ps[0].s).replace("\{","\\\{").replace("\}","\\\}"))
+  else:each x in e.within:o+=texts_in(x)
+ give o
+
+# `test.valid_("U",x)` and others, which only the functions above have.
+to made_call(mut c:Check,n:text,given:[Arg],at:int,expect:Ty?)->TE?
+ if c.env.letters.len==0:give none
+ match n
+  "any_":give c.call("test.any",[],Expr(k:NoneLit,at:at,end:at),expect)
+  "plain_":give te(Inline("test_any",[]),c.env.letters["R"],at)
+  "why_":give te(Rt("set_why",[c.want(given[0].e,Text)]),Nothing,at)
+  "stop_":give te(Rt("mem_fail",[te(KText("R18"),Text,at),c.want(given[1].e,Int),c.want(given[0].e,Text)]),Nothing,at)
+  "none_":give te(Rt("mem_fail",[te(KText("R18"),Text,at),c.want(given[0].e,Int),te(KText("no {c.env.letters["T"].show} was found by chance; write this test with values of your own"),Text,at)]),Nothing,at)
+  "valid_"
+   t=c.env.letters[letters_in([c.value(given[0].e)],0)]
+   x=c.value(given[1].e)
+   if t.is_checked
+    shown_=t.wide==Text?te(Concat([te(KText("\""),Text,at),x,te(KText("\""),Text,at)]),Text,at):to_text(x,-1)
+    why_=c.env.checked[name_of_checked(t)].why
+    give te(Pick(te(Call(c.need_made("is",t,at),[x]),Flag,at),te(KText(""),Text,at),te(Concat([te(KText(": "),Text,at),shown_,te(KText(" is no {t.show}: {why_}"),Text,at)]),Text,at)),Text,at)
+   if not has_checked(c.env,t):give te(KText(""),Text,at)
+   give te(Call(c.need_made("valid",t,at),[x]),Text,at)
+  else:give none
+
+# ---- without them ----
+
+to bare(t:Ty)->Ty
+ match t
+  Checked(n,of):give of
+  List(of):give List(of.bare)
+  Opt(of):give Opt(of.bare)
+  Task(of):give Task(of.bare)
+  Map(k,v):give Map(k.bare,v.bare)
+  Fn(v,g):give Fn(v.map(it.bare),g.bare)
+  Env(v):give Env(v.map(it.bare))
+  Thing(n):give is_made(n)?Ty.Thing(made_name(base_of(n),types_within(n).map(it.bare))):t
+  Kind(n):give is_made(n)?Ty.Kind(made_name(base_of(n),types_within(n).map(it.bare))):t
+  else:give t
+
+to bare_all(v:[TE])->[TE]:give v.map(bare_value(it))
+
+to bare_value(e:TE)->TE
+ k=e.k
+ match e.k
+  Inline(n,v)
+   if n=="same":give bare_value(v[0])
+   k=Inline(n,bare_all(v))
+  KInt,KNum,KFlag,KText,KNone,Local,Global,FnRef,Captured:k=k
+  Const(n,x):k=TK.Const(n,bare_value(x))
+  KSome(x):k=KSome(bare_value(x))
+  KList(v):k=KList(bare_all(v))
+  KFill(a,b):k=KFill(bare_value(a),bare_value(b))
+  KThing(v):k=KThing(bare_all(v))
+  KCase(tag,v,size):k=KCase(tag,bare_all(v),size)
+  Closure(n,v):k=Closure(n,bare_all(v))
+  Try(x):k=TK.Try(bare_value(x))
+  CallPtr(f,v):k=CallPtr(bare_value(f),bare_all(v))
+  Each(how,a,i,b):k=TK.Each(how,bare_value(a),i,bare_value(b))
+  KMap(v):k=KMap(bare_all(v))
+  Parallel(n,v):k=Parallel(n,bare_all(v))
+  Bin(op,a,b):k=TK.Bin(op,bare_value(a),bare_value(b))
+  Pick(a,b,d):k=TK.Pick(bare_value(a),bare_value(b),bare_value(d))
+  Neg(x):k=TK.Neg(bare_value(x))
+  Not(x):k=TK.Not(bare_value(x))
+  Call(n,v):k=TK.Call(n,bare_all(v))
+  MutArg(x):k=MutArg(bare_value(x))
+  Rt(n,v):k=Rt(n,bare_all(v))
+  ListOp(n,v):k=ListOp(n,bare_all(v))
+  Index(a,b,id):k=TK.Index(bare_value(a),bare_value(b),id)
+  Field(x,i):k=TK.Field(bare_value(x),i)
+  ToStr(x,digits,quote):k=ToStr(bare_value(x),digits,quote)
+  Concat(v):k=Concat(bare_all(v))
+ give te(k,e.ty.bare,e.at)
+
+to bare_lines(b:[TS])->[TS]:give b.map(bare_line(it))
+
+to bare_line(s:TS)->TS
+ match s
+  Set(a,op,e):give TS.Set(bare_value(a),op,bare_value(e))
+  If(c,a,b):give TS.If(bare_value(c),bare_lines(a),bare_lines(b))
+  IfLet(i,e,a,b):give TS.IfLet(i,bare_value(e),bare_lines(a),bare_lines(b))
+  While(c,b):give TS.While(bare_value(c),bare_lines(b))
+  ForRange(i,a,z,all,b):give TS.ForRange(i,bare_value(a),bare_value(z),all,bare_lines(b))
+  ForList(i,e,b):give TS.ForList(i,bare_value(e),bare_lines(b))
+  ForMap(k,v,e,b):give TS.ForMap(k,v,bare_value(e),bare_lines(b))
+  Return(e)
+   if let x=e:give TS.Return(bare_value(x))
+   give s
+  Do(e):give TS.Do(bare_value(e))
+  Break,Continue,Drop:give s
+
+to bare_function(f:TFunc)->TFunc
+ g=f
+ each i in 0..g.vars.len:g.vars[i].ty=g.vars[i].ty.bare
+ g.gives=g.gives.bare
+ g.body=bare_lines(g.body)
+ g.inner=g.inner.map(bare_function(it))
+ give g
+
+to bare_slots(v:[Slot])->[Slot]:give v.map(to(s:Slot) Slot(name:s.name,ty:s.ty.bare,changes:s.changes))
+
+to bare_names(env:Names)->Names
+ o=env
+ each n in env.things.keys:o.things[n]=bare_slots(env.things[n])
+ each n in env.kinds.keys:o.kinds[n]=env.kinds[n].map(to(x:Choice) Choice(name:x.name,slots:bare_slots(x.slots)))
+ each n in env.fns.keys:o.fns[n]=Sig(params:bare_slots(env.fns[n].params),gives:env.fns[n].gives.bare)
+ each n in env.built.keys:o.built[n]=bare_value(env.built[n])
+ o.checked={}
+ give o

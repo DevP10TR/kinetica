@@ -16,16 +16,31 @@ to collect(mut env:Names,items:[Item])->[Problem]
   match it
    IsUse(name,at):env.modules[name.split("/").last??name]=true
    IsThing(r)
-    again=plain_type(r.name)!=none or env.known(r.name)
+    again=plain_type(r.name)!=none or env.known(r.name) or env.kinds.contains(r.name) or env.checked.contains(r.name)
     if not again
      again=env.things.contains(r.name)
      env.things[r.name]=[]
     if again:out.push(twice("`{r.name}`",r.at,other))
    IsKind(name,at,cases)
-    again=plain_type(name)!=none or env.known(name) or env.things.contains(name)
+    again=plain_type(name)!=none or env.known(name) or env.things.contains(name) or env.checked.contains(name)
     if not again
      again=env.kinds.contains(name)
      env.kinds[name]=[]
+    if again:out.push(twice("`{name}`",at,other))
+   IsType(name,at,of,test,why)
+    again=plain_type(name)!=none or env.known(name) or env.things.contains(name) or env.kinds.contains(name)
+    base=Int
+    good=false
+    match of
+     Plain(w,a,z)
+      if let t=plain_type(w)
+       base=t
+       good=t==Int or t==Uint or t==Num or t==Text
+     else:good=false
+    if not good:out.push(Problem(code:"E204",at:at,msg:"a type with a condition is made of int, uint, num or text",hint:"type {name}=int if {why}"))
+    if not again
+     again=env.checked.contains(name)
+     env.checked[name]=Condition(of:base,test:test,why:why)
     if again:out.push(twice("`{name}`",at,other))
    else:continue
  # Before any type is looked at: which things and kinds are for any type.
@@ -179,7 +194,7 @@ to collect_thing(mut env:Names,r:Record,mut out:[Problem])
 
 to collect_function(mut env:Names,f:Function,mut out:[Problem])
  n=f.name
- if env.known(n) or OURS.contains(n) or env.fns.contains(n) or env.things.contains(n) or env.kinds.contains(n)
+ if env.known(n) or OURS.contains(n) or env.fns.contains(n) or env.things.contains(n) or env.kinds.contains(n) or env.checked.contains(n)
   out.push(twice("`{n}`",f.at,"choose another name"))
   give
  ls=env.letters_of(f)

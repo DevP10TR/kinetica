@@ -16,6 +16,7 @@ topic db 1896
 topic net 1895
 topic pattern 1126
 topic test 1707
+topic type 1243
 topic debug 1184
 topic shell 1102
 topic shell.grid 1596
@@ -55,14 +56,14 @@ terminal grid.kin 10388
 terminal icons.kin 1679
 terminal keys.kin 1201
 terminal look.kin 6402
-agents agents 1895
-errors errors 7677
+agents agents 1899
+errors errors 7835
 fixes fixes 2859
 session session 2576
 hot hot 79127
 editor editor 50946
 site site 13346
-book book 163420
+book book 165796
 icon icon 14257
 version version 6
 
@@ -546,6 +547,30 @@ FAILED adds
   T01 main.kin:5:5 expected 4, got 5
 A test ends at its first failure, others go on. `run` and `build` leave tests out.
 `expect` takes any flag; with `== != < <= > >=` it shows both values. The value you want stands on the right.
+# type: numbers and texts that must fit a condition
+keys: type types condition range limit valid validate validation constraint refinement newtype subtype month age percent email typ warunek zakres poprawne
+```kin
+type Month=int if it>=1 and it<=12
+type Mail=text if it.contains("@")
+thing Person(mail:Mail,born:Month)
+
+to after(m:Month)->Month:give m%12+1
+
+start
+ p=Person(mail:"a@b.pl",born:12)
+ p.born=after(p.born)
+ n=40
+ if n is Month:p.born=n
+ else:say "{n} is no month"
+ q:Person?=json.read("""
+  {"mail":"x@y","born":13}
+  """)
+ if q==none:say error()
+```
+`type NAME=BASE if CONDITION`: BASE is int, uint, num or text, `it` is the value. Use it for fields, parameters, results, lists `[Month]`, maps, `T?`.
+A value is looked at when it goes into such a place, so a Month is always right and functions need not check again. What you read from it is an ordinary int. A number written in the program is checked before it starts (E214); others stop it with R18: `13 is no Month: it>=1 and it<=12`.
+For values from people or files ask first: `if n is Month`. `json.read` and `bytes.read` give `none`, and `error()` says where: `born: 13 is no Month`. `Month(n)` makes one where no place says the type.
+`test "x"(m:Month)` gets only months.
 # debug: stop a program and look at its variables
 keys: debug debugger step breakpoint stop inspect trace variables stack debugowanie krok zatrzymaj zmienne podgląd
 `kin debug main.kin` stops at the first line, `kin debug main.kin 12 30` before lines 12 and 30. At every stop it shows the line and the variables that are new or changed since the last look. Words for the program come after `--`: `kin debug main.kin 12 -- input.txt`.
@@ -3306,15 +3331,15 @@ start
 ```
 
 - Write short: 1 space per level, none round signs, one-line bodies `if x<0:give 0`; a block below has no `:`.
-- `c ? a : b`, `s[2..5]`, `xs.len`, `xs.empty`, `k is "a" or "b"`, `xs.filter(it>2)`, `Point(x,y)` from variables.
+- `c ? a : b`, `s[2..5]`, `xs.len`, `xs.empty`, `k is "a" or "b"`, `xs.filter(it>2)`, `Point(x,y)`.
 - No `let`, classes, exceptions or null. `x.f(a)` calls your `f(x, a)`.
-- Types: `int uint num flag text byte i32 f32 [T] {K: V} T?`. `none`: empty `T?`.
+- Types: `int uint num flag text byte i32 f32 [T] {K: V} T?`. Own: `type Age=int if it>=0`. `none`: empty `T?`.
 - Map: `m[k]` is the value, it must exist; `m.get(k)` is `T?`. Counting: `m[k]=(m.get(k)??0)+1`.
 - Optional: `if let x=maybe`, `maybe??0`, only for a `T?`. `f()?` ends with `none`, `f()??error("why")` with a reason: `error()`.
 - Letter: `cs=s.chars`, then `cs[i]`. `const` holds any value.
 - `b = a` copies. A function changes an argument only with `mut`: `to add(mut xs:[int])`, `add(mut xs)`.
 - `use lib/shapes` reads `lib/shapes.kin`.
-- `and or not`, `else if`, `each i in 0..n`, `repeat 3`, `while`, `ask "Name? "`. `kind` and `match`: `kin learn kinds`.
+- `and or not`, `each i in 0..n`, `repeat 3`, `while`, `ask "Name? "`. `kind` and `match`: `kin learn kinds`.
 - Background: `t=bg f(x)`, `t.wait`. `kin learn shell`, `kui` (apps), `web`, `draw`, `world` (3D), `net` (online), `data` (JSON), `pattern`, `test`.
 - `random(1,6)`, `clock()`, `min max abs sqrt floor`, `s.lines`, `s.split(x)`, `xs.sort(it.price)`, `map filter sum`. All: `kin learn functions`.
 
@@ -3339,7 +3364,7 @@ E110 Something is missing or extra before this point.
 E111 A keyword cannot be a name.
 E112 `:` is only for a block on the same line: `if x < 0: give 0`. A block below starts by indentation alone.
 E113 `if`, `each`, `while`, `to` and `thing` need an indented block below them.
-E114 Only `use`, `to`, `thing` and `const` stand at the top level. Other code goes inside `start`.
+E114 Only `use`, `to`, `thing`, `kind`, `type` and `const` stand at the top level. Other code goes inside `start`.
 E115 Use `use shapes` to read shapes.kin. Built-in functions need no import.
 E116 Every parameter has a type: `to f(n: int)`.
 E117 `=` assigns, `==` compares.
@@ -3366,7 +3391,7 @@ E210 A type is given only when a variable is created.
 E211 The operation does not exist for these types.
 E212 Wrong number of arguments.
 E213 `mut` is only for parameters marked `mut`.
-E214 The number does not fit in 64 bits, or in a `byte`, which is 0 to 255.
+E214 The number does not fit in 64 bits, in a `byte`, which is 0 to 255, or in your `type` with a condition.
 E215 Call it with `()`. A function that changes an argument, or a built-in one, cannot be a value; wrap it in a function of your own.
 E216 Unknown name. A variable lives only in the block where it was created: assign it before the `if` or loop.
 E217 Only lists and maps can be indexed. For text use `.chars()` or `.slice(from, to)`.
@@ -3411,6 +3436,7 @@ R14 A .dll file or its function is missing, or it stopped inside. Compare names 
 R15 `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gives `none` then, and never stops the program.
 R12 `<<` and `>>` move bits by 0 to 63 places.
 R16 `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`.
+R18 The value does not fit the condition of its type. Ask before with `if x is Month`; see `kin learn type`.
 R17 `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`.
 W01 This code never runs, for `give`, `break`, `continue` or `exit` stands before it. Warnings stop no program; `kin check` tells them.
 W02 A variable or this value of it is never read. Often a copy was changed: `q=p` and `q.x=1` leave `p` as it was. Call it `_name` when that is meant.
@@ -13471,6 +13497,36 @@ start
     say s.pop() ?? 0
 ```
 
+## Values that must fit
+A month is a number, but not every number is a month. `type` gives such values a name and a condition; `it` is the value:
+```kin
+type Month = int if it >= 1 and it <= 12
+type Mail = text if it.contains("@")
+
+thing Person
+    mail: Mail
+    born: Month
+
+start
+    p = Person(mail: "anna@site.pl", born: 3)
+    p.born += 2
+    say p.born + 100
+    typed = 40
+    if typed is Month
+        p.born = typed
+    else
+        say "{typed} is no month"
+```
+```out
+105
+40 is no month
+```
+- A value is looked at when it goes into a variable, field, list, parameter or result of this type. So a function that takes a `Month` need not ask whether it is one.
+- `p.born = 13` is the error `E214`, before the program starts. When only the running program knows the number, it stops with `R18`. Ask with `is` where a wrong value can come from a person.
+- What you read from such a place is an ordinary number or text.
+- The base is `int`, `uint`, `num` or `text`.
+- `json.read` gives `none` when something inside does not fit, and `error()` says where: `born: 13 is no Month: it >= 1 and it <= 12`.
+
 ## The same word for different things
 ```kin
 thing Cat(name: text)
@@ -15992,6 +16048,30 @@ start
 | `match` as a value | `c ? a : b`, or a function with `give` in each case |
 
 Numbers that do not fit, a place outside of a list, a missing key and a division by zero stop the program: nothing goes on with a wrong value.
+=== /ref/type
+# type: numbers and texts that must fit a condition
+```kin
+type Month=int if it>=1 and it<=12
+type Mail=text if it.contains("@")
+thing Person(mail:Mail,born:Month)
+
+to after(m:Month)->Month:give m%12+1
+
+start
+ p=Person(mail:"a@b.pl",born:12)
+ p.born=after(p.born)
+ n=40
+ if n is Month:p.born=n
+ else:say "{n} is no month"
+ q:Person?=json.read("""
+  {"mail":"x@y","born":13}
+  """)
+ if q==none:say error()
+```
+`type NAME=BASE if CONDITION`: BASE is int, uint, num or text, `it` is the value. Use it for fields, parameters, results, lists `[Month]`, maps, `T?`.
+A value is looked at when it goes into such a place, so a Month is always right and functions need not check again. What you read from it is an ordinary int. A number written in the program is checked before it starts (E214); others stop it with R18: `13 is no Month: it>=1 and it<=12`.
+For values from people or files ask first: `if n is Month`. `json.read` and `bytes.read` give `none`, and `error()` says where: `born: 13 is no Month`. `Month(n)` makes one where no place says the type.
+`test "x"(m:Month)` gets only months.
 === /ref/web
 # web: websites from ready parts, without HTML
 `web.run` calls your function once for every visitor, on a thread of its own: its variables belong to that visitor. Parts work like those of `kui`.
@@ -16224,7 +16304,7 @@ Functions:
 | `E111` | A keyword cannot be a name. |
 | `E112` | `:` is only for a block on the same line: `if x < 0: give 0`. A block below starts by indentation alone. |
 | `E113` | `if`, `each`, `while`, `to` and `thing` need an indented block below them. |
-| `E114` | Only `use`, `to`, `thing` and `const` stand at the top level. Other code goes inside `start`. |
+| `E114` | Only `use`, `to`, `thing`, `kind`, `type` and `const` stand at the top level. Other code goes inside `start`. |
 | `E115` | Use `use shapes` to read shapes.kin. Built-in functions need no import. |
 | `E116` | Every parameter has a type: `to f(n: int)`. |
 | `E117` | `=` assigns, `==` compares. |
@@ -16251,7 +16331,7 @@ Functions:
 | `E211` | The operation does not exist for these types. |
 | `E212` | Wrong number of arguments. |
 | `E213` | `mut` is only for parameters marked `mut`. |
-| `E214` | The number does not fit in 64 bits, or in a `byte`, which is 0 to 255. |
+| `E214` | The number does not fit in 64 bits, in a `byte`, which is 0 to 255, or in your `type` with a condition. |
 | `E215` | Call it with `()`. A function that changes an argument, or a built-in one, cannot be a value; wrap it in a function of your own. |
 | `E216` | Unknown name. A variable lives only in the block where it was created: assign it before the `if` or loop. |
 | `E217` | Only lists and maps can be indexed. For text use `.chars()` or `.slice(from, to)`. |
@@ -16296,6 +16376,7 @@ Functions:
 | `R15` | `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gives `none` then, and never stops the program. |
 | `R12` | `<<` and `>>` move bits by 0 to 63 places. |
 | `R16` | `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`. |
+| `R18` | The value does not fit the condition of its type. Ask before with `if x is Month`; see `kin learn type`. |
 | `R17` | `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`. |
 | `W01` | This code never runs, for `give`, `break`, `continue` or `exit` stands before it. Warnings stop no program; `kin check` tells them. |
 | `W02` | A variable or this value of it is never read. Often a copy was changed: `q=p` and `q.x=1` leave `p` as it was. Call it `_name` when that is meant. |

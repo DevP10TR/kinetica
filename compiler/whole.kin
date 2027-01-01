@@ -10,6 +10,7 @@ use collect
 use own
 use lines
 use calls
+use checked
 
 thing File(name:text,text:text)
 
@@ -57,6 +58,7 @@ to check_all(start_env:Names,chunks:[Chunk])->Program
     b=check_function(mut p.env,f)
     p.out+=b.out
     p.take(b)
+   IsType(n,at,of,test,why):p.out+=check_condition(mut p.env,n,at)
    else:continue
  check_needs(mut p)
  p.out+=misuse(p.funs)
@@ -71,7 +73,7 @@ to names_one(msg:text,names:[text])->flag:give names.any(msg.contains("`{it}`"))
 to name_of_chunk(s:text)->text
  w=s.find_all(r"\w+")
  if w.len<2:give ""
- if ["to","thing","kind","fn","test","struct","enum","const","def","class"].contains(w[0]):give w[1]
+ if ["to","thing","kind","fn","test","struct","enum","type","const","def","class"].contains(w[0]):give w[1]
  give ""
 
 to in_file_order(v:[Problem])->[Problem]
@@ -115,8 +117,15 @@ to check_needs(mut p:Program)
    p.take(b)
   i+=1
 
+# The condition of a type, also of one that nothing uses.
+to check_condition(mut env:Names,n:text,at:int)->[Problem]
+ if not env.checked.contains(n):give []
+ t=Checked(n,env.checked[n].of)
+ give check_need(mut env,Need(name:"is {t.code_of}",of:"is {t.code_of}",types:{"T":t},at:at)).out
+
 # Checks a function for any type with the types of a call.
 to check_need(mut env:Names,n:Need)->Body
+ if n.of.contains(" "):give check_made(mut env,n)
  if n.name.len>400:give Body(out:[Problem(code:"E235",at:n.at,msg:"`{n.of}` calls itself with ever longer types")])
  env.letters=n.types
  b=check_body(env,env.any[n.of],n.name)

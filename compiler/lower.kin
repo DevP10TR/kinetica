@@ -252,7 +252,9 @@ to stopped(funs:[TFunc])->{text:flag}
   todo+=calls.get(n)??[]
  give seen
 
-to lower_all(mut p:Whole_,funs:[TFunc])
+to lower_all(mut p:Whole_,given:[TFunc])
+ funs=p.env.checked.len==0?given:given.map(bare_function(it))
+ if p.env.checked.len>0:p.env=bare_names(p.env)
  marked=funs
  # In the shell and in the debugger a variable keeps its value to its end, and the library
  # counts for itself.

@@ -594,6 +594,26 @@ test "the rules hold"
   Case(error_:"E304",code:"to f(mut a:[int],mut b:[int]):a.push(b.len)\nstart\n xs=[1]\n f(mut xs,mut xs)\n")
  ])==[]
 
+test "types with a condition"
+ r=kin(["test","tests/checked.kin"],"")
+ expect r.out=="OK 5 tests\n"
+ head="type Month=int if it>=1 and it<=12\ntype Share=num if it>=0 and it<=1\ntype Mail=text if it.contains(\"@\")\nthing D(m:Month)\nto at(i:int)->int:give i\nstart\n"
+ expect not_refused("run",[
+  Case(error_:"E214 b.kin:7:10 13 is no Month",code:head+" m:Month=13\n"),
+  Case(error_:"E214 b.kin:7:10 1.5 is no Share",code:head+" s:Share=1.5\n"),
+  Case(error_:"E214 b.kin:7:15 -2 is no Month",code:head+" v:[Month]=[1,-2]\n"),
+  Case(error_:"E204 b.kin:7:10 expected Month, got num",code:head+" m:Month=1.5\n"),
+  Case(error_:"R18 b.kin:8:10 14 is no Month: it>=1 and it<=12",code:head+" n=14\n m:Month=n\n"),
+  Case(error_:"R18 b.kin:7:9 \"a\" is no Mail: it.contains(\"@\")",code:head+" m:Mail=\"a\"\n"),
+  Case(error_:"R18 b.kin:8:2 13 is no Month",code:head+" d=D(m:12)\n d.m+=1\n"),
+  Case(error_:"R18 b.kin:8:12 [1]: 40 is no Month",code:head+" w=[1,40]\n v:[Month]=w\n"),
+  Case(error_:"E204 b.kin:8:2 this place has a type with a condition",code:head+" v:[Month]=[1]\n v[at(0)]+=1\n"),
+  Case(error_:"E202 b.kin:6:6 `Month` is already defined",code:head.replace("start\n","type Month=int if it>0\nstart\n")),
+  Case(error_:"E110 b.kin:1:13 a type needs a condition",code:"type Day=int\nstart:say 1\n"),
+  Case(error_:"E204 b.kin:1:6 a type with a condition is made of",code:"type Yes=flag if it\nstart:say 1\n"),
+  Case(error_:"E204 b.kin:1:20 expected int, got text",code:"type Day=int if it>\"a\"\nstart:say 1\n")
+ ])==[]
+
 # In the documentation ```out after an example is what it prints.
 test "the documentation tells the truth about output"
  d=scratch("book")

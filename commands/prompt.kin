@@ -69,7 +69,7 @@ to has_type(code_:text,name:text)->flag:give ["S","K","A"].any(code_.contains(it
 # Runs one entry of code: whether it went well.
 to enter_code(mut sh:Shell,src:text)->flag
  first,_=cut_name(src)
- if ["to","thing","kind","use","fn","struct","enum","const","def","class","import"].contains(first):give sh.enter_definition(src)
+ if ["to","thing","kind","type","use","fn","struct","enum","const","def","class","import"].contains(first):give sh.enter_definition(src)
  give sh.enter_lines(src)
 
 # Defines everything that a file contains.
@@ -115,7 +115,7 @@ to enter_chunks(mut sh:Shell,v:[Chunk],src:text)->flag
    if has_type(v.ty.code_of,d.name) or v.name==d.name:say "note: `{v.name}` is gone, because `{d.name}` changed"
    else:left.push(v)
   sh.vars=left
- if fresh.any(it.sort=="thing" or it.sort=="kind")
+ if fresh.any(it.sort is "thing" or "kind" or "type")
   # From now on every type gets a new number; the old ones keep their meaning.
   sh.old+=sh.lines_
   sh.lines_=[]
@@ -140,7 +140,7 @@ to enter_lines(mut sh:Shell,src:text)->flag
  w.types.first=sh.old.len
  each t in sh.types:w.types.id_of(t)
  lower_all(mut w,e.funs)
- sh.lines_=type_lines(mut w.types,env_)
+ sh.lines_=type_lines(mut w.types,w.env)
  sh.types=w.types.list
  bad=kin.host("try",[engine_part("code",[code_text(w)]),engine_part("types",[(sh.old+sh.lines_).join("\n")]),engine_part("names",["shell"]),engine_part("entry",["<shell>"])].join(SECTION))
  if bad!=""

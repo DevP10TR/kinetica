@@ -43,7 +43,7 @@ to starts_any(s:text,all:[text])->flag:give all.any(s.starts_with(it))
 to is_code_line(line:text,names:{text:flag})->flag
  name,after=cut_name(line)
  next=words_in(after).first??""
- if CODE_WORDS.contains(name) or names.contains(name) or after.starts_with(": "):give true
+ if name=="type" and after.contains("=") or CODE_WORDS.contains(name) or names.contains(name) or after.starts_with(": "):give true
  give name!="" and (starts_any(after,["(","[","=","+"]) or OPERATORS.contains(next))
 
 # Places of `| < > &` outside of quotation marks.

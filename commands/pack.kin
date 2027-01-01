@@ -22,6 +22,7 @@ const TEXTS="""
         topic net crates/kin/guide/net.md
         topic pattern crates/kin/guide/pattern.md
         topic test crates/kin/guide/test.md
+        topic type crates/kin/guide/type.md
         topic debug crates/kin/guide/debug.md
         topic shell crates/kin/guide/shell.md
         topic shell.grid crates/kin/guide/shell_grid.md

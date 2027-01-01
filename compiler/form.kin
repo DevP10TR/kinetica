@@ -383,7 +383,7 @@ to name_of_piece(s:text)->text
   now_=""
   if w.len==2:break
  first=w.first??""
- if first is "to" or "thing" or "kind" or "const":give w.len>1 ? w[1] : ""
+ if first is "to" or "thing" or "kind" or "type" or "const":give w.len>1 ? w[1] : ""
  if first=="use":give s.split("\n")[0].trim
  if first!="test":give first
  v=s.split("\"")

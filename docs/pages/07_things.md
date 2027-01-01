@@ -62,6 +62,36 @@ start
     say s.pop() ?? 0
 ```
 
+## Values that must fit
+A month is a number, but not every number is a month. `type` gives such values a name and a condition; `it` is the value:
+```kin
+type Month = int if it >= 1 and it <= 12
+type Mail = text if it.contains("@")
+
+thing Person
+    mail: Mail
+    born: Month
+
+start
+    p = Person(mail: "anna@site.pl", born: 3)
+    p.born += 2
+    say p.born + 100
+    typed = 40
+    if typed is Month
+        p.born = typed
+    else
+        say "{typed} is no month"
+```
+```out
+105
+40 is no month
+```
+- A value is looked at when it goes into a variable, field, list, parameter or result of this type. So a function that takes a `Month` need not ask whether it is one.
+- `p.born = 13` is the error `E214`, before the program starts. When only the running program knows the number, it stops with `R18`. Ask with `is` where a wrong value can come from a person.
+- What you read from such a place is an ordinary number or text.
+- The base is `int`, `uint`, `num` or `text`.
+- `json.read` gives `none` when something inside does not fit, and `error()` says where: `born: 13 is no Month: it >= 1 and it <= 12`.
+
 ## The same word for different things
 ```kin
 thing Cat(name: text)

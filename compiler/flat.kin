@@ -19,6 +19,7 @@ thing Flats
 to fits_a_word(t:Ty)->flag
  match t
   Int,Uint,Num,Flag,Byte,Small:give true
+  Checked(n,of):give of!=Text
   else:give false
 
 # Whether the fields of a thing lie as in C. The library decides it in the same way.

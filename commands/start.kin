@@ -97,10 +97,14 @@ thing Ready
 
 to translate(p:Program,s:Sources,funs:[TFunc],debug:flag,cover:flag=false)->Ready
  w=Whole_(debug:debug,cover:cover,env:p.env)
+ given=funs
+ if p.env.checked.len>0
+  w.env=bare_names(p.env)
+  given=funs.map(bare_function(it))
  if let l=p.env.limits.get(0):if not is_allowed("disk",l.only):w.files=is_allowed("files",l.only)?3:1
- if not debug:w.flat=flat_things(p.env,funs)
- lower_all(mut w,funs)
- lines_=type_lines(mut w.types,p.env).join("\n")
+ if not debug:w.flat=flat_things(w.env,given)
+ lower_all(mut w,given)
+ lines_=type_lines(mut w.types,w.env).join("\n")
  tests=p.funs.filter(it.name.starts_with("test "))
  random_:{text}={}
  each f in tests
@@ -112,6 +116,7 @@ to translate(p:Program,s:Sources,funs:[TFunc],debug:flag,cover:flag=false)->Read
 to is_random(e:TE)->flag
  match e.k
   Inline(n,v):give n=="test_any"
+  Call(n,v):give n.starts_with("any ")
   else:give false
 
 # Checks a program that is about to run and translates it.

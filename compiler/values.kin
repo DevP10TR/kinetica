@@ -106,9 +106,9 @@ to any_value(mut c:Check,e:Expr,expect:Ty?=none)->TE
    else:inner=inner
  match e.k
   IntLit(n)
-   if inner==Num or inner==Small("f32"):give te(KNum(num(n)),Num,at)
-   if inner==Uint:give te(KInt(as_int(n)),Uint,at)
-   if let t=inner:if t.is_little and n<=9223372036854775807:give c.to_little(te(KInt(int(n)),Int,at),t)
+   if wide_place(inner)==Num:give te(KNum(num(n)),Num,at)
+   if wide_place(inner)==Uint:give te(KInt(as_int(n)),Uint,at)
+   if let t=inner:if t.is_little and t.wide==Int and n<=9223372036854775807:give c.to_little(te(KInt(int(n)),Int,at),t)
    if n>9223372036854775807:c.err("E214",at,"integer does not fit in int","use uint")
    give te(KInt(as_int(n)),Int,at)
   NumLit(x):give te(KNum(x),Num,at)
@@ -132,7 +132,12 @@ to any_value(mut c:Check,e:Expr,expect:Ty?=none)->TE
   Neg(x):give c.neg_value(x,at,inner,wide_place(expect))
   Not(x):give te(Not(c.want(x,Flag)),Flag,at)
   Pick(a,b,d):give c.pick_value(a,b,d,at,expect)
-  Bin(op,a,b):give c.bin_value(op,a,b,at,wide_place(inner))
+  Bin(op,a,b)
+   # `x is Month`
+   match b.k
+    Name(n):if op=="==" and c.env.checked.len>0:if let t=c.checked_called(n,b.at):give c.fits_type(a,t,at)
+    else:_=0
+   give c.bin_value(op,a,b,at,wide_place(inner))
   Index(b,i):give c.index_value(b,i,at)
   Lambda(names,body):give c.lambda(names,body,at,inner)
   Tuple(xs):give c.tuple_value(xs,at,inner)

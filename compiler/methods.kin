@@ -34,6 +34,7 @@ to method_value(mut c:Check,b:Expr,n:text,n_at:int,given:[Arg],e:Expr,expect:Ty?
 
 to module_call(mut c:Check,m:text,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)->TE
  if m=="json" and (n=="write" or n=="read"):give c.json_value(n,given,at,expect)
+ if m=="test":if let r=c.made_call(n,given,at,expect):give r
  if m=="bytes":give c.bytes_value(n,n_at,given,at,expect)
  if m=="dll" and (n=="lend" or n=="back"):give c.for_c(n,given,at)
  if m=="dll" and (n=="given" or n=="put"):give c.from_c(n,given,at,expect)
@@ -159,7 +160,7 @@ to json_value(mut c:Check,n:text,given:[Arg],at:int,expect:Ty?)->TE
    give bad(at)
   give te(Inline("json_write",[t]),Text,at)
  a=c.want(given[0].e,Text)
- if let t=expect:if not t.has_bad and t!=Nothing:give te(Inline("json_read",[a]),t.is_opt?t:Opt(t),at)
+ if let t=expect:if not t.has_bad and t!=Nothing:give c.read_checked(te(Inline("json_read",[a]),t.is_opt?t:Opt(t),at))
  c.err("E209",at,"into what is this read?","say the type: `x: Config? = json.read(text)`; for one value: `json.get(text, \"user.name\")`")
  give bad(at)
 
@@ -185,7 +186,7 @@ to bytes_value(mut c:Check,n:text,n_at:int,given:[Arg],at:int,expect:Ty?)->TE
   v=[c.want(given[0].e,List(Byte)),given.len==2?c.want(given[1].e,Int):te(KInt(0),Int,at)]
   if let t=expect:if not t.has_bad and t!=Nothing
    of=t.is_opt?t.inside:t
-   if c.env.is_of_c(of):give te(Inline("bytes_read",v),Opt(of),at)
+   if c.env.is_of_c(of):give c.read_checked(te(Inline("bytes_read",v),Opt(of),at))
    c.err("E204",at,"`bytes.read` gives a thing of plain numbers or a list, not {of.show}",lies)
    give bad(at)
   c.err("E209",at,"into what is this read?","say the type: `h: Header = bytes.read(data)?`")
@@ -199,7 +200,7 @@ to for_c(mut c:Check,n:text,given:[Arg],at:int)->TE
  if given.len==0:give bad(at)
  t=c.any_value(given[0].e)
  if t.ty.has_bad:give bad(at)
- if not c.env.is_of_c(t.ty)
+ if not c.env.is_of_c(t.ty) or has_checked(c.env,t.ty)
   if n=="lend":c.err("E110",at,"a function of a .dll cannot take {t.ty.show}","numbers, flag, text, things of plain numbers, and lists of those: `kin learn dll`")
   give bad(at)
  x=given[0].changes?te(MutArg(t),t.ty,t.at):t
@@ -328,7 +329,7 @@ to list_method(mut c:Check,recv:TE,of:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:i
   "index":give te(Inline("list_index",[recv]+c.call_args(n,[of.wide],given,n_at)),Opt(Int),at)
   "sum","min","max"
    c.call_args(n,none_given,given,n_at)
-   if not (of.is_num or of==Bad or of==Text and n!="sum")
+   if not (of.wide.is_num or of==Bad or of.wide==Text and n!="sum")
     c.err("E211",n_at,"`{n}` does not work on a list of {of.show}","xs.map(to(x) x.price).{n}()")
     give bad(at)
    give te(Inline("list_"+n,[recv]),n=="sum"?of.wide:Opt(of),at)
@@ -338,7 +339,7 @@ to list_method(mut c:Check,recv:TE,of:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:i
   "remove":give c.list_change(recv,b,n,[Int],of,n_at,given,at)
   "clear","reverse":give c.list_change(recv,b,n,none_given,Nothing,n_at,given,at)
   "sort"
-   if not (of.is_num or of==Text or of==Bad):c.err("E211",n_at,"cannot sort a list of {of.show}","say by what: `xs.sort(to(x) x.price)`")
+   if not (of.wide.is_num or of.wide==Text or of==Bad):c.err("E211",n_at,"cannot sort a list of {of.show}","say by what: `xs.sort(to(x) x.price)`")
    give c.list_change(recv,b,n,none_given,Nothing,n_at,given,at)
   "len"
    c.call_args(n,none_given,given,n_at)
@@ -346,7 +347,7 @@ to list_method(mut c:Check,recv:TE,of:Ty,b:Expr,n:text,n_at:int,given:[Arg],at:i
   "contains":give te(Inline("list_contains",[recv]+c.call_args(n,[of.wide],given,n_at)),Flag,at)
   "slice":give te(Inline("list_slice",[recv]+c.call_args(n,[Int,Int],given,n_at)),recv.ty,at)
   "join"
-   if of!=Text and of!=Bad:c.err("E211",n_at,"`join` needs [text], got {recv.ty.show}")
+   if of.wide!=Text and of!=Bad:c.err("E211",n_at,"`join` needs [text], got {recv.ty.show}")
    give te(Rt("list_join",[recv]+c.call_args(n,[Text],given,n_at)),Text,at)
   else
    each a in given:c.value(a.e)

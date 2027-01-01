@@ -12,6 +12,8 @@ kind Ty
  Byte
  # i16, u16, i32, u32 and f32: the same with 2 or 4 bytes.
  Small(name:text)
+ # `type Month=int if ...`: only places have it, as with the small ones (see `checked.kin`).
+ Checked(name:text,of:Ty)
  Text
  List(of:Ty)
  Opt(of:Ty)
@@ -32,6 +34,7 @@ kind Ty
 # What is read from a place of this type.
 to wide(t:Ty)->Ty
  match t
+  Checked(n,of):give of
   Byte:give Int
   Small(n):give n=="f32"?Num:Int
   else:give t
@@ -39,7 +42,7 @@ to wide(t:Ty)->Ty
 # A type that only takes less room; what is read from it is an int or a num.
 to is_little(t:Ty)->flag
  match t
-  Byte,Small:give true
+  Byte,Small,Checked:give true
   else:give false
 
 # The smallest and the largest number of such a type.
@@ -70,6 +73,7 @@ to is_num(t:Ty)->flag
 to is_heap(t:Ty)->flag
  match t
   Text,List,Opt,Thing,Kind,Map,Fn,Task:give true
+  Checked(n,of):give of.is_heap
   else:give false
 
 to is_list(t:Ty)->flag
@@ -197,6 +201,7 @@ to show(t:Ty)->text
   Flag:give "flag"
   Byte:give "byte"
   Small(name):give name
+  Checked(name,of):give name
   Text:give "text"
   List(of):give "[{of.show}]"
   Opt(of):give "{of.show}?"
@@ -226,6 +231,7 @@ to code_of(t:Ty)->text
   Byte:give "b"
   Small(name):give name=="i16"?"h":(name=="u16"?"H":(name=="i32"?"w":(name=="u32"?"W":"g")))
   Text:give "t"
+  Checked(name,of):give "Q{name},{of.code_of};"
   List(of):give "L"+of.code_of
   Opt(of):give "O"+of.code_of
   Thing(name):give "S{name};"
@@ -278,6 +284,7 @@ to read_from(cs:[text],mut i:int)->Ty
    if c=="S":give Thing(name)
    if c=="K":give Kind(name)
    if c=="A":give Any(name)
+   if c=="Q":give Checked(name[..name.len-2],read_type(name[name.len-1..]))
    v:[Ty]=[]
    repeat parse_int(name)??0:v.push(read_from(cs,mut i))
    if c=="E":give Env(v)
@@ -298,7 +305,7 @@ to plain_type(n:text)->Ty?
 
 to key_ok(t:Ty)->flag
  match t
-  Text,Int,Uint,Flag,Byte,Small,Any,Bad,Thing,Kind:give true
+  Text,Int,Uint,Flag,Byte,Small,Checked,Any,Bad,Thing,Kind:give true
   List(of):give of==Num or of.key_ok
   Opt(of):give of==Num or of.key_ok
   else:give false

@@ -65,6 +65,7 @@ to define(env_:Names,before:[Chunk],new:[Chunk])->Entry_
   match d.item
    # Functions may refer to ones that are typed in later.
    IsFunction(f):r.out+=check_function(mut env,f).out.filter(not it.pending)
+   IsType(n,at,of,test,why):r.out+=check_condition(mut env,n,at)
    else:continue
  if env.own.len>0 or env.forms.len>0:r.out=r.out.map(env.shown_problem_names(it))
  give r
@@ -75,6 +76,7 @@ to defined(c:Chunk,it:Item)->Defined
   IsThing(t):give Defined(name:t.name,sort:"thing",item:it,from:c)
   IsKind(n,at,cases):give Defined(name:n,sort:"kind",item:it,from:c)
   IsConst(n,at,e):give Defined(name:n,sort:"const",item:it,from:c)
+  IsType(n,at,of,test,why):give Defined(name:n,sort:"type",item:it,from:c)
   else:give Defined(name:"",sort:"use",item:it,from:c)
 
 thing Lines(lines:[Stmt]=[],bad:Problem?=none)

@@ -40,6 +40,7 @@ to name_and_place(it_:Item)->(text,int)
   IsThing(r):give r.name,r.at
   IsKind(name,at,cases):give name,at
   IsConst(name,at,e):give name,at
+  IsType(name,at,of,test,why):give name,at
   else:give "",0
 
 to with_name(it_:Item,n:text)->Item
@@ -54,6 +55,7 @@ to with_name(it_:Item,n:text)->Item
    give IsThing(x)
   IsKind(name,at,cases):give IsKind(n,at,cases)
   IsConst(name,at,e):give IsConst(n,at,e)
+  IsType(name,at,of,test,why):give IsType(n,at,of,test,why)
   else:give it_
 
 # What a type is called, as far as it is needed to tell two functions apart.

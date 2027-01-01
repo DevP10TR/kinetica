@@ -220,6 +220,7 @@ to call(mut c:Check,written:text,given:[Arg],e:Expr,expect:Ty?)->TE
  # Written by the parser, for `test "name"(a:int)`.
  if written=="test.any"
   if let t=expect
+   if has_checked(c.env,t):give c.made_up(t,at)
    if t!=Bad and not no_random(t):give te(Inline("test_any",[]),t.is_opt?t:Opt(t),at)
    if t!=Bad:c.err("E204",at,"a test cannot make up a value of {t.show}","make it in the test from simpler ones")
   give bad(at)
@@ -227,6 +228,14 @@ to call(mut c:Check,written:text,given:[Arg],e:Expr,expect:Ty?)->TE
  ready=c.ready
  c.ready=none
  if let fs=c.env.fields(n):give c.make_thing(n,fs,given,at,expect)
+ if let t=c.checked_called(written,at)
+  if not c.right_count(n,given,1,at):give bad(at)
+  give c.to_little(c.want(given[0].e,t.wide),t)
+ # In what the compiler writes for a type, `T` can be that of a thing.
+ if let t=c.env.letters.get(written)
+  match t
+   Thing(x):if let fs=c.env.fields(x):give c.make_thing(x,fs,given,at,expect)
+   else:_=0
  if n=="bg" and given.len==1
   match given[0].e.k
    Lambda(v,body)

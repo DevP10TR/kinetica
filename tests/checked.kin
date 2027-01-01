@@ -1,0 +1,33 @@
+# Types with a condition, with values by chance: kin test tests/checked.kin
+type Month=int if it>=1 and it<=12
+type Year=int if it>=1900 and it<2100
+type Share = num if it >= 0 and it <= 1
+type Mail=text if it.contains("@") and it.contains(".")
+type Odd=int if it%2==1 and it!=7
+type Name=text if it!="" and it.chars.all(it!=" ")
+thing Date(year:Year,month:Month)
+thing Tree(m:Month,kids:[Tree])
+kind Event(Meet(when:Date),Call(to_:Mail),Off)
+thing Stack(items:[T],top:T?)
+
+test "months"(m:Month,y:Year,s:Share)
+ expect m>=1 and m<=12 and y>=1900 and y<2100 and s>=0 and s<=1
+test "mails"(m:Mail,n:Name,v:[Month])
+ expect m.contains("@") and n.len>0 and v.all(it is Month)
+test "things"(d:Date,e:Event,o:Month?)
+ expect d.month<=12
+test "trees"(t:Tree)
+ expect t.m<=12
+test "list"
+ m:[Mail]=["a@b.c","c@d.e"]
+ expect m.join(" ")=="a@b.c c@d.e" and m.map(it.len).sum==10
+ s:Stack(Month)=Stack(items:[1,2],top:3)
+ s.items.push(4)
+ expect s.items==[1,2,4]
+ s2:{Month}={1,2,1}
+ expect s2.len==2
+ a:[Month]=[3,1,2]
+ a.sort()
+ expect a==[1,2,3] and (a.max??0)==3 and (a.index(2)??9)==1
+ t=(Month(3),"x")
+ expect t[0]==3

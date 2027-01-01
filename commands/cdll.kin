@@ -31,7 +31,9 @@ to c_type(mut o:Outside,env:Names,t:Ty)->text
  s=t.show
  if let n=C_NAMES.get(s):give n
  match t
+  Checked(n,of):give c_type(mut o,env,of)
   Thing(n)
+   if has_checked(env,t):give ""
    if not s.fits("[A-Za-z_][A-Za-z0-9_]*") or not env.is_of_c(t):give ""
    fs=env.known_fields(n).map("    {C_NAMES[it.ty.show]} {it.name};\n").join("")
    o.things[s]="typedef struct \{\n{fs}\} {s};\n"

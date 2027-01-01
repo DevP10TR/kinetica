@@ -218,6 +218,17 @@ to item(mut p:Parser)->Item
    p.line_end()
   p.forward()
   give IsKind(name:n.name,at:n.at,cases:cases)
+ if p.is_word("type") and next.sort==Word
+  p.forward()
+  n=p.name("a name for the type")
+  p.need("=")
+  of=p.type()
+  if not p.key_here("if")
+   p.refuse("E110",p.at_now(),"a type needs a condition","type {n.name}=int if it>=1 and it<=12")
+   give Broken
+  e=p.expr()
+  p.line_end()
+  give IsType(name:n.name,at:n.at,of:of,test:e,why:"")
  if p.key_here("const")
   n=p.name("a constant name")
   p.need("=")
@@ -247,7 +258,7 @@ to item(mut p:Parser)->Item
    p.refuse("E115",t.at,"other files are read with `use name`","built-in functions need no import")
   if t.s=="class"
    p.repair("E114",t.at,"use `thing` for data and `to` for behavior",t.at,t.end,"thing","")
- p.refuse("E114",t.at,"expected `to`, `thing`, `kind`, `const` or `use`, got {words_for(t)}","put statements inside `start`")
+ p.refuse("E114",t.at,"expected `to`, `thing`, `kind`, `type`, `const` or `use`, got {words_for(t)}","put statements inside `start`")
  give Broken
 
 # `Circle(r: num)`
@@ -974,4 +985,9 @@ to parse_chunk(c:Chunk)->Parsed
  p=Parser(t:l.out)
  it=p.item()
  if p.bad==none and not p.is_sort(Stop):p.missing("a new item","")
- give Parsed(item:it,bad:p.bad)
+ match it
+  IsType(n,at,of,test,why)
+   l_=c.text.lines[0]
+   i=l_.find(" if ")??0
+   give Parsed(item:IsType(n,at,of,test,l_[i+4..max(i+4,min(l_.len,col_of(test.end)-1))].trim),bad:p.bad)
+  else:give Parsed(item:it,bad:p.bad)

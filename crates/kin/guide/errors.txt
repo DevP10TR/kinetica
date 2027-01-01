@@ -11,7 +11,7 @@ E110 Something is missing or extra before this point.
 E111 A keyword cannot be a name.
 E112 `:` is only for a block on the same line: `if x < 0: give 0`. A block below starts by indentation alone.
 E113 `if`, `each`, `while`, `to` and `thing` need an indented block below them.
-E114 Only `use`, `to`, `thing` and `const` stand at the top level. Other code goes inside `start`.
+E114 Only `use`, `to`, `thing`, `kind`, `type` and `const` stand at the top level. Other code goes inside `start`.
 E115 Use `use shapes` to read shapes.kin. Built-in functions need no import.
 E116 Every parameter has a type: `to f(n: int)`.
 E117 `=` assigns, `==` compares.
@@ -38,7 +38,7 @@ E210 A type is given only when a variable is created.
 E211 The operation does not exist for these types.
 E212 Wrong number of arguments.
 E213 `mut` is only for parameters marked `mut`.
-E214 The number does not fit in 64 bits, or in a `byte`, which is 0 to 255.
+E214 The number does not fit in 64 bits, in a `byte`, which is 0 to 255, or in your `type` with a condition.
 E215 Call it with `()`. A function that changes an argument, or a built-in one, cannot be a value; wrap it in a function of your own.
 E216 Unknown name. A variable lives only in the block where it was created: assign it before the `if` or loop.
 E217 Only lists and maps can be indexed. For text use `.chars()` or `.slice(from, to)`.
@@ -83,6 +83,7 @@ R14 A .dll file or its function is missing, or it stopped inside. Compare names 
 R15 `t.wait` of a task that `t.stop` ended has no result to give. `t.wait(0)` gives `none` then, and never stops the program.
 R12 `<<` and `>>` move bits by 0 to 63 places.
 R16 `os.` works with the computer itself, which Windows does not allow. Build it with `kin build main.kin --os`, and see `kin learn os`.
+R18 The value does not fit the condition of its type. Ask before with `if x is Month`; see `kin learn type`.
 R17 `kin run --only files` lets a program use files only in the folder where it starts; `disk` allows all files. See `kin learn safety`.
 W01 This code never runs, for `give`, `break`, `continue` or `exit` stands before it. Warnings stop no program; `kin check` tells them.
 W02 A variable or this value of it is never read. Often a copy was changed: `q=p` and `q.x=1` leave `p` as it was. Call it `_name` when that is meant.

@@ -478,6 +478,7 @@ to assign(mut c:Check,target:Expr,of:Type?,op:text,e:Expr,mut v:[TS])
  r=c.fit_bytes(c.value(e,t.ty.wide),t.ty,e)
  c.arith(op,t.ty.is_little?plain_byte(t):t,r,target,e)
  v.push(Set(t,op,r))
+ if t.ty.is_checked:c.check_again(t,mut v)
 
 to set_new(mut c:Check,n:text,t:TE,of:Ty,found:TE?,top:flag,at:int,mut v:[TS])
  if let old=found
