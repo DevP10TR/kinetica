@@ -179,6 +179,10 @@ test "code is edited"
  expect edited("start\n  abc\nAbc","ctrl+h A B tab x ctrl+enter esc")=="start\n  xc\nxc"
  expect edited("start\n  abc","ctrl+h A B tab x ctrl+enter esc ctrl+z ctrl+end ctrl+backspace backspace")=="start\n"
  expect edited("say","end enter s a enter")=="say\nsayings"
+ # A word that is whole already stays as it is, unless a suggestion was chosen with the arrows.
+ expect edited("sayings = 1\nsayingsx","ctrl+end enter s a y enter x")=="sayings = 1\nsayingsx\nsay\nx"
+ expect edited("say","end enter s a y down enter")=="say\nsayings"
+ expect edited("say","end enter s enter x")=="say\ns\nx"
 
 test "programs write on the page of a terminal"
  write_file("page.kin","start\n say \"ab\\n\\e[31mred\\e[0m\\nthird\\e[1;2H\\e[K\\e[3;1Hlast\"\n sleep(400)\n")

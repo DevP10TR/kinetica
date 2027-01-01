@@ -17,7 +17,7 @@ thing Marked(line_:int,t:text)
 
 # `states`: what is open at the end of each line, as far as it is known. `pop`: the suggestions are
 # shown; `pick` is the chosen one. `edge`: the last click on the number of a line, from 1.
-thing Code(src:text="",lines_:[text]=[],crlf:flag=false,cur:At=At(),anchor:At=At(),want:int=0,top:int=0,left:int=0,undo:[Edited]=[],redo:[Edited]=[],states:[int]=[],version:int=0,find:Finding=Finding(),marks_:[Marked]=[],given:[text]=[],given_n:int=0,pop:flag=false,all_:flag=false,pick:int=0,drag:flag=false,click_t:num=-1e9,click_at:At=At(),clicks:int=0,follow:flag=false,edge_used:flag=false,edge:int=0,changed:flag=false,fit_key:text="",fits:[text]=[],lang:Lang=Lang(),ext:text="?")
+thing Code(src:text="",lines_:[text]=[],crlf:flag=false,cur:At=At(),anchor:At=At(),want:int=0,top:int=0,left:int=0,undo:[Edited]=[],redo:[Edited]=[],states:[int]=[],version:int=0,find:Finding=Finding(),marks_:[Marked]=[],given:[text]=[],given_n:int=0,pop:flag=false,all_:flag=false,pick:int=0,chosen:flag=false,drag:flag=false,click_t:num=-1e9,click_at:At=At(),clicks:int=0,follow:flag=false,edge_used:flag=false,edge:int=0,changed:flag=false,fit_key:text="",fits:[text]=[],lang:Lang=Lang(),ext:text="?")
 
 const FAR_OFF=0x7fffffff
 
@@ -256,6 +256,14 @@ to other_half(t:text)->text
  if let i=t.find("  "):give t[i+2..].trim
  give ""
 
+# Nothing has to end this word: it is a name already, or one letter. Then `enter` ends the line,
+# as long as nobody went to a suggestion with the arrows.
+to whole_word(k:Code)->flag
+ w=k.word_before
+ if letter_count(w)==1 or k.lang.words.contains(w) or k.lang.types_.contains(w):give true
+ each t in k.given:if name_half(t)==w:give true
+ give false
+
 # What can end the word before the cursor.
 to fitting(mut k:Code)->[text]
  w=k.word_before.lower
@@ -489,8 +497,10 @@ to code_key(mut k:Code,key_:text,lang:text,page_:int)->flag
  if k.pop
   v=k.fitting()
   n=v.len
-  if n>0
+  if n>0 and key_=="enter" and not k.chosen and k.whole_word:k.pop=false
+  else if n>0
    k.pick=min(k.pick,n-1)
+   k.chosen=key_ is "down" or "up"
    match key_
     "down":k.pick=(k.pick+1)%n
     "up":k.pick=(k.pick+n-1)%n
@@ -581,6 +591,7 @@ to code_key(mut k:Code,key_:text,lang:text,page_:int)->flag
    k.pop=true
    k.all_=true
    k.pick=0
+   k.chosen=true
   else
    c=letter_at(mem.at(key_)+16)
    if letter_count(key_)!=1 or c<32 or c>=127 and c<160

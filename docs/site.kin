@@ -275,6 +275,9 @@ to all_chapters(all:[Chapter])
  web.link("Open the reference","/ref/basics")
  done()
 
+# `kin doc` says which version it belongs to.
+to version_here()->text:give args().len>3?"Version {args()[3]}. ":""
+
 to home(all:[Chapter],mut t:Tried)
  web.name("Kinetica: one small language for everything you build")
  web.space(26)
@@ -289,7 +292,7 @@ to home(all:[Chapter],mut t:Tried)
  web.text("A small, fast language for people and for AI models.")
  web.text("Terminal tools, apps, websites, drawings and 3D worlds, from one file.")
  web.end()
- web.text("Version 0.9, for Windows. The words of the language stay as they are.")
+ web.text("{version_here()}For Windows. The words of the language stay as they are.")
  web.space(10)
  t.who=web.tabs(["you","your AI agent"],t.who)
  if t.who==0:web.code("kin run hello.kin","")

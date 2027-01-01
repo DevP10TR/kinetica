@@ -100,6 +100,12 @@ $ kin fix F1 shop.kin
 OK
 ```
 
+## New in 0.18.4
+
+- **The editor:** `enter` after a whole word ends the line. Before, `int` could become `uint` and `start` could become `starts_with`. `tab` takes the suggestion as before, and so does `enter` after the arrows.
+- **The editor** no longer shows an error of a text that has changed since.
+- **`kin doc`** names its real version on the first page; it still said 0.9.
+
 ## New in 0.18.3
 
 - **Memory of servers:** a website lost about 9 KB with every new connection, so one that ran for weeks grew and grew. The same could happen where one thread made values and another one used them up. Now the memory is used again.

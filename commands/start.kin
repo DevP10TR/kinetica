@@ -586,6 +586,6 @@ to doc_word(asked:[text])->int
  if env("KIN_NO_BROWSER")==none:ShellExecuteW(0,"open",url,0,0,1)
  give 0
 
-to doc_program(env_:Names,port:text)->[text]
+to doc_program(env_:Names,port:text,version:text)->[text]
  r=ready_program(env_,sources_of("site.kin",inside_file("site")),false)
- give and_run(r,["serve",inside_file("book"),port])+[engine_part("quiet",["1"])]
+ give and_run(r,["serve",inside_file("book"),port,version])+[engine_part("quiet",["1"])]

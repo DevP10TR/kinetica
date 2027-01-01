@@ -255,6 +255,9 @@ test "the documentation is a website"
  expect r.code==0
  expect lacks(r.out,["functions: every built-in function","- link Maps"])==""
  expect not r.out.contains("- link Data ")
+ # The first page names the version of this very `kin.exe`.
+ v=run_with(d,["version"],[""]).out.trim[4..]
+ expect lacks(run_with(d,["doc"],["KIN_WEB=/"]).out,["Version {v}. For Windows"])==""
  gone(d)
 
 to with_host(port:int,path:text,host:text)->text:give answer_of(port,"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")

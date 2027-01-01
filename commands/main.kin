@@ -105,8 +105,8 @@ to kin_main(a:[text])->[text]
    rest=take_only(mut env_,rest,true)
    give time_program(env_,word_or_stop(rest,0,no_file),rest[1..])
   "code":give editor_program(language_names(),rest)
-  "doc-server":give doc_program(language_names(),rest.first??"0")
-  "doc":if env("KIN_WEB")!=none:give doc_program(language_names(),"0")
+  "doc-server":give doc_program(language_names(),rest.first??"0",version)
+  "doc":if env("KIN_WEB")!=none:give doc_program(language_names(),"0",version)
   else:w=w
  exit(run_kin_word(w,rest,version))
  give []

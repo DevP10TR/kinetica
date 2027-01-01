@@ -399,6 +399,17 @@ to words_of(t:text)->[text]
    w=""
  give seen.keys
 
+# The text without the word that is being written: a half of a name is no name yet.
+to without_word(t:text,line:int,col:int)->text
+ v=t.split("\n")
+ if line<1 or line>v.len:give t
+ c=v[line-1].chars
+ b=min(max(col-1,0),c.len)
+ a=b
+ while a>0 and ((c[a-1]>="a" and c[a-1]<="z") or (c[a-1]>="A" and c[a-1]<="Z") or (c[a-1]>="0" and c[a-1]<="9") or c[a-1]=="_"):a-=1
+ v[line-1]=c[..a].join("")+" "+c[b..].join("")
+ give v.join("\n")
+
 to suggestions(t:text,extra:[text])->[text]:give (extra+words_of(t)).unique
 
 to symbols_of(t:text)->([text],[int])
@@ -478,7 +489,7 @@ to look_at(mut f:File)
  if f.ready and (f.at==0.0 or clock()-f.at<250):give
  f.ready=true
  f.at=0.0
- f.words=suggestions(f.text,is_kin(f.path) ? KIN_NAMES : [])
+ f.words=suggestions(without_word(f.text,kui.line_at(f.path),kui.column_at(f.path)),is_kin(f.path) ? KIN_NAMES : [])
  parts,lines=symbols_of(f.text)
  f.parts=parts
  f.lines=lines
@@ -574,7 +585,8 @@ to check_work(mut e:Editor,temp:text)
  if e.check>=0
   e.check_out+=bg.read(e.check)
   if not bg.running(e.check)
-   e.problems[e.check_path]=read_all(e.check_out)
+   # An answer about a text that changed meanwhile is old; the next check is on its way.
+   if not e.open.any(it.path==e.check_path and it.text!=it.seen):e.problems[e.check_path]=read_all(e.check_out)
    e.check=-1
   give
  if not e.checks or e.open.len==0:give
@@ -1519,6 +1531,10 @@ test "words and symbols"
  names,lines=symbols_of("to alpha(x:int)->int\n give x\nthing Bar(a:int)\nstart\n say 1")
  expect names==["alpha","Bar","start"]
  expect lines==[1,3,4]
+
+test "a word being written is no name yet"
+ expect without_word("a=1\nsay he b",2,7)=="a=1\nsay   b"
+ expect without_word("say",9,1)=="say"
 
 test "suggestions are unique"
  v=suggestions("say hello",["say","world","to"])
