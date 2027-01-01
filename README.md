@@ -7,6 +7,8 @@
   <img src="https://img.shields.io/badge/written_in-Kinetica-3b82f6" alt="Written in Kinetica">
 </p>
 
+> **Linux is not finished.** On this branch, `kin build FILE --linux` on Windows makes programs for Linux, also with databases; windows, sound and `web.get` are missing there. `kin` itself does not run on Linux yet: the file is made (`kin parts linux kin.exe kin`), its engine starts and stops before the first command. This branch is not fully tested. For daily use take a [release](https://github.com/DevP10TR/kinetica/releases).
+
 <p align="center">
   <b><a href="https://github.com/DevP10TR/kinetica/releases">Download</a></b> ·
   <a href="docs/pages/01_start.md">Guide</a> ·
@@ -163,7 +165,7 @@ target/release/kin.exe run tests/all.kin
 ## What is missing
 
 - a signed `kin.exe`
-- macOS, and on Linux windows and `web.get`
+- macOS; on Linux windows, sound, `web.get` and `kin` itself (begun, not finished)
 - programs that run for weeks, tested under load, and a security review of `web`
 - a finished editor
 
