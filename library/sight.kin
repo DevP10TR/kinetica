@@ -1,0 +1,559 @@
+# What of the 3D world can be seen. Programs add bodies; only those that are in the picture, not too
+# far away in fog and not behind a box become triangles. A body out of the picture still counts
+# when its shadow may fall into it.
+use areas
+use base
+use canvas
+use pictures
+use shades
+use skins
+use space
+
+# A body that waits: how the space was when it came (the table, colors, names and pictures), then
+# its kind and sizes as in `solids.kin`.
+const W_STATE=272
+const W_KIND=272
+const W_SIZES=280
+# The second color and picture of a floor
+const W_OTHER=304
+const W_OTHER_PICTURE=328
+# Triangles of its own: where, how many, whether they go with the body, and the sizes of its parts
+const W_AT=336
+const W_COUNT=344
+const W_OWN=352
+const W_PARTS=360
+# Its middle and half of its size, before the table
+const W_MID=368
+const W_HALF=392
+# How its outside goes: a box, round around y, a ball. Whether it hides what is behind it.
+const W_FORM=416
+const W_BLOCKS=424
+const W_ROW=432
+
+const K_TRIANGLES=9
+const K_SOLID=10
+const FORM_BOX=0
+const FORM_ROUND=1
+const FORM_BALL=2
+
+# A body in the world: its middle, three directions as long as half of its size, how far it reaches
+# at most, its form, and whether it is in the picture.
+const Q_MID=0
+const Q_SIDES=24
+const Q_REACH=96
+const Q_FORM=104
+const Q_SEEN=112
+const Q_SIZE=120
+
+# The camera: 5 planes with what is added, its place, how far one sees, where shadows go and how
+# far; then the bodies that hide others.
+const E_PLANES=0
+const E_EYE=160
+const E_FAR=184
+const E_SHADOW=192
+const E_SHADE=200
+const E_END=224
+const E_BLOCKERS=232
+const E_LIST=240
+const BLOCKERS=24
+# One of them: how large it looks, which body, how many planes, and those
+const BLOCKER=320
+const E_SIZE=7920
+
+# Triangles in one part of a large body
+const PART=256
+const PART_ROW=48
+
+# ---- bodies that wait ----
+
+to space_to(z:uint,p:uint)
+ copy_bytes(p,z+Z_M,176)
+ copy_bytes(p+176,z+Z_COLOR,56)
+ copy_bytes(p+232,z+Z_TILE,32)
+ mem.put(p,264,mem.get(z,Z_SMOOTH))
+
+to space_from(z:uint,p:uint)
+ copy_bytes(z+Z_M,p,176)
+ copy_bytes(z+Z_COLOR,p+176,56)
+ copy_bytes(z+Z_TILE,p+232,32)
+ mem.put(z,Z_SMOOTH,mem.get(p,264))
+
+# A new body; the caller says more about it.
+to wait_body(z:uint,kind_:int,a:num,b:num,c:num)->uint
+ make_room(z+Z_BODIES,1,W_ROW)
+ n=mem.get(z,Z_BODIES+8)
+ w=uint(mem.get(z,Z_BODIES))+uint(n*W_ROW)
+ mem.put(z,Z_BODIES+8,n+1)
+ mem.put(z,Z_FRESH,0)
+ space_to(z,w)
+ mem.put(w,W_KIND,kind_)
+ put3(w,W_SIZES,a,b,c)
+ each at in [W_AT,W_COUNT,W_OWN,W_PARTS,W_FORM,W_BLOCKS,W_OTHER_PICTURE]:mem.put(w,at,0)
+ put3(w,W_MID,0.0,0.0,0.0)
+ match kind_
+  1
+   put3(w,W_HALF,a*0.5,b*0.5,c*0.5)
+   mem.put(w,W_BLOCKS,may_block(mem.num(z,Z_NOW_ALPHA),mem.get(z,Z_NOW_PICTURE)))
+  2
+   put3(w,W_HALF,a,a,a)
+   mem.put(w,W_FORM,FORM_BALL)
+  3,4
+   put3(w,W_HALF,a,b*0.5,a)
+   mem.put(w,W_FORM,FORM_ROUND)
+  5
+   put3(w,W_HALF,a+b,b,a+b)
+   mem.put(w,W_FORM,FORM_ROUND)
+  6
+   put3(w,W_HALF,a*0.5,0.0,a*0.5)
+   mem.put(w,W_BLOCKS,may_block(mem.num(z,Z_NOW_ALPHA),mem.get(z,Z_NOW_PICTURE)))
+  else:mem.put(w,W_FORM,FORM_BOX)
+ give w
+
+to may_block(alpha:num,picture:int)->int:give int(alpha>=0.999 and (picture==0 or mem.get(uint(picture),PICTURE_HOLES)==0))
+
+# Triangles of 96 bytes that go with the body
+to wait_triangles(z:uint,p:uint,n:int)
+ w=wait_body(z,K_TRIANGLES,0.0,0.0,0.0)
+ mem.put(w,W_AT,int(p))
+ mem.put(w,W_COUNT,n)
+ mem.put(w,W_OWN,1)
+ o=mem.make(PART_ROW)
+ size_part(o,p,0,n,96)
+ copy_bytes(w+W_MID,o,48)
+ mem.free(o)
+
+to wait_shared(z:uint,kind_:int,p:uint,n:int,parts:uint)->uint
+ w=wait_body(z,kind_,0.0,0.0,0.0)
+ mem.put(w,W_AT,int(p))
+ mem.put(w,W_COUNT,n)
+ mem.put(w,W_PARTS,int(parts))
+ copy_bytes(w+W_MID,parts,48)
+ give w
+
+to drop_bodies(z:uint)
+ p=uint(mem.get(z,Z_BODIES))
+ each i in 0..mem.get(z,Z_BODIES+8)
+  w=p+uint(i*W_ROW)
+  if mem.get(w,W_OWN)!=0:mem.free(uint(mem.get(w,W_AT)))
+ mem.put(z,Z_BODIES+8,0)
+
+# These triangles go away: bodies that still need them get their own.
+to leave_triangles(z:uint,p:uint,n:int)
+ if p==0:give
+ each i in 0..mem.get(z,Z_BODIES+8)
+  w=uint(mem.get(z,Z_BODIES))+uint(i*W_ROW)
+  if mem.get(w,W_AT)==int(p) and mem.get(w,W_OWN)==0
+   o=mem.make(n*TRI+8)
+   mem.copy(o,p,n*TRI)
+   mem.put(w,W_AT,int(o))
+   mem.put(w,W_OWN,1)
+   mem.put(w,W_PARTS,0)
+
+# The middle of some triangles and half of their size
+to size_part(o:uint,p:uint,from_:int,till:int,step:int)
+ each k in 0..3
+  a=1e300
+  b=-1e300
+  each i in from_..till
+   t=p+uint(i*step+4*k)
+   each j in 0..3
+    v=mem.num4(t,12*j)
+    if v<a:a=v
+    if v>b:b=v
+  mem.put_num(o,8*k,a<=b?(a+b)*0.5:0.0)
+  mem.put_num(o,24+8*k,a<=b?(b-a)*0.5:0.0)
+
+# The whole first, then every part.
+to parts_of(p:uint,n:int,step:int)->uint
+ m=(n+PART-1)/PART
+ o=mem.make((m+1)*PART_ROW)
+ size_part(o,p,0,n,step)
+ each i in 0..m:size_part(o+uint((i+1)*PART_ROW),p,i*PART,min(n,(i+1)*PART),step)
+ give o
+
+# ---- bodies become triangles ----
+
+to push_body(z:uint,w:uint)
+ space_from(z,w)
+ a=mem.num(w,W_SIZES)
+ b=mem.num(w,W_SIZES+8)
+ match mem.get(w,W_KIND)
+  1:add_box(z,a,b,mem.num(w,W_SIZES+16))
+  2:add_ball(z,a)
+  3:add_tube(z,a,b)
+  4:add_cone(z,a,b)
+  5:add_ring(z,a,b)
+  6:add_floor(z,a,w+176,w+W_OTHER,mem.get(z,Z_NOW_PICTURE),mem.get(w,W_OTHER_PICTURE))
+  else:push_some(z,w,0,mem.get(w,W_COUNT))
+
+# Some of its own triangles; the space is already as it was for the body.
+to push_some(z:uint,w:uint,from_:int,till:int)
+ p=uint(mem.get(w,W_AT))
+ kind_=mem.get(w,W_KIND)
+ if kind_==K_SOLID
+  each i in from_..till
+   t=p+uint(i*TRI)
+   # Those of a floor have two colors.
+   each j in 0..3:mem.put_num(z,Z_COLOR+8*j,mem.num4(t,TRI_COLOR+4*j))
+   mem.put(z,Z_CLOSED,mem.get(t,TRI_CLOSED))
+   mem.put(z,Z_NOW_PICTURE,mem.get(t,TRI_PICTURE))
+   mem.put(z,Z_NOW_TILED,mem.get(t,TRI_TILED))
+   push_triangle(z,t,t+TRI_UV)
+  give
+ s=mem.make(96)
+ mem.put(z,Z_CLOSED,0)
+ each i in from_..till
+  copy_bytes(s,p+uint(96*i),96)
+  # A file without places in a picture gets them from the sides.
+  if kind_==K_TRIANGLES or mem.get(s,72)==0 and mem.get(s,80)==0 and mem.get(s,88)==0:free_places(z,s)
+  else:mem.put(z,Z_NOW_TILED,1)
+  push_triangle(z,s,s+72)
+ mem.free(s)
+
+# Everything, seen or not
+to push_all(z:uint)
+ old=mem.make(W_STATE)
+ space_to(z,old)
+ mem.put(z,Z_TRIS+8,0)
+ each i in 0..mem.get(z,Z_BODIES+8):push_body(z,uint(mem.get(z,Z_BODIES))+uint(i*W_ROW))
+ space_from(z,old)
+ mem.free(old)
+ mem.put(z,Z_IN,mem.get(z,Z_TRIS+8))
+ mem.put(z,Z_FRESH,0)
+
+# ---- what is seen ----
+
+# A box of a body, given by its middle and half of its size at `m`, in the world
+to in_world(w:uint,m:uint,form:int,q:uint)
+ x=mem.num(m,0)
+ y=mem.num(m,8)
+ c=mem.num(m,16)
+ far_=0.0
+ most=0.0
+ each k in 0..3
+  r=w+uint(24*k)
+  mem.put_num(q,8*k,mem.num(r,0)*x+mem.num(r,8)*y+mem.num(r,16)*c+mem.num(w,72+8*k))
+ each j in 0..3
+  h=mem.num(m,24+8*j)
+  l=0.0
+  each k in 0..3
+   v=mem.num(w,24*k+8*j)*h
+   mem.put_num(q,Q_SIDES+24*j+8*k,v)
+   l+=v*v
+  far_+=l
+  most=high(most,l)
+ mem.put_num(q,Q_REACH,sqrt(form==FORM_BALL?most:far_))
+ mem.put(q,Q_FORM,form)
+
+# How far a body reaches from its middle in a direction
+to reach_in(q:uint,x:num,y:num,z:num)->num
+ a=x*mem.num(q,24)+y*mem.num(q,32)+z*mem.num(q,40)
+ b=x*mem.num(q,48)+y*mem.num(q,56)+z*mem.num(q,64)
+ c=x*mem.num(q,72)+y*mem.num(q,80)+z*mem.num(q,88)
+ form=mem.get(q,Q_FORM)
+ if form==FORM_BOX:give abs(a)+abs(b)+abs(c)
+ if form==FORM_BALL:give sqrt(a*a+b*b+c*c)
+ give sqrt(a*a+c*c)+abs(b)
+
+to put_plane_at(o:uint,x:num,y:num,z:num,d:num)
+ put3(o,0,x,y,z)
+ mem.put_num(o,24,d)
+
+# The camera and its 5 planes: what is inside is above 0 for each.
+to make_sight(z:uint,w:int,h:int)->uint
+ e=empty_memory(E_SIZE)
+ v=empty_memory(64)
+ card_camera(v,z,w,h)
+ ex=mem.num(z,Z_EYE)
+ ey=mem.num(z,Z_EYE+8)
+ ez=mem.num(z,Z_EYE+16)
+ fx=mem.num4(v,48)
+ fy=mem.num4(v,52)
+ fz=mem.num4(v,56)
+ each i in 0..4
+  r=i<2?16:32
+  k=mem.num4(v,i<2?12:44)*(i%2==0?1.0:-1.0)
+  nx=fx+k*mem.num4(v,r)
+  ny=fy+k*mem.num4(v,r+4)
+  nz=fz+k*mem.num4(v,r+8)
+  # A little wider, because the numbers of triangles are less exact.
+  l=sqrt(nx*nx+ny*ny+nz*nz)
+  nx/=l
+  ny/=l
+  nz/=l
+  put_plane_at(e+uint(32*i),nx,ny,nz,-(nx*ex+ny*ey+nz*ez)+0.0001+0.000001*(abs(ex)+abs(ey)+abs(ez)))
+ put_plane_at(e+128,fx,fy,fz,-(fx*ex+fy*ey+fz*ez)-0.049+0.000001*(abs(ex)+abs(ey)+abs(ez)))
+ mem.free(v)
+ copy_bytes(e+E_EYE,z+Z_EYE,24)
+ # In fog the last bit of a color is gone a little after the distance that was asked for.
+ fog=mem.num(z,Z_FOG)
+ mem.put_num(e,E_FAR,fog>0.0 and mem.num(z,Z_BACK+24)>=1.0?fog*1.3:1e300)
+ mem.put(e,E_SHADOW,int(mem.get(z,Z_SHADOW)!=0 and mem.num(z,Z_SUN_POWER)>0.0))
+ put3(e,E_SHADE,-mem.num(z,Z_SUN),-mem.num(z,Z_SUN+8),-mem.num(z,Z_SUN+16))
+ give e
+
+to is_in_picture(e:uint,q:uint)->flag
+ x=mem.num(q,0)
+ y=mem.num(q,8)
+ z=mem.num(q,16)
+ r=mem.num(q,Q_REACH)
+ dx=x-mem.num(e,E_EYE)
+ dy=y-mem.num(e,E_EYE+8)
+ dz=z-mem.num(e,E_EYE+16)
+ far_=mem.num(e,E_FAR)+r
+ if dx*dx+dy*dy+dz*dz>far_*far_:give false
+ wrong=0.000001*(abs(x)+abs(y)+abs(z)+r)
+ each i in 0..5
+  p=e+uint(32*i)
+  v=mem.num(p,0)*x+mem.num(p,8)*y+mem.num(p,16)*z+mem.num(p,24)+wrong
+  if v>=0.0:continue
+  if v+r<0.0 or v+reach_in(q,mem.num(p,0),mem.num(p,8),mem.num(p,16))<0.0:give false
+ give true
+
+# Whether the shadow of a body may fall into the picture: the body all along the way of its shadow
+to shades_picture(e:uint,q:uint)->flag
+ if mem.get(e,E_SHADOW)==0:give false
+ x=mem.num(q,0)
+ y=mem.num(q,8)
+ z=mem.num(q,16)
+ a=mem.num(e,E_SHADE)
+ b=mem.num(e,E_SHADE+8)
+ c=mem.num(e,E_SHADE+16)
+ way=high(mem.num(e,E_END)-(a*x+b*y+c*z),0.0)
+ wrong=0.000001*(abs(x)+abs(y)+abs(z)+way)
+ each i in 0..5
+  p=e+uint(32*i)
+  nx=mem.num(p,0)
+  ny=mem.num(p,8)
+  nz=mem.num(p,16)
+  v=nx*x+ny*y+nz*z+mem.num(p,24)+wrong+high(0.0,(nx*a+ny*b+nz*c)*way)
+  if v<0.0 and v+reach_in(q,nx,ny,nz)<0.0:give false
+ # The nearest place of that way to the camera, in fog
+ if mem.num(e,E_FAR)>=1e300:give true
+ x-=mem.num(e,E_EYE)
+ y-=mem.num(e,E_EYE+8)
+ z-=mem.num(e,E_EYE+16)
+ t=held_in(-(a*x+b*y+c*z),0.0,way)
+ x+=a*t
+ y+=b*t
+ z+=c*t
+ far_=mem.num(e,E_FAR)+mem.num(q,Q_REACH)
+ give x*x+y*y+z*z<=far_*far_
+
+# ---- what hides others ----
+
+# Keeps the bodies that look largest, the largest first.
+to may_hide(e:uint,q:uint,i:int)
+ a=mem.num(q,24)*mem.num(q,24)+mem.num(q,32)*mem.num(q,32)+mem.num(q,40)*mem.num(q,40)
+ b=mem.num(q,48)*mem.num(q,48)+mem.num(q,56)*mem.num(q,56)+mem.num(q,64)*mem.num(q,64)
+ c=mem.num(q,72)*mem.num(q,72)+mem.num(q,80)*mem.num(q,80)+mem.num(q,88)*mem.num(q,88)
+ x=mem.num(q,0)-mem.num(e,E_EYE)
+ y=mem.num(q,8)-mem.num(e,E_EYE+8)
+ z=mem.num(q,16)-mem.num(e,E_EYE+16)
+ size=sqrt(high(a*b,high(b*c,a*c)))/(x*x+y*y+z*z+0.000001)
+ n=mem.get(e,E_BLOCKERS)
+ if n==BLOCKERS
+  if size<=mem.num(e,E_LIST+BLOCKER*(n-1)):give
+  n-=1
+ at=n
+ while at>0 and mem.num(e,E_LIST+BLOCKER*(at-1))<size
+  copy_bytes(e+uint(E_LIST+BLOCKER*at),e+uint(E_LIST+BLOCKER*(at-1)),16)
+  at-=1
+ mem.put_num(e,E_LIST+BLOCKER*at,size)
+ mem.put(e,E_LIST+BLOCKER*at+8,i)
+ mem.put(e,E_BLOCKERS,n+1)
+
+# The space behind a box as planes: below 0 for all of them is hidden. None when the camera is so
+# near that it may look into the box.
+to make_blocker(e:uint,o:uint,q:uint)
+ mem.put(o,16,0)
+ u=mem.make(120)
+ near=0.0
+ ok=true
+ each k in 0..3
+  s=q+uint(Q_SIDES+24*k)
+  l=sqrt(mem.num(s,0)*mem.num(s,0)+mem.num(s,8)*mem.num(s,8)+mem.num(s,16)*mem.num(s,16))
+  mem.put_num(u,72+8*k,l)
+  if l>0.000000001:put3(u,24*k,mem.num(s,0)/l,mem.num(s,8)/l,mem.num(s,16)/l)
+  else if k==1
+   # A floor has no height; its direction stands on the two others.
+   cross_to(u,24,q+uint(Q_SIDES+48),q+Q_SIDES)
+   unit3(u+24)
+  else:ok=false
+ if ok
+  # In a mirror the sides look the other way.
+  m=mem.make(24)
+  cross_to(m,0,u,u+24)
+  if dot3(m,u+48)<=0.0:ok=false
+  mem.free(m)
+ x=mem.num(e,E_EYE)-mem.num(q,0)
+ y=mem.num(e,E_EYE+8)-mem.num(q,8)
+ z=mem.num(e,E_EYE+16)-mem.num(q,16)
+ if ok
+  each k in 0..3
+   v=x*mem.num(u,24*k)+y*mem.num(u,24*k+8)+z*mem.num(u,24*k+16)
+   mem.put_num(u,96+8*k,v)
+   out=high(abs(v)-mem.num(u,72+8*k),0.0)
+   near+=out*out
+ # The corner of the nearest plane of the camera is its farthest place.
+ a=mem.num(e,0)*mem.num(e,128)+mem.num(e,8)*mem.num(e,136)+mem.num(e,16)*mem.num(e,144)
+ b=mem.num(e,64)*mem.num(e,128)+mem.num(e,72)*mem.num(e,136)+mem.num(e,80)*mem.num(e,144)
+ edge=0.051*sqrt(1.0/(a*a)+1.0/(b*b))
+ if ok and near>edge*edge
+  n=0
+  each k in 0..3
+   v=mem.num(u,96+8*k)
+   h=mem.num(u,72+8*k)
+   if abs(v)<=h:continue
+   s=v>0.0?1.0:-1.0
+   nx=s*mem.num(u,24*k)
+   ny=s*mem.num(u,24*k+8)
+   nz=s*mem.num(u,24*k+16)
+   put_plane_at(o+uint(24+32*n),nx,ny,nz,-(nx*mem.num(q,0)+ny*mem.num(q,8)+nz*mem.num(q,16))-h)
+   n+=1
+  # Edges between a side one sees and one that is not seen
+  each k in 0..3
+   i=(k+1)%3
+   j=(k+2)%3
+   each c in 0..4
+    si=c%2==0?1.0:-1.0
+    sj=c<2?1.0:-1.0
+    if (si*mem.num(u,96+8*i)>mem.num(u,72+8*i))==(sj*mem.num(u,96+8*j)>mem.num(u,72+8*j)):continue
+    # From the camera to the edge
+    px=si*mem.num(q,24+24*i)+sj*mem.num(q,24+24*j)-x
+    py=si*mem.num(q,32+24*i)+sj*mem.num(q,32+24*j)-y
+    pz=si*mem.num(q,40+24*i)+sj*mem.num(q,40+24*j)-z
+    ax=mem.num(u,24*k)
+    ay=mem.num(u,24*k+8)
+    az=mem.num(u,24*k+16)
+    nx=ay*pz-az*py
+    ny=az*px-ax*pz
+    nz=ax*py-ay*px
+    l=sqrt(nx*nx+ny*ny+nz*nz)
+    if l<0.000000001 or n>=9
+     ok=false
+     continue
+    if nx*x+ny*y+nz*z<0.0:l=-l
+    nx/=l
+    ny/=l
+    nz/=l
+    put_plane_at(o+uint(24+32*n),nx,ny,nz,-(nx*mem.num(e,E_EYE)+ny*mem.num(e,E_EYE+8)+nz*mem.num(e,E_EYE+16)))
+    n+=1
+  mem.put(o,16,ok?n:0)
+ mem.free(u)
+
+to is_hidden(e:uint,q:uint)->flag
+ x=mem.num(q,0)
+ y=mem.num(q,8)
+ z=mem.num(q,16)
+ r=mem.num(q,Q_REACH)
+ wrong=0.0005+0.000002*(abs(x)+abs(y)+abs(z)+r)
+ each i in 0..mem.get(e,E_BLOCKERS)
+  o=e+uint(E_LIST+BLOCKER*i)
+  n=mem.get(o,16)
+  if n==0:continue
+  inside=true
+  each j in 0..n
+   p=o+uint(24+32*j)
+   v=mem.num(p,0)*x+mem.num(p,8)*y+mem.num(p,16)*z+mem.num(p,24)+wrong
+   if v>0.0 or v+r>0.0 and v+reach_in(q,mem.num(p,0),mem.num(p,8),mem.num(p,16))>0.0
+    inside=false
+    break
+  if inside:give true
+ give false
+
+# ---- a frame ----
+
+# How far everything reaches along and across the light of the sun, for the map of shadows
+to sun_sizes(z:uint,qs:uint,n:int)
+ v=empty_memory(24)
+ put3(z,Z_AXES+48,-mem.num(z,Z_SUN),-mem.num(z,Z_SUN+8),-mem.num(z,Z_SUN+16))
+ steep=abs(mem.num(z,Z_SUN+8))>0.99
+ put3(v,0,steep?1.0:0.0,steep?0.0:1.0,0.0)
+ cross_to(z,Z_AXES,z+Z_AXES+48,v)
+ unit3(z+Z_AXES)
+ cross_to(z,Z_AXES+24,z+Z_AXES,z+Z_AXES+48)
+ unit3(z+Z_AXES+24)
+ mem.free(v)
+ each k in 0..3
+  a=mem.num(z,Z_AXES+24*k)
+  b=mem.num(z,Z_AXES+24*k+8)
+  c=mem.num(z,Z_AXES+24*k+16)
+  from_=1e300
+  till=-1e300
+  each i in 0..n
+   q=qs+uint(i*Q_SIZE)
+   m=a*mem.num(q,0)+b*mem.num(q,8)+c*mem.num(q,16)
+   r=reach_in(q,a,b,c)
+   if m-r<from_:from_=m-r
+   if m+r>till:till=m+r
+  mem.put_num(z,Z_LOW+8*k,from_)
+  mem.put_num(z,Z_HIGH+8*k,till)
+
+# Makes the triangles of a picture: first those that may be seen, `Z_IN` of them, then those that
+# only throw a shadow into it.
+to look_around(z:uint,w:int,h:int)
+ n=mem.get(z,Z_BODIES+8)
+ mem.put(z,Z_TRIS+8,0)
+ mem.put(z,Z_IN,0)
+ mem.put(z,Z_FRESH,1)
+ if n==0:give
+ bodies=uint(mem.get(z,Z_BODIES))
+ room=take_room(n*Q_SIZE+Q_SIZE)+16
+ one=room+uint(n*Q_SIZE)
+ e=make_sight(z,w,h)
+ each i in 0..n
+  b=bodies+uint(i*W_ROW)
+  q=room+uint(i*Q_SIZE)
+  in_world(b,b+W_MID,mem.get(b,W_FORM),q)
+  seen=is_in_picture(e,q)
+  mem.put(q,Q_SEEN,int(seen))
+  if seen and mem.get(b,W_BLOCKS)!=0:may_hide(e,q,i)
+ if mem.get(e,E_SHADOW)!=0
+  sun_sizes(z,room,n)
+  mem.put_num(e,E_END,mem.num(z,Z_HIGH+16))
+ each i in 0..mem.get(e,E_BLOCKERS)
+  o=e+uint(E_LIST+BLOCKER*i)
+  make_blocker(e,o,room+uint(mem.get(o,8)*Q_SIZE))
+ old=mem.make(W_STATE)
+ space_to(z,old)
+ each i in 0..n
+  q=room+uint(i*Q_SIZE)
+  if mem.get(q,Q_SEEN)==0:continue
+  if is_hidden(e,q)
+   mem.put(q,Q_SEEN,0)
+   continue
+  b=bodies+uint(i*W_ROW)
+  if mem.get(b,W_PARTS)==0 or mem.get(b,W_COUNT)<=2*PART:push_body(z,b)
+  else
+   space_from(z,b)
+   push_parts(z,e,b,one,true)
+ mem.put(z,Z_IN,mem.get(z,Z_TRIS+8))
+ if mem.get(e,E_SHADOW)!=0 and mem.get(z,Z_IN)>0
+  each i in 0..n
+   q=room+uint(i*Q_SIZE)
+   b=bodies+uint(i*W_ROW)
+   large=mem.get(b,W_PARTS)!=0 and mem.get(b,W_COUNT)>2*PART
+   if mem.get(q,Q_SEEN)!=0 and not large or not shades_picture(e,q):continue
+   if not large:push_body(z,b)
+   else
+    space_from(z,b)
+    push_parts(z,e,b,one,mem.get(q,Q_SEEN)==0?none:false)
+ space_from(z,old)
+ mem.free(old)
+ mem.free(e)
+ give_room(room-16)
+
+# The parts of a large body that are seen, or those that are not but throw a shadow; `none` for a
+# body of which nothing is seen.
+to push_parts(z:uint,e:uint,b:uint,q:uint,seen:flag?)
+ n=mem.get(b,W_COUNT)
+ m=uint(mem.get(b,W_PARTS))
+ each i in 0..(n+PART-1)/PART
+  in_world(b,m+uint((i+1)*PART_ROW),FORM_BOX,q)
+  take=false
+  if let want=seen
+   there=is_in_picture(e,q) and not is_hidden(e,q)
+   take=want?there:not there and shades_picture(e,q)
+  else:take=shades_picture(e,q)
+  if take:push_some(z,b,i*PART,min(n,(i+1)*PART))

@@ -1603,6 +1603,10 @@ start
     world.add("box 2 wood.png", 0, 0, 0)
     world.play()
 ```
+
+A world may be much larger than what one sees. Solids out of the picture, gone in fog or behind one
+large box or wall are left out before anything is drawn, so they cost almost nothing; their shadows
+still fall into the picture. One picture takes 500000 triangles: a box has 12, a ball 1152.
 `tile 3` repeats the picture every 3 units; without it there is one on each side. Clear parts of a .png are holes, good for fences and leaves.
 === /dll
 # Functions of Windows and other libraries
@@ -3667,6 +3671,7 @@ Asks: s.x s.y s.z   s.moving   s.clicked   s.over (under the mouse)   s.hits(oth
 World: world.sky(color)   world.view(around,above,distance): degrees, distance 0 fits everything   world.watch(s): the camera goes after it   world.fog(40): at this distance things are gone in the sky, 0 none
 Keys: `if draw.held("left"):car.at(car.x-0.1,0,car.z)`. In a function: `to win(s:Solid)`.
 Try without a window: `KIN_WINDOW="800x600 wait30 @400,300 save:a.png"`.
+Large worlds: what is out of the picture, gone in fog or behind one large box or wall costs almost nothing. One picture takes 500000 triangles (a box 12, a ball 1152).
 Your own shapes, lights and camera in every frame: `kin learn world.frames`.
 === /ref/world_frames
 # world.frames: 3D drawn by hand in every frame, for shapes and cameras of your own

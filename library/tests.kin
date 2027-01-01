@@ -319,3 +319,53 @@ test "broken json, dates and addresses"
   expect from_url(t).len<=t.len
   expect (from_base64(t)??[]).len<=t.len
  expect json.get(good,"b.c")=="2024-02-29T10:20:30"
+
+# One picture takes half a million triangles, 434 balls; those that nobody sees do not count.
+test "what is not seen is not drawn"
+ draw.canvas(160,120,1)
+ each way in ["behind the camera","behind a wall","in fog"]
+  world.start("#000000")
+  world.camera(0,1,10,0,1,0)
+  world.light(0,1,0,1)
+  world.glow(0.2)
+  world.shadow(true)
+  if way=="in fog":world.fog(60)
+  world.name(1)
+  if way=="behind a wall":world.box(8,8,1,"#808080")
+  each i in 0..600
+   world.push()
+   if way=="behind the camera":world.shift(num(i%30)-15,1,20+num(i/30)*3)
+   else if way=="behind a wall":world.shift(num(i%5)*0.5-1,1.0+num(i/5%4)*0.4,-3.0-num(i/20)*0.5)
+   else:world.shift(num(i%30)*3-45,1,-90.0-num(i/30)*3)
+   world.ball(0.4,"#ff0000")
+   world.pop()
+  world.name(2)
+  world.push()
+  world.shift(0,1,4)
+  world.ball(1,"#00ff00")
+  world.pop()
+  world.draw()
+  expect world.pick(80,60)==2
+ # What is above the picture still throws its shadow into it, and a wall shows what stands beside it.
+ dark=[""]
+ each high_ in [20.0,5000.0]
+  world.start("#000000")
+  world.camera(0,3,8,0,0,0)
+  world.light(0,1,0,1)
+  world.glow(0.2)
+  world.shadow(true)
+  world.floor(20,"#ffffff","#ffffff")
+  world.shift(high_>100?100:0,high_>100?1:high_,0)
+  world.box(4,1,4,"#ff0000")
+  world.draw()
+  dark.push(draw.look(24))
+ expect dark[1]!=dark[2]
+ world.start("#000000")
+ world.camera(0,0,10,0,0,0)
+ world.name(1)
+ world.box(4,4,1,"#808080")
+ world.shift(2.3,0,-3)
+ world.name(2)
+ world.box(2,1,1,"#ff0000")
+ world.draw()
+ expect world.pick(80,60)==1 and world.pick(104,60)==2

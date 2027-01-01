@@ -4,6 +4,7 @@ use base
 use canvas
 use look
 use paths
+use sight
 use skins
 use space
 use tables
@@ -45,7 +46,9 @@ const B_WORD=312
 # Its picture or 0, and how large that one is
 const B_PICTURE=320
 const B_TILE=328
-const B_SIZE=336
+# The sizes of the parts of its triangles, for `sight.kin`
+const B_PARTS=336
+const B_SIZE=344
 
 # The world of them: the row of solids, and the sky.
 const V_ROW=0
@@ -164,6 +167,7 @@ to drop_solids()
  each i in 0..mem.get(v,V_ROW+8)
   b=solid_at(v,i)
   mem.free(uint(mem.get(b,B_TRIS)))
+  mem.free(uint(mem.get(b,B_PARTS)))
   drop_word(b,B_WORD)
   mem.free(b)
  drop_word(v,V_SKY)
@@ -250,7 +254,11 @@ to make_body(b:uint,file:text,second_:uint)->flag
      mem.put_num4(q,0,mem.num4(q,0)-mid)
    mem.put_num(b,B_HALF+8*k,(e-a)*0.5)
   else:mem.put_num(b,B_HALF+8*k,0.0)
+ leave_triangles(space(),uint(mem.get(b,B_TRIS)),mem.get(b,B_COUNT))
+ leave_space()
  mem.free(uint(mem.get(b,B_TRIS)))
+ mem.free(uint(mem.get(b,B_PARTS)))
+ mem.put(b,B_PARTS,int(parts_of(p,n,TRI)))
  mem.put(b,B_TRIS,int(p))
  mem.put(b,B_COUNT,n)
  give true
@@ -526,15 +534,12 @@ to rt_scene_show()->int
   mem.put_num(z,Z_NOW_ALPHA,mem.num(s,B_ALPHA))
   mem.put_num(z,Z_NOW_SHINE,mem.num(s,B_SHINE))
   mem.put(z,Z_NOW_NAME,i)
-  p=uint(mem.get(s,B_TRIS))
-  each _ in 0..mem.get(s,B_COUNT)
-   # Those of a floor have two colors.
-   each j in 0..3:mem.put_num(z,Z_COLOR+8*j,mem.num4(p,TRI_COLOR+4*j))
-   mem.put(z,Z_CLOSED,mem.get(p,TRI_CLOSED))
-   mem.put(z,Z_NOW_PICTURE,mem.get(p,TRI_PICTURE))
-   mem.put(z,Z_NOW_TILED,mem.get(p,TRI_TILED))
-   push_triangle(z,p,p+TRI_UV)
-   p+=uint(TRI)
+  if mem.get(s,B_COUNT)==0:continue
+  w=wait_shared(z,K_SOLID,uint(mem.get(s,B_TRIS)),mem.get(s,B_COUNT),uint(mem.get(s,B_PARTS)))
+  shape=mem.get(s,B_SHAPE)
+  if shape==A_BALL:mem.put(w,W_FORM,FORM_BALL)
+  else if shape==A_TUBE or shape==A_CONE or shape==A_RING:mem.put(w,W_FORM,FORM_ROUND)
+  else if shape==A_BOX or shape==A_FLOOR:mem.put(w,W_BLOCKS,may_block(mem.num(s,B_ALPHA),mem.get(s,B_PICTURE)))
  plain_table(z)
  mem.put(z,Z_SMOOTH,1)
  leave_space()
