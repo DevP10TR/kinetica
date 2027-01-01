@@ -15,4 +15,4 @@ If a rule ever has to change, `kin convert` rewrites old programs, as it did bef
 ## Before 1.0
 - a review of the security of `web`, `net`, `db` and the packages by somebody from outside. It has **not** happened yet.
 - programs that run for weeks under load
-- PostgreSQL against servers of many versions; so far it was tried against a small one made for the tests
+- PostgreSQL against servers of many versions; so far it was tried against a real 18.7 on the same computer, and not against one on another computer

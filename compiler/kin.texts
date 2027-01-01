@@ -12,7 +12,7 @@ topic text 1351
 topic files 1845
 topic data 1748
 topic library 2474
-topic db 2289
+topic db 2314
 topic gpu 1457
 topic net 2332
 topic pattern 1126
@@ -66,7 +66,7 @@ session session 2576
 hot hot 79429
 editor editor 50946
 site site 13346
-book book 184287
+book book 184342
 icon icon 14257
 version version 6
 
@@ -455,7 +455,7 @@ start
 ```
 Values always go in through `?`, never into the text of the command: so nobody can break it. They are given as text; the column makes numbers of them.
 db.open(path) -> int?   db.run(id, sql, values) -> flag; several commands with `;` are fine   db.rows(id, sql, values) -> [[text]]?   db.value(...) -> text?: the first one
-db.json(id, sql, values) -> text for json.read into things; `flag` columns give true and false   db.columns(id, sql) -> [text]   db.last_id(id)   db.changes(id)   db.close(id)
+db.json(id, sql, values) -> text for json.read into things; `flag` columns give true and false   db.columns(id, sql) -> [text]   db.last_id(id)   db.changes(id): all since it was opened   db.close(id)
 PostgreSQL: `db.connect(env("DATABASE_URL")??"")` -> int? instead of `db.open`, with `postgres://user:password@host:5432/name`; all other functions are the same. The id of a new row: `db.value(d,"insert into t (name) values (?) returning id",["Ann"])`. A `?` whose type is not clear: `?::int`. Several threads may use one connection; they take turns.
 Many changes are 100 times faster between `begin` and `commit`.
 hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens (never `random`)
@@ -4248,12 +4248,12 @@ int 7 1024
 bin Add 8 6 7
 int 9 8
 bin Mul 10 0 9
-int 11 9008290176434201
+int 11 9008461975126041
 int 12 0
 bin Add 13 8 10
 mov 1 13
 load Raw 14 1 0
-int 15 9008294471401477
+int 15 9008466270093317
 int 16 0
 mov 2 14
 int 17 0
@@ -8658,7 +8658,7 @@ block
 jmp 5
 block
 load Raw 10 0 8
-int 11 40534870547496964
+int 11 40534892022333444
 int 12 0
 mov 2 10
 rt 13 0 : task_wait
@@ -8682,7 +8682,7 @@ jmp 8
 block
 br 15 9 10 0
 block
-int 23 40534887727366200
+int 23 40534909202202680
 int 24 0
 mov 5 3
 jmp 1
@@ -14584,7 +14584,7 @@ start
 | `db.value(d, sql, values) -> text?` | the first value of the first row |
 | `db.json(d, sql, values) -> text` | for `json.read` into things whose fields are called like the columns |
 | `db.columns(d, sql) -> [text]` | the names of the columns |
-| `db.last_id(d)`, `db.changes(d)` | the number of the new row, how many rows were changed |
+| `db.last_id(d)`, `db.changes(d)` | the number of the new row, how many rows were changed since the database was opened |
 | `db.close(d)` | |
 
 ## PostgreSQL
@@ -15636,7 +15636,7 @@ start
 ```
 Values always go in through `?`, never into the text of the command: so nobody can break it. They are given as text; the column makes numbers of them.
 db.open(path) -> int?   db.run(id, sql, values) -> flag; several commands with `;` are fine   db.rows(id, sql, values) -> [[text]]?   db.value(...) -> text?: the first one
-db.json(id, sql, values) -> text for json.read into things; `flag` columns give true and false   db.columns(id, sql) -> [text]   db.last_id(id)   db.changes(id)   db.close(id)
+db.json(id, sql, values) -> text for json.read into things; `flag` columns give true and false   db.columns(id, sql) -> [text]   db.last_id(id)   db.changes(id): all since it was opened   db.close(id)
 PostgreSQL: `db.connect(env("DATABASE_URL")??"")` -> int? instead of `db.open`, with `postgres://user:password@host:5432/name`; all other functions are the same. The id of a new row: `db.value(d,"insert into t (name) values (?) returning id",["Ann"])`. A `?` whose type is not clear: `?::int`. Several threads may use one connection; they take turns.
 Many changes are 100 times faster between `begin` and `commit`.
 hash.text(s, "sha256") -> text, also sha512 sha1 md5 crc32   hash.file(path, kind) -> text?   hash.sign(s, key): HMAC   hash.secret(16) -> text: safe random letters for tokens (never `random`)
@@ -16980,4 +16980,4 @@ t>‚)E³û§„ÈG3ß(²Fÿ¯Èžp ú;ýŒþ>CŸµr¬YY9!¶!:>Ü¸qSèUZ}SðgŸ}.ÊËwˆ²²µ¡%~ïÞ}1¿õ=¼
 {,Ïí7©Š¥Ä pSI¯eU}fK5Ÿ HE à:™‡éõüVK³Ðp.Þå¿D>`“ž§!¢Q°nsþmìžöÚ ôCóÀŽO6Þo ÕˆBmÈpR 8‘º«DyÇ'
 55¬éJŒÖä€ÝqlYY£NwíÒ¥òÊ¤¯À ›á
 Ù.Ù0<9Jñù|A©ÌER©•0,@sT’­’ÍÂsK0¼G¾GMõWÀÐ ÍÎò+È6ÉFá©Ì’””t—Tz-±$PrXµ£®æµ€lžiQB‘Ï—/'¢+Àœ'½¿”lÎÕ	<šÊòÝ«=·HvD‰«dKdSd[dcp3ÛyïŽ‰	äÊ¨]T³BØ-'ò{5`¼¤'Û 	ÙJÙŽ#Ër].wÆÆÆ&ÇÄø
-å„O‘]\=áõÕ¹¡ q°f©WÇ°ý{zUÍÝÁç.¯™ëÒê¹L![ › Ûp›3ü?de’Þ£•@Ã    IEND®B`‚0.18.2
+å„O‘]\=áõÕ¹¡ q°f©WÇ°ý{zUÍÝÁç.¯™ëÒê¹L![ › Ûp›3ü?de’Þ£•@Ã    IEND®B`‚0.18.3

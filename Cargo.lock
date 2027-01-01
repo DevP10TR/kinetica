@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "kin"
-version = "0.18.2"
+version = "0.18.3"
 dependencies = [
  "cranelift",
  "cranelift-jit",

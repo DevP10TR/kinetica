@@ -100,6 +100,12 @@ $ kin fix F1 shop.kin
 OK
 ```
 
+## New in 0.18.3
+
+- **Memory of servers:** a website lost about 9 KB with every new connection, so one that ran for weeks grew and grew. The same could happen where one thread made values and another one used them up. Now the memory is used again.
+- **`web.get` and `web.ask`** keep their connections for the next question, and no longer leave handles of Windows behind for a while.
+- **PostgreSQL** was tried against a real server, version 18.7: ways to sign in, encryption, types, large values, 400 questions from many threads, and connections that end in the middle.
+
 ## New in 0.18.2
 
 - **Websites:** one computer gets at most 100 connections at the same time, open websockets too, so it cannot take all places. `KIN_VISITS=300` sets another number; with a proxy on another computer set `KIN_VISITS=0`. Connections from the computer of the server itself have no limit.

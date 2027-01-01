@@ -77,6 +77,22 @@ to ask_server(w:uint,method_:text,url_:text,headers_:text,body_:text)->text
   url=new
  give "the server sends it on again and again"
 
+# One for the whole program: it keeps connections for the next question, and a new one for each
+# would leave handles behind for a while.
+const S_WEB_LOCK=4656
+const S_WEB=4664
+to web_session(name:uint)->uint
+ if shared_at(S_WEB)!=0:give uint(shared_at(S_WEB))
+ lock(S_WEB_LOCK)
+ s=uint(shared_at(S_WEB))
+ if s==0
+  s=WinHttpOpen(name,4,0,0,0)
+  if s!=0
+   WinHttpSetTimeouts(s,10000,10000,30000,120000)
+   share(S_WEB,int(s))
+ unlock(S_WEB_LOCK)
+ give s
+
 # `stops`: when the answer is to go somewhere else, gives a new line and that address.
 to ask_once(w:uint,method:text,url:text,headers:text,body:text,stops:flag)->text
  if shared_at(S_FAKED)!=0:give faked_answer(w,method,url,body)
@@ -116,15 +132,13 @@ to ask_once(w:uint,method:text,url:text,headers:text,body:text,stops:flag)->text
  if not good:give "the method is GET, POST, PUT, PATCH or DELETE"
  if headers=="\n":give "a header is written `Name: value`"
  texts=[wide("kin"),wide(host),wide(method),wide(way),wide(headers)]
- s=WinHttpOpen(texts[0],4,0,0,0)
+ s=web_session(texts[0])
  c:uint=0
  r:uint=0
- if s!=0
-  WinHttpSetTimeouts(s,10000,10000,30000,120000)
-  c=WinHttpConnect(s,texts[1],uint(port),0)
+ if s!=0:c=WinHttpConnect(s,texts[1],uint(port),0)
  if c!=0:r=WinHttpOpenRequest(c,texts[2],texts[3],0,0,0,safe?0x800000:0)
  bad=r==0?http_wrong():talk(w,r,texts[4],body,stops,safe)
- each h in [r,c,s]:if h!=0:WinHttpCloseHandle(h)
+ each h in [r,c]:if h!=0:WinHttpCloseHandle(h)
  each p in texts:mem.free(p)
  give bad
 

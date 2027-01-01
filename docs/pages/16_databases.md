@@ -34,7 +34,7 @@ start
 | `db.value(d, sql, values) -> text?` | the first value of the first row |
 | `db.json(d, sql, values) -> text` | for `json.read` into things whose fields are called like the columns |
 | `db.columns(d, sql) -> [text]` | the names of the columns |
-| `db.last_id(d)`, `db.changes(d)` | the number of the new row, how many rows were changed |
+| `db.last_id(d)`, `db.changes(d)` | the number of the new row, how many rows were changed since the database was opened |
 | `db.close(d)` | |
 
 ## PostgreSQL

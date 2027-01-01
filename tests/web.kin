@@ -462,6 +462,44 @@ test "players in a room"
  h.leave
  expect soon(to() not b.is_open) and b.others.empty
 
+# Each connection has a thread, and what it had free must not be lost when it ends.
+test "a server keeps its size"
+ d=scratch("size")
+ port=free_port()
+ put(d,"main.kin",(r"""
+  to GetCurrentProcess()->uint from "kernel32.dll"
+  to K32GetProcessMemoryInfo(p:uint,at:uint,n:int)->flag from "kernel32.dll"
+  to size()->int
+   b=dll.memory(80)
+   K32GetProcessMemoryInfo(GetCurrentProcess(),b,80)
+   n=dll.read(b+72,8)
+   dll.free(b)
+   give n
+  to asks(n:int)
+   repeat n
+    if let c=net.open("127.0.0.1",{port})
+     net.send(c,"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+     while let l=net.line(c):_=l
+     net.close(c)
+  to all()->int
+   asks(400)
+   a=size()
+   asks(1000)
+   b=size()
+   web.get("http://localhost:{port}/end")
+   give (b-a)/1000000
+  start
+   if not web.open({port}):exit(1)
+   t=bg all()
+   while web.next()
+    web.send_text("ok")
+    if web.path()=="/end":break
+   say t.wait<3
+   web.close()
+  """).replace("\{port}","{port}"))
+ expect done(begin(d,program_path(),["run","main.kin"],"",[])).out=="true\n"
+ gone(d)
+
 test "one computer cannot take all places"
  d=scratch("places")
  port=free_port()

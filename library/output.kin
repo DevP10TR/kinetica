@@ -305,6 +305,7 @@ to rt_clock()->num
 
 to rt_sleep(ms_:int)
  rt_mem_flush()
+ waits_here()
  # A test that set the time does not wait: its clock goes on at once.
  if shared_at(S_NOW)!=0
   share(S_NOW,shared_at(S_NOW)+max(0,min(ms_,1<<49)))

@@ -41,10 +41,15 @@ const CUT=65536
 # After the first piece of memory much larger ones come straight from Windows, which makes every
 # new page three times cheaper than through its heap. What is not used yet takes no memory.
 const LARGE_CUT=1048576
-# What a thread had left of its piece when it ended, for the next one that needs memory.
+# What threads had left of their pieces when they ended: the first one; in each stand the next one
+# and its words.
 const S_SPARE_LOCK=1192
 const S_SPARE=1200
-const S_SPARE_LEFT=1208
+# Free objects that a thread has given to all, by their words: chains like those of T_POOL, and the
+# second word of the first object of a chain is the next chain.
+const S_GIVEN=4672
+# How often this thread has waited since it gave away what it has free.
+const T_WAITS=2040
 # What `end_object` still has to free: the memory, how much is used, how much fits.
 const T_TODO=1304
 const T_TODO_N=1312
@@ -182,7 +187,16 @@ to take_words(n:int)->uint
 to rt_more_words(n:int)->uint
  if n>SMALL:give mem.make(n*8)
  k=1024/(n*8)
- if k<2 or shared_at(S_COUNTING)!=0:give cut_words(n)
+ if shared_at(S_COUNTING)!=0:give cut_words(n)
+ if shared_at(S_GIVEN+8*n)!=0
+  lock(S_SPARE_LOCK)
+  p=uint(shared_at(S_GIVEN+8*n))
+  if p!=0:share(S_GIVEN+8*n,mem.get(p,8))
+  unlock(S_SPARE_LOCK)
+  if p!=0
+   mem.put(mem.thread()+T_POOL+uint(n*8),0,mem.get(p,0))
+   give p
+ if k<2:give cut_words(n)
  # A few of one size at once, side by side: a loop over them then finds them close together.
  p=cut_words(n*k)
  size=uint(n*8)
@@ -209,23 +223,49 @@ to cut_words(n:int)->uint
  give uint(p)
 
 to takes_spare(w:uint,n:int)->flag
- if shared_at(S_SPARE_LEFT)<n:give false
+ if shared_at(S_SPARE)==0:give false
  lock(S_SPARE_LOCK)
- left_=shared_at(S_SPARE_LEFT)
- if left_>=n
-  mem.put(w,T_CUT,shared_at(S_SPARE))
-  mem.put(w,T_LEFT,left_)
-  share(S_SPARE_LEFT,0)
+ p=uint(shared_at(S_SPARE))
+ ok=p!=0 and mem.get(p,8)>=n
+ if ok
+  share(S_SPARE,mem.get(p,0))
+  mem.put(w,T_CUT,int(p))
+  mem.put(w,T_LEFT,mem.get(p,8))
  unlock(S_SPARE_LOCK)
- give left_>=n
+ give ok
 
-# At the end of a thread; the larger rest stays.
+# At the end of a thread: nothing that it had free may be lost. A rest smaller than what is ever cut
+# at once would only be in the way.
 to leave_spare(w:uint)
+ give_pools(w)
+ if mem.get(w,T_LEFT)<1024/8:give
+ p=uint(mem.get(w,T_CUT))
  lock(S_SPARE_LOCK)
- if mem.get(w,T_LEFT)>shared_at(S_SPARE_LEFT)
-  share(S_SPARE,mem.get(w,T_CUT))
-  share(S_SPARE_LEFT,mem.get(w,T_LEFT))
+ mem.put(p,0,shared_at(S_SPARE))
+ mem.put(p,8,mem.get(w,T_LEFT))
+ share(S_SPARE,int(p))
  unlock(S_SPARE_LOCK)
+
+to give_pools(w:uint)
+ if shared_at(S_COUNTING)!=0:give
+ lock(S_SPARE_LOCK)
+ # An object has at least two words.
+ each n in 2..SMALL+1
+  q=w+T_POOL+uint(n*8)
+  p=uint(mem.get(q,0))
+  if p!=0
+   mem.put(p,8,shared_at(S_GIVEN+8*n))
+   share(S_GIVEN+8*n,int(p))
+   mem.put(q,0,0)
+ unlock(S_SPARE_LOCK)
+
+# Called where a thread waits for another one. One may make objects that the other frees, all the
+# time: so now and then it gives away what it has free, or it would collect more and more.
+to waits_here()
+ w=mem.thread()
+ n=mem.get(w,T_WAITS)+1
+ mem.put(w,T_WAITS,n&63)
+ if n==64:give_pools(w)
 
 to give_words(p:uint,n:int)
  if n>SMALL

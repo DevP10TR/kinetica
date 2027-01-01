@@ -1,5 +1,6 @@
 # Letters between threads: one puts things into a box, another one waits for them.
 use base
+use objects
 use tables
 
 to GetTickCount64()->int from "kernel32.dll"
@@ -38,6 +39,7 @@ to put_box(b:uint,v:uint)->flag
 
 # The next thing, or 0 after `ms` or when the box is closed and empty.
 to get_box(b:uint,ms:int)->uint
+ waits_here()
  end_=GetTickCount64()+ms
  v:uint=0
  AcquireSRWLockExclusive(b+B_LOCK)
