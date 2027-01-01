@@ -13,7 +13,8 @@ to host(door:int)
 
 start
  port=47311
- door=net.listen_all(port)??0
+ # Not `listen_all`: this is built under a new name each time, and the firewall of Windows would ask.
+ door=net.listen(port)??0
  h=bg host(door)
  a=net.open("127.0.0.1",port)??0
  b=net.open("127.0.0.1",port)??0
