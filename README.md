@@ -100,12 +100,12 @@ $ kin fix F1 shop.kin
 OK
 ```
 
-## New in 0.16.0
+## New in 0.17.0
 
-- **Libraries for others:** `kin build shapes.kin --dll` makes a `.dll` and a header for programs in C, Python and other languages. Numbers of 2 and 4 bytes (`i32`, `f32` and more) lie in memory as in C.
-- **Types with a condition:** `type Month=int if it>=1 and it<=12`. A wrong value is an error with its exact place.
-- **What takes the time:** `kin time main.kin` tells which functions and lines are slow.
-- **Written rules:** every rule of the language has a number, and every number a test.
+- **Sound:** `sound.play("square 400>900 120")` needs no file. Also music in a loop from wav, mp3, m4a and flac.
+- **Game pads:** sticks, buttons and triggers of Xbox and PlayStation pads for four players.
+- **Online games:** `use rooms`, and players see each other in a few lines. Also WebSocket and UDP.
+- **Encrypted websites:** `web.secure("site.pfx", password)` turns on https.
 
 ## Speed
 
