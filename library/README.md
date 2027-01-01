@@ -14,7 +14,7 @@ What a program needs while it runs, from its start to its end.
 | `sound.kin`, `pads.kin` | sound: files, recipes, mixing; game pads |
 | `start.kin` | the start and the end of programs, functions of Windows, threads, what `kin.exe` asks the code generators for |
 | `ground.kin` | what takes the place of Windows in programs of `kin build --os`, and `os.` |
-| `linux.kin`, `runs.kin`, `plugs.kin`, `zones.kin`, `sums.kin` | what takes the place of Windows in programs of `kin build --linux`: memory, files, threads; other programs; the network; time zones; checksums |
+| `linux.kin`, `keys.kin`, `runs.kin`, `plugs.kin`, `zones.kin`, `sums.kin` | what takes the place of Windows in programs of `kin build --linux`: memory, files, threads; keys and the mouse; other programs; the network; time zones; checksums |
 | `base.kin` | memory, texts from bytes, locks, why something did not work |
 | `unicode.kin`, `letters.kin` | letters of all languages: big and small, widths |
 | `more.kin` | base64, checksums, more for texts |

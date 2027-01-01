@@ -1,6 +1,6 @@
 topic basics 1055
 topic os 2586
-topic linux 1123
+topic linux 1247
 topic habits 1982
 topic optional 1370
 topic lists 1271
@@ -66,7 +66,7 @@ session session 2576
 hot hot 79429
 editor editor 50946
 site site 13346
-book book 182492
+book book 182792
 icon icon 14257
 version version 6
 
@@ -127,8 +127,9 @@ start
  if not web.run(port,visit):say error()
 ```
 The same program works on both: text, lists, `json`, files and folders, `bg`, `parallel`, `sleep`, time, `hash`, `net`, `web.run` and `web.next`, `env`, `process.run`, `$`, which use `/bin/sh` there.
+Apps with `kui` and `shell.grid` work in the terminal; `kui.open` and `kui.window` open there too. `delete_folder` puts into the bin of the desktop, `~/.local/share/Trash`.
 Write paths with `/` or `join_path`; big and small letters differ in names of files. `zip_folder` needs the programs `zip` and `unzip`.
-Not there yet, and the program says so when it comes to it: windows (`kui.window`, `draw.window`), apps in the terminal (`kui`), pictures, sound, `db`, `web.get` and https, `delete_folder`, functions from `.dll`.
+Not there yet, and the program says so when it comes to it: windows and drawing (`draw.window`), pictures, sound, `db`, `web.get` and https, functions from `.dll`.
 For https put a server like caddy or nginx in front of `web.run`.
 # habits: what to write instead of Python, Rust or JavaScript
 keys: habits habit python rust javascript typescript java differences instead migrate translate port nawyki różnice przepisz zamiast
@@ -10373,11 +10374,11 @@ bin Eq 34 6 2
 br 34 11 12 0
 block
 bin Add 22 3 6
-int 23 148619960229298204
+int 23 153123559856668700
 int 24 0
 bin Add 25 4 22
 load Raw1 26 25 0
-int 27 148619960229298229
+int 27 153123559856668725
 int 28 0
 bin Add 29 5 6
 load Raw1 30 29 0
@@ -10405,7 +10406,7 @@ bin SLt 39 37 38
 br 39 15 17 0
 block
 mov 8 37
-int 40 148619977409167393
+int 40 153123577036537889
 int 41 0
 bin Add 42 4 8
 load Raw1 43 42 0
@@ -10500,7 +10501,7 @@ bin Sub 24 3 23
 mov 3 24
 jmp 6
 block
-int 27 148620063308513311
+int 27 153123662935883807
 int 28 0
 bin Add 29 1 3
 call 26 29 : *letter_at
@@ -10509,7 +10510,7 @@ int 30 1
 bin Xor 31 25 30
 br 31 11 12 0
 block
-int 15 148620059013546012
+int 15 153123658640916508
 int 16 0
 bin Add 17 1 3
 load Raw1 18 17 0
@@ -10666,7 +10667,7 @@ br 3 3 4 0
 block
 int 5 4456
 call 4 5 : *shared_at
-int 6 175641429144502333
+int 6 180145028771872829
 int 7 0
 bin Add 8 4 0
 int 9 1
@@ -10689,7 +10690,7 @@ ret -
 block
 rt 1 : mem_thread
 load Raw 2 1 1512
-int 3 180144264267694086
+int 3 184647863895064582
 int 4 0
 mov 0 2
 int 5 0
@@ -10827,7 +10828,7 @@ int 4 24
 bin Add 5 3 4
 mov 0 5
 load Raw 6 0 0
-int 7 265712944950542357
+int 7 270216544577912853
 int 8 0
 mov 9 1
 mov 1 6
@@ -10903,7 +10904,7 @@ bin Add 8 4 5
 store Head 0 0 8
 jmp 4
 block
-int 9 265712962130411571
+int 9 270216561757782067
 int 10 0
 store Raw 3 0 0
 jmp 1
@@ -11076,7 +11077,7 @@ ret 1
 block
 rt 2 : mem_shared
 int 3 344
-int 4 283727085761986585
+int 4 288230685389357081
 int 5 0
 bin Add 6 2 3
 load Raw 7 6 0
@@ -11152,13 +11153,13 @@ block
 mov 11 10
 jmp 4
 block
-int 13 283732557550321701
+int 13 288236157177692197
 un I2F 14 11
 bin FDiv 15 9 14
 rt 16 15 : exp
 bin FMul 17 5 16
 mov 3 17
-int 19 283732561845288967
+int 19 288236161472659463
 un FAbs 20 3
 float 21 4576918229304087675
 bin FLt 22 20 21
@@ -15491,7 +15492,7 @@ chmod +x main
 ```
 
 ## What works
-Everything about values, and also files and folders, time, `bg` and `parallel`, `hash`, `net`, websites and servers with `web.run` and `web.next`, `env`, `args`, `process.run` and `$`. Commands are run by `/bin/sh`, so they are those of Linux.
+Everything about values, and also files and folders, time, `bg` and `parallel`, `hash`, `net`, websites and servers with `web.run` and `web.next`, `env`, `args`, `process.run` and `$`. Apps with `kui` and `shell.grid` work in the terminal, with the mouse. Commands are run by `/bin/sh`, so they are those of Linux.
 
 An error names the same line as on Windows.
 
@@ -15500,11 +15501,13 @@ An error names the same line as on Windows.
 |---|---|
 | paths | `join_path` writes `/`; `\` in a path means the same as `/` |
 | names of files | `A.txt` and `a.txt` are two files |
+| `kui.open`, `kui.window` | open in the terminal |
+| `delete_folder` | into `~/.local/share/Trash`, the bin of the desktop |
 | `zip_folder`, `unzip` | need the programs `zip` and `unzip` |
 | `sin`, `exp`, `pow` and such | the last of 17 digits can differ |
 
 ## Not there yet
-Windows, apps in the terminal with `kui`, pictures, sound, databases, `web.get` and https, `delete_folder`, functions from `.dll`. The program says what is missing when it comes to that line. For https put a server like caddy or nginx in front of your own.
+Windows of their own (`draw.window`), pictures, sound, databases, `web.get` and https, functions from `.dll`. The program says what is missing when it comes to that line. For https put a server like caddy or nginx in front of your own.
 
 `kin` itself, with its editor and shell, still needs Windows. macOS comes later.
 === /ref/basics
@@ -16028,8 +16031,9 @@ start
  if not web.run(port,visit):say error()
 ```
 The same program works on both: text, lists, `json`, files and folders, `bg`, `parallel`, `sleep`, time, `hash`, `net`, `web.run` and `web.next`, `env`, `process.run`, `$`, which use `/bin/sh` there.
+Apps with `kui` and `shell.grid` work in the terminal; `kui.open` and `kui.window` open there too. `delete_folder` puts into the bin of the desktop, `~/.local/share/Trash`.
 Write paths with `/` or `join_path`; big and small letters differ in names of files. `zip_folder` needs the programs `zip` and `unzip`.
-Not there yet, and the program says so when it comes to it: windows (`kui.window`, `draw.window`), apps in the terminal (`kui`), pictures, sound, `db`, `web.get` and https, `delete_folder`, functions from `.dll`.
+Not there yet, and the program says so when it comes to it: windows and drawing (`draw.window`), pictures, sound, `db`, `web.get` and https, functions from `.dll`.
 For https put a server like caddy or nginx in front of `web.run`.
 === /ref/lists
 # lists: [T]

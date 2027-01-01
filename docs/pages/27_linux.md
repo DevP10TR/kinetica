@@ -10,7 +10,7 @@ chmod +x main
 ```
 
 ## What works
-Everything about values, and also files and folders, time, `bg` and `parallel`, `hash`, `net`, websites and servers with `web.run` and `web.next`, `env`, `args`, `process.run` and `$`. Commands are run by `/bin/sh`, so they are those of Linux.
+Everything about values, and also files and folders, time, `bg` and `parallel`, `hash`, `net`, websites and servers with `web.run` and `web.next`, `env`, `args`, `process.run` and `$`. Apps with `kui` and `shell.grid` work in the terminal, with the mouse. Commands are run by `/bin/sh`, so they are those of Linux.
 
 An error names the same line as on Windows.
 
@@ -19,10 +19,12 @@ An error names the same line as on Windows.
 |---|---|
 | paths | `join_path` writes `/`; `\` in a path means the same as `/` |
 | names of files | `A.txt` and `a.txt` are two files |
+| `kui.open`, `kui.window` | open in the terminal |
+| `delete_folder` | into `~/.local/share/Trash`, the bin of the desktop |
 | `zip_folder`, `unzip` | need the programs `zip` and `unzip` |
 | `sin`, `exp`, `pow` and such | the last of 17 digits can differ |
 
 ## Not there yet
-Windows, apps in the terminal with `kui`, pictures, sound, databases, `web.get` and https, `delete_folder`, functions from `.dll`. The program says what is missing when it comes to that line. For https put a server like caddy or nginx in front of your own.
+Windows of their own (`draw.window`), pictures, sound, databases, `web.get` and https, functions from `.dll`. The program says what is missing when it comes to that line. For https put a server like caddy or nginx in front of your own.
 
 `kin` itself, with its editor and shell, still needs Windows. macOS comes later.

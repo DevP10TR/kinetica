@@ -1,0 +1,291 @@
+# Keys, the mouse and the size of a terminal on Linux. A terminal there sends letters and codes that
+# begin with ESC; here they become the events of Windows that `library/console.kin` reads.
+use base
+use console
+use linux
+use objects
+use unicode
+
+# The lock, the mode as Windows calls it, what came and was not understood yet, the events, the
+# size of the terminal, and which buttons of the mouse are held.
+const K_LOCK=0
+const K_MODE=8
+const K_BYTES=16
+const K_EVENTS=24
+const K_SIZE=32
+const K_HELD=40
+const K_OVER=48
+const K_ROOM=128
+const K_MOST=4096
+const K_LIST=4224
+const K_LIST_MOST=400
+const KEYS_SIZE=12288
+
+const WITH_SHIFT=16
+const WITH_ALT=2
+const WITH_CTRL=8
+
+to l_keys()->uint
+ g=l_block()
+ if mem.get(g,L_KEYS)==0
+  p=l_alloc(0,8,uint(KEYS_SIZE))
+  mem.put(p,K_SIZE,l_terminal_size())
+  mem.put(g,L_KEYS,int(p))
+ give uint(mem.get(g,L_KEYS))
+
+to l_terminal_size()->int
+ w=l_me()+uint(X_ROOM)
+ mem.put(w,0,0)
+ if l_bad(l_ask(16,0,0x5413,int(w))):give 0
+ give mem.get4(w,0)
+
+to l_typed_modes(w:uint)->flag:give not l_bad(l_ask(16,0,0x5401,int(w)))
+
+# 1: ctrl+c stops the program, 2: whole lines, 4: letters are shown; 16: the mouse, 0x200: the codes
+# of the terminal are wanted as they are.
+to l_keys_mode()->int:give mem.get(l_keys(),K_MODE)
+
+to l_set_keys(m:int)->int
+ w=l_me()+uint(X_ROOM)
+ if not l_typed_modes(w):give l_why(6)
+ i=mem.get4(w,0)
+ f=mem.get4(w,12)&~11
+ if m&1!=0:f|=1
+ if m&2!=0:f|=2
+ if m&4!=0:f|=8
+ mem.put4(w,12,f)
+ # Enter stays what it is where keys come one by one, and ctrl+s and ctrl+q are keys.
+ mem.put4(w,0,m&2!=0?i|0x500:i&~0x5e0)
+ mem.put1(w,22,0)
+ mem.put1(w,23,1)
+ k=l_keys()
+ old=mem.get(k,K_MODE)
+ mem.put(k,K_MODE,m&0x298)
+ if (old^m)&16!=0:l_tell_terminal(m&16!=0?"\e[?1000h\e[?1002h\e[?1006h":"\e[?1006l\e[?1002l\e[?1000l")
+ give l_done(l_ask(16,0,0x5402,int(w)))
+
+to l_tell_terminal(t:text):l_ask(1,1,int(mem.at(t))+16,size_of(t))
+
+# ---- events ----
+
+to l_new_event(k:uint,sort:int)->uint
+ n=mem.get(k,K_EVENTS)
+ if n>=K_LIST_MOST:n=K_LIST_MOST-1
+ mem.put(k,K_EVENTS,n+1)
+ e=k+uint(K_LIST+INPUT*n)
+ mem.step(STEP_FILL,int(e),0,INPUT)
+ mem.put2(e,0,sort)
+ give e
+
+to l_add_key(k:uint,key_:int,c:int,state:int)
+ if c>=0x10000
+  l_add_key(k,0,0xd800+((c-0x10000)>>10),state)
+  l_add_key(k,0,0xdc00+(c&0x3ff),state)
+  give
+ e=l_new_event(k,IS_KEY)
+ mem.put4(e,4,1)
+ mem.put2(e,8,1)
+ mem.put2(e,10,key_)
+ mem.put2(e,14,c)
+ mem.put4(e,16,state)
+
+to l_add_mouse(k:uint,b:int,x:int,y:int,down:flag)
+ held=mem.get(k,K_HELD)
+ how=b&32!=0?1:0
+ if b&64!=0
+  how=4
+  held|=b&1==0?0x780000:0xff880000
+ else if how==0 and b&3!=3
+  bit=b&3==0?1:(b&3==2?2:4)
+  held=down?held|bit:held&~bit
+  mem.put(k,K_HELD,held)
+ e=l_new_event(k,IS_MOUSE)
+ mem.put2(e,4,max(0,x-1))
+ mem.put2(e,6,max(0,y-1))
+ mem.put4(e,8,held)
+ mem.put4(e,16,how)
+
+# The key behind the last letter of a code, or 0.
+to l_key_of_letter(c:int)->int
+ match c
+  65:give 0x26
+  66:give 0x28
+  67:give 0x27
+  68:give 0x25
+  72:give 0x24
+  70:give 0x23
+  80,81,82,83:give 0x70+c-80
+  else:give 0
+
+# And behind a number, as in `ESC [ 5 ~`.
+to l_key_of_number(n:int)->int
+ match n
+  1,7:give 0x24
+  4,8:give 0x23
+  2:give 0x2d
+  3:give 0x2e
+  5:give 0x21
+  6:give 0x22
+  11,12,13,14,15:give 0x70+n-11
+  17,18,19,20,21:give 0x75+n-17
+  23,24:give 0x7a+n-23
+  else:give 0
+
+# One byte that is a key by itself.
+to l_add_byte(k:uint,c:int,more_:int)
+ match c
+  13,10:l_add_key(k,13,13,more_)
+  9:l_add_key(k,9,9,more_)
+  8:l_add_key(k,8,8,more_|WITH_CTRL)
+  127:l_add_key(k,8,8,more_)
+  27:l_add_key(k,27,27,more_)
+  else
+   if c==0:l_add_key(k,0x20,32,more_|WITH_CTRL)
+   else if c<27:l_add_key(k,0,c+96,more_|WITH_CTRL)
+   else if c<32:l_add_key(k,0,c+64,more_|WITH_CTRL)
+   else:l_add_key(k,0,c,more_)
+
+# Understands what stands at `p`, `n` bytes. How many of them it was; 0 when more has to come,
+# which `sure` rules out.
+to l_understand(k:uint,p:uint,n:int,sure:flag)->int
+ c=mem.get1(p,0)
+ if mem.get(k,K_MODE)&0x200!=0 and c<128
+  l_add_key(k,0,c,0)
+  give 1
+ if c>=128
+  size=c>=0xf0?4:(c>=0xe0?3:2)
+  if n<size
+   if not sure:give 0
+   give n
+  v=c&(0x7f>>size)
+  each i in 1..size:v=v<<6|mem.get1(p+uint(i),0)&63
+  if c>=0xc2 and v<0x110000:l_add_key(k,0,v,0)
+  give size
+ if c!=27
+  l_add_byte(k,c,0)
+  give 1
+ if n==1
+  if not sure:give 0
+  l_add_byte(k,27,0)
+  give 1
+ d=mem.get1(p,1)
+ if d is 91 or 79
+  if n==2
+   if not sure:give 0
+   l_add_key(k,0,d,WITH_ALT)
+   give 2
+  give l_code(k,p,n,sure)
+ if d==27
+  l_add_byte(k,27,0)
+  give 1
+ # ESC and a letter: that key with alt.
+ if d<128
+  l_add_byte(k,d,WITH_ALT)
+  give 2
+ before=mem.get(k,K_EVENTS)
+ m=l_understand(k,p+1,n-1,sure)
+ if m==0:give 0
+ each i in before..mem.get(k,K_EVENTS):mem.put4(k+uint(K_LIST+INPUT*i),16,WITH_ALT)
+ give m+1
+
+# `ESC [ numbers letter` or `ESC O letter`.
+to l_code(k:uint,p:uint,n:int,sure:flag)->int
+ v=[0,0,0]
+ at=0
+ i=2
+ mouse=false
+ while i<n
+  c=mem.get1(p+uint(i),0)
+  i+=1
+  if c>=48 and c<58:v[at]=min(99999,10*v[at]+c-48)
+  else if c==59:at=min(2,at+1)
+  else if c==60:mouse=true
+  else if c>=64 and c<127
+   if mouse
+    if c is 77 or 109:l_add_mouse(k,v[0],v[1],v[2],c==77)
+    give i
+   m=max(0,v[1]-1)
+   state=(m&1!=0?WITH_SHIFT:0)|(m&2!=0?WITH_ALT:0)|(m&4!=0?WITH_CTRL:0)
+   if c==90:l_add_key(k,9,9,WITH_SHIFT)
+   else
+    key_=c==126?l_key_of_number(v[0]):l_key_of_letter(c)
+    if key_!=0:l_add_key(k,key_,0,state)
+   give i
+ # Too long for a key, or the rest never came.
+ give sure or n>64?n:0
+
+to l_understand_all(k:uint,sure:flag)
+ p=k+uint(K_ROOM)
+ at=0
+ n=mem.get(k,K_BYTES)
+ while at<n and mem.get(k,K_EVENTS)<K_LIST_MOST-4
+  m=l_understand(k,p+uint(at),n-at,sure)
+  if m==0:break
+  at+=m
+ if at>0 and at<n:mem.move(p,p+uint(at),n-at)
+ mem.put(k,K_BYTES,n-at)
+
+# Waits for an event; false when that time is over.
+to l_event_waits(ms:uint)->flag
+ k=l_keys()
+ till=l_now(1)+int(ms)*1000000
+ while true
+  if mem.get(k,K_EVENTS)>0 or mem.get(k,K_OVER)!=0:give true
+  size=l_terminal_size()
+  if size!=mem.get(k,K_SIZE)
+   mem.put(k,K_SIZE,size)
+   l_new_event(k,IS_SIZE)
+   give true
+  have=mem.get(k,K_BYTES)
+  left=ms==0xffffffff?100:max(0,(till-l_now(1)+999999)/1000000)
+  # The size is looked at ten times in a second; ESC alone is a key when nothing follows soon.
+  nap=min(left,have>0?30:100)
+  w=l_me()+uint(X_ROOM)
+  mem.put(w,0,0x100000000)
+  r=l_ask(7,int(w),1,nap)
+  if r>0
+   m=l_ask(0,0,int(k)+K_ROOM+have,K_MOST-have)
+   if m==0 or l_bad(m) and m!=-4:mem.put(k,K_OVER,1)
+   if m>0
+    mem.put(k,K_BYTES,have+m)
+    l_understand_all(k,false)
+  else if have>0
+   l_understand_all(k,true)
+   if mem.get(k,K_BYTES)==have:mem.put(k,K_BYTES,0)
+  else if ms!=0xffffffff and l_now(1)>=till:give false
+
+to l_typed(ms:uint)->int
+ if not l_typed_modes(l_me()+uint(X_ROOM)):give 0
+ k=l_keys()
+ l_lock(k+uint(K_LOCK))
+ ok=l_event_waits(ms)
+ l_unlock(k+uint(K_LOCK))
+ give ok?0:258
+
+to l_read_event(h:uint,p:uint,n:uint,got:uint)->int
+ k=l_keys()
+ l_lock(k+uint(K_LOCK))
+ l_event_waits(0xffffffff)
+ m=mem.get(k,K_EVENTS)
+ if m>0
+  mem.step(STEP_COPY,int(p),int(k)+K_LIST,INPUT)
+  if m>1:mem.move(k+uint(K_LIST),k+uint(K_LIST+INPUT),INPUT*(m-1))
+  mem.put(k,K_EVENTS,m-1)
+  if mem.get(k,K_BYTES)>0:l_understand_all(k,false)
+ l_unlock(k+uint(K_LOCK))
+ mem.put4(got,0,m>0?1:0)
+ give int(m>0)
+
+# Events that were read and not wanted come back, behind those that wait.
+to l_give_back(h:uint,p:uint,n:uint,got:uint)->int
+ k=l_keys()
+ l_lock(k+uint(K_LOCK))
+ each i in 0..int(n):mem.step(STEP_COPY,int(l_new_event(k,0)),int(p)+INPUT*i,INPUT)
+ l_unlock(k+uint(K_LOCK))
+ mem.put4(got,0,int(n))
+ give 1
+
+to l_keys_for(p:uint,n:int)->uint
+ if g_is_name(p,n,"ReadConsoleInputW"):give dll.entry(l_read_event)
+ if g_is_name(p,n,"WriteConsoleInputW"):give dll.entry(l_give_back)
+ give 0

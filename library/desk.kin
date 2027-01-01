@@ -5,6 +5,7 @@ use canvas
 use console
 use fonts
 use grid
+use linux
 use look
 use marks
 use pictures
@@ -1325,7 +1326,11 @@ to rt_app_picture(file:text,wide_:num)->int
 
 # ---- opening and closing ----
 
+# Linux has no windows here yet; the same parts work in its terminal.
 to rt_app_open(title:text,w:num,h:num)
+ if shared_at(S_LINUX)!=0
+  rt_app_terminal(title)
+  give
  rt_window_open(title,w,h)
  old=take_desk()
  s=Desk()

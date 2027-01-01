@@ -1,0 +1,52 @@
+# The terminal of Linux: this program starts itself in one, types, and looks what arrived.
+to child(what:text)
+ if what=="grid"
+  o:[text]=[]
+  shell.grid("Keys")
+  while not o.contains("q")
+   k=shell.next_key()
+   if k!="":o.push(k)
+   if shell.clicked():o.push("click {shell.mouse_x()},{shell.mouse_y()}")
+   shell.put(0,0,"key {k}","bold red")
+   shell.show()
+  shell.close()
+  write_file("keys.txt",o.join(" ")+" {shell.width()}x{shell.height()}")
+ else if what=="kui"
+  name=""
+  n=0
+  kui.open("App",600,400)
+  while kui.show()
+   name=kui.input("Name",name)
+   if kui.button("Count"):n+=1
+   write_file("keys.txt","{name} {n}")
+ else
+  i=shell.choose("Which?",["one","two","three"])
+  x=ask("Name? ")
+  write_file("keys.txt","{i} {x}")
+
+to typed(what:text,keys:[text])
+ delete_file("keys.txt")
+ id=process.start("\"{program_path()}\" {what}",60,20)??-1
+ sleep(700)
+ each k in keys
+  process.write(id,k)
+  sleep(120)
+ if what=="grid":process.resize(id,70,22)
+ sleep(400)
+ process.write(id,what=="grid"?"q":"\u{11}")
+ t=clock()
+ while process.running(id) and clock()-t<5000.0:sleep(20)
+ sleep(100)
+ out=process.read(id)
+ say what,process.running(id),what=="pick" or out.contains("\e[?1049l"),read_file("keys.txt")??error()
+ process.stop(id)
+
+start
+ a=args()
+ if a.len==1
+  child(a[0])
+  exit(0)
+ typed("grid",["a","ż","😀","\e[A","\e[1;5C","\t","\e[Z","\e","\u{7f}","\u{13}","\ex","\e[15~","\eOP","\r","\e[<0;5;3M\e[<0;5;3m","\e[<64;5;3M","\e[3~","ab"])
+ typed("kui",["O","l","a","\t","\r","\r"])
+ typed("pick",["\e[B","\r","Ann\r"])
+ delete_file("keys.txt")

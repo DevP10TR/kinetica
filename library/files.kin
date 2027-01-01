@@ -342,6 +342,51 @@ to rt_make_dir(name:text)->int
  why(name+rt_error())
  give 0
 
+# The bin of Linux is a folder, and each thing in it has a note that says where it was. What lies on
+# another disk cannot go there.
+to into_trash(full:text)->int
+ home=variable("XDG_DATA_HOME")??""
+ if home==""
+  home=variable("HOME")??""
+  if home==""
+   why("{full}: HOME is not set, so there is no bin")
+   give 0
+  home+="/.local/share"
+ bin=home+"/Trash"
+ if rt_make_dir(bin+"/files")==0 or rt_make_dir(bin+"/info")==0:give 0
+ first=part_of(full,size_of(parent_of(full)),size_of(full)).replace("/","")
+ name=first
+ n=1
+ # The note comes first, and only one program can make it.
+ while true
+  w=wide(bin+"/info/"+name+".trashinfo")
+  h=CreateFileW(w,0x40000000,0,0,1,0x80,0)
+  code=GetLastError()
+  mem.free(w)
+  if not no_handle(h)
+   b=buffer()
+   b.put_text("[Trash Info]\nPath=")
+   each i in 0..size_of(full)
+    c=byte_of(full,i)
+    if c>=48 and c<58 or c>=65 and c<91 or c>=97 and c<123 or c is 45 or 46 or 47 or 95 or 126:b.add_byte(c)
+    else
+     b.add_byte(37)
+     b.add_byte("0123456789ABCDEF".byte_of(c>>4))
+     b.add_byte("0123456789ABCDEF".byte_of(c&15))
+   b.put_text("\nDeletionDate={rt_time_text(rt_time_now(),"YYYY-MM-DD")}T{rt_time_text(rt_time_now(),"hh:mm:ss")}\n")
+   write_to(h,b.p,b.n)
+   mem.free(b.p)
+   CloseHandle(h)
+   break
+  if code!=80 and code!=183 or n>10000
+   blame_file(bin,code)
+   give 0
+  n+=1
+  name="{first}.{n}"
+ if rt_rename_file(full,bin+"/files/"+name)!=0:give 1
+ rt_delete_file(bin+"/info/"+name+".trashinfo")
+ give 0
+
 # Into the recycle bin, so that a mistake can be undone.
 to rt_delete_folder(name:text)->int
  if not may_change(name) or name=="":give 0
@@ -360,6 +405,7 @@ to rt_delete_folder(name:text)->int
  if parent_of(full)==full or at==full or at.starts_with(full+bar())
   why("{name}: the program works in this folder")
   give 0
+ if shared_at(S_LINUX)!=0:give into_trash(full)
  # Two zeros end the list of files.
  from_=wide(full+"\0")
  p=empty_memory(56)

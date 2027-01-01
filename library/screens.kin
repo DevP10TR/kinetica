@@ -7,6 +7,7 @@ use code
 use console
 use files
 use grid
+use linux
 use icons
 use look
 use marks
@@ -99,7 +100,8 @@ to rt_app_terminal(title:text)
 
 to rt_app_window(title:text,w:num,h:num)
  fresh_kui(title)
- begin_window_grid(title,w,h)
+ if shared_at(S_LINUX)!=0:begin_grid(title)
+ else:begin_window_grid(title,w,h)
 
 to rt_kui_close()
  share(S_KUI_ON,0)

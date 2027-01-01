@@ -11,6 +11,7 @@ use objects
 use output
 use start
 use ground
+use keys
 use plugs
 use runs
 use sums
@@ -56,6 +57,7 @@ const L_NAMES=32
 const L_NAMES_N=40
 const L_NAMES_LOCK=48
 const L_SHOWN=56
+const L_KEYS=72
 const L_FREE=1024
 const L_SIZE=8192
 
@@ -340,6 +342,7 @@ to l_now(which:int)->int
 
 to l_wait(h:uint,ms_:uint)->int
  ms=ms_&0xffffffff
+ if h==1:give l_typed(ms)
  if l_is_file(h):give 0
  if mem.get(h,H_KIND)==IS_PROCESS:give l_wait_program(h,ms)
  if mem.get(h,H_KIND)==IS_TIMER
@@ -753,15 +756,13 @@ to l_mode(h:uint,p:uint)->int
  if not l_is_file(h) or h==0:give l_why(6)
  w=l_me()+uint(X_ROOM)
  if not l_modes(h,w):give l_why(6)
- mem.put4(p,0,mem.get4(w,12)&2!=0?7:4)
+ mem.put4(p,0,h==1?(mem.get4(w,12)&2!=0?7:0)|l_keys_mode():7)
  give 1
 
 to l_set_mode(h:uint,m:uint)->int
- w=l_me()+uint(X_ROOM)
- if not l_modes(h,w):give l_why(6)
- now=mem.get4(w,12)
- if h==1:mem.put4(w,12,m&2!=0?now|10:now&~10)
- give l_done(l_ask(16,l_file(h),0x5402,int(w)))
+ if h==1:give l_set_keys(int(m))
+ # What is written needs no mode.
+ give l_modes(h,l_me()+uint(X_ROOM))?1:l_why(6)
 
 to l_screen(h:uint,p:uint)->int
  w=l_me()+uint(X_ROOM)
@@ -1034,6 +1035,7 @@ to l_linux_for(p:uint,n:int)->uint
  f=l_files_for(p,n)
  if f==0:f=l_runs_for(p,n)
  if f==0:f=l_plugs_for(p,n)
+ if f==0:f=l_keys_for(p,n)
  give f
 
 to l_files_for(p:uint,n:int)->uint
