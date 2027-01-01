@@ -21,10 +21,11 @@ An error names the same line as on Windows.
 | names of files | `A.txt` and `a.txt` are two files |
 | `kui.open`, `kui.window` | open in the terminal |
 | `delete_folder` | into `~/.local/share/Trash`, the bin of the desktop |
+| `db` | SQLite is put into the file, 1.5 MB more |
 | `zip_folder`, `unzip` | need the programs `zip` and `unzip` |
 | `sin`, `exp`, `pow` and such | the last of 17 digits can differ |
 
 ## Not there yet
-Windows of their own (`draw.window`), pictures, sound, databases, `web.get` and https, functions from `.dll`. The program says what is missing when it comes to that line. For https put a server like caddy or nginx in front of your own.
+Windows of their own (`draw.window`), pictures, sound, `web.get` and https, functions from `.dll`. The program says what is missing when it comes to that line. For https put a server like caddy or nginx in front of your own.
 
 `kin` itself, with its editor and shell, still needs Windows. macOS comes later.

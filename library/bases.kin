@@ -1,0 +1,43 @@
+# Databases in programs on Linux: the SQLite that `kin build --linux` puts into the file of a
+# program with `db`. `sqlite/glue.c` has its other half.
+use base
+use linux
+use objects
+use start
+
+# Where SQLite begins, 0 without it; `make_linux` writes this into the file.
+const S_BASE_AT=4648
+const S_BASE_LOCK=4656
+# Its functions: for each the address of its name and its own, then a zero
+const S_BASE_LIST=4664
+
+to b_ask(n:int,a:int,b:int,c:int,d:int,e:int,f:int)->int:give l_call(n,a,b,c,d,e,f)
+to b_get(n:int)->uint:give l_alloc(0,0,uint(n))
+to b_drop(p:uint)->int:give l_free(0,0,p)
+to b_me()->int:give int(l_me())
+to b_log(x:num)->num:give l_log(x)
+
+to l_bases_for(p:uint,n:int)->uint
+ if n<8 or mem.get(p,0)!=0x5f336574696c7173 or shared_at(S_BASE_AT)==0:give 0
+ l_lock(mem.shared()+uint(S_BASE_LOCK))
+ if shared_at(S_BASE_LIST)==0
+  w=mem.make(48)
+  mem.put(w,0,int(dll.entry(b_ask)))
+  mem.put(w,8,int(dll.entry(b_get)))
+  mem.put(w,16,int(dll.entry(b_drop)))
+  mem.put(w,24,int(dll.entry(b_me)))
+  mem.put(w,32,int(dll.entry(b_log)))
+  a=mem.make(8)
+  mem.put(a,0,int(w))
+  share(S_BASE_LIST,mem.dll(uint(shared_at(S_BASE_AT)),a,1))
+  mem.free(a)
+  mem.free(w)
+ e=uint(shared_at(S_BASE_LIST))
+ l_unlock(mem.shared()+uint(S_BASE_LOCK))
+ while mem.get(e,0)!=0
+  name=uint(mem.get(e,0))
+  i=0
+  while i<n and mem.get1(name+uint(i),0)==mem.get1(p+uint(i),0):i+=1
+  if i==n and mem.get1(name+uint(n),0)==0:give uint(mem.get(e,8))
+  e+=16
+ give 0

@@ -13,4 +13,5 @@ bench/blood/
 bench/BLOOD.md
 terminal/*.ps1
 bin/update.txt
+library/sqlite/made/
 bin/kin.before

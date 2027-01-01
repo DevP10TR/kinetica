@@ -1,0 +1,53 @@
+# Makes `sqlite.base`, the SQLite for databases in programs on Linux, from its source in C:
+#   kin run library/sqlite/make.kin FOLDER
+# FOLDER has `sqlite3.c` and `sqlite3.h` of https://sqlite.org/2026/sqlite-amalgamation-3550000.zip
+# (SHA3-256 d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214; public domain).
+# It needs Visual Studio with C++. Nobody has to do this to build Kinetica: the result is here too.
+# What SQLite in Windows can do too. Nothing of a system: `glue.c` has the rest.
+const HOW="/O2 /Gy /GS- /Gs1000000 /Zl /W2 /wd4996 /DNDEBUG /DSQLITE_OS_OTHER=1 /DSQLITE_ZERO_MALLOC /DSQLITE_OMIT_SEH /DSQLITE_OMIT_LOCALTIME /DSQLITE_OMIT_LOAD_EXTENSION /DSQLITE_THREADSAFE=1 /DSQLITE_MAX_MMAP_SIZE=0 /DSQLITE_ENABLE_API_ARMOR /DSQLITE_ENABLE_COLUMN_METADATA /DSQLITE_ENABLE_DBSTAT_VTAB /DSQLITE_ENABLE_FTS3 /DSQLITE_ENABLE_FTS3_PARENTHESIS /DSQLITE_ENABLE_FTS4 /DSQLITE_ENABLE_FTS5 /DSQLITE_ENABLE_RTREE /DSQLITE_ENABLE_GEOPOLY /DSQLITE_ENABLE_STAT4 /DSQLITE_DQS=3"
+
+to num_at(v:[int],i:int,n:int)->int
+ x=0
+ each k in 0..n:x|=v[i+k]<<(8*k)
+ give x
+
+to put_num(mut o:[int],x:int):each k in 0..8:o.push(x>>(8*k)&255)
+
+start
+ folder=(args().first??"").replace("/","\\")
+ if not file_exists(join_path(folder,"sqlite3.c"))
+  say "name the folder that has sqlite3.c"
+  exit(1)
+ studio=(process.run("\"{env("ProgramFiles(x86)")??""}\\Microsoft Visual Studio\\Installer\\vswhere.exe\" -latest -property installationPath")).trim
+ make_dir("library/sqlite/made")
+ lines=["@echo off","cd library\\sqlite\\made","call \"{studio}\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul"]
+ lines.push("cl /nologo /c {HOW} /I \"{folder}\" \"{folder}\\sqlite3.c\" ..\\glue.c || exit /b 1")
+ lines.push("link /nologo /DLL /NODEFAULTLIB /NOIMPLIB /NOEXP /OPT:REF /OPT:ICF /INCREMENTAL:NO /Brepro /FIXED /BASE:0x20000000 /MERGE:.rdata=.text /IGNORE:4254,4216 /ENTRY:kin_sqlite /OUT:sqlite.dll sqlite3.obj glue.obj")
+ write_file("library/sqlite/made/make.bat",lines.join("\r\n")+"\r\n")
+ r=process.run("library\\sqlite\\made\\make.bat")
+ v=read_bytes("library/sqlite/made/sqlite.dll")??[]
+ if process.code()!=0 or v.empty
+  say r
+  exit(1)
+ # Where it begins, then for code and data: the address, how much is in the file, how much in memory.
+ head=num_at(v,60,4)
+ base=num_at(v,head+48,8)
+ o:[int]=[]
+ o.put_num(base+num_at(v,head+40,4))
+ parts:[[int]]=[]
+ each name in [".text",".data"]
+  each i in 0..num_at(v,head+6,2)
+   h=head+264+40*i
+   if v[h..h+5].map(chr(it)).join("")!=name:continue
+   size=num_at(v,h+8,4)
+   n=min(size,num_at(v,h+16,4))
+   from_=num_at(v,h+20,4)
+   o.put_num(base+num_at(v,h+12,4))
+   o.put_num(n)
+   o.put_num(size)
+   parts.push(v[from_..from_+n])
+ if parts.len!=2 or num_at(v,head+24+112+8,4)!=0 or num_at(v,head+24+112+40,4)!=0
+  say "sqlite.dll is not as it should be: {parts.len} parts"
+  exit(1)
+ each p in parts:o+=p
+ say write_bytes("library/sqlite/sqlite.base",o),o.len

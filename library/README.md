@@ -22,7 +22,7 @@ What a program needs while it runs, from its start to its end.
 | `json.kin` | JSON |
 | `dates.kin` | dates and time zones |
 | `files.kin` | files, folders, paths, differences |
-| `db.kin` | databases, with the SQLite of Windows |
+| `db.kin` | databases, with the SQLite of Windows; on Linux with the one in `sqlite/`, which `bases.kin` begins |
 | `net.kin`, `http.kin` | connections and requests |
 | `process.kin`, `bg.kin` | other programs, and work next to the program |
 | `cli.kin` | options of a program |

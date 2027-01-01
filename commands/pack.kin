@@ -73,6 +73,7 @@ const TEXTS="""
         editor editor examples/editor.kin
         site site docs/site.kin
         book book docs/book.txt
+        base base library/sqlite/sqlite.base
         icon icon crates/kin/icon/kinetica.ico
         """
 
@@ -82,7 +83,7 @@ to texts_together()->text
  each l in TEXTS.lines
   v=l.split(" ")
   if v.len!=3:continue
-  t=v[0]=="icon"?raw_file(v[2]):must_read(v[2]).replace("\r","")
+  t=v[0]=="icon" or v[0]=="base"?raw_file(v[2]):must_read(v[2]).replace("\r","")
   heads.push("{v[0]} {v[1]} {size_in(t)}")
   all.push(t)
  version=(must_read("crates/kin/Cargo.toml").groups("version = \"([0-9.]+)\"")??["",""])[1]

@@ -1,4 +1,4 @@
-# Databases: the SQLite that is a part of Windows.
+# Databases: the SQLite that is a part of Windows; on Linux the one that `bases.kin` begins.
 use base
 use files
 use json

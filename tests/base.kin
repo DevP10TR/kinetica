@@ -1,0 +1,60 @@
+# Databases: in memory and in a file, several at once, a log, a crash in the middle, searching.
+to job(k:int)->int
+ d=db.open("t.db")??-1
+ good=0
+ each i in 0..40:if db.run(d,"insert into n(who, v) values (?, ?)",["{k}","{i}"]):good+=1
+ db.close(d)
+ give good
+
+to value(d:int,q:text)->text:give db.value(d,q,[])??error()
+
+start
+ a=args()
+ if a.len==2 and a[1]=="w":exit(job(9))
+ if a.len==1
+  # Ends in the middle of a change, without closing anything.
+  d=db.open("t.db")??-1
+  db.run(d,"pragma cache_size=2; begin; update n set v=v+1000; insert into n select who, v from n",[])
+  exit(7)
+ each x in ["t.db","t.db-journal","t.db-wal","t.db-shm"]:delete_file(x)
+ m=db.open(":memory:")??-1
+ say db.run(m,"create table p(id integer primary key, name text, price real, member flag)",[])
+ say db.run(m,"insert into p(name, price, member) values (?, ?, 1), ('Zażółć', 2.5, 0), (null, 1e300, null)",["Ann","0.1"]),db.last_id(m),db.changes(m)
+ say db.rows(m,"select * from p",[])
+ say db.json(m,"select * from p",[])
+ say db.columns(m,"select id, name as n from p")
+ say value(m,"select upper('ab')||round(2.567,2)||printf('%08.3f',3.14159)||date(0,'unixepoch')||abs(-2.5)")
+ say value(m,"select json_extract('\{\"a\":[1,\{\"b\":\"x\"\}]\}','$.a[1].b')"),value(m,"select group_concat(name,'|') from (select name from p order by name desc)")
+ say value(m,"select nothing"),value(m,"selec")
+ say db.run(m,"create virtual table t using fts5(body); insert into t values ('the quick brown fox'),('a lazy dog')",[])
+ say value(m,"select body from t where t match 'quick OR cat' order by bm25(t)")
+ say db.run(m,"create virtual table r using rtree(id,x0,x1); insert into r values (1,0,5),(2,10,20)",[]),value(m,"select id from r where x0>6")
+ say db.run(m,"create table big(v); with recursive c(i) as (select 1 union all select i+1 from c where i<50000) insert into big select (i*7919)%50000 from c",[])
+ say value(m,"select sum(v)||' '||count(distinct v) from big"),value(m,"select v from big order by v desc limit 1 offset 3")
+ db.close(m)
+ say value(m,"select 1")
+ # A file, and eight that write at the same time
+ each mode in ["delete","wal"]
+  d=db.open("t.db")??-1
+  say value(d,"pragma journal_mode={mode}")
+  say db.run(d,"drop table if exists n; create table n(who int, v int)",[])
+  done=parallel(job,[0,1,2,3,4,5,6,7])
+  say done.sum(),value(d,"select count(*) from n"),value(d,"pragma integrity_check")
+  db.close(d)
+  say file_exists("t.db-journal"),file_exists("t.db-wal"),file_exists("t.db-shm")
+  # Three programs that write at the same time
+  p:[int]=[]
+  each i in 0..3:p.push(process.start("\"{program_path()}\" w w",80,25)??-1)
+  while p.any(process.running(it)):sleep(10)
+  d=db.open("t.db")??-1
+  say value(d,"select count(*) from n"),value(d,"pragma integrity_check")
+  db.close(d)
+  # Another program ends while it writes; nothing of that stays.
+  process.run("\"{program_path()}\" x")
+  say process.code()
+  d=db.open("t.db")??-1
+  say value(d,"select count(*)||' '||max(v) from n"),value(d,"pragma integrity_check")
+  say db.run(d,"vacuum",[])
+  db.close(d)
+ say db.open("no/such/folder.db")==none,error()
+ each x in ["t.db","t.db-journal","t.db-wal","t.db-shm"]:delete_file(x)

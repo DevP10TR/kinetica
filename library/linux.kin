@@ -10,6 +10,7 @@ use base
 use objects
 use output
 use start
+use bases
 use ground
 use keys
 use plugs
@@ -1036,6 +1037,7 @@ to l_linux_for(p:uint,n:int)->uint
  if f==0:f=l_runs_for(p,n)
  if f==0:f=l_plugs_for(p,n)
  if f==0:f=l_keys_for(p,n)
+ if f==0:f=l_bases_for(p,n)
  give f
 
 to l_files_for(p:uint,n:int)->uint

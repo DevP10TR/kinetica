@@ -161,8 +161,13 @@ test "files, time, tasks, other programs and the network; programs for Linux"
  b=read_bytes(join_path(d,"system"))??[]
  # A program for x86-64 with five parts and a stack that holds no code.
  expect b[..4]==[127,69,76,70] and b[18]==62 and b[56]==6
- put(d,"w.kin","start:say db.open(\"a\")\n")
- expect run_in(d,["build","w.kin","--linux","-o","other"]).out.contains("OK other (")
+ # One with a database has SQLite too, in two more parts.
+ copy_file("tests/base.kin",join_path(d,"base.kin"))
+ expect run_in(d,["build","base.kin","--linux"]).code==0
+ b=read_bytes(join_path(d,"base"))??[]
+ expect b[56]==8
+ expect run_in(d,["build","base.kin","-o","base.exe"]).code==0
+ expect done(begin(d,join_path(d,"base.exe"),[],"",[])).out.replace("\r","")==must_have("tests/base.out")
  gone(d)
 
 # What is built has the same library inside of its own code: its tests as a program.

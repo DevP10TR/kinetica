@@ -1,0 +1,31 @@
+true
+true 3 3
+[["1", "Ann", "0.1", "1"], ["2", "Zażółć", "2.5", "0"], ["3", "", "1.0e+300", ""]]
+[{"id":1,"name":"Ann","price":0.1,"member":true},{"id":2,"name":"Zażółć","price":2.5,"member":false},{"id":3,"name":null,"price":1e300,"member":null}]
+["id", "n"]
+AB2.570003.1421970-01-012.5
+x Zażółć|Ann
+near "nothing": syntax error near "selec": syntax error
+true
+the quick brown fox
+true 2
+true
+1249975000 50000 49996
+this database is not open
+delete
+true
+320 320 ok
+false false false
+440 ok
+7
+440 39 ok
+true
+wal
+true
+320 320 ok
+false false false
+440 ok
+7
+440 39 ok
+true
+true unable to open database file

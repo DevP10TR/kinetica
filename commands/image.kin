@@ -387,8 +387,12 @@ to make_os(lib_:text,program:Image)->text
  put2(o,0x40+24+68,10)
  give o
 
-# The same as a file for Linux, which needs no other one: `library/linux.kin` asks the kernel.
-to make_linux(lib_:text,program:Image)->text
+# In the room of the library: where the SQLite of a file for Linux begins. `library/bases.kin` reads it.
+const BASE_AT=4648
+
+# The same as a file for Linux, which needs no other one: `library/linux.kin` asks the kernel. `base_`
+# is the SQLite for programs with databases, as `library/sqlite/make.kin` made it, or nothing.
+to make_linux(lib_:text,program:Image,base_:text)->text
  lib_at=PAGE
  count=get4(lib_,24)
  late=get4(lib_,32)
@@ -412,15 +416,28 @@ to make_linux(lib_:text,program:Image)->text
  put4(code,25,lib_at+get4(lib_,0)-here-29)
  put1_(code,29,0xcc)
  words=late_words(lib_,code,early,count,lib_at,table_at,here)
+ base=0x10000000
+ if base_!=""
+  all=blank(size_in(words)+BASE_AT+8)
+  put_all(all,0,words)
+  put8(all,size_in(words)+BASE_AT,get4(base_,0))
+  words=all
  parts=[ExePart(name:"",at:lib_at,size:table_at-lib_at,how:5,bytes:lib_)]
  parts.push(ExePart(name:"",at:table_at,size:table_size,how:6,bytes:words))
  parts.push(ExePart(name:"",at:at,size:own_table-at,how:5,bytes:program.bytes))
  parts.push(ExePart(name:"",at:own_table,size:max(8,8*program.table.len),how:6,bytes:""))
  parts.push(ExePart(name:"",at:here,size:size_in(code),how:5,bytes:code))
+ if base_!=""
+  if here+size_in(code)>base:stop_with("cannot build: the program is too large for one with databases")
+  from_=56
+  each i in 0..2
+   h=8+24*i
+   n=get4(base_,h+8)
+   parts.push(ExePart(name:"",at:get4(base_,h)-base,size:get4(base_,h+16),how:i==0?5:6,bytes:bytes_of(base_,from_,n)))
+   from_+=n
  size=PAGE
  each p in parts:size+=up_to(size_in(p.bytes),PAGE)
  o=blank(size)
- base=0x10000000
  put4(o,0,0x464c457f)
  put4(o,4,0x10102)
  put2(o,16,2)

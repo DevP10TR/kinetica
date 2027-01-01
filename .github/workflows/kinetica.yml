@@ -74,7 +74,7 @@ jobs:
       - name: Programs for Linux, which the next job tries
         run: |
           mkdir linux
-          for t in any bytes last notation values system keys; do target/release/kin.exe build tests/$t.kin --linux -o linux/$t; cp tests/$t.out linux/; done
+          for t in any bytes last notation values system keys base; do target/release/kin.exe build tests/$t.kin --linux -o linux/$t; cp tests/$t.out linux/; done
       - name: Files of the release
         run: |
           v=$(target/release/kin.exe version | cut -d' ' -f2)
@@ -111,8 +111,8 @@ jobs:
       - name: Each program says the same as on Windows
         run: |
           cd linux
-          chmod +x any bytes last notation values system keys
-          for t in any bytes last notation values system keys; do
+          chmod +x any bytes last notation values system keys base
+          for t in any bytes last notation values system keys base; do
             timeout 120 ./$t > $t.got 2> $t.err || echo "$t ended with $?"
             tr -d '\r' < $t.out | diff - $t.got || { cat $t.err; exit 1; }
           done

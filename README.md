@@ -163,7 +163,7 @@ target/release/kin.exe run tests/all.kin
 ## What is missing
 
 - a signed `kin.exe`
-- macOS, and on Linux windows, databases and `web.get`
+- macOS, and on Linux windows and `web.get`
 - programs that run for weeks, tested under load, and a security review of `web`
 - a finished editor
 

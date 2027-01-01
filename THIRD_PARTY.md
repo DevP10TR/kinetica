@@ -1,6 +1,6 @@
 # Parts of other authors in Kinetica
 
-`kin.exe` contains LLVM (Apache-2.0 WITH LLVM-exception, https://llvm.org) and these Rust packages. Everything else was written for Kinetica.
+`kin.exe` contains LLVM (Apache-2.0 WITH LLVM-exception, https://llvm.org) and these Rust packages. Programs for Linux with databases contain SQLite 3.55.0 (public domain, https://sqlite.org), which `kin.exe` carries as `library/sqlite/sqlite.base`. Everything else was written for Kinetica.
 
 | Package | Version | License |
 |---|---|---|

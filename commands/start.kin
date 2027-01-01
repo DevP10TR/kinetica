@@ -385,6 +385,8 @@ to has_only_window(r:Ready)->flag
  uses=to(n:text) v.any(it.starts_with(n))
  give (uses("window_") or uses("app_") and not uses("app_terminal")) and not uses("screen_") and not uses("shell_") and not uses("input") and not uses("typed_all")
 
+to uses_base(r:Ready)->flag:give r.code.lines.any(it.starts_with("rt ") and it.contains(" : db_"))
+
 # Functions of the library by their numbers, so that a program does not look for their names.
 to library_numbers()->{text:int}
  out:{text:int}={}
@@ -423,7 +425,7 @@ to build_word(env_:Names,a:[text])->int
   say_done("OK {out} {last_name(disk)}","Built {out} and {disk}: a disk that starts it, for a stick or a virtual machine with UEFI")
   give 0
  if for_linux
-  if not write_file(out,make_linux(kin.host("bytes","library"),image)):stop_with("cannot build: cannot write {error()}")
+  if not write_file(out,make_linux(kin.host("bytes","library"),image,uses_base(r)?kin.host("bytes","base"):"")):stop_with("cannot build: cannot write {error()}")
   say_done("OK {out} ({(file_size(out)??0)/1024} KB)","Built {out} for Linux; there: chmod +x {last_name(out)}")
   give 0
  if not write_file(out,make_exe(kin.host("bytes","library"),image,kin.host("bytes","icon"),has_only_window(r))):stop_with("cannot build: cannot write {error()}")
